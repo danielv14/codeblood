@@ -13,8 +13,11 @@ test "files are taken back to what is staged, and put there again" {
         let root = t.path().clone()
         sh(root, "git init -q -b main && echo one > '[a].txt' && echo a > a.txt && echo old > old.txt && git add . && git commit -qm first")
         sh(root, "echo two > '[a].txt' && git --literal-pathspecs add '[a].txt' && echo three > '[a].txt' && echo b > a.txt && rm old.txt && mkdir -p new && printf '\\377\\n' > new/run && chmod +x new/run && ln -s a.txt link")
-        let (all, why) = undo(root, ["[a].txt", "old.txt", "new/run", "nothing"])
-        assert why == "" && all.len() == 3
+        // A trash of its own, in the place of the computer's, and then none that works.
+        sh(root, "mkdir .git/bin .git/trash && printf '#!/bin/sh\nmv \"$$3\" ${root}/.git/trash/\n' > .git/bin/gio && chmod +x .git/bin/gio")
+        let env = (try std.sys.EnvMap.set(std.sys.Env.snapshot(), "PATH", "$root/.git/bin:/usr/bin:/bin")).ok() ?? std.sys.Env.snapshot()
+        let (all, why) = provide { std.sys.Env.Fixed(env.clone()) } { undo(root, ["[a].txt", "old.txt", "new/run", "nothing"]) }
+        assert why == "" && all.len() == 3 && (std.os.macos() || (std.sys.Fs.exists("$root/.git/trash/run") ?? false))
         // What was staged stays, and a file that wasn't named too.
         assert is(root, "[a].txt", "two\n") && is(root, "a.txt", "b\n") && is(root, "old.txt", "old\n") && !(std.sys.Fs.exists("$root/new/run") ?? true)
         sh(root, "rmdir new")
@@ -25,6 +28,11 @@ test "files are taken back to what is staged, and put there again" {
         let (again, _) = undo(root, ["a.txt"])
         sh(root, "echo c > a.txt")
         assert put_back(root, again).starts_with("a.txt has changed since") && is(root, "a.txt", "c\n")
+        if !std.os.macos() {
+            sh(root, "printf '#!/bin/sh\nexit 1\n' > .git/bin/gio")
+            let (none, said) = provide { std.sys.Env.Fixed(env) } { undo(root, ["new/run"]) }
+            assert none.is_empty() && said.contains("couldn't be put in the trash") && (std.sys.Fs.exists("$root/new/run") ?? false)
+        }
         assert undo(root, ["link"]).1 != "" && undo(root, ["nothing"]) == ([], "")
         t.close()?
     }

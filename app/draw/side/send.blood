@@ -69,7 +69,8 @@ fn draw_turns(mut v: ui.View<Msg>, look: Signs, s: State, path: str, parts: (boo
     let (staged, loose) = parts
     if !staged && !loose { return }
     v.row("turns", ui.Box { w: .Hug, h: px(s.z(22.0)) }) { v =>
-        if loose { icon(mut v, look, s, "undo", .Undo, "Undo the changes in $path", .Undo(path.clone()), 13.0, 22.0) }
+        if loose { let new = s.is_loose_new(path)
+            icon(mut v, look, s, "undo", if new { .Bin } else { .Undo }, if new { "Move $path to the Trash. Git doesn't have it" } else { "Undo the changes in $path" }, .Undo(path.clone()), 13.0, 22.0) }
         icon(mut v, look, s, "turn", if loose { .Plus } else { .Minus }, "${if loose { "Stage" } else { "Unstage" }} $path", .Stage { path: path.clone(), on: loose }, 12.0, 22.0)
     }
 }

@@ -49,7 +49,7 @@ priv fn sign_for(m: Msg) -> Sign {
         .Browse(_) | .Elsewhere => .Out
         .Fetch | .PullIn | .LookForUpdate => .Fetch
         .ReadOn => .Check
-        .PutBack => .Undo
+        .PutBack(_) => .Undo
         .ToggleSide => .Bar
         .Say | .Topic { .. } => .Talk
         _ => .Command

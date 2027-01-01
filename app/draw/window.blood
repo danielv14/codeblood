@@ -399,16 +399,16 @@ priv fn draw_offer(mut v: ui.View<Msg>, look: Signs, s: State, o: Offer) {
 const QUICK: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
 priv fn draw_toast(mut v: ui.View<Msg>, look: Signs, s: State) {
     let st = type_of(s, 13.0, REGULAR, TEXT)
-    let back = s.regrets()
-    let w = std.f32.min(wide(mut v, s.toast, st.font) + s.z(32.0 + (if s.toast_bad { 56.0 } else if back { 98.0 } else { 0.0 })), s.w - 40.0)
+    let back = s.back_told()
+    let w = std.f32.min(wide(mut v, s.toast, st.font) + s.z(32.0 + (if s.toast_bad { 56.0 } else { 0.0 })) + (if back.is_empty() { 0.0 } else { wide(mut v, back, font_of(s, 13.0, MEDIUM)) + s.z(28.0) }), s.w - 40.0)
     let h = s.z(36.0)
     let (x, y) = (std.f32.round((s.w - w) * 0.5), s.h - h - s.z(16.0) - s.offer_h() - (if s.term && !s.term_docked() { s.term_room().h } else { 0.0 }) - (if s.talks() { s.z(104.0) } else { 0.0 }))
     v.col("toast", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: s.z(8.0), transition: .Curve(QUICK) }) }) { v =>
-        v.row("p", ui.Box { w: px(w), h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(if s.toast_bad { 12.0 } else { 16.0 })), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(if s.toast_bad { s.ink(GONE, 0.5) } else { s.veil(0.3) }), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: s.look.theme.shade(0.5), blocks_input: s.toast_bad || back }) }) { v =>
+        v.row("p", ui.Box { w: px(w), h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(if s.toast_bad { 12.0 } else { 16.0 })), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(if s.toast_bad { s.ink(GONE, 0.5) } else { s.veil(0.3) }), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: s.look.theme.shade(0.5), blocks_input: s.toast_bad || !back.is_empty() }) }) { v =>
             if s.toast_bad { sign(mut v, look, s, "bad", .Alert, 16.0, 15.0, GONE) }
             line(mut v, "t", s.toast, .Fill, st)
             if s.toast_bad { icon(mut v, look, s, "x", .Close, "Close", .Hush, 11.0, 22.0) }
-            if back { button(mut v, s, "back", "Put it back", .PutBack) }
+            if !back.is_empty() { button(mut v, s, "back", back, .PutBack(s.gives_back)) }
         }
     }
 }

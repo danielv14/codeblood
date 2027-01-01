@@ -144,7 +144,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "solve" => .Solve { view, path: with, line: 2, keep: .Current }
         "undo" => .Undo(with)
         "undo-change" => .UndoBlock { view, file: x.to_u64(), line: y.to_u64() }
-        "put-back" => .PutBack
+        "put-back" => .PutBack(s.gives_back)
         "staged" => .Part { path: with, staged: true }
         "unstaged" => .Part { path: with, staged: false }
         "send" => .Send(if with == "push" { .Both } else { .Commit })

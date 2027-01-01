@@ -464,6 +464,38 @@ test "what is changed is listed without a tab of its own" {
     }
 }
 
+test "new files go to the trash, and each of several can be put back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo one > one.ts && echo two > two.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        assert r.s.is_loose_new("one.ts") && !r.s.is_loose_new("README.md")
+        // What the trash of the computer does.
+        for path in ["one.ts", "two.ts"] {
+            let was = std.bytes.of_str(on_disk("$top/fix", path))
+            sh(top, "mv fix/$path $path")
+            r.tell(.Heard(.Undone { root: "$top/fix", path: path.clone(), all: [codeblood.repo.Undone { path: path.clone(), was: .Some(was), now: .None, mode: 0o644 }], problem: "" }))
+            assert r.s.toast == "$path is in the Trash" && r.s.back_told() == "Put it back"
+        }
+        r.tell(.PutBack(r.s.gives_back))
+        r.settle()
+        assert on_disk("$top/fix", "two.ts") == "two\n" && r.s.toast == "two.ts is there again" && r.s.back_told() == "Put one.ts back too"
+        // Somebody has made another one meanwhile. What was in the first isn't lost by that.
+        sh("$top/fix", "echo other > one.ts")
+        r.tell(.PutBack(r.s.gives_back))
+        r.settle()
+        assert r.s.toast_bad && on_disk("$top/fix", "one.ts") == "other\n" && r.s.regrets.len() == 1
+        sh("$top/fix", "rm one.ts")
+        r.tell(.PutBack(r.s.regrets[0].id))
+        r.settle()
+        assert on_disk("$top/fix", "one.ts") == "one\n" && r.s.regrets.is_empty() && r.s.back_told().is_empty()
+        t.close()?
+    }
+}
+
 test "over the list stands what can be committed, and a change is taken back and put there again" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
@@ -481,11 +513,11 @@ test "over the list stands what can be committed, and a change is taken back and
         assert r.s.work_told() == "2 files to commit"
         r.tell(.Undo("README.md"))
         r.settle()
-        assert on_disk("$top/fix", "README.md") == "# Title\n\nWords.\n" && r.s.regrets() && r.s.work_told() == "1 file to commit"
+        assert on_disk("$top/fix", "README.md") == "# Title\n\nWords.\n" && r.s.back_told() == "Put it back" && r.s.work_told() == "1 file to commit"
         assert (if r.front().text is .Some(x) { x.lines[0] == "# Title" } else { false })
-        r.tell(.PutBack)
+        r.tell(.PutBack(r.s.gives_back))
         r.settle()
-        assert on_disk("$top/fix", "README.md") == "x# Title\n\nWords.\n" && !r.s.regrets() && r.s.regret.is_none()
+        assert on_disk("$top/fix", "README.md") == "x# Title\n\nWords.\n" && r.s.back_told().is_empty() && r.s.regrets.is_empty()
 
         // One line of the review, also when it is committed.
         r.tell(.ToFile("src/a.ts"))
@@ -1513,7 +1545,7 @@ test "the other button shows what can be done with a row, and a button in a row 
             let file = r.s.views[r.s.review_here() ?? 0].list.find_index({ f => f.path == path }) ?? 99
             r.tell(.MenuOn { x: 60.0, y, on: .Changed(file) })
             let all = in_menu(r.s)
-            assert all.contains("Stage") == loose && all.contains("Unstage") == staged && all.contains("Undo changes") == loose && all.contains("Copy path")
+            assert all.contains("Stage") == loose && all.contains("Unstage") == staged && all.contains("Undo changes") == (loose && path != "src/n.ts") && all.contains("Move to Trash") == (path == "src/n.ts") && all.contains("Copy path")
             r.tell(.Close)
             // The arrow of the last one keeps its words however the pointer moves on it.
             if loose {
@@ -1523,7 +1555,7 @@ test "the other button shows what can be done with a row, and a button in a row 
                     let words = if r.s.hint is .Some(h) { h.words.clone() } else { "" }
                     if told.is_empty() || told[told.len() - 1] != words { told.push(words) }
                 }
-                assert told.len() == 4 && told[1] == "Undo the changes in $path" && told[2] == "Stage $path" && told[0] == told[3]
+                assert told.len() == 4 && told[1] == (if path == "src/n.ts" { "Move $path to the Trash. Git doesn't have it" } else { "Undo the changes in $path" }) && told[2] == "Stage $path" && told[0] == told[3]
             }
         }
         // Escape takes it away, and another press of the same button moves it to what is there.

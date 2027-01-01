@@ -146,7 +146,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         }
         .Rename { root, from, to } => .Some(.Renamed { root: root.clone(), from: from.clone(), to: to.clone(), problem: codeblood.repo.rename(root, from, to) })
         .Trash { root, path } => .Some(.Trashed { root: root.clone(), path: path.clone(), problem: codeblood.repo.trash(root, path) })
-        .PutBack { root, all } => .Some(.PutBack { root: root.clone(), problem: codeblood.repo.put_back(root, all) })
+        .PutBack { root, id, all } => .Some(.PutBack { root: root.clone(), id, problem: codeblood.repo.put_back(root, all) })
         .Send { root, paths, all, sign, words, push } => {
             let problem = if paths.is_empty() { "" } else if all { codeblood.repo.commit_all(root, paths, words) } else { codeblood.repo.commit(root, sign, words) }
             let committed = !paths.is_empty() && problem.is_empty()

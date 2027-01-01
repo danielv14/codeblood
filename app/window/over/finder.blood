@@ -228,7 +228,10 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, "Show problems", key("6"), .Side(.Problems))
     if !s.disk_root().is_empty() {
         act(mut out, "Commit", key("Enter"), .Sending)
-        if s.regret is .Some(r) { act(mut out, "${r.words}: put it back", "", .PutBack) }
+        for k in 0..s.regrets.len() {
+            let r = s.regrets[s.regrets.len() - 1 - k]
+            act(mut out, "${r.words}: put it back", "", .PutBack(r.id))
+        }
         act(mut out, "Pull", "", .PullIn)
     }
     if !s.project.is_empty() { act(mut out, if s.term { "Hide the terminal" } else { "Open the terminal" }, key("J"), if s.term { .TermHide } else { .Term }) }

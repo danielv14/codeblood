@@ -14,7 +14,7 @@ pub struct Undone { pub path: str, pub was: Option<Vec<u8>>, pub now: Option<Vec
 /// What can be held in memory to be put back.
 const UNDO_MOST: u64 = 50_000_000
 
-/// Makes files what they are in the index, where there is anything to take back. One that Git doesn't have is deleted.
+/// Makes files what they are in the index, where there is anything to take back. One that Git doesn't have is put in the trash of the computer.
 pub fn undo(root: str, paths: Vec<str>) -> (Vec<Undone>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (_, loose) = pending(root)
     let out: Vec<Undone> = []
@@ -23,10 +23,8 @@ pub fn undo(root: str, paths: Vec<str>) -> (Vec<Undone>, str) needs { std.sys.Pr
         if p.sign == "U" { return (out, "Solve the conflicts in ${codeblood.patch.name_of(p.path)} first.") }
         let x = before(root, p.path) ?? return (out, "${codeblood.patch.name_of(p.path)} can't be taken back from here.")
         // `git add -N` lists one in the index without its words.
-        if p.sign == "A" { if (try std.sys.Fs.remove(std.path.join(root, p.path))).ok().is_none() { return (out, "${codeblood.patch.name_of(p.path)} can't be deleted.") } } else {
-            let why = said(ask(root, ["--literal-pathspecs", "restore", "--worktree", "--", p.path.clone()]))
-            if !why.is_empty() { return (out, why) }
-        }
+        let why = if p.sign == "A" { trash(root, p.path) } else { said(ask(root, ["--literal-pathspecs", "restore", "--worktree", "--", p.path.clone()])) }
+        if !why.is_empty() { return (out, why) }
         out.push(after(root, x))
     }
     (out, "")

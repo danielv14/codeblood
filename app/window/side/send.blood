@@ -166,8 +166,7 @@ fn State.solved(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undo
     if !problem.is_empty() { s.fault(problem) } else if !all.is_empty() {
         let left = if all[0].now is .Some(raw) { std.text.from_utf8_lossy(raw).contains("\n<<<<<<< ") } else { false }
         s.say(if left { "Solved one conflict in ${codeblood.patch.name_of(path)}" } else { "Solved ${codeblood.patch.name_of(path)}. Stage it when it reads right" })
-        s.regret = .Some(Regret { root: root.clone(), words: s.toast.clone(), all: all.clone() })
-        s.toast_due = s.clock + 12_000_000_000
+        s.can_go_back(root, path, all)
     }
     s.after_disk(root)
 }
@@ -175,15 +174,51 @@ fn State.undone(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undo
     let name = codeblood.patch.name_of(path)
     if all.is_empty() { if problem.is_empty() { s.say("Nothing is left to undo in $name") } else { s.fault(problem) } } else {
         // What was committed stays so until the undoing of it is committed too.
-        s.say(if all[0].now.is_none() { "Deleted $name" } else if s.is_committed(root, path) { "Undid the change in $name. Commit it to keep it that way" } else { "Undid the change in $name" })
-        s.regret = .Some(Regret { root: root.clone(), words: s.toast.clone(), all: all.clone() })
-        // Long enough to see what became of it.
-        s.toast_due = s.clock + 12_000_000_000
+        s.say(if all[0].now.is_none() { "$name is in the Trash" } else if s.is_committed(root, path) { "Undid the change in $name. Commit it to keep it that way" } else { "Undid the change in $name" })
+        s.can_go_back(root, path, all)
     }
     s.after_disk(root)
 }
-/// Whether the words at the bottom are about something that can be put back.
-pub fn State.regrets(s: State) -> bool { if s.regret is .Some(r) { !s.toast.is_empty() && r.words == s.toast } else { false } }
+const REGRETS_MOST: u64 = 20
+/// How long the one before is offered too: two in a row are often one mistake.
+const TOO: u64 = 120_000_000_000
+/// Keeps what was taken back, and offers it with what was just said about it.
+priv fn State.can_go_back(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>) {
+    let id: u64 = 1
+    for r in s.regrets { id = std.num.max(id, r.id + 1) }
+    s.regrets.push(Regret { id, root: root.clone(), path: path.clone(), words: s.toast.clone(), at: s.clock, all: all.clone() })
+    if s.regrets.len() > REGRETS_MOST { let _ = s.regrets.remove(0) ?? return }
+    s.offer_back(id)
+}
+priv fn State.offer_back(mut s: State, id: u64) {
+    s.gives_back = id
+    // Long enough to see what became of it.
+    s.toast_due = s.clock + 12_000_000_000
+}
+/// What couldn't be put back is kept, for it may work once the file is out of the way.
+fn State.is_back(mut s: State, root: str, id: u64, problem: str) {
+    if !problem.is_empty() { s.fault(problem) } else if s.regrets.find_index({ r => r.id == id }) is .Some(k) {
+        s.say("${codeblood.patch.name_of(s.regrets[k].path)} is there again")
+        s.regrets = [r.clone() for r in s.regrets if r.id != id]
+        if s.regrets.len() > 0 {
+            let r = s.regrets[s.regrets.len() - 1].clone()
+            if r.root == root && s.clock < r.at + TOO { s.offer_back(r.id) }
+        }
+    }
+    s.after_disk(root)
+}
+/// What the button beside the words at the bottom says: they are about something that can be put back, or that was and wasn't alone. Or "".
+pub fn State.back_told(s: State) -> str {
+    if s.gives_back == 0 || s.toast.is_empty() { return "" }
+    let .Some(r) = s.regrets.find({ r => r.id == s.gives_back }) else { return "" }
+    if r.words == s.toast { "Put it back" } else { "Put ${codeblood.patch.name_of(r.path)} back too" }
+}
+/// Whether Git has nothing of a file, so that taking it back is to throw it away.
+pub fn State.is_loose_new(s: State, path: str) -> bool {
+    let .Some(x) = s.sending else { return false }
+    let .Some(n) = x.now else { return false }
+    x.root == s.project && n.loose.any({ p => p.path == path && p.sign == "A" })
+}
 /// Files were written from here.
 fn State.after_disk(mut s: State, root: str) {
     for i in 0..s.views.len() { if s.views[i].goal.root == root { s.refresh(i) } }

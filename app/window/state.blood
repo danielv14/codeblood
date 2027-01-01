@@ -297,7 +297,7 @@ pub enum Msg {
     /// Chooses a side of a conflict, which begins on this line of the file.
     Solve { view: u64, path: str, line: u64, keep: codeblood.repo.Keep }
     /// Puts there again what was taken back last.
-    PutBack
+    PutBack(u64)
     StageBlock { view: u64, file: u64, line: u64, on: bool }
     /// Shows the staged part of a file, or the other one.
     Part { path: str, staged: bool }
@@ -426,7 +426,7 @@ pub enum Job {
     Make { root: str, path: str, folder: bool }
     Rename { root: str, from: str, to: str }
     Trash { root: str, path: str }
-    PutBack { root: str, all: Vec<codeblood.repo.Undone> }
+    PutBack { root: str, id: u64, all: Vec<codeblood.repo.Undone> }
     /// No `paths`: only pushes. `all`: they have to be staged first. Otherwise `sign` is of what is staged.
     Send { root: str, paths: Vec<str>, all: bool, sign: u64, words: str, push: bool }
     PullIn { root: str }
@@ -498,7 +498,7 @@ pub enum News {
     Made { root: str, path: str, folder: bool, ignored: bool, problem: str }
     Renamed { root: str, from: str, to: str, problem: str }
     Trashed { root: str, path: str, problem: str }
-    PutBack { root: str, problem: str }
+    PutBack { root: str, id: u64, problem: str }
     /// `committed`: that much was done, even with a `problem` after it.
     Sent { root: str, committed: bool, pushed: bool, problem: str }
     PulledIn { root: str, problem: str }
@@ -574,8 +574,8 @@ pub struct Sending {
     pub hid: bool = false
 }
 
-/// What was taken back last, to be put there again. `words`: what was said about it.
-pub struct Regret { pub root: str, pub words: str, pub all: Vec<codeblood.repo.Undone> }
+/// What was taken back, to be put there again. `words`: what was said about it. `at`: when.
+pub struct Regret { pub id: u64, pub root: str, pub path: str, pub words: str, pub at: u64, pub all: Vec<codeblood.repo.Undone> }
 
 /// A file or a folder that is to be made in `dir`, while its name is written in the list. `was`: the path of one that is there and gets another name.
 pub struct Naming { pub dir: str, pub folder: bool, pub was: str = "", pub text: str = "", pub busy: bool = false }
@@ -889,7 +889,9 @@ pub struct State {
     pub toast_due: u64 = 0
     /// It tells of something that went wrong.
     pub toast_bad: bool = false
-    pub regret: Option<Regret> = .None
+    /// The latest is the last. `gives_back`: the one that the words at the bottom have a button for, or 0.
+    pub regrets: Vec<Regret> = []
+    pub gives_back: u64 = 0
 
     /// What has to be answered first, and what goes on when the files are written that it asked about.
     pub ask: Option<Ask> = .None
