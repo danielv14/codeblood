@@ -38,23 +38,58 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "${version:-Nothing} is released after $last." | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Only builds, on a Mac since the app needs Apple's SDK. Nothing is tried here: see "Releases" in CLAUDE.md.
+  # GitHub gives up on a job that has got no Mac in about fifteen minutes, so there is a second and a third to wait on.
   app:
     needs: look
     if: needs.look.outputs.version
-    # What `mac.yml` asks for, or GitHub refuses to start it.
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: read
-      checks: read
-      statuses: read
-    uses: ./.github/workflows/mac.yml
-    with:
-      version: ${{ needs.look.outputs.version }}
+    continue-on-error: true
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      built: ${{ steps.built.outputs.built }}
+    steps: &build
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          # The number of the build is made of the commits.
+          fetch-depth: 0
+      - name: Build
+        env:
+          VERSION: ${{ needs.look.outputs.version }}
+        run: |
+          tools/bundle.sh "$RUNNER_TEMP/app" "$VERSION"
+          ditto -c -k --keepParent "$RUNNER_TEMP/app/Codeblood.app" "$RUNNER_TEMP/Codeblood.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: ${{ runner.temp }}/Codeblood.zip
+          retention-days: 1
+          overwrite: true
+      - id: built
+        run: echo "built=yes" >> "$GITHUB_OUTPUT"
+  again:
+    needs: [look, app]
+    if: always() && needs.look.outputs.version && !needs.app.outputs.built
+    continue-on-error: true
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      built: ${{ steps.built.outputs.built }}
+    steps: *build
+  last:
+    needs: [look, app, again]
+    if: always() && needs.look.outputs.version && !needs.app.outputs.built && !needs.again.outputs.built
+    runs-on: macos-15
+    timeout-minutes: 25
+    outputs:
+      built: ${{ steps.built.outputs.built }}
+    steps: *build
 
   # By itself, so that nothing that builds can write to the repository.
   release:
-    needs: [look, app]
+    needs: [look, app, again, last]
+    if: always() && (needs.app.outputs.built || needs.again.outputs.built || needs.last.outputs.built)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

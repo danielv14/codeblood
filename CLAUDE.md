@@ -24,7 +24,9 @@ It is opened seldom, so it has to be understood at once, with only the pointer. 
 
 A pull request needs no version. When asked for one, use the skill `release` (`.claude/skills/release/SKILL.md`): it writes `RELEASE.md`, and GitHub builds and publishes what stands there. "Run workflow" on GitHub does without the skill.
 
-A Mac is used for releases only, so `mac.yml` doesn't run on pull requests.
+GitHub's Mac only builds the app for a release. Don't put tests there, of the installation, the update, the pointer or anything else: they failed on the tests and not on the app, and each failure is a mail. The released version is tried by hand on a Mac. What is wrong there is looked into on that Mac, in a remote session, once its owner has agreed.
+
+`test.yml` on Linux has to be green on main before a release, and `release.sh` refuses otherwise. A failed release isn't started again to see whether it helps: find out why first.
 
 ## This repository is public
 

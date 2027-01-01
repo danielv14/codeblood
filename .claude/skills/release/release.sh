@@ -64,11 +64,20 @@ check() {
     [ "$count" -gt 0 ] || stop "There is no point in $1."
 }
 
+# The app on main as the tests on Linux last saw it. They don't run for the news or the site.
+tested() {
+    local sha how
+    read -r sha how < <(gh api "$REPO/actions/workflows/test.yml/runs?branch=main&event=push&per_page=1" --jq '.workflow_runs[0] | "\(.head_sha) \(.conclusion)"')
+    [ "$how" = success ] || stop "NOT RELEASED: the tests on main are not green, but ${how/null/still running}."
+    git -C "$work/main" diff --quiet "$sha" HEAD -- . ':!RELEASE.md' ':!site' || stop "NOT RELEASED: the tests have not run on the latest main yet."
+}
+
 publish() {
     local kind=${1:-} file=${2:-} version tag sha run i
     check "$file"
     fetch
     [ -n "$("$work/main/tools/changed.sh" "$last")" ] || stop "NOTHING TO RELEASE: the app is as it was in $last."
+    tested
     version=$("$work/main/tools/next.sh" "$last" "${kind:?"Say patch or minor."}")
     tag="v$version"
     { printf '# %s\n\n' "$tag"; grep . "$file"; } > "$work/main/RELEASE.md"
@@ -79,7 +88,7 @@ publish() {
     git -C "$work/main" -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "release $tag"
     git -C "$work/main" push -q origin HEAD:refs/heads/main || stop "main could not be pushed. If somebody else just did, publish again."
     sha=$(git -C "$work/main" rev-parse HEAD)
-    say "GitHub builds $tag, which takes about three minutes."
+    say "GitHub builds $tag, which takes about three minutes, and longer when it has no Mac free."
     for i in $(seq 27); do
         sleep 20
         if [ "$(gh api "$REPO/releases/latest" --jq .tag_name 2>/dev/null)" = "$tag" ]; then

@@ -45,4 +45,4 @@ What the user notices, in their words, the most important first. The app shows t
 
 It writes `RELEASE.md`, pushes it to main, and waits until GitHub has built and published the version. That takes about four minutes, so give the command ten.
 
-`RELEASED`: tell the user the version and the news, in a line or two. `NOT RELEASED`: read the log of the run it links to, and tell them what went wrong. Once that is mended, publish again.
+`RELEASED`: tell the user the version and the news, in a line or two. `NOT RELEASED`: read the log of the run it links to, and tell them what went wrong. Once that is mended, publish again. After nine minutes the run may only be waiting for a Mac, which can take three quarters of an hour: then leave it, and look at it later instead of publishing again.
