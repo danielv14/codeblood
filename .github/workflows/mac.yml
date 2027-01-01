@@ -41,7 +41,7 @@ jobs:
       # How a Mac tells of changes in a folder is its own, and is tried nowhere else.
       - name: Hear of changes in a worktree
         working-directory: app
-        run: '"$HOME"/.local/share/codeblood/blood-*/blood test stir --timeout 120'
+        run: '"$HOME"/.local/share/codeblood/blood-*/blood test git/stir --timeout 120'
       # Also for a release: this is tried nowhere else, and a file is at stake.
       - name: Throw a file away
         working-directory: app
