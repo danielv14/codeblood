@@ -8,7 +8,7 @@ On Linux, `tools/linux.sh` puts Blood and all it needs in place, in half a minut
 
 ## Done
 
-`tools/check.sh` passes. It is all that GitHub runs, and takes one to two minutes. While you work, run `blood test FOLDER` in `app`, which takes seconds.
+`tools/check.sh` passes. It is all that GitHub runs for the app, and takes one to two minutes. For the site, `site/build.sh` has to get through. While you work, run `blood test FOLDER` in `app`, which takes seconds.
 
 What is drawn or pressed is also looked at, with `tools/shots.sh`, in the smallest window (`SIZE=640x520`) and with large letters (`size=18,18`) too. Its steps send messages straight to the window, so what the pointer does needs a test with `r.turn(...)` as well, and not with `r.tell(...)`.
 

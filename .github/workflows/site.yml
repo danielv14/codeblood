@@ -1,0 +1,31 @@
+name: Site
+
+# Only builds the site, to see that it can be. It is put out by hand: see site/README.md.
+on:
+  pull_request:
+    paths: ["site/**", tools/linux.sh, .github/workflows/site.yml]
+  push:
+    branches: [main]
+    paths: ["site/**", tools/linux.sh, .github/workflows/site.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: tools/linux.sh
+      - run: blood check
+        working-directory: site
+      - run: site/build.sh
+      - name: What was built
+        run: test -s site/dist/index.html && ls -R site/dist

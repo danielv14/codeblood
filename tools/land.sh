@@ -36,8 +36,8 @@ fi
 pull=$(gh api "$REPO/pulls?state=open&head=danielv14:$branch" --jq '.[0].number // empty')
 [ -n "$pull" ] || { echo "PUSHED $sha. Open a pull request for $branch, and run this again."; exit; }
 
-# The same paths as in test.yml, which doesn't run for them.
-tests=$(git diff --name-only "$main" HEAD -- . ':!RELEASE.md' ':!site')
+# Nothing is checked when only the news change: test.yml has the rest, and site.yml the site.
+tests=$(git diff --name-only "$main" HEAD -- . ':!RELEASE.md')
 for _ in $(seq 60); do
     [ -n "$tests" ] || break
     how=$(gh api "$REPO/commits/$sha/check-runs" --jq 'if .total_count == 0 then "none" elif any(.check_runs[]; .status != "completed") then "running" elif all(.check_runs[]; .conclusion == "success" or .conclusion == "skipped") then "green" else "red" end' || echo unknown)
