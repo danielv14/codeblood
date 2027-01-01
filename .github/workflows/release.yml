@@ -79,4 +79,7 @@ jobs:
           if [ -n "$WRITTEN" ]; then notes=(--notes-file "$RUNNER_TEMP/notes.md"); else notes=(--generate-notes); fi
           # Two may have been started at the same time.
           if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is there already."
-          else gh release create "$tag" Codeblood.zip Codeblood.zip.sha256 --target "$GITHUB_SHA" --title "$tag" "${notes[@]}" --latest; fi
+          else gh release create "$tag" Codeblood.zip Codeblood.zip.sha256 --target "$GITHUB_SHA" --title "$tag" "${notes[@]}" --latest || {
+            echo "::error::GitHub refuses a release of a commit whose .github/workflows are not those of main. Did main get others meanwhile? Then publish again."
+            exit 1
+          }; fi
