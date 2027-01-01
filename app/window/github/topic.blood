@@ -165,6 +165,7 @@ fn State.take_issues(mut s: State, after: str, page: codeblood.github.Issues, cl
 fn State.ask_lists(mut s: State) {
     s.ask_pages(false)
     if s.hub.closed { s.ask_pages(true) }
+    if s.hub_here() && s.hub.kind is .Runs { s.ask_runs(1) }
 }
 fn State.ask_pages(mut s: State, closed: bool) {
     let root = s.root()
@@ -196,6 +197,7 @@ fn State.listen(mut s: State) {
     }
     if s.beats % 120 == 0 { s.ask_link(s.project.clone()) }
     if s.beats % 120 == 0 { s.hear_hub() }
+    s.hear_runs()
 }
 
 fn State.take_topic(mut s: State, new: codeblood.github.Topic) {
@@ -303,7 +305,7 @@ priv fn tags_of(t: codeblood.github.Topic) -> Vec<(codeblood.paper.Mark, str)> {
     out
 }
 priv fn checks_link(t: codeblood.github.Topic) -> codeblood.paper.Bit { codeblood.paper.Bit { text: if t.url.is_empty() { "" } else { "See them" }, how: codeblood.paper.How {}, link: if t.url.is_empty() { "" } else { "${t.url}/checks" } } }
-priv fn bit(x: str) -> codeblood.paper.Bit { codeblood.paper.Bit { text: x.clone(), how: codeblood.paper.How {} } }
+fn bit(x: str) -> codeblood.paper.Bit { codeblood.paper.Bit { text: x.clone(), how: codeblood.paper.How {} } }
 priv fn thread_in(mut out: Vec<codeblood.paper.Part>, t: codeblood.github.Thread, open: bool) {
     let place = "${t.path}:${if t.line == 0 { t.was } else { t.line }}"
     let turn = "unfold:${t.id}"
@@ -528,6 +530,12 @@ fn State.follow(mut s: State, link: str, mut c: ui.Cmds<Msg>) {
         s.type_into(mut c)
         return
     }
+    // A check of a pull request is a job of a run.
+    if s.here() is .Some(i) { if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { if run_at(link, t.url) is .Some(id) {
+        s.open_run(id)
+        s.type_into(mut c)
+        return
+    } } } }
     if link.starts_with("https://") || link.starts_with("http://") {
         s.jobs.push(.Browse(link.clone()))
         return
@@ -539,7 +547,7 @@ fn State.follow(mut s: State, link: str, mut c: ui.Cmds<Msg>) {
         return
     } }
     let i = s.here() ?? return
-    if s.views[i].goal.topic().is_some() || link.is_empty() || link.starts_with("#") || link.contains(":") { return }
+    if s.views[i].goal.is_talk() || link.is_empty() || link.starts_with("#") || link.contains(":") { return }
     let g = s.views[i].goal.clone()
     let dir = codeblood.patch.dir_of(g.path)
     let path = if codeblood.picture.named(link, codeblood.picture.From { root: g.root.clone(), dir: dir.clone() }) is .Some(.File { path: p, .. }) { p.clone() } else { std.path.normalize(std.path.join(dir, link.split("#")[0])) }

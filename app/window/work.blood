@@ -20,7 +20,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .About { .. } | .Hush { .. } => .Words
         .Check { .. } | .Fix { .. } => .Checks
         // What is said on GitHub doesn't wait for a fetch.
-        .Pulls { .. } | .Issues { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
+        .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
         .Branches { fetch, .. } | .Heads { fetch, .. } => if fetch { .Net } else { .Front }
         .Send { .. } | .PullIn { .. } | .Choose | .Update => .Net
         .Shifts { .. } => .Front
@@ -39,6 +39,8 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
         .Link { root } => if next is .Link { root: r } { r == root } else { false }
         .Shifts { root, .. } => if next is .Shifts { root: r, .. } { r == root } else { false }
         .Topic { root, number } => if next is .Topic { root: r, number: n } { r == root && n == number } else { false }
+        .Runs { root, page } => if next is .Runs { root: r, page: p } { r == root && p == page } else { false }
+        .Run { root, id, .. } => if next is .Run { root: r, id: n, .. } { r == root && n == id } else { false }
         .Heads { root, fetch } => if next is .Heads { root: r, fetch: f } { r == root && f == fetch } else { false }
         .Save { .. } => next is .Save { .. }
         .SaveDesk(_) => next is .SaveDesk(_)
@@ -84,6 +86,8 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         .Switch { root, name, from } => .Some(.Switched { root: root.clone(), name: name.clone(), from: from.clone(), how: codeblood.repo.switch_to(root, name, from) })
         .Pulls { root, after, closed } => .Some(.Pulls { root: root.clone(), after: after.clone(), page: codeblood.github.pulls(root, after, closed, now()), closed })
         .Issues { root, after, closed } => .Some(.Issues { root: root.clone(), after: after.clone(), page: codeblood.github.issues(root, after, closed, now()), closed })
+        .Runs { root, page } => .Some(.Runs { root: root.clone(), page, all: codeblood.github.runs(root, page, now()) })
+        .Run { root, id, known } => .Some(.Run { root: root.clone(), page: codeblood.github.run(root, id, known, now()) })
         .Hunt { root, words } => {
             let (pulls, issues) = codeblood.github.find(root, words, now())
             .Some(.Hunt { root: root.clone(), words: words.clone(), pulls, issues })

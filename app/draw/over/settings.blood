@@ -82,7 +82,7 @@ priv fn tab_switches(s: State) -> Vec<(str, str, bool, Msg)> {
     [
         ("Files", "When off, a double click on the file or its tab still keeps it", l.keep_files, .SetLook(codeblood.look.Look { keep_files: !l.keep_files, ..l.clone() }))
         ("Commits", "One tab for each that you open", l.keep_commits, .SetLook(codeblood.look.Look { keep_commits: !l.keep_commits, ..l.clone() }))
-        ("Pull requests and issues", "One tab for each, with its conversation and its changes", l.keep_pulls, .SetLook(codeblood.look.Look { keep_pulls: !l.keep_pulls, ..l.clone() }))
+        ("Pull requests, issues and runs", "One tab for each, with its conversation and its changes", l.keep_pulls, .SetLook(codeblood.look.Look { keep_pulls: !l.keep_pulls, ..l.clone() }))
     ]
 }
 priv const TABS_HEAD: f32 = 58.0

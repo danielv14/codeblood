@@ -134,7 +134,14 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.term_held = false
             s.type_into(mut c)
         }
-        .CopyTopic => if s.here() is .Some(i) { if s.topic(s.views[i].number() ?? return) is .Some(t) {
+        .Run(id) => {
+            s.open_run(id)
+            s.type_into(mut c)
+        }
+        .CopyTopic => if s.here() is .Some(i) { if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) {
+            s.copied = told_run(p)
+            s.say("Copied. Paste it into Claude")
+        } } else if s.topic(s.views[i].number() ?? return) is .Some(t) {
             s.copied = told(t)
             s.say("#${t.number} copied. Paste it into Claude")
         } }
@@ -715,7 +722,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Unfold { view, thread } => if s.view_at(view) is .Some(i) {
             turn(mut s.views[i].turned, thread)
-            if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { s.views[i].paper = paper_of(t, s.views[i].turned) } } else { s.lay(i) }
+            if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { s.views[i].paper = paper_of(t, s.views[i].turned) } } else if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) { s.views[i].paper = paper_of_run(p, s.views[i].turned) } } else { s.lay(i) }
         }
         .Chart(base) => s.visit(chart_goal(s.root(), base), true, .None)
         .ChartOpen { view, path } => {
@@ -761,6 +768,12 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.hub_closed(yes)
             c.focus(hub_id())
         }
+        .HubFailed(yes) => {
+            s.hub.failed = yes
+            s.hub_turn(.Runs)
+            c.focus(hub_id())
+        }
+        .HubMore => s.more_hub()
         .HubFind(words) => s.hub_for(words)
         .HubMove(by) => s.hub_move(by)
         .HubTake => on(mut s, s.hub_first(), mut c)
@@ -863,6 +876,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.jobs.push(.Branches { root: s.root(), fetch: true })
             s.ask_lists()
             for n in s.topics_open() { s.ask_topic(n) }
+            for i in 0..s.views.len() { if s.views[i].goal.run() is .Some(id) { s.ask_run(id) } }
         }
 
         .Lacks => if s.review_here() is .Some(i) { if s.views[i].review is .Some(r) { s.say(r.problem.clone()) } }
@@ -1287,6 +1301,7 @@ priv fn State.moved(mut s: State, before: str) {
         s.issues = .None
         s.shut_pulls = .None
         s.shut_issues = .None
+        s.runs = .None
         s.hunt = Hunt {}
         s.branches = []
         s.branches_in = []
@@ -1414,6 +1429,14 @@ fn State.load(mut s: State, i: u64) {
             s.views[i].loading = false
             s.views[i].paper = paper_of(t, s.views[i].turned)
             s.look_for(i, true)
+        }
+        return
+    }
+    if g.run() is .Some(id) {
+        s.ask_run(id)
+        if s.run_page(id) is .Some(p) {
+            s.views[i].loading = false
+            s.views[i].paper = paper_of_run(p, s.views[i].turned)
         }
         return
     }
@@ -1645,6 +1668,8 @@ priv fn State.heard(mut s: State, move n: News) {
         }
         .Pulls { root: _, after, page, closed } => s.take_pulls(after, page, closed)
         .Issues { root: _, after, page, closed } => s.take_issues(after, page, closed)
+        .Runs { root: _, page, all } => s.take_runs(page, all)
+        .Run { root: _, page } => s.take_run(page)
         .Hunt { root: _, words, pulls, issues } => s.hunted(words, pulls, issues)
         .Topic { root: _, topic } => s.take_topic(topic)
         .Link { root, number } => s.take_link(root, number)

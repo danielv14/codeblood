@@ -207,6 +207,8 @@ pub enum Msg {
     PadAt { view: u64, place: codeblood.edit.Place, clicks: u32, keep: bool }
     /// All that is said about a pull request or an issue.
     Topic { number: u64 }
+    /// A run of GitHub Actions, by its id.
+    Run(u64)
     /// Sends the words that stand under it.
     Say
     /// Closes the topic in front, or opens it again.
@@ -273,6 +275,10 @@ pub enum Msg {
     HubTurn(HubKind)
     /// Shows those that are closed, or those that are open.
     HubClosed(bool)
+    /// Shows only the runs that failed, or all.
+    HubFailed(bool)
+    /// Reads the page after those that are here.
+    HubMore
     HubFind(str)
     HubMove(i64)
     /// Opens the chosen one.
@@ -363,15 +369,16 @@ pub struct Goal {
 }
 /// The kinds of tabs that can be told how to behave. `Own`: there is only one of it, so it always stays.
 @derive(Copy, Eq)
-pub enum TabKind { File, Commit, Pull, Own }
+pub enum TabKind { File, Commit, Pull, Run, Own }
 pub fn Goal.kind(g: Goal) -> TabKind {
     if g.is_chart() { return .Own }
     if g.topic().is_some() { return .Pull }
+    if g.run().is_some() { return .Run }
     if !g.path.is_empty() { return .File }
     match g.base { .Commit(_) => .Commit, .Ref { .. } => .Pull, _ => .Own }
 }
 /// Whether the tab is there until it is closed, or gives its place to the next one of its kind.
-pub fn State.stays(s: State, v: View) -> bool { v.pinned || (match v.goal.kind() { .File => s.look.keep_files, .Commit => s.look.keep_commits, .Pull => s.look.keep_pulls, .Own => true }) }
+pub fn State.stays(s: State, v: View) -> bool { v.pinned || (match v.goal.kind() { .File => s.look.keep_files, .Commit => s.look.keep_commits, .Pull | .Run => s.look.keep_pulls, .Own => true }) }
 /// The same tab, wherever in it.
 pub fn Goal.same(a: Goal, b: Goal) -> bool { a.root == b.root && a.base == b.base && a.path == b.path && a.shown == b.shown }
 
@@ -398,6 +405,9 @@ pub enum Job {
     /// A page of the open ones, or of the closed: the first, or the one that `after` stands for.
     Pulls { root: str, after: str, closed: bool = false }
     Issues { root: str, after: str, closed: bool = false }
+    /// What GitHub Actions has done, a page from 1. And one of them, with the jobs of it that are `known`.
+    Runs { root: str, page: u64 }
+    Run { root: str, id: u64, known: Vec<codeblood.github.Work> }
     /// Pull requests and issues with these words, on all of GitHub's list.
     Hunt { root: str, words: str }
     Topic { root: str, number: u64 }
@@ -473,6 +483,8 @@ pub enum News {
     Hushed { root: str, name: str, from: str }
     Pulls { root: str, after: str, page: codeblood.github.Pulls, closed: bool = false }
     Issues { root: str, after: str, page: codeblood.github.Issues, closed: bool = false }
+    Runs { root: str, page: u64, all: codeblood.github.Runs }
+    Run { root: str, page: codeblood.github.RunPage }
     Hunt { root: str, words: str, pulls: Vec<codeblood.github.Pull>, issues: Vec<codeblood.github.Issue> }
     Topic { root: str, topic: codeblood.github.Topic }
     Link { root: str, number: u64 }
@@ -524,7 +536,7 @@ pub enum Whose {
 pub fn News.whose(n: News) -> Whose {
     match n {
         .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Grep { root, .. } => .Tree(root.clone())
-        .Pulls { root, .. } | .Issues { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
+        .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } => .Any
         .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Since { .. } => .Any
@@ -788,6 +800,9 @@ pub struct State {
     /// The same of those that are closed or merged, once they were asked for.
     pub shut_pulls: Option<codeblood.github.Pulls> = .None
     pub shut_issues: Option<codeblood.github.Issues> = .None
+    /// What GitHub Actions has done, once one looked at that, and those that were looked into.
+    pub runs: Option<codeblood.github.Runs> = .None
+    pub ran: Vec<Ran> = []
     pub hunt: Hunt = Hunt {}
     /// The pull requests and issues that were looked into.
     pub topics: Vec<Known> = []
@@ -977,7 +992,7 @@ pub fn State.here_id(s: State) -> u64 { if s.here() is .Some(i) { s.views[i].id 
 /// of its own.
 pub fn State.page_side(s: State) -> Option<Tab> {
     let g = s.views[s.here() ?? return .None].goal
-    if g.is_chart() { .Some(.Graph) } else if g.topic().is_some() { .Some(.Hub) } else { .None }
+    if g.is_chart() { .Some(.Graph) } else if g.topic().is_some() || g.run().is_some() { .Some(.Hub) } else { .None }
 }
 /// The panel stays where it is whatever comes in front, so that nothing beside it moves. Only its list changes, and only when one goes from
 /// code to such a page or back: a list that was chosen there stays as long as one stays. `again`: also without that.
@@ -1117,8 +1132,8 @@ pub fn State.goal_of(s: State, id: u64) -> Option<Goal> {
 }
 /// The worktree that all of the window is about now.
 pub fn State.root(s: State) -> str { s.project.clone() }
-/// Over a review and over a conversation stands what can be done with it.
-pub fn View.has_bar(v: View) -> bool { v.goal.path.is_empty() || v.goal.topic().is_some() }
+/// Over a review, a conversation and a run stands what can be done with it.
+pub fn View.has_bar(v: View) -> bool { v.goal.path.is_empty() || v.goal.topic().is_some() || v.goal.run().is_some() }
 /// The review whose files are listed: the one in front, or the one that the file in front is of, or else that of the worktree.
 /// It may have no tab.
 pub fn State.review_here(s: State) -> Option<u64> {
@@ -1197,6 +1212,7 @@ pub fn State.tab_title(s: State, tab: u64) -> str { if tab == TERM_TAB { "Termin
 pub fn State.title(s: State, v: View) -> str {
     if v.goal.is_chart() { return "Graph: ${s.base_title(v.goal)}" }
     if v.goal.topic() is .Some(n) { return s.topic_title(n) }
+    if v.goal.run() is .Some(id) { return s.run_title(id) }
     if !v.goal.path.is_empty() { return "${codeblood.patch.name_of(v.goal.path)}${if v.goal.shown { " (preview)" } else { "" }}" }
     if v.pull is .Some(p) { return "#${p.number} ${p.title}" }
     s.base_title(v.goal)

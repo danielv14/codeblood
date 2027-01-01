@@ -1,0 +1,90 @@
+namespace codeblood
+
+priv fn ran(id: u64, went: codeblood.github.Went) -> codeblood.github.Run { codeblood.github.Run { id, number: id, name: "Test", title: "R$id", who: "ada", branch: "main", event: "push", url: "https://github.com/o/r/actions/runs/$id", went, how: match went { .Badly => "Failed", .Running => "Running", _ => "Passed" }, age: "1h", took: "8s" } }
+priv fn page_in(went: codeblood.github.Went) -> codeblood.github.RunPage {
+    let step = codeblood.github.Step { name: "Build", went, how: "", took: "2s" }
+    codeblood.github.RunPage { run: ran(7, went), works: [
+        codeblood.github.Work { id: 70, name: "app", went, how: "Failed", url: "j", steps: [step.clone(), codeblood.github.Step { name: "Clean up", went: .Well, how: "Passed" }], log: if went is .Badly { ["not ok", "Error: 1"] } else { [] } }
+        codeblood.github.Work { id: 71, name: "look", went: .Well, how: "Passed", steps: [codeblood.github.Step { name: "Look", went: .Well, how: "Passed" }] }
+    ] }
+}
+priv fn frames(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in s.views[s.here() ?? 0].paper { if p.kind is .Stand(rows) { out.push(rows.len()) } }
+    out
+}
+priv fn heads_in(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.hub_rows() { if r is .Head(x) { out.push(x.clone()) } }
+    out
+}
+
+test "what runs comes first, and those that failed can be had alone" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Side(.Hub), mut c)
+    // Nobody is asked about them before one looks there.
+    assert !s.jobs.any({ j => j is .Runs { .. } })
+    on(mut s, .HubTurn(.Runs), mut c)
+    assert s.jobs.any({ j => j is .Runs { page: 1, .. } }) && s.hub_waits()
+    on(mut s, .Heard(.Runs { root: "/r", page: 1, all: codeblood.github.Runs { all: [ran(9, .Well), ran(8, .Running), ran(7, .Badly)], next: 2 } }), mut c)
+    assert heads_in(s) == ["Running", "Finished"]
+    on(mut s, .HubFailed(true), mut c)
+    assert s.hub_hits(.Runs, false) == [2]
+    s.jobs = []
+    on(mut s, .HubMore, mut c)
+    on(mut s, .HubMore, mut c)
+    assert s.jobs.len() == 1 && s.jobs[0] is .Runs { page: 2, .. }
+    on(mut s, .Heard(.Runs { root: "/r", page: 2, all: codeblood.github.Runs { all: [ran(7, .Badly), ran(6, .Badly)] } }), mut c)
+    assert s.hub_hits(.Runs, false).len() == 2
+    // The first page again keeps what was read after it, and GitHub's silence keeps all.
+    on(mut s, .Heard(.Runs { root: "/r", page: 1, all: codeblood.github.Runs { all: [ran(10, .Well), ran(9, .Well), ran(8, .Well)], next: 2 } }), mut c)
+    on(mut s, .Heard(.Runs { root: "/r", page: 1, all: codeblood.github.Runs { off: "x" } }), mut c)
+    assert if s.runs is .Some(l) { [r.id for r in l.all] == [10, 9, 8, 7, 6] && l.next == 0 && l.off.is_empty() } else { false }
+}
+
+test "a run is asked about again only while it runs and is in sight" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", focused: true }
+    on(mut s, .Run(7), mut c)
+    assert s.views[0].goal.run() == .Some(7) && s.views[0].goal.topic().is_none() && s.views[0].goal.is_talk()
+    for (went, asks) in [(codeblood.github.Went.Running, true), (.Well, false)] {
+        on(mut s, .Heard(.Run { root: "/r", page: page_in(went) }), mut c)
+        assert !s.views[0].loading
+        s.jobs = []
+        s.beats = 5
+        s.hear_runs()
+        assert s.jobs.any({ j => j is .Run { id: 7, .. } }) == asks
+    }
+    // What was known stays when GitHub doesn't answer.
+    on(mut s, .Heard(.Run { root: "/r", page: codeblood.github.RunPage { run: codeblood.github.Run { id: 7 }, off: "x" } }), mut c)
+    assert if s.run_page(7) is .Some(p) { p.off.is_empty() } else { false }
+}
+
+test "the job that failed is open, and the others open at a press" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Run(7), mut c)
+    on(mut s, .Heard(.Run { root: "/r", page: page_in(.Badly) }), mut c)
+    // The step that came after the one that failed isn't told.
+    assert frames(s) == [2, 1]
+    assert s.views[0].paper.any({ p => if p.kind is .Code(lines) { lines.len() == 2 } else { false } })
+    on(mut s, .Follow("unfold:71"), mut c)
+    assert frames(s) == [2, 2]
+    on(mut s, .Follow("unfold:70"), mut c)
+    assert frames(s) == [1, 2] && !s.views[0].paper.any({ p => p.kind is .Code(_) })
+    on(mut s, .CopyTopic, mut c)
+    assert s.copied.contains("Step: Build") && s.copied.contains("not ok") && !s.copied.contains("look")
+}
+
+test "of the steps of a job only the one that is at work is lit" {
+    let steps = [codeblood.github.Step { name: "Build", went: .Running, how: "Running" }, codeblood.github.Step { name: "Test", went: .Running, how: "Queued" }].to_vec()
+    let all = paper_of_run(codeblood.github.RunPage { run: ran(7, .Running), works: [codeblood.github.Work { id: 70, name: "app", went: .Running, how: "Running", steps }] })
+    assert all.any({ p => if p.kind is .Stand(rows) { rows.len() == 3 && rows[1].0 is .Runs && rows[2].0 is .None } else { false } })
+}
+
+test "a check of a pull request leads to its run here, when it is of the same repository" {
+    let t = "https://github.com/o/r/pull/3"
+    assert run_at("https://github.com/o/r/actions/runs/53/job/9", t) == .Some(53) && run_at("https://github.com/o/r/actions/runs/53", t) == .Some(53)
+    assert run_at("https://github.com/o/r2/actions/runs/53", t).is_none() && run_at("https://ci.example.com/53", t).is_none() && run_at("https://github.com/o/r/pull/3/checks", t).is_none()
+}

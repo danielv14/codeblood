@@ -3,7 +3,7 @@
 namespace codeblood
 
 @derive(Copy, Eq, Hash)
-pub enum Sign { Close, Check, Branch, Right, Down, Up, Search, SplitRight, SplitDown, Gear, Letters, Fetch, File, Dot, Command, FoldAll, Plus, Minus, Pull, Undo, Alert, Changes, Commits, Folder, Filled, Cloud, Terminal, Bar, Beside, Box, Boxed, Full, Half, Before, After, Copy, Out, Talk, More, Came, Went, Edited, Moved, Warning, Issue, Draft, Merged, Shut, Picture, Window, Under, Clock, Apart, Erase, Tall, Spin(u8), Revise, Pen, Bin, Again, Agree, Same, Map, Slashes, Below, Twice, Link, Scissors, Paint, Graph, FilePlus, FolderPlus, Glyph(u32) }
+pub enum Sign { Close, Check, Branch, Right, Down, Up, Search, SplitRight, SplitDown, Gear, Letters, Fetch, File, Dot, Command, FoldAll, Plus, Minus, Pull, Undo, Alert, Changes, Commits, Folder, Filled, Cloud, Terminal, Bar, Beside, Box, Boxed, Full, Half, Before, After, Copy, Out, Talk, More, Came, Went, Edited, Moved, Warning, Issue, Draft, Merged, Shut, Picture, Window, Under, Clock, Apart, Erase, Tall, Spin(u8), Revise, Pen, Bin, Again, Agree, Same, Map, Slashes, Below, Twice, Link, Scissors, Paint, Graph, FilePlus, FolderPlus, Runs, Glyph(u32) }
 
 /// GitHub's own mark, for the way there. A pull request has `Pull`.
 pub const OCTOCAT: Sign = .Glyph(0xf408)
@@ -14,6 +14,7 @@ pub const SPINS: u64 = 8
 priv fn Sign.lines(x: Sign) -> str {
     match x {
         .Glyph(_) => ""
+        .Runs => "<circle cx='8' cy='8' r='6'/><path d='M6.7 5.6L10.4 8l-3.7 2.4z'/>"
         .Same => "<rect x='2.2' y='2.6' width='6.6' height='4.2' rx='1.2'/><path d='M11 4.7h2.8M2.2 11.3H5'/><rect x='7.2' y='9.2' width='6.6' height='4.2' rx='1.2'/>"
         .Paint => "<path d='M8 1.9c2.3 2.7 4.3 4.9 4.3 7.4a4.3 4.3 0 0 1-8.6 0c0-2.5 2-4.7 4.3-7.4z'/><path d='M8 11.2a2 2 0 0 1-2-2'/>"
         .Graph => "<rect x='5.4' y='1.9' width='5.2' height='3.6' rx='1.1'/><rect x='1.6' y='10.5' width='5.2' height='3.6' rx='1.1'/><rect x='9.2' y='10.5' width='5.2' height='3.6' rx='1.1'/><path d='M7.2 5.5L4.6 10.5M8.8 5.5l2.6 5'/>"

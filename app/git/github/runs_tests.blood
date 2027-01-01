@@ -1,0 +1,51 @@
+namespace codeblood.github
+
+const RUNS: str = """
+{"all":[
+{"id":53163348097,"number":1,"name":"Release","title":"first version","who":"ada","branch":"main","event":"push","url":"u","status":"completed","conclusion":"failure","from":"2026-12-30T12:00:00Z","to":"2026-12-30T12:08:03Z","pull":null},
+{"id":2,"number":7,"name":"Test","title":"Look here","who":"bo","branch":"look","event":"pull_request","url":"u","status":"in_progress","conclusion":null,"from":"2026-12-30T12:59:00Z","to":"2026-12-30T12:59:10Z","pull":12},
+{"id":3,"name":"Deploy","status":"waiting","conclusion":null,"from":"2026-12-28T12:00:00Z","to":"2026-12-28T12:00:00Z"},
+{"id":4,"name":"Test","status":"completed","conclusion":"cancelled","from":"2026-12-28T12:00:00Z","to":"2026-12-28T13:04:00Z"}]}
+"""
+test "a run tells how it went, for how long, and what it was for" {
+    let r = runs_in(Json { raw: RUNS.trim() }, 1, seconds_at("2026-12-30T13:00:00Z") ?? 0)
+    assert r.all.len() == 4 && r.next == 0
+    assert r.all[0].id == 53163348097 && r.all[0].went is .Badly && r.all[0].took == "8m 3s" && r.all[0].age == "1h" && r.all[0].pull == 0
+    // One that goes on is timed until now.
+    assert r.all[1].went is .Running && r.all[1].took == "1m 0s" && r.all[1].pull == 12
+    // One that waits for somebody may do so for days, and isn't asked about all that time.
+    assert r.all[2].went is .Nothing && r.all[2].how == "Waits for approval"
+    assert r.all[3].went is .Nothing && r.all[3].how == "Cancelled" && r.all[3].took == "1h 4m"
+    assert runs_in(Json { raw: "oops" }, 1, 0).all.is_empty()
+}
+
+test "the jobs that need somebody come first" {
+    let j = Json { raw: "{\"total\":120,\"all\":[{\"id\":1,\"name\":\"a\",\"status\":\"completed\",\"conclusion\":\"success\"},{\"id\":2,\"name\":\"b\",\"status\":\"queued\"},{\"id\":3,\"name\":\"c\",\"status\":\"completed\",\"conclusion\":\"failure\",\"steps\":[{\"name\":\"Build\",\"status\":\"completed\",\"conclusion\":\"failure\"}]}]}" }
+    let (all, total) = works_in(j, 0)
+    assert [w.id for w in all] == [3, 2, 1] && total == 120
+    assert all[0].steps.len() == 1 && all[0].steps[0].went is .Badly && all[1].how == "Queued"
+}
+
+const LOG: str = """
+2026-12-30T12:00:00.1000000Z ##[group]Run actions/checkout@v5
+2026-12-30T12:00:00.1000000Z ##[endgroup]
+2026-12-30T12:00:00.2000000Z Fetched
+2026-12-30T12:00:01.1000000Z ##[group]Run npm test
+2026-12-30T12:00:01.1000000Z \u{1b}[36;1mnpm test\u{1b}[0m
+2026-12-30T12:00:01.1000000Z shell: /usr/bin/bash -e {0}
+2026-12-30T12:00:01.1000000Z ##[endgroup]
+2026-12-30T12:00:02.1000000Z \u{1b}[31mnot ok\u{1b}[0m 1 - å lane
+2026-12-30T12:00:02.1000000Z   at a.ts:2
+2026-12-30T12:00:02.2000000Z ##[error]Process completed with exit code 1.
+2026-12-30T12:00:03.1000000Z Post job cleanup.
+"""
+test "of a log only what the failed step said is left" {
+    let (all, cut) = log_of(LOG.trim(), 100)
+    assert all == ["not ok 1 - å lane", "  at a.ts:2", "Error: Process completed with exit code 1."] && cut == 0
+    let (few, more) = log_of(LOG.trim(), 1)
+    assert few == ["Error: Process completed with exit code 1."] && more == 2
+    // A runner that died left no error.
+    let (bare, _) = log_of("one\ntwo\n", 100)
+    assert bare == ["one", "two"]
+    assert log_of("", 100).0.is_empty()
+}

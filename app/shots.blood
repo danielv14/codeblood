@@ -46,7 +46,9 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         // `graph-file=src/a.ts`, and `graph-file=src/core src/lane` for what leads from one to the other.
         "graph-file" => .ChartPick { view, pick: if s.here() is .Some(i) { s.pick_named(s.views[i].goal, with) } else { .Nothing } }
         "see-pull" => .SeePull(x.to_u64())
-        "hub-kind" => .HubTurn(match with { "issues" => .Issues, "branches" => .Branches, _ => .Pulls })
+        "hub-kind" => .HubTurn(match with { "issues" => .Issues, "branches" => .Branches, "actions" => .Runs, _ => .Pulls })
+        "hub-failed" => .HubFailed(with != "no")
+        "hub-more" => .HubMore
         "hub-closed" => .HubClosed(with != "no")
         "hub-find" => .HubFind(with)
         "hub-move" => .HubMove(x.to_i64())
@@ -87,6 +89,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "say" => .Type(.Put(with.replace("|", "\n")))
         "sift" => .Sift(with)
         "topic" => .Topic { number: x.to_u64() }
+        "run" => .Run(std.num.parse_u64(with) ?? 0)
         "answers" => .Answers { view, thread: with }
         "send-now" => .NoteNow
         "comment-now" => .Say

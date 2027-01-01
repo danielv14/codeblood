@@ -37,7 +37,7 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
                 draw_stop(mut v, look, s, s.panel(.Branches, "Branches", .Branch, key("3"), asked, ACCENT, if asked == 1 { "1 waits for your review" } else if asked > 1 { "$asked wait for your review" } else { "" }))
                 let talks = !s.side_shown && s.page_side() == .Some(.Hub)
                 let hub = s.panel(.Hub, "GitHub", OCTOCAT, key("4"), 0, DIM)
-                draw_stop(mut v, look, s, Stop { tip: if s.hub_here() { "Hide the list from GitHub" } else { "GitHub  ·  Pull requests and issues" }, open: hub.open || talks, front: hub.front || talks && s.settings.is_none(), ..hub })
+                draw_stop(mut v, look, s, Stop { tip: if s.hub_here() { "Hide the list from GitHub" } else { "GitHub  ·  Pull requests, issues and actions" }, open: hub.open || talks, front: hub.front || talks && s.settings.is_none(), ..hub })
             }
             v.space()
             if !s.root().is_empty() {

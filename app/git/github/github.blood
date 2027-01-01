@@ -226,14 +226,14 @@ priv struct SentRemark { priv commit_id: str, priv path: str, priv line: u64, pr
 priv struct SentState { priv state: str }
 
 /// Of the server that is fetched from: left to itself `gh` may choose the repository that this one was copied from.
-priv fn where_in(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { codeblood.repo.on_github(root) ?? "{owner}/{repo}" }
+fn where_in(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { codeblood.repo.on_github(root) ?? "{owner}/{repo}" }
 
 /// The one trouble that may be over the next time.
 pub const NO_ANSWER: str = "GitHub didn't answer."
 pub const NOT_THERE: str = "This repository isn't on GitHub."
 pub const NO_SUCH: str = "GitHub has nothing with that number here."
 pub const DOWN: str = "GitHub has problems right now."
-priv fn reason(why: str) -> str {
+fn reason(why: str) -> str {
     if why.contains("gh auth login") || why.contains("HTTP 401") { return "Sign in first: gh auth login" }
     if why.contains("none of the git remotes") || why.contains("no git remotes") { return NOT_THERE.clone() }
     if why.contains("error connecting") || why.contains("no such host") || why.contains("timeout") { return NO_ANSWER.clone() }
@@ -257,10 +257,10 @@ priv fn Json.at(j: Json, path: str) -> Json {
     }
     Json { raw }
 }
-priv fn Json.text(j: Json, path: str) -> str { (try std.json.decode<str>(j.at(path).raw)).ok() ?? "" }
-priv fn Json.n(j: Json, path: str) -> u64 { (try std.json.decode<u64>(j.at(path).raw)).ok() ?? 0 }
+fn Json.text(j: Json, path: str) -> str { (try std.json.decode<str>(j.at(path).raw)).ok() ?? "" }
+fn Json.n(j: Json, path: str) -> u64 { (try std.json.decode<u64>(j.at(path).raw)).ok() ?? 0 }
 priv fn Json.yes(j: Json, path: str) -> bool { j.at(path).raw == "true" }
-priv fn Json.all(j: Json, path: str) -> Vec<Json> {
+fn Json.all(j: Json, path: str) -> Vec<Json> {
     let out: Vec<Json> = []
     let raw = j.at(path).raw
     try {
@@ -363,15 +363,19 @@ priv fn say_in(x: Json, me: str, now: u64) -> Say {
 }
 
 priv fn digits(at: str, a: u64, z: u64) -> u64 { std.num.parse_u64(at[a..z]) ?? 0 }
-/// "2026-12-30T15:41:37Z" as "3h", counted from `now`.
-fn ago(at: str, now: u64) -> str {
-    if at.len() < 19 { return "" }
+/// "2026-12-30T15:41:37Z" as seconds since 1970.
+fn seconds_at(at: str) -> Option<u64> {
+    if at.len() < 19 { return .None }
     // Days since 1970: the year begins in March, so that the odd day is its last.
     let (y, m, d) = (digits(at, 0, 4), digits(at, 5, 7), digits(at, 8, 10))
-    if y < 1971 || m == 0 || d == 0 { return "" }
+    if y < 1971 || m == 0 || d == 0 { return .None }
     if m <= 2 { y -= 1 }
     let days = y * 365 + y / 4 - y / 100 + y / 400 + (153 * ((m + 9) % 12) + 2) / 5 + d - 1 - 719_468
-    let then = days * 86_400 + digits(at, 11, 13) * 3600 + digits(at, 14, 16) * 60 + digits(at, 17, 19)
+    .Some(days * 86_400 + digits(at, 11, 13) * 3600 + digits(at, 14, 16) * 60 + digits(at, 17, 19))
+}
+/// The same as "3h", counted from `now`.
+fn ago(at: str, now: u64) -> str {
+    let then = seconds_at(at) ?? return ""
     let s = if now > then { now - then } else { 0 }
     if s < 60 { "now" } else if s < 3600 { "${s / 60}m" } else if s < 86_400 { "${s / 3600}h" } else if s < 86_400 * 60 { "${s / 86_400}d" } else if s < 86_400 * 730 { "${s / 2_629_800}mo" } else { "${s / 31_557_600}y" }
 }

@@ -161,6 +161,10 @@ fn State.actions(s: State) -> Vec<Item> {
             act(mut out, "Send the comment", key("Enter"), .Say)
             act(mut out, "Copy all of it for Claude", "", .CopyTopic)
         }
+        if v.goal.run() is .Some(id) { if s.run_known(id) is .Some(r) {
+            if r.went is .Badly { act(mut out, "Copy what failed for Claude", "", .CopyTopic) }
+            act(mut out, "Open the run in the browser", "", .Browse(r.url.clone()))
+        } }
         if !(v.goal.base is .Ref { .. }) {
             act(mut out, "Compare with the main branch", "", .Visit { goal: Goal { root: v.goal.root.clone(), base: .Branch }, keep: false })
             act(mut out, "Compare with the last commit", "", .Visit { goal: Goal { root: v.goal.root.clone(), base: .Uncommitted }, keep: false })
@@ -223,7 +227,7 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, "Show files", key("1"), .Side(.Files))
     act(mut out, "Show changes", key("2"), .Side(.Changes))
     act(mut out, "Show the graph of the code", "", .Chart(if s.review_here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }))
-    act(mut out, "Show pull requests, issues and branches", key("4"), .Side(.Hub))
+    act(mut out, "Show pull requests, issues, branches and actions", key("4"), .Side(.Hub))
     act(mut out, "Show commits", key("5"), .Side(.Commits))
     act(mut out, "Show problems", key("6"), .Side(.Problems))
     if !s.disk_root().is_empty() {

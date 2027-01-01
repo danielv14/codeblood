@@ -1,0 +1,159 @@
+/// What GitHub Actions has done and is doing: the list of it in the hub, and a page for one of them with its jobs, their steps, and what
+/// those that failed said. It is only read here.
+namespace codeblood
+
+/// One that was looked into. `home`: the main worktree of its repository.
+pub struct Ran { pub home: str, pub page: codeblood.github.RunPage }
+
+const RUN: str = "#run/"
+/// Its id, when a tab is about a run. It has no file, as a conversation has none.
+pub fn Goal.run(g: Goal) -> Option<u64> { if g.shown && g.path.starts_with(RUN) { (try std.num.parse_u64(g.path[RUN.len()..])).ok() } else { .None } }
+priv fn State.ran(s: State, id: u64) -> Option<u64> {
+    let home = s.home(s.project)
+    s.ran.find_index({ r => r.page.run.id == id && r.home == home })
+}
+pub fn State.run_page(s: State, id: u64) -> Option<codeblood.github.RunPage> { .Some(s.ran[s.ran(id)?].page.clone()) }
+/// The same as far as the list knows it, which it does before the page is there.
+pub fn State.run_known(s: State, id: u64) -> Option<codeblood.github.Run> {
+    if s.run_page(id) is .Some(p) { if p.off.is_empty() { return .Some(p.run) } }
+    if s.runs is .Some(l) { for r in l.all { if r.id == id { return .Some(r.clone()) } } }
+    .None
+}
+pub fn State.run_title(s: State, id: u64) -> str { if s.run_known(id) is .Some(r) { "${r.name}: ${r.title}" } else { "Run" } }
+pub fn codeblood.github.Run.has(r: codeblood.github.Run, words: str) -> bool { holds("#${r.number} ${r.name} ${r.title} ${r.who} ${r.branch}", words) }
+/// Why it was started, as one says it.
+pub fn codeblood.github.Run.why(r: codeblood.github.Run) -> str {
+    match r.event {
+        "push" => "push to ${r.branch}"
+        "pull_request" | "pull_request_target" => "pull request from ${r.branch}"
+        "schedule" => "on a schedule"
+        "workflow_dispatch" => "by hand on ${r.branch}"
+        _ => "${r.event.replace("_", " ")} on ${r.branch}"
+    }
+}
+
+// Asking
+
+fn State.ask_runs(mut s: State, page: u64) {
+    let root = s.root()
+    if !s.jobs.any({ j => if j is .Runs { page: p, .. } { p == page } else { false } }) { s.jobs.push(.Runs { root, page }) }
+}
+fn State.ask_run(mut s: State, id: u64) {
+    let root = s.root()
+    if s.jobs.any({ j => if j is .Run { id: n, .. } { n == id } else { false } }) { return }
+    s.jobs.push(.Run { root, id, known: if s.run_page(id) is .Some(p) { p.works } else { [] } })
+}
+/// Asks often only while something runs, and only about what is in sight of somebody. A beat is two seconds.
+fn State.hear_runs(mut s: State) {
+    if !s.focused { return }
+    let goes = if s.runs is .Some(l) { l.all.any({ r => r.went is .Running }) } else { false }
+    if s.hub_here() && s.hub.kind is .Runs && s.beats % (if goes { 8 } else { 30 }) == 0 { s.ask_runs(1) }
+    if s.beats % 5 != 0 { return }
+    for i in 0..s.views.len() {
+        let id = s.views[i].goal.run() ?? continue
+        if s.in_sight(s.views[i].id) && (if s.run_known(id) is .Some(r) { r.went is .Running } else { false }) { s.ask_run(id) }
+    }
+}
+/// The first page takes the place of what it was, and those after it stay.
+fn State.take_runs(mut s: State, page: u64, new: codeblood.github.Runs) {
+    s.hub.reads = false
+    let old = std.mem.replace(mut s.runs, .None) ?? codeblood.github.Runs {}
+    if !new.off.is_empty() && !old.all.is_empty() {
+        // What was known is better than nothing, and a page that didn't come can be asked for again.
+        s.runs = .Some(codeblood.github.Runs { next: if page > 1 { page } else { old.next }, ..old })
+        return
+    }
+    let (first, then) = if page > 1 { (old.all.clone(), new.all.clone()) } else { (new.all.clone(), old.all.clone()) }
+    let known: std.Set<u64> = std.Set.new()
+    for r in first { let _ = known.insert(r.id) }
+    // One far back that ran when it was read may be done since, and nobody asks about it there.
+    for r in then { if !known.contains(r.id) && (page > 1 || !(r.went is .Running)) { first.push(r.clone()) } }
+    s.runs = .Some(codeblood.github.Runs { next: if page == 1 && old.all.len() > new.all.len() { old.next } else { new.next }, all: first, off: new.off.clone() })
+    s.hub_hold()
+}
+fn State.take_run(mut s: State, new: codeblood.github.RunPage) {
+    let id = new.run.id
+    let page = if new.off.is_empty() { new.clone() } else { s.run_page(id) ?? new.clone() }
+    if s.ran(id) is .Some(k) { s.ran[k].page = page.clone() } else { s.ran.push(Ran { home: s.home(s.project), page: page.clone() }) }
+    // The list beside it says the same.
+    if new.off.is_empty() { if std.mem.replace(mut s.runs, .None) is .Some(l) { s.runs = .Some(codeblood.github.Runs { all: [if r.id == id { new.run.clone() } else { r.clone() } for r in l.all], next: l.next, off: l.off.clone() }) } }
+    for i in 0..s.views.len() { if s.views[i].goal.run() == .Some(id) {
+        s.views[i].loading = false
+        s.views[i].paper = paper_of_run(page, s.views[i].turned)
+    } }
+}
+fn State.open_run(mut s: State, id: u64) {
+    s.keep_spot()
+    s.visit(Goal { root: s.root(), path: "$RUN$id", shown: true }, false, .None)
+}
+/// The run that an address is of, when it is of the same repository as this pull request or issue.
+fn run_at(link: str, topic: str) -> Option<u64> {
+    let all = topic.split("/")
+    if all.len() < 5 { return .None }
+    let base = "${std.text.join(all[0..5].to_vec(), "/")}/actions/runs/"
+    if !link.starts_with(base) { return .None }
+    let rest: str = link[base.len()..].clone()
+    let id = rest.split("/")[0].split("?")[0].clone()
+    (try std.num.parse_u64(id)).ok()
+}
+
+// Its page
+
+/// `turned`: the jobs that are opened or closed against what they would be. Those that failed or that run are open.
+fn paper_of_run(p: codeblood.github.RunPage, turned: std.Set<str> = std.Set.new()) -> Vec<codeblood.paper.Part> {
+    let r = p.run
+    if !p.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [bit(p.off)] }] }
+    let out: Vec<codeblood.paper.Part> = []
+    out.push(codeblood.paper.Part { kind: .Head(1), bits: [bit("${r.title} "), faint("#${r.number}")] })
+    out.push(codeblood.paper.Part { kind: .Tags([(mark_of(r.went), r.how.clone()), (.None, r.name.clone())]) })
+    out.push(codeblood.paper.Part { kind: .By { who: r.who.clone(), about: "${ago_in(r.age)}  ·  ${r.why()}${if r.took.is_empty() { "" } else { "  ·  ${r.took}" }}" } })
+    let rows: Vec<(codeblood.paper.Mark, Vec<codeblood.paper.Bit>)> = []
+    for w in p.works {
+        let key = "${w.id}"
+        let open = !w.steps.is_empty() && (w.went is .Badly | .Running) != turned.contains(key)
+        let head: Vec<codeblood.paper.Bit> = [codeblood.paper.Bit { text: "${w.name} ", how: codeblood.paper.How { strong: true } }, faint("${aside(w.went, w.how, w.took)}  ")]
+        if !w.steps.is_empty() { head.push(codeblood.paper.Bit { text: if open { "Hide steps" } else { "Show steps" }, how: codeblood.paper.How {}, link: "unfold:$key" }) }
+        if !open {
+            rows.push((mark_of(w.went), head))
+            continue
+        }
+        // One that is open has a frame of its own, and the closed ones between two of them share one.
+        if !rows.is_empty() { out.push(codeblood.paper.Part { kind: .Stand(std.mem.replace(mut rows, [])) }) }
+        let own: Vec<(codeblood.paper.Mark, Vec<codeblood.paper.Bit>)> = [(mark_of(w.went), head)]
+        // What is cleaned up after a step has failed tells nothing.
+        let end = w.steps.len()
+        if w.went is .Badly { for k in 0..w.steps.len() { if w.steps[k].went is .Badly { end = k + 1 } } }
+        for x in w.steps[0..end] {
+            // Only the one that is at work is lit, and not those that wait for it.
+            let idle = x.went is .Nothing || x.how == "Queued"
+            own.push((if idle { .None } else { mark_of(x.went) }, if idle { [faint("${x.name}  ${low(x.how)}")] } else { [bit("${x.name} "), faint(aside(x.went, x.how, x.took))] }))
+        }
+        out.push(codeblood.paper.Part { kind: .Stand(own) })
+        if !w.log.is_empty() {
+            let about: Vec<codeblood.paper.Bit> = if w.cut == 0 { [bit("What it said  ")] } else { [bit("The last ${w.log.len()} lines of what it said  ")] }
+            about.push(codeblood.paper.Bit { text: "All of it on GitHub", how: codeblood.paper.How {}, link: w.url.clone() })
+            out.push(codeblood.paper.Part { kind: .Text, bits: about })
+            out.push(codeblood.paper.Part { kind: .Code(codeblood.patch.whole("x.log", .Some(std.text.join(w.log, "\n"))).lines.clone()) })
+        } else if w.silent { out.push(codeblood.paper.Part { kind: .Text, bits: [bit("Its log couldn't be read here  "), codeblood.paper.Bit { text: "See it on GitHub", how: codeblood.paper.How {}, link: w.url.clone() }] }) }
+    }
+    if !rows.is_empty() { out.push(codeblood.paper.Part { kind: .Stand(rows) }) }
+    if p.works.is_empty() { out.push(codeblood.paper.Part { kind: .Text, bits: [bit(if r.went is .Badly { "It has no jobs. The file of the workflow may have a mistake in it." } else { "It has no jobs yet." })] }) }
+    if p.more > 0 { out.push(codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: "${count(p.more, "more job")} on GitHub", how: codeblood.paper.How {}, link: r.url.clone() }] }) }
+    out
+}
+priv fn faint(x: str) -> codeblood.paper.Bit { codeblood.paper.Bit { text: x.clone(), how: codeblood.paper.How { gone: true } } }
+priv fn mark_of(w: codeblood.github.Went) -> codeblood.paper.Mark { match w { .Well => .Good, .Badly => .Bad, .Running => .Runs, .Nothing => .None } }
+/// How long it took. The sign tells how it went, except when that is something else than well, badly or not yet.
+priv fn aside(went: codeblood.github.Went, how: str, took: str) -> str { if went is .Nothing || took.is_empty() { low(how) } else { took.clone() } }
+/// What failed, for Claude.
+fn told_run(p: codeblood.github.RunPage) -> str {
+    let r = p.run
+    let out = "GitHub Actions: ${r.name} #${r.number}, ${r.title} (${r.why()}): ${low(r.how)}\n${r.url}\n"
+    for w in p.works {
+        if !(w.went is .Badly) { continue }
+        out.push("\n## ${w.name}: ${low(w.how)}\n")
+        for x in w.steps { if x.went is .Badly { out.push("\nStep: ${x.name}\n") } }
+        if !w.log.is_empty() { out.push("\n```\n${std.text.join(w.log, "\n")}\n```\n") }
+    }
+    out
+}

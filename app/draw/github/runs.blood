@@ -1,0 +1,32 @@
+/// A run of GitHub Actions: what stands over its page, and the page itself.
+namespace codeblood
+
+fn run_look(r: codeblood.github.Run) -> (Sign, codeblood.look.Hue) { match r.went { .Well => (.Check, ADDED), .Badly => (.Alert, GONE), .Running => (.Clock, AMBER), .Nothing => (.Shut, FAINT) } }
+
+fn draw_run_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, id: u64) {
+    let x = s.views[i]
+    let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
+    if s.run_known(id) is .Some(r) {
+        let (what, rgb) = run_look(r)
+        left.push(Tool { key: "n", label: "${r.name} #${r.number}", what: .Some(what), rank: 9, how: Look_ { rgb } })
+        if r.pull > 0 { left.push(Tool { key: "pull", label: "#${r.pull}", what: .Some(.Pull), msg: .Topic { number: r.pull }, tip: "Show the pull request", how: Look_ { quiet: true }, rank: 8 }) }
+        right.push(Tool { key: "web", label: "Open on GitHub", what: .Some(.Out), msg: .Browse(r.url.clone()), how: Look_ { quiet: true }, rank: 4 })
+        if r.went is .Badly { right.push(Tool { key: "copy", label: "Copy for Claude", what: .Some(.Copy), msg: .CopyTopic, how: Look_ { quiet: true }, rank: 5, tip: "Copies what failed and what it said, to paste into Claude" }) }
+    } else { left.push(Tool { key: "n", label: "Run", what: .Some(.Runs), rank: 9 }) }
+    draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
+}
+fn draw_run(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, id: u64) {
+    let x = s.views[i]
+    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        unseen(mut v, s, "keys", s.title(x), .Front(x.id))
+        if x.paper.is_empty() {
+            draw_wait(mut v, look, s, "Asking GitHub…", "", x.w)
+            return
+        }
+        if s.run_page(id) is .Some(p) { if !p.off.is_empty() {
+            draw_trouble(mut v, look, s, p.off, x.w)
+            return
+        } }
+        draw_sheet(mut v, look, s, x, std.f32.min(s.z(PAPER_W), x.w - s.z(56.0)))
+    }
+}

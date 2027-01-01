@@ -52,6 +52,7 @@ priv fn sign_for(m: Msg) -> Sign {
         .PutBack(_) => .Undo
         .ToggleSide => .Bar
         .Say | .Topic { .. } => .Talk
+        .Run(_) => .Runs
         _ => .Command
     }
 }

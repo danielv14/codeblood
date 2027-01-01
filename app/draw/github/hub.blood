@@ -1,15 +1,17 @@
-/// The hub in the panel: all pull requests, issues and branches, to choose one from.
+/// The hub in the panel: all pull requests, issues, branches and runs, to choose one from.
 namespace codeblood
 
 fn draw_hub(mut v: ui.View<Msg>, look: Signs, s: State) {
     let w = s.side_w() - s.z(EDGE * 2.0)
-    // With how many there are of each where there is room for that. Where not even the names have room, only the one that is chosen has words.
-    let (bare, full) = (s.z(8.0), s.z(8.0))
+    // With how many there are of each where there is room for that, or only the names, or short ones. Where not even those have room, only
+    // the one that is chosen has words.
+    let (bare, full, least) = (s.z(8.0), s.z(8.0), s.z(8.0))
     for k in HUB_KINDS {
         bare += wide(mut v, k.label(), font_of(s, 12.0, MEDIUM)) + s.z(19.0)
+        least += wide(mut v, k.brief(), font_of(s, 12.0, MEDIUM)) + s.z(19.0)
         full += wide(mut v, s.hub_tab(k), font_of(s, 12.0, MEDIUM)) + s.z(19.0)
     }
-    v.row("kinds", ui.Box { h: px(s.z(32.0)), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for k in HUB_KINDS { if bare > w && k != s.hub.kind { icon(mut v, look, s, k.label(), hub_sign(k), k.label(), .HubTurn(k)) } else { button(mut v, s, k.label(), if full > w { k.label() } else { s.hub_tab(k) }, .HubTurn(k), Look_ { on: k == s.hub.kind, quiet: k != s.hub.kind }) } } }
+    v.row("kinds", ui.Box { h: px(s.z(32.0)), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for k in HUB_KINDS { if least > w && k != s.hub.kind { icon(mut v, look, s, k.label(), hub_sign(k), k.label(), .HubTurn(k)) } else { button(mut v, s, k.label(), if full <= w { s.hub_tab(k) } else if bare <= w || least > w { k.label() } else { k.brief() }, .HubTurn(k), Look_ { on: k == s.hub.kind, quiet: k != s.hub.kind }) } } }
     v.col("find", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(5.0)) }) { v =>
         let high = s.z(30.0)
         v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
@@ -24,7 +26,7 @@ fn draw_hub(mut v: ui.View<Msg>, look: Signs, s: State) {
             if !s.hub.words.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear the search", .HubFind(""), 10.0, 20.0) }
         }
     }
-    if s.hub_sieve() > 0.0 { v.row("sieve", ui.Box { h: px(s.hub_sieve()), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for (label, closed) in [("Open", false), ("Closed", true)] { button(mut v, s, label, label, .HubClosed(closed), Look_ { on: s.hub.closed == closed, quiet: s.hub.closed != closed }) } } }
+    if s.hub.kind is .Runs { v.row("sieve", ui.Box { h: px(s.hub_sieve()), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for (label, failed) in [("All", false), ("Failed", true)] { button(mut v, s, label, label, .HubFailed(failed), Look_ { on: s.hub.failed == failed, quiet: s.hub.failed != failed }) } } } else if s.hub_sieve() > 0.0 { v.row("sieve", ui.Box { h: px(s.hub_sieve()), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for (label, closed) in [("Open", false), ("Closed", true)] { button(mut v, s, label, label, .HubClosed(closed), Look_ { on: s.hub.closed == closed, quiet: s.hub.closed != closed }) } } }
     draw_hub_rows(mut v, look, s, s.side_room(), w)
 }
 
@@ -63,13 +65,22 @@ priv fn State.hub_tab(s: State, k: HubKind) -> str {
 }
 /// Whether it is what one reads: what is said about it, or its code.
 priv fn State.reads_number(s: State, n: u64) -> bool { if s.here() is .Some(i) { s.views[i].goal.is_remote() && s.views[i].number() == .Some(n) } else { false } }
-priv fn hub_sign(k: HubKind) -> Sign { match k { .Pulls => .Pull, .Issues => .Issue, .Branches => .Branch } }
+priv fn hub_sign(k: HubKind) -> Sign { match k { .Pulls => .Pull, .Issues => .Issue, .Branches => .Branch, .Runs => .Runs } }
 priv fn draw_hub_empty(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
     let off = s.hub_off()
     let words = s.hub.words.trim()
     let kind = low(s.hub.kind.label())
     let what = hub_sign(s.hub.kind)
     let deeds: Vec<Deed> = []
+    if s.hub.kind is .Runs && off.is_empty() {
+        let n = if s.runs is .Some(l) { l.all.len() } else { 0 }
+        if s.hub.reads { draw_wait(mut v, look, s, "Looking further back…", "", w) } else {
+            if (if s.runs is .Some(l) { l.next > 0 } else { false }) { deeds.push(Deed { label: "Look further back", msg: .HubMore, main: true }) }
+            if !words.is_empty() { deeds.push(Deed { label: "Clear the search", msg: .HubFind("") }) }
+            if n == 0 { draw_empty(mut v, look, s, .Some(what), "Nothing has run", "Runs of GitHub Actions show up here.", w, [Deed { label: "Look again", msg: .Fetch }]) } else if words.is_empty() { draw_empty(mut v, look, s, .Some(.Check), "No failed runs", "Of the latest $n none failed.", w, deeds) } else { draw_empty(mut v, look, s, .Some(.Search), "No ${if s.hub.failed { "failed " } else { "" }}runs match \u{201c}$words\u{201d}", "These are the latest $n.", w, deeds) }
+        }
+        return
+    }
     if s.hub_others() > 0 {
         let (label, msg) = s.hub_over()
         deeds.push(Deed { label, msg, main: true })
@@ -138,6 +149,19 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             entry(mut v, look, s, r, k, keyed, here, (.Branch, if tree { ADDED } else { FAINT }), b.name, about, true) { v => if pull > 0 { word(mut v, "p", "#$pull", type_of(s, 12.0, REGULAR, FAINT)) } }
             v.describe_label("Branch ${b.name}")
             hinted(mut v, s, b.name)
+        }
+        .Run(n) => {
+            let l = s.runs ?? return
+            if n >= l.all.len() { return }
+            let x = l.all[n]
+            let about: Vec<str> = [x.name.clone()]
+            if !x.age.is_empty() { about.push(ago_in(x.age)) }
+            // A branch may have a long name, so it stands last.
+            about.push(x.branch.clone())
+            let here = if s.here() is .Some(i) { s.views[i].goal.run() == .Some(x.id) } else { false }
+            entry(mut v, look, s, r, k, keyed, here, run_look(x), x.title, about, !(x.went is .Nothing)) { _v => }
+            v.describe_label("${x.name} ${x.number}, ${x.title}, ${low(x.how)}")
+            hinted(mut v, s, "${x.name} #${x.number}  ·  ${x.title}  ·  ${x.how}${if x.took.is_empty() || x.went is .Nothing { "" } else if x.went is .Running { " for ${x.took}" } else { " after ${x.took}" }}  ·  ${x.why()}")
         }
         .Tree(n) => {
             if n >= s.trees.len() { return }

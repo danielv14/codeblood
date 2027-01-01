@@ -1,0 +1,194 @@
+/// What GitHub Actions has done: `runs` answers with a page of it, the latest first, and `run` with the jobs of one, their steps, and
+/// what those that failed had to say. Nothing here starts or stops anything.
+namespace codeblood.github
+
+/// `how`: how it ended or what it waits for, in a word. `took`: how long, or how long so far.
+@derive(Eq, Show)
+pub struct Run {
+    pub id: u64
+    /// Its number among those of the same workflow.
+    pub number: u64 = 0
+    /// Of the workflow, and what it was run for.
+    pub name: str = ""
+    pub title: str = ""
+    pub who: str = ""
+    pub branch: str = ""
+    /// What started it: "push", "pull_request", "schedule".
+    pub event: str = ""
+    pub url: str = ""
+    /// Nothing for one that was cancelled or skipped, or that waits for somebody.
+    pub went: Went = .Nothing
+    pub how: str = ""
+    pub age: str = ""
+    pub took: str = ""
+    /// Its pull request, or 0.
+    pub pull: u64 = 0
+}
+/// `next`: the number of the page after it, or 0. `off`: why there are none to be had.
+@derive(Eq)
+pub struct Runs { pub all: Vec<Run> = [], pub next: u64 = 0, pub off: str = "" }
+
+@derive(Eq, Show)
+pub struct Step { pub name: str, pub went: Went, pub how: str, pub took: str = "" }
+/// `log`: the end of what it said before it failed, and `cut` how many lines stood before that. `silent`: it failed, and its log
+/// couldn't be had.
+@derive(Eq, Show)
+pub struct Work { pub id: u64, pub name: str, pub url: str = "", pub went: Went = .Nothing, pub how: str = "", pub took: str = "", pub steps: Vec<Step> = [], pub log: Vec<str> = [], pub cut: u64 = 0, pub silent: bool = false }
+/// `more`: how many jobs there are that aren't here.
+@derive(Eq, Show)
+pub struct RunPage { pub run: Run, pub works: Vec<Work> = [], pub more: u64 = 0, pub off: str = "" }
+
+const RUNS_PAGE: u64 = 50
+/// The logs of a large matrix that failed would take long, and say the same.
+const LOGS_MOST: u64 = 5
+const LOG_LINES: u64 = 100
+
+/// Whole answers are large, as each has all of the repository in it. `gh` leaves out what isn't read here.
+priv const ONE: str = "{id, number: .run_number, name, title: .display_title, who: (.triggering_actor.login // .actor.login), branch: .head_branch, event, url: .html_url, status, conclusion, from: .run_started_at, to: .updated_at, pull: .pull_requests[0].number}"
+priv const WORKS: str = "{total: .total_count, all: [.jobs[] | {id, name, url: .html_url, status, conclusion, from: .started_at, to: .completed_at, steps: [.steps[]? | {name, status, conclusion, from: .started_at, to: .completed_at}]}]}"
+
+/// `page`: from 1. `now`: seconds since 1970.
+pub fn runs(root: str, page: u64, now: u64) -> Runs needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    match got(root, "actions/runs?per_page=$RUNS_PAGE&page=$page", "{all: [.workflow_runs[] | $ONE]}") {
+        .Done(raw) => runs_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, page, now)
+        .Failed(why) => Runs { off: reason(why) }
+        .Missing => Runs { off: NO_GH.clone() }
+    }
+}
+/// `known`: the jobs as they were read before. What one of them said when it failed doesn't change, and isn't asked for again.
+pub fn run(root: str, id: u64, known: Vec<Work>, now: u64) -> RunPage needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let none = Run { id }
+    let one = match got(root, "actions/runs/$id", ONE) {
+        .Done(raw) => run_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
+        .Failed(why) => return RunPage { run: none, off: if why.contains("HTTP 404") { NO_SUCH.clone() } else { reason(why) } }
+        .Missing => return RunPage { run: none, off: NO_GH.clone() }
+    }
+    let (works, total) = match got(root, "actions/runs/$id/jobs?per_page=100", WORKS) {
+        .Done(raw) => works_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
+        .Failed(why) => return RunPage { run: one, off: reason(why) }
+        .Missing => return RunPage { run: one, off: NO_GH.clone() }
+    }
+    let read: u64 = 0
+    for k in 0..works.len() {
+        if !(works[k].went is .Badly) { continue }
+        if had(known, works[k].id) is .Some(w) {
+            works[k].log = w.log.clone()
+            works[k].cut = w.cut
+            continue
+        }
+        if read >= LOGS_MOST { break }
+        read += 1
+        // It may be gone: GitHub throws them away after some months.
+        if codeblood.tools.run("gh", root, ["api", "repos/${where_in(root)}/actions/jobs/${works[k].id}/logs"], codeblood.tools.How { seconds: 60 }).text() is .Some(text) {
+            let (log, cut) = log_of(text, LOG_LINES)
+            works[k].log = log
+            works[k].cut = cut
+        }
+        works[k].silent = works[k].log.is_empty()
+    }
+    RunPage { run: one, more: total - std.num.min(works.len(), total), works }
+}
+priv fn had(known: Vec<Work>, id: u64) -> Option<Work> {
+    for w in known { if w.id == id && !w.log.is_empty() { return .Some(w.clone()) } }
+    .None
+}
+priv fn got(root: str, what: str, only: str) -> codeblood.tools.Answer needs { std.sys.Process, std.sys.Env, std.sys.Fs } { codeblood.tools.run("gh", root, ["api", "repos/${where_in(root)}/$what", "--jq", only.clone()], codeblood.tools.How { seconds: 40 }) }
+
+/// How it went, and that in a word.
+priv fn ended(x: Json) -> (Went, str) {
+    let (status, came) = (x.text("status"), x.text("conclusion"))
+    if status == "completed" {
+        return match came {
+            "success" => (.Well, "Passed")
+            "failure" | "startup_failure" => (.Badly, "Failed")
+            "timed_out" => (.Badly, "Took too long")
+            "cancelled" => (.Nothing, "Cancelled")
+            "skipped" => (.Nothing, "Skipped")
+            "action_required" => (.Nothing, "Waits for approval")
+            _ => (.Nothing, "Done")
+        }
+    }
+    match status { "in_progress" => (.Running, "Running"), "waiting" => (.Nothing, "Waits for approval"), _ => (.Running, "Queued") }
+}
+priv fn took_in(x: Json, went: Went, now: u64) -> str {
+    let from = seconds_at(x.text("from")) ?? return ""
+    let to = if went is .Running { now } else { seconds_at(x.text("to")) ?? return "" }
+    long(to - std.num.min(from, to))
+}
+/// Seconds as "8s", "2m 5s" or "1h 4m".
+fn long(s: u64) -> str { if s < 60 { "${s}s" } else if s < 3600 { "${s / 60}m ${s % 60}s" } else { "${s / 3600}h ${s % 3600 / 60}m" } }
+priv fn run_in(x: Json, now: u64) -> Run {
+    let (went, how) = ended(x)
+    Run { id: x.n("id"), number: x.n("number"), name: x.text("name"), title: x.text("title"), who: x.text("who"), branch: x.text("branch"), event: x.text("event"), url: x.text("url"), went, how, age: ago(x.text("from"), now), took: took_in(x, went, now), pull: x.n("pull") }
+}
+fn runs_in(j: Json, page: u64, now: u64) -> Runs {
+    let all = [run_in(x, now) for x in j.all("all")]
+    Runs { next: if all.len() >= RUNS_PAGE { page + 1 } else { 0 }, all }
+}
+/// Those that need somebody come first. With how many there are in all.
+fn works_in(j: Json, now: u64) -> (Vec<Work>, u64) {
+    let all: Vec<Work> = []
+    for x in j.all("all") {
+        let (went, how) = ended(x)
+        let steps: Vec<Step> = []
+        for y in x.all("steps") {
+            let (went, how) = ended(y)
+            steps.push(Step { name: y.text("name"), went, how, took: took_in(y, went, now) })
+        }
+        all.push(Work { id: x.n("id"), name: x.text("name"), url: x.text("url"), went, how, took: took_in(x, went, now), steps })
+    }
+    let out: Vec<Work> = []
+    for k in 0..3 { for w in all { if (match w.went { .Badly => 0u64, .Running => 1, _ => 2 }) == k { out.push(w.clone()) } } }
+    (out, j.n("total"))
+}
+
+/// What the step that failed said, at most the last `most` lines of it, and how many were left out. The log is that of the whole job: it
+/// ends with what was cleaned up, and each step begins with what it runs.
+fn log_of(text: str, most: u64) -> (Vec<str>, u64) {
+    let all = [said_in(l) for l in text.split("\n")]
+    let end = all.len()
+    for k in 0..all.len() { if all[k].starts_with("##[error]") { end = k + 1 } }
+    if end == all.len() { while end > 0 && all[end - 1].is_empty() { end -= 1 } }
+    let from = end
+    while from > 0 && !all[from - 1].starts_with("##[group]Run ") { from -= 1 }
+    // The command itself is in the project. What came of it is not.
+    for k in from..end { if all[k] == "##[endgroup]" {
+        from = k + 1
+        break
+    } }
+    let out: Vec<str> = []
+    for k in from..end {
+        let l = all[k].clone()
+        if l == "##[endgroup]" { continue }
+        for (mark, name) in [("##[error]", "Error: "), ("##[warning]", "Warning: "), ("##[notice]", "Notice: "), ("##[group]", ""), ("##[command]", ""), ("##[debug]", "")] { if l.starts_with(mark) {
+            l = "$name${l[mark.len()..]}"
+            break
+        } }
+        out.push(l)
+    }
+    let cut = out.len() - std.num.min(most, out.len())
+    (out[cut..].to_vec(), cut)
+}
+/// One line can be a whole file.
+const LINE_MOST: u64 = 600
+/// Without the time it begins with, and without the colours of a terminal.
+priv fn said_in(line: str) -> str {
+    let l = line.replace("\r", "")
+    if l.starts_with("\u{feff}") { l = l[3..].clone() }
+    if l.len() > 20 && l.byte(4) == '-' && l.byte(10) == 'T' {
+        let n = l.find(" ") ?? 0
+        if n > 0 && n < 32 { l = l[n + 1..].clone() }
+    }
+    let raw = std.bytes.of_str(l)
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] == 27 && i + 1 < raw.len() && raw[i + 1] == '[' {
+            i += 2
+            while i < raw.len() && (raw[i] < 64 || raw[i] > 126) { i += 1 }
+        } else { out.push_byte(raw[i]) }
+        i += 1
+    }
+    let clean = std.text.from_utf8_lossy(out.view_of())
+    if clean.len() > LINE_MOST { "${clean[..clean.floor_char_boundary(LINE_MOST)]}…" } else { clean }
+}
