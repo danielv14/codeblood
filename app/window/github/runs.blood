@@ -104,7 +104,7 @@ fn paper_of_run(p: codeblood.github.RunPage, turned: std.Set<str> = std.Set.new(
     let r = p.run
     if !p.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [bit(p.off)] }] }
     let out: Vec<codeblood.paper.Part> = []
-    out.push(codeblood.paper.Part { kind: .Head(1), bits: [bit("${r.title} "), faint("#${r.number}")] })
+    out.push(codeblood.paper.Part { kind: .Head(1), bits: [bit(r.title)] })
     out.push(codeblood.paper.Part { kind: .Tags([(mark_of(r.went), r.how.clone()), (.None, r.name.clone())]) })
     out.push(codeblood.paper.Part { kind: .By { who: r.who.clone(), about: "${ago_in(r.age)}  ·  ${r.why()}${if r.took.is_empty() { "" } else { "  ·  ${r.took}" }}" } })
     let rows: Vec<(codeblood.paper.Mark, Vec<codeblood.paper.Bit>)> = []

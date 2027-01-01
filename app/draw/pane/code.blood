@@ -98,7 +98,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                 cover = row * 2.0
             }
         }
-        let turns = x.goal.path.is_empty() && x.goal.is_here() && !x.since
+        let turns = x.goal.path.is_empty() && x.goal.is_here()
         for n in (x.top / row).to_u64()..std.num.min(((x.top + x.h) / row).to_u64() + 1, x.page.rows.len()) {
             let (r, y) = (x.page.rows[n], n.to_f32() * row - x.top)
             if r.kind is .Head && r.part == 0 && y >= 0.0 { draw_head(mut v, look, s, i, r.file, y, false) }
@@ -108,7 +108,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             if s.block_at(i, r.file, l).is_some() { draw_block_turns(mut v, look, s, x, r.file, l, n, y) }
         }
         draw_talk_deeds(mut v, look, s, x, cover)
-        if x.goal.is_here() && !x.since && x.list.any({ f => f.clashes }) { draw_sides(mut v, s, x, cover) }
+        if x.goal.is_here() && x.list.any({ f => f.clashes }) { draw_sides(mut v, s, x, cover) }
         // Over the headers, or they would cut it into pieces. In a part of its own, as the code is.
         v.stack("ruler", ui.Box { w: px(x.w), h: px(x.h), style: v.style(ui.Style { blocks_input: false }) }) { v =>
             v.decorative()
@@ -137,7 +137,7 @@ priv fn draw_sides(mut v: ui.View<Msg>, s: State, x: View, cover: f32) {
     let first = (x.top / s.row()).to_u64()
     for n in first..std.num.min(first + (x.h / s.row()).to_u64() + 1, x.page.rows.len()) {
         let r = x.page.rows[n]
-        if !(r.kind is .Line) || r.part > 0 || !x.list[r.file].clashes || n.to_f32() * s.row() - x.top < cover { continue }
+        if !(r.kind is .Line) || r.part > 0 || !x.list[r.file].clashes || s.only_new(x, r.file) || n.to_f32() * s.row() - x.top < cover { continue }
         let l = if r.b != codeblood.patch.NONE { r.b } else { r.a }
         let lines = x.list[r.file].lines
         let ln = lines[l]
@@ -197,9 +197,9 @@ fn paint(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, rgb:
 }
 priv fn code_font(s: State) -> ui.Font { ui.Font.sized(s.look.code_size.to_f32(), MONO) }
 /// Letters of the code, so that they stand in the middle of a row.
-fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, rgb: codeblood.look.Hue) {
+fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, other: bool = false) {
     let h = std.f32.ceil(s.look.code_size.to_f32() * 1.4)
-    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: s.ink(rgb), font: code_font(s) })
+    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: if other { ui.Color.from_rgb(s.look.theme.clear(rgb), 1.0) } else { s.ink(rgb) }, font: code_font(s) })
 }
 
 /// How many letters there are between two bytes of a line.
@@ -311,7 +311,9 @@ priv fn draw_line(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
             box(mut v, at + cols_in(ln, a, p).to_f32() * s.cell, y, cols_in(ln, p, q).to_f32() * s.cell + more, row, s.ink(.Chosen, 0.22))
         }
     } }
-    write_runs(mut v, s, ln, a, z, at, y)
+    // The words that are others than before stand on a ground of their own.
+    let (b, e) = if ln.to > ln.from { (std.num.clamp(ln.from, a, z), std.num.clamp(ln.to, a, z)) } else { (z, z) }
+    for (p, q) in [(a, b), (b, e), (e, z)] { if p < q { write_runs(mut v, s, ln, p, q, at + cols_in(ln, a, p).to_f32() * s.cell, y, p == b && q == e) } }
     if s.seek is .Some(q) { if q.view == x.id && !q.text.is_empty() {
         let now = if q.at < q.hits.len() { q.hits[q.at] } else { Hit { file: codeblood.patch.NONE, line: 0, at: 0 } }
         for h in seek_in(ln.text, q.text, q.how) {
@@ -346,7 +348,7 @@ fn write_plain(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, 
 }
 
 /// Writes bytes `a` to `z` of a line. Every run stands on its column, whatever the letters before it are.
-fn write_runs(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z: u64, at: f32, y: f32) {
+fn write_runs(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z: u64, at: f32, y: f32, other: bool = false) {
     let raw = std.bytes.of_str(ln.text)
     let (b, col) = (a, 0u64)
     for p in ln.runs {
@@ -365,7 +367,7 @@ fn write_runs(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z
                 while n < stop && raw[n] & 0xc0 == 0x80 { n += 1 }
             }
             let cols = if plain { n - b } else { 1 }
-            if !(p.tone is .Space) { letters(mut v, s, raw[b..n], at + col.to_f32() * s.cell, y, (cols + 1).to_f32() * s.cell + 6.0, tone(p.tone)) }
+            if !(p.tone is .Space) { letters(mut v, s, raw[b..n], at + col.to_f32() * s.cell, y, (cols + 1).to_f32() * s.cell + 6.0, tone(p.tone), other) }
             col += cols
             b = n
         }
@@ -538,7 +540,7 @@ priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y:
             if d.added > 0 && !tight { word(mut v, "a", "+${d.added}", type_of(s, 12.0, MEDIUM, ADDED)) }
             if d.gone > 0 && !tight { word(mut v, "g", "−${d.gone}", type_of(s, 12.0, MEDIUM, GONE)) }
             if reading is .ChangedSince { word(mut v, "since", if x.w < s.z(620.0) { "changed" } else { "changed since you read it" }, type_of(s, 12.0, REGULAR, ACCENT)) }
-            if x.goal.is_here() && !x.since {
+            if x.goal.is_here() {
                 let (staged, loose) = s.parts_of(d.path)
                 if part { draw_turns(mut v, look, s, d.path, (staged && x.goal.base is .Staged, loose && x.goal.base is .Unstaged)) } else { draw_turns(mut v, look, s, d.path, (staged, loose)) }
             }
@@ -614,7 +616,7 @@ priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: 
         .Key { key: .Char { ch: 'u' }, .. } if held && writes && cmd && !keep => .Send(.Type(.Before))
         .Key { key: .Left, .. } if held && writes && keep && widens(e.mods) => .Send(.Type(.Wider(false)))
         .Key { key: .Right, .. } if held && writes && keep && widens(e.mods) => .Send(.Type(.Wider(true)))
-        .Key { key, .. } if held => if writes { written(key, e.mods) } else { read_key(key, id, cmd, keep) }
+        .Key { key, .. } if held => if writes { written(key, e.mods) } else { read_key(key, id, e.mods) }
         _ => .Pass
     }
 }
@@ -636,8 +638,9 @@ priv fn letter(t: str) -> ui.Reply<Msg> {
         _ => .Pass
     }
 }
-priv fn read_key(key: ui.KeyIn, id: u64, cmd: bool, keep: bool) -> ui.Reply<Msg> {
-    if cmd { return if !keep && key is .Char { ch: 'c' } { .Send(.Copy) } else { .Pass } }
+fn read_key(key: ui.KeyIn, id: u64, mods: ui.Mods) -> ui.Reply<Msg> {
+    let keep = mods.shift
+    if mods.cmd || mods.ctrl { return if !keep && key is .Char { ch: 'c' } { .Send(.Copy) } else { .Pass } }
     match key {
         .Down => .Send(.Scroll { view: id, dy: 60.0 })
         .Up => .Send(.Scroll { view: id, dy: -60.0 })

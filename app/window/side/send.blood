@@ -131,8 +131,7 @@ fn State.stage_files(mut s: State, path: str, on: bool) {
 /// The change in a review that begins with a line, as long as its files are those on the disk.
 pub fn State.block_at(s: State, i: u64, file: u64, line: u64) -> Option<codeblood.repo.Block> {
     let v = s.views[i]
-    // What is new since it was read is compared with what Git doesn't know.
-    if !v.goal.path.is_empty() || !v.goal.is_here() || v.since || file >= v.list.len() || line >= v.list[file].lines.len() { return .None }
+    if !v.goal.path.is_empty() || !v.goal.is_here() || file >= v.list.len() || line >= v.list[file].lines.len() || s.only_new(v, file) { return .None }
     codeblood.repo.block_at(v.list[file], line)
 }
 fn State.stage_block(mut s: State, view: u64, file: u64, line: u64, on: bool) {
@@ -222,6 +221,7 @@ pub fn State.is_loose_new(s: State, path: str) -> bool {
 /// Files were written from here.
 fn State.after_disk(mut s: State, root: str) {
     for i in 0..s.views.len() { if s.views[i].goal.root == root { s.refresh(i) } }
+    if root == s.project && s.review_of(.Branch).is_none() { s.ask_changed() }
     // One that was being read may be from before.
     s.stirred = true
     s.ask_standing()
@@ -357,13 +357,16 @@ fn State.sent(mut s: State, root: str, committed: bool, pushed: bool, problem: s
     let pushing = if s.sending is .Some(x) { x.root == root && x.busy == "Pushing" } else { false }
     if std.mem.replace(mut s.sending, .None) is .Some(x) { if x.root == root {
         let rest = if x.now is .Some(n) { !n.staged.is_empty() && !n.loose.is_empty() } else { false }
-        s.sending = .Some(Sending { text: if committed { codeblood.edit.Text.new("") } else { x.text.clone() }, busy: "", problem: if problem.is_empty() { "" } else if committed { "Committed, but not pushed. $problem" } else { "Not ${if pushing { "pushed" } else { "committed" }}\n$problem" }, ..x })
+        s.sending = .Some(Sending { text: if committed { codeblood.edit.Text.new("") } else { x.text.clone() }, busy: "", full: false, problem: if problem.is_empty() { "" } else if committed { "Committed, but not pushed. $problem" } else { "Not ${if pushing { "pushed" } else { "committed" }}\n$problem" }, ..x })
         // What is committed is no part any more. Without a push one may still want that.
         if committed { s.leave_parts() }
         if pushed && !rest { s.end_send() } else if committed && !rest { s.send_held = false }
     } else { s.sending = .Some(x) } }
     let seen = s.writes() && (if s.sending is .Some(x) { x.root == root } else { false })
-    if problem.is_empty() { s.say(if committed && pushed { "Committed and pushed" } else if pushed { "Pushed" } else { "Committed" }) } else if !seen { s.fault(if committed { "Committed, but not pushed" } else { "Not ${if pushing { "pushed" } else { "committed" }}. ${problem.split("\n")[0]}" }) }
+    if problem.is_empty() { s.say(if committed && pushed { "Committed and pushed" } else if pushed { "Pushed" } else { "Committed" }) } else if !seen {
+        let lines = problem.split("\n")
+        s.fault(if committed { "Committed, but not pushed" } else { "Not ${if pushing { "pushed" } else { "committed" }}. ${lines[codeblood.repo.wrong_line(lines)].trim()}" })
+    }
     s.after_git(root)
 }
 
@@ -386,6 +389,7 @@ fn State.pulled_in(mut s: State, root: str, problem: str) {
 /// The worktree and what is known of its commits are others now.
 fn State.after_git(mut s: State, root: str) {
     for i in 0..s.views.len() { if s.views[i].goal.root == root { s.refresh(i) } }
+    if root == s.project && s.review_of(.Branch).is_none() { s.ask_changed() }
     if s.commits_of == root { s.commits_of = "" }
     if s.root() == root { s.fill_side() }
     s.look_around()
@@ -398,23 +402,43 @@ fn State.after_git(mut s: State, root: str) {
 const WORDS_MOST: u64 = 8
 const WORDS_LEAST: u64 = 1
 pub fn State.words_w(s: State) -> f32 { s.side_w() - s.z(44.0) }
-/// What went wrong, in as many rows as it takes. A hook can have a lot to say, and the end of it is what counts.
+/// What went wrong: what became of it, and the line that says why. All of it when that is asked for, or is short.
 pub fn State.send_told(s: State, x: Sending) -> Vec<str> {
-    let lines = [l.clone() for l in x.problem.split("\n") if !l.trim().is_empty()]
-    if lines.is_empty() && x.clashes() { lines.push("Choose a side in each conflict, and then press + on the file to mark it as solved") }
+    let lines = x.problem_lines()
     if lines.is_empty() { return [] }
-    let all = [lines[l][a..z].clone() for (l, a, z) in codeblood.page.broken(lines, std.num.max((s.words_w() / s.cell).to_u64(), 10))]
-    let out = [all[k].clone() for k in (all.len() - std.num.min(all.len(), 10))..all.len()]
-    // What became of the commit stands first, also when a hook said much.
-    if all.len() > out.len() && lines[0].starts_with("Not ") { out[0] = lines[0].clone() }
+    let all = s.told_in(lines)
+    if all.len() <= TOLD_FEW { return all }
+    let from: u64 = if lines[0].starts_with("Not ") && lines.len() > 1 { 1 } else { 0 }
+    let why = codeblood.repo.wrong_line(lines.slice(from, lines.len())) + from
+    if !x.full {
+        let few = s.told_in(if why == 0 { [lines[0].clone()] } else { [lines[0].clone(), lines[why].clone()] })
+        few.truncate(TOLD_FEW)
+        return few
+    }
+    // A hook can have a lot to say, and the list needs some room too. The end of it is what counts then.
+    let most = std.num.max((s.h * 0.45 / s.row()).to_u64(), TOLD_FEW)
+    if all.len() <= most { return all }
+    let out = [lines[0].clone(), "\u{2026}"]
+    for k in all.len() - (most - 2)..all.len() { out.push(all[k].clone()) }
     out
 }
+const TOLD_FEW: u64 = 6
+/// The buttons under it.
+pub const MORE_H: f32 = 32.0
+priv fn State.told_in(s: State, lines: Vec<str>) -> Vec<str> { [lines[l][a..z].clone() for (l, a, z) in codeblood.page.broken(lines, std.num.max((s.words_w() / s.cell).to_u64(), 10))] }
+priv fn Sending.problem_lines(x: Sending) -> Vec<str> {
+    let lines = [l.clone() for l in x.problem.split("\n") if !l.trim().is_empty()]
+    if lines.is_empty() && x.clashes() { lines.push("Choose a side in each conflict, and then press + on the file to mark it as solved") }
+    lines
+}
+/// Whether there is more to it than what is shown at first.
+pub fn State.says_more(s: State, x: Sending) -> bool { s.told_in(x.problem_lines()).len() > TOLD_FEW }
 pub fn State.words_h(s: State, x: Sending) -> f32 { std.num.clamp(pad_rows(s, x.text, s.words_w()).len(), WORDS_LEAST, WORDS_MOST).to_f32() * s.row() + s.z(16.0) }
 pub fn State.send_h(s: State) -> f32 {
     if !s.writes() { return 0.0 }
     let .Some(x) = s.sending else { return 0.0 }
     let told = s.send_told(x).len().to_f32()
-    s.words_h(x) + s.z(40.0) + (if told > 0.0 { told * s.row() + s.z(8.0) } else { 0.0 }) + (if x.news().is_empty() { 0.0 } else { s.z(32.0) })
+    s.words_h(x) + s.z(40.0) + (if told > 0.0 { told * s.row() + s.z(8.0) } else { 0.0 }) + (if s.says_more(x) { s.z(MORE_H) } else { 0.0 }) + (if x.news().is_empty() { 0.0 } else { s.z(32.0) })
 }
 /// How the branch stands against the server, when that is something to do; "" when it isn't.
 pub fn Sending.news(x: Sending) -> str {

@@ -77,7 +77,7 @@ priv fn draw_hub_empty(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
         if s.hub.reads { draw_wait(mut v, look, s, "Looking further back…", "", w) } else {
             if (if s.runs is .Some(l) { l.next > 0 } else { false }) { deeds.push(Deed { label: "Look further back", msg: .HubMore, main: true }) }
             if !words.is_empty() { deeds.push(Deed { label: "Clear the search", msg: .HubFind("") }) }
-            if n == 0 { draw_empty(mut v, look, s, .Some(what), "Nothing has run", "Runs of GitHub Actions show up here.", w, [Deed { label: "Look again", msg: .Fetch }]) } else if words.is_empty() { draw_empty(mut v, look, s, .Some(.Check), "No failed runs", "Of the latest $n none failed.", w, deeds) } else { draw_empty(mut v, look, s, .Some(.Search), "No ${if s.hub.failed { "failed " } else { "" }}runs match \u{201c}$words\u{201d}", "These are the latest $n.", w, deeds) }
+            if n == 0 { draw_empty(mut v, look, s, .Some(what), "Nothing has run", "Runs of GitHub Actions show up here.", w, [Deed { label: "Look again", msg: .Fetch }]) } else if words.is_empty() { draw_empty(mut v, look, s, .Some(.Check), "No failed runs", "Of the latest $n none failed.", w, deeds) } else { draw_empty(mut v, look, s, .Some(.Search), "No ${if s.hub.failed { "failed " } else { "" }}runs match \u{201c}$words\u{201d}", "Only the latest $n runs were searched.", w, deeds) }
         }
         return
     }
@@ -108,7 +108,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             if !p.age.is_empty() { about.push(ago_in(p.age)) }
             // Under its heading it needs no telling.
             if open && p.wanted && seeks { about.push("to review") }
-            entry(mut v, look, s, r, k, keyed, s.reads_number(p.number), (what, rgb), p.title, about, open && !p.draft) { v =>
+            entry(mut v, look, s, r, k, keyed, s.reads_number(p.number), (what, rgb), s.title_rows(r), about, open && !p.draft) { v =>
                 if !open { return }
                 if !p.decision.is_empty() { if p.decision == "Approved" { sign(mut v, look, s, "r", .Agree, 14.0, 13.0, ADDED) } else { sign(mut v, look, s, "r", .Revise, 14.0, 13.0, GONE) } }
                 match p.went {
@@ -132,7 +132,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             if !x.age.is_empty() { about.push(ago_in(x.age)) }
             if open && x.wanted && seeks { about.push("assigned to you") }
             if !x.labels.is_empty() { about.push(std.text.join(x.labels, ", ")) }
-            entry(mut v, look, s, r, k, keyed, s.reads_number(x.number), if open { (Sign.Issue, ADDED) } else { (Sign.Check, ACCENT) }, x.title, about, open) { _v => }
+            entry(mut v, look, s, r, k, keyed, s.reads_number(x.number), if open { (Sign.Issue, ADDED) } else { (Sign.Check, ACCENT) }, s.title_rows(r), about, open) { _v => }
             v.describe_label("Issue ${x.number}, ${x.title}${if open { "" } else { ", closed" }}")
             let more: Vec<str> = ["#${x.number} ${x.title}"]
             if !x.labels.is_empty() { more.push(std.text.join(x.labels, ", ")) }
@@ -146,7 +146,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             let about: Vec<str> = [b.who.clone(), ago_in(b.age)]
             if tree && seeks { about.push("in a worktree") }
             let here = if s.here() is .Some(i) { s.views[i].goal.path.is_empty() && (if s.views[i].goal.base is .Ref { name, .. } { name == "origin/${b.name}" } else { false }) } else { false }
-            entry(mut v, look, s, r, k, keyed, here, (.Branch, if tree { ADDED } else { FAINT }), b.name, about, true) { v => if pull > 0 { word(mut v, "p", "#$pull", type_of(s, 12.0, REGULAR, FAINT)) } }
+            entry(mut v, look, s, r, k, keyed, here, (.Branch, if tree { ADDED } else { FAINT }), [b.name.clone()], about, true) { v => if pull > 0 { word(mut v, "p", "#$pull", type_of(s, 12.0, REGULAR, FAINT)) } }
             v.describe_label("Branch ${b.name}")
             hinted(mut v, s, b.name)
         }
@@ -159,13 +159,13 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             // A branch may have a long name, so it stands last.
             about.push(x.branch.clone())
             let here = if s.here() is .Some(i) { s.views[i].goal.run() == .Some(x.id) } else { false }
-            entry(mut v, look, s, r, k, keyed, here, run_look(x), x.title, about, !(x.went is .Nothing)) { _v => }
+            entry(mut v, look, s, r, k, keyed, here, run_look(x), s.title_rows(r), about, !(x.went is .Nothing)) { _v => }
             v.describe_label("${x.name} ${x.number}, ${x.title}, ${low(x.how)}")
             hinted(mut v, s, "${x.name} #${x.number}  ·  ${x.title}  ·  ${x.how}${if x.took.is_empty() || x.went is .Nothing { "" } else if x.went is .Running { " for ${x.took}" } else { " after ${x.took}" }}  ·  ${x.why()}")
         }
         .Tree(n) => {
             if n >= s.trees.len() { return }
-            entry(mut v, look, s, r, k, keyed, false, (.Branch, ADDED), s.trees[n].name, ["Only on this computer"], true) { _v => }
+            entry(mut v, look, s, r, k, keyed, false, (.Branch, ADDED), [s.trees[n].name.clone()], ["Only on this computer"], true) { _v => }
             v.describe_label("Worktree ${s.trees[n].name}")
             hinted(mut v, s, s.trees[n].name)
         }
@@ -180,12 +180,12 @@ priv fn tag(mut v: ui.View<Msg>, s: State, key: str, words: str, rgb: codeblood.
     }
 }
 /// What it is called, and under that what one chooses by. `body`: how it stands, at the right.
-priv fn entry(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u64, keyed: bool, here: bool, what: (Sign, codeblood.look.Hue), title: str, about: Vec<str>, bright: bool, body: (mut ui.View<Msg>) -> ()) {
+priv fn entry(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u64, keyed: bool, here: bool, what: (Sign, codeblood.look.Hue), titles: Vec<str>, about: Vec<str>, bright: bool, body: (mut ui.View<Msg>) -> ()) {
     v.row_ix(k, ui.Box { h: px(s.hub_row_h(r)), gap: s.z(8.0), align: .Center, pad: insets(s.z(INSET)), style: row_style(mut v, s, keyed || here, v.scope_id().index(k)) }) { v =>
         v.on_click(s.opens(r) ?? .Nothing)
         sign(mut v, look, s, "what", what.0, 16.0, 14.0, what.1)
         v.col("l", ui.Box { gap: s.z(1.0) }) { v =>
-            line(mut v, "t", title, .Fill, type_of(s, 13.0, MEDIUM, if bright { TEXT } else { DIM }))
+            for n in 0..titles.len() { line(mut v, "t$n", titles[n], .Fill, type_of(s, 13.0, MEDIUM, if bright { TEXT } else { DIM })) }
             line(mut v, "a", std.text.join(about, "  ·  "), .Fill, type_of(s, 12.0, REGULAR, FAINT))
         }
         body(mut v)

@@ -23,11 +23,13 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     // What was pressed needs no telling. What comes by itself says nothing of the pointer.
-    if !(m is .Nothing | .Resized { .. } | .Cell(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Agent(_) | .Spin(_) | .Rested | .Roll | .ChartGlide | .ChartTug | .Hover { .. } | .HoverOut | .TermHeld(_) | .SendHeld(_) | .Point { .. } | .PointOut | .Pointed) {
+    if !(m is .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Agent(_) | .Spin(_) | .Rested | .Roll | .ChartGlide | .ChartTug | .Hover { .. } | .HoverOut | .TermHeld(_) | .SendHeld(_) | .Point { .. } | .PointOut | .Pointed) {
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
         if !(m is .MenuTake(_)) { s.menu = .None }
     }
     let asked = s.ask.is_some()
+    // What one asks to see isn't left under a terminal that has all the room.
+    let (shows, heard, front) = (goes || m is .Front(_), m is .Heard(_), s.here_id())
     // A button in the settings takes the keyboard, and the box takes it back.
     let set = s.settings.is_some() && !(m is .SettingsPage(_) | .SetLook(_))
     let had = s.menu.is_some()
@@ -35,6 +37,10 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     // What is pressed elsewhere has nothing to do with the name that was begun.
     if back || m is .Side(_) | .ToggleSide | .Project(_) | .Front(_) | .Press { .. } | .Finder(_) | .Seek | .Term | .Sending | .Settings { s.naming = .None }
     heed(mut s, move m, mut c)
+    if s.term_fills() && (shows || !heard && front != s.here_id()) {
+        s.term_tall = false
+        s.arrange()
+    }
     s.suit_side()
     if s.offer_h() != told || s.side_w() != beside { s.arrange() }
     s.leave_refs()
@@ -63,6 +69,12 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Cell(x) => if x != s.cell {
             s.cell = x
             s.lay_all()
+        }
+        .Letters(all) => {
+            s.letters = all.clone()
+            // Rows may be higher or lower with them.
+            s.hub_hold()
+            s.hold_side()
         }
         .Beat => s.beat()
         .Stir(x) => match x {
@@ -121,7 +133,11 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.open_topic(number)
             s.type_into(mut c)
         }
-        .Say => s.say_it()
+        .Say => {
+            s.say_it()
+            // What is sent is done with, and one reads on.
+            if s.posting { s.type_into(mut c) }
+        }
         .Reopen(yes) => if s.here() is .Some(i) { if s.views[i].goal.topic() is .Some(n) { if yes { s.post(n, .Open(true)) } else {
             let pull = if s.topic(n) is .Some(t) { t.pull.is_some() } else { false }
             s.put(Ask { name: "Close ${if pull { "pull request" } else { "issue" }} #$n?", more: "${if pull { "It won't be merged. " } else { "" }}Everyone who follows it on GitHub sees that. It can be opened again.", yes: if pull { "Close pull request" } else { "Close issue" }, what: .Topic(n) })
@@ -132,6 +148,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.views[i].answers = thread
             s.front(view)
             s.term_held = false
+            s.say_back = true
             s.type_into(mut c)
         }
         .Run(id) => {
@@ -233,15 +250,13 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             }
         }
         .TermGrow(y) => {
+            s.term_tall = false
             s.term_h = s.h - y
             s.term_h = s.term_room().h
-            s.term_was = 0.0
             s.arrange()
         }
         .TermTall => {
-            let (h, was): (f32, f32) = if s.term_was > 0.0 { (s.term_was, 0.0) } else { (100_000.0, s.term_room().h) }
-            s.term_h = h
-            s.term_was = was
+            s.term_tall = !s.term_tall
             s.arrange()
         }
         .TermKeys(k) => {
@@ -326,7 +341,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.type_into(mut c)
         }
         .Trash(path) => s.ask_trash(path)
-        .Naming(text) => if s.naming is .Some(n) { s.naming = .Some(Naming { text, ..n.clone() }) }
+        .Naming(text) => if s.naming is .Some(n) { s.naming = .Some(Naming { text, wrong: "", ..n.clone() }) }
         .NamingDone => s.name_it()
         .NamingEnd => {
             s.naming = .None
@@ -345,7 +360,12 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .SiftTake => on(mut s, s.first_hit(), mut c)
         .SiftEnd => if s.sift.is_empty() { s.type_into(mut c) } else { s.sift_for("") }
 
-        .Scroll { view, dy } => if s.view_at(view) is .Some(i) { s.scroll_to(i, s.views[i].top + dy) }
+        .Scroll { view, dy } => if s.view_at(view) is .Some(i) {
+            if s.views[i].goal.topic().is_none() { s.scroll_to(i, s.views[i].top + dy) } else {
+                // Only the window knows how far it is rolled.
+                s.talk_roll = .Some((view, dy + (if s.talk_roll is .Some((v, had)) { if v == view { had } else { 0.0 } } else { 0.0 })))
+            }
+        }
         .Slide { view, y, dx } => if s.view_at(view) is .Some(i) { s.slide(i, s.views[i].page.file_at(s.row_at(i, y)), dx) }
         .ToFile(path) => {
             s.keep_spot()
@@ -554,7 +574,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .PadAt { view, place, clicks, keep } => {
             // The message of the panel for commits is in no pane, and neither is the summary of a review.
-            if view == REVIEW_PAD { if !s.verdicts { return } } else if view == 0 { s.send_held = true } else if !s.drafting() { s.front(view) }
+            if view == REVIEW_PAD { if !s.verdicts { return } } else if view == 0 { s.send_held = true } else if !s.drafting() {
+                s.front(view)
+                s.say_back = true
+            }
             s.sweep = .Some((0, false))
             s.write_on(clicked(place, clicks, keep))
             s.type_into(mut c)
@@ -664,19 +687,36 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Finder(k) => {
             s.verdicts = false
             s.settings = .None
-            let text = if k is .Project { if s.here() is .Some(i) { if s.views[i].text is .Some(t) { t.chosen() } else { "" } } else { "" } } else { "" }
+            // What is typed goes along between the lists that Tab goes through.
+            let kept = if s.finder is .Some(f) { if k.is_turned() && f.kind.is_turned() { f.text.clone() } else { "" } } else { "" }
+            let text = if !kept.is_empty() { kept.clone() } else if k is .Project { if s.here() is .Some(i) { if s.views[i].text is .Some(t) { t.chosen() } else { "" } } else { "" } } else { "" }
             if text.contains("\n") { text = "" }
             // From one list to another nobody else had the keyboard in between.
             if s.finder.is_none() {
                 s.term_back = s.term_held
                 s.send_back = s.send_held
+                s.say_back = s.says_in(s.here_id())
+                s.finder_at = .None
             }
             if k is .Heads { s.ask_heads() }
+            s.whole = if text.is_empty() || !kept.is_empty() { ui.Id.none() } else { finder_id() }
             s.open_finder(k, text)
             c.focus(finder_id())
         }
+        .FinderFor(text) => {
+            s.finder_at = .None
+            s.open_finder(.Project, text)
+            c.focus(finder_id())
+        }
+        .FinderOver { at, from, x, y } => {
+            let was = std.mem.replace(mut s.finder_at, .Some((x, y)))
+            if was.is_none() || was == .Some((x, y)) { return }
+            if std.mem.replace(mut s.finder, .None) is .Some(f) { s.finder = .Some(Finder { at: std.num.min(at, std.num.max(f.all.len(), 1) - 1), from, held: true, ..f }) }
+        }
         .FinderText(t) => if s.finder is .Some(f) {
             let kind = f.kind
+            // By the cross the keyboard would be left at a button that is gone.
+            if t.is_empty() { c.focus(finder_id()) }
             s.open_finder(kind, t)
         }
         .FinderTurn(ahead) => if s.finder is .Some(f) {
@@ -688,7 +728,8 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .FinderMove(d) => if std.mem.replace(mut s.finder, .None) is .Some(f) {
             let n = std.num.max(f.all.len(), 1).to_i64()
-            s.finder = .Some(Finder { at: (((f.at.to_i64() + d) % n + n) % n).to_u64(), ..f })
+            let at = (((f.at.to_i64() + d) % n + n) % n).to_u64()
+            s.finder = .Some(Finder { at, from: std.num.min(f.from, at), held: false, ..f })
         }
         .FinderTake(k) => if std.mem.replace(mut s.finder, .None) is .Some(f) {
             let at = k ?? f.at
@@ -696,6 +737,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             // What was chosen decides who has the keyboard.
             s.term_back = false
             s.send_back = false
+            s.say_back = false
             on(mut s, f.all[at].msg.clone(), mut c)
             if s.finder.is_none() { s.type_into(mut c) }
         }
@@ -797,6 +839,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Switch { name, from } => s.switch_branch(name, from, false)
         .NewBranch(name) => s.switch_branch(name, codeblood.repo.HERE, false)
         .DropTree(root) => s.ask_drop(root)
+        .SendFull => if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(Sending { full: !x.full, ..x }) }
         .Sending => s.begin_send(mut c)
         .SendHeld(yes) => s.send_held = yes
         .Stage { path, on } => {
@@ -912,10 +955,11 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Settings => {
             s.finder = .None
+            let page = s.settings_page
             if s.settings.is_some() {
                 s.settings = .None
                 s.type_into(mut c)
-            } else { s.open_settings(.General) }
+            } else { s.open_settings(page) }
         }
         .Leave => s.leave(false)
         .Restart => s.leave(true)
@@ -1028,11 +1072,13 @@ fn State.type_into(mut s: State, mut c: ui.Cmds<Msg>) {
     let id = s.layout.focused().shown() ?? return
     s.typed = .Some(id)
     if id == TERM_TAB { s.term_held = true }
-    c.focus(if id == TERM_TAB { term_id() } else { code_id(id) })
+    let says = std.mem.replace(mut s.say_back, false) && s.talks()
+    c.focus(if id == TERM_TAB { term_id() } else if says { say_id(id) } else { code_id(id) })
 }
 
 fn State.open_settings(mut s: State, p: SettingsPage) {
     s.settings = .Some(p)
+    s.settings_page = p
     s.finder = .None
     s.seek_fonts = p is .Fonts && s.fonts_app.is_empty()
 }
@@ -1144,7 +1190,13 @@ priv fn State.count_changed(mut s: State) {
     let i = s.review_of(.Branch) ?? return
     let .Some(r) = s.views[i].review else { return }
     s.changed = r.files.len()
+    s.changed_sign = r.sign
     if s.changed_in != s.project { s.changed_in = s.project.clone() }
+}
+/// Reads what the branch has changed for that number, when its review isn't there to be read again.
+fn State.ask_changed(mut s: State) {
+    if s.project.is_empty() { return }
+    if s.review_of(.Branch) is .Some(i) { s.refresh(i) } else { s.jobs.push(.Read { root: s.project.clone(), base: .Branch, known: if s.changed_in == s.project { s.changed_sign } else { 0 }, pull: 0 }) }
 }
 fn State.lists_changes(s: State) -> bool { s.side_shown && s.side is .Changes }
 /// Whether the side bar tells what isn't committed.
@@ -1162,6 +1214,7 @@ priv fn State.replies_in(s: State, id: u64) -> bool { if s.draft is .Some(d) { d
 /// Puts all that is open away with the worktree it is of, and takes out what was open in another one.
 fn State.turn_to(mut s: State, root: str) {
     if root == s.project { return }
+    s.label_tabs()
     let before = std.mem.replace(mut s.project, root.clone())
     if !before.is_empty() {
         let left = Desk { root: before.clone(), home: s.home(before), layout: std.mem.replace(mut s.layout, codeblood.panes.Layout.new()), views: std.mem.replace(mut s.views, []), folders: std.mem.replace(mut s.folders, std.Set.new()), side_top: s.side_top, term: s.term }
@@ -1552,6 +1605,11 @@ priv fn State.beat(mut s: State) {
     }
     if !still {
         if s.shows_pending() { s.ask_standing() }
+        // The number at the left is of the whole branch, whatever is shown.
+        if !asked.any({ g => g.same(Goal { root: s.project.clone() }) }) {
+            if s.review_of(.Branch) is .Some(i) { busy = busy || s.views[i].loading }
+            s.ask_changed()
+        }
         s.stirred = busy
         s.asked_at = s.beats
         s.asked_for = move shown
@@ -1561,6 +1619,7 @@ priv fn State.beat(mut s: State) {
     if s.beats % 10 == 0 { s.look_around() }
     s.listen()
     s.look_for_update()
+    s.label_tabs()
     let desk = s.desk_text()
     if desk != s.desk {
         s.desk = desk.clone()
@@ -1604,6 +1663,11 @@ priv fn State.heard(mut s: State, move n: News) {
     if !s.wants(n) { return }
     match move n {
         .Read(r) => {
+            if r.base is .Branch && r.root == s.project {
+                s.changed = r.files.len()
+                s.changed_sign = r.sign
+                s.changed_in = r.root.clone()
+            }
             let known = s.views.any({ v => v.goal.root == r.root && v.goal.base == r.base && (if v.review is .Some(old) { old.problem == r.problem } else { false }) })
             for i in 0..s.views.len() { if s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root && s.views[i].goal.base == r.base {
                 s.views[i].loading = false
@@ -1767,6 +1831,7 @@ priv fn State.heard(mut s: State, move n: News) {
                 if problem.is_empty() {
                     for k in 0..s.views.len() { if k != i { s.refresh(k) } }
                     s.ask_standing()
+                    if s.review_of(.Branch).is_none() { s.ask_changed() }
                 }
             } else { for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() { if s.desks[d].views[i].id == view { s.desks[d].views[i].written(print, problem.is_empty(), asked) } } } }
             if !problem.is_empty() { s.fault(problem) }
@@ -1829,6 +1894,11 @@ fn State.to_line(mut s: State, i: u64, a: codeblood.page.Anchor) {
     if s.views[i].review.is_none() {
         s.views[i].want = .Some(a.clone())
         return
+    }
+    // Among the unread ones it may be left out, or only what is new in its file is there.
+    if s.views[i].since && !s.views[i].list.any({ f => f.path == a.path && f.lines.any({ l => codeblood.page.place_of(l) == (a.old, a.line) }) }) {
+        s.views[i].since = false
+        s.choose(i)
     }
     for f in s.views[i].list { if f.path == a.path && s.is_shut(s.views[i], f) { turn(mut s.views[i].turned, a.path) } }
     s.lay(i)
@@ -1895,6 +1965,8 @@ fn State.choose(mut s: State, i: u64) {
     s.hover = .None
     s.lay_at(i, anchor)
 }
+/// Whether a file on the page shows only what is new since it was read. That is compared with what Git doesn't know, so no part of it can be staged or undone.
+pub fn State.only_new(s: State, v: View, file: u64) -> bool { v.since && s.memory.reading(s.place(v.goal), v.list[file]) is .ChangedSince && v.news.any({ f => f.path == v.list[file].path }) }
 /// What isn't read yet, and of a file that was read before only what is new in it.
 priv fn State.unread_in(s: State, i: u64, r: codeblood.repo.Review) -> Vec<codeblood.patch.FileDiff> {
     let place = s.place(s.views[i].goal)
@@ -2047,7 +2119,7 @@ priv fn State.reveal(mut s: State, i: u64, path: str, hunk: u64, print: u64, tex
     let k = s.views[i].list.find_index({ f => f.path == path && f.print == print }) ?? return
     let anchor = s.anchor_of(i)
     // What is kept has to show them too, for the next time that the files are chosen.
-    let new = s.views[i].since && s.memory.reading(s.place(s.views[i].goal), s.views[i].list[k]) is .ChangedSince && s.views[i].news.any({ f => f.path == path })
+    let new = s.only_new(s.views[i], k)
     if new { for f in mut s.views[i].news { if f.path == path { f.reveal(hunk, text) } } } else if std.mem.replace(mut s.views[i].review, .None) is .Some(r) {
         for f in mut r.files { if f.path == path { f.reveal(hunk, text) } }
         s.views[i].review = .Some(move r)
@@ -2509,7 +2581,16 @@ pub fn State.pull_here(s: State) -> Option<codeblood.github.Pull> { if s.review_
 // From one time to the next
 
 @derive(std.Json)
-priv struct Kept { priv id: u64, priv goal: Goal, priv pinned: bool }
+priv struct Kept {
+    priv id: u64
+    priv goal: Goal
+    priv pinned: bool
+    /// What stood on the tab. Earlier versions didn't keep it.
+    @std.Json(default: true, omit_empty)
+    priv title: str
+    @std.Json(default: true, omit_empty)
+    priv kind: Option<TalkKind>
+}
 @derive(std.Json)
 priv struct KeptDesk { priv root: str, priv home: str, priv layout: codeblood.panes.Layout, priv views: Vec<Kept>, priv open: Vec<str> }
 @derive(std.Json)
@@ -2524,9 +2605,9 @@ pub fn State.desk_text(s: State) -> str {
     let all: Vec<KeptDesk> = []
     for k in (s.desks.len() - std.num.min(s.desks.len(), DESKS_MOST))..s.desks.len() {
         let d = s.desks[k]
-        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout), open: d.folders.items_view().to_vec() })
+        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout, { v => v.label.clone() }), open: d.folders.items_view().to_vec() })
     }
-    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout), open: s.folders.items_view().to_vec() })
+    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout, { v => s.label_of(v) }), open: s.folders.items_view().to_vec() })
     std.json.encode(KeptDesks { project: s.project.clone(), desks: all, next: s.next, side: s.side_shown })
 }
 /// At the next start no shell is there.
@@ -2535,13 +2616,15 @@ priv fn without(l: codeblood.panes.Layout) -> codeblood.panes.Layout {
     out.close(TERM_TAB)
     out
 }
-priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout) -> Vec<Kept> {
+/// `label`: what stands on a tab.
+priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout, label: (View) -> Label) -> Vec<Kept> {
     let out: Vec<Kept> = []
     for v in all {
         if tabs.pane_of(v.id).is_none() { continue }
         let line = if v.goal.path.is_empty() { v.top.to_u64() + 1 } else if v.text is .Some(t) { t.caret.line + 1 } else { 0 }
+        let l = label(v)
         // One that was never looked at is where it was.
-        out.push(Kept { id: v.id, goal: if v.list.is_empty() { v.goal.clone() } else { Goal { line, ..v.goal.clone() } }, pinned: v.pinned })
+        out.push(Kept { title: l.title.clone(), kind: l.kind, id: v.id, goal: if v.list.is_empty() { v.goal.clone() } else { Goal { line, ..v.goal.clone() } }, pinned: v.pinned })
     }
     out
 }
@@ -2557,7 +2640,7 @@ pub fn State.come_back(mut s: State, text: str) -> bool {
         // The list of pull requests was a tab once, which went by "#".
         let layout = d.layout.clone()
         for k in d.views { if k.goal.path == "#" { layout.close(k.id) } }
-        s.desks.push(Desk { root: d.root.clone(), home: d.home.clone(), layout, folders, views: [View { id: k.id, goal: k.goal.clone(), pinned: k.pinned } for k in d.views if k.goal.path != "#"] })
+        s.desks.push(Desk { root: d.root.clone(), home: d.home.clone(), layout, folders, views: [View { id: k.id, goal: k.goal.clone(), pinned: k.pinned, label: Label { title: k.title.clone(), kind: k.kind } } for k in d.views if k.goal.path != "#"] })
     }
     s.next = all.next
     s.side_shown = all.side

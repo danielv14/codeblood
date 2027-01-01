@@ -41,6 +41,10 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
             }
         }
         if !told.is_empty() { v.stack("problem", ui.Box { h: px(told.len().to_f32() * s.row() + s.z(8.0)) }) { v => for k in 0..told.len() { paint(mut v, s, told[k], s.z(10.0), k.to_f32() * s.row(), s.words_w() + s.cell, if stuck && x.problem.is_empty() { AMBER } else { GONE }, 12.0) } } }
+        if s.says_more(x) { v.row("more", ui.Box { h: px(s.z(MORE_H)), gap: s.z(6.0), align: .Center, pad: corner(s.z(INSET), 0.0) }) { v =>
+            button(mut v, s, "all", if x.full { "Show less" } else { "Show all of it" }, .SendFull)
+            button(mut v, s, "copy", "Copy", .CopyText(x.problem.clone()))
+        } }
         if !news.is_empty() {
             v.row("news", ui.Box { h: px(s.z(32.0)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left: s.z(INSET), top: 0.0, right: 0.0, bottom: 0.0 } }) { v =>
                 line(mut v, "w", news, .Fill, type_of(s, 12.0, REGULAR, DIM))
@@ -77,11 +81,11 @@ fn draw_turns(mut v: ui.View<Msg>, look: Signs, s: State, path: str, parts: (boo
 
 /// A row of the list under it: the head of a part, or a file.
 fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u64, here: Option<u64>) {
-    let row = s.side_row()
+    let row = s.side_row_h(r)
     let .Some(x) = s.sending else { return }
     let .Some(now) = x.now else { return }
     match r {
-        .Pile { staged, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ends(s) }) { v =>
+        .Pile { staged, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ui.Insets { top: s.z(HEAD_H) - s.side_row(), ..ends(s) } }) { v =>
             word(mut v, "t", if staged { "Staged" } else { "Not staged" }, type_of(s, 12.0, MEDIUM, DIM))
             line(mut v, "n", "$n", .Fill, type_of(s, 12.0, REGULAR, FAINT))
             icon(mut v, look, s, "all", if staged { .Minus } else { .Plus }, if staged { "Unstage all" } else { "Stage all" }, .Stage { path: "", on: !staged }, 12.0, 22.0)

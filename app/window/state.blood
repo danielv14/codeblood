@@ -7,6 +7,8 @@ pub enum Msg {
     Resized { w: f32, h: f32, focused: bool }
     /// How wide a letter of the code is.
     Cell(f32)
+    /// The same of the letters of the program, as `State.letters` has them.
+    Letters(Vec<f32>)
     /// Every other second, to see what the agents have done since.
     Beat
     /// Something changed in the worktree in front, or it is watched from now on, or it isn't any more.
@@ -70,6 +72,7 @@ pub enum Msg {
     /// It is pulled to a part of the way.
     PullSide(f32)
 
+    /// The page of a conversation rolls by itself under the pointer, and by this with the keys.
     Scroll { view: u64, dy: f32 }
     /// Sideways, in the file that is at `y` in the pane.
     Slide { view: u64, y: f32, dx: f32 }
@@ -184,6 +187,10 @@ pub enum Msg {
     Back
     Ahead
     Finder(FinderKind)
+    /// Searches the project for the text in the list that is open.
+    FinderFor(str)
+    /// The pointer moved over the row `at`, when `from` was the first one in sight.
+    FinderOver { at: u64, from: u64, x: f32, y: f32 }
     FinderText(str)
     FinderMove(i64)
     /// To the next of the palette's lists.
@@ -295,6 +302,8 @@ pub enum Msg {
     Sending
     /// Its message got the keyboard, or lost it.
     SendHeld(bool)
+    /// Shows all that was said about what went wrong, or less again.
+    SendFull
     /// Stages a file, or takes it out again. Without a path: all of them.
     Stage { path: str, on: bool }
     /// Takes back what isn't staged of a file, or one change in a review, which begins with this line.
@@ -559,8 +568,9 @@ pub struct Word { pub name: str, pub path: str, pub line: u64, pub col: u64 = 0,
 
 /// `group`: what it stands under in a list; of a line of code the file that it is in. `tally`: lines that came and went.
 pub struct Item { pub label: str, pub detail: str = "", pub right: str = "", pub group: str = "", pub code: bool = false, pub sign: Option<Sign> = .None, pub tally: Option<(u64, u64)> = .None, pub msg: Msg }
-/// The palette. `asked`: the text that the project is being searched for.
-pub struct Finder { pub kind: FinderKind, pub text: str = "", pub all: Vec<Item> = [], pub at: u64 = 0, pub asked: Option<str> = .None, pub found: Vec<codeblood.find.Place> = [], pub found_for: str = "", pub how: Match = Match {} }
+/// The palette. `asked`: the text that the project is being searched for. `from`: no row after it is the first in sight before one below
+/// has to be seen. `held`: the pointer chose the row, so that nothing moves under it.
+pub struct Finder { pub kind: FinderKind, pub text: str = "", pub all: Vec<Item> = [], pub at: u64 = 0, pub from: u64 = 0, pub held: bool = false, pub asked: Option<str> = .None, pub found: Vec<codeblood.find.Place> = [], pub found_for: str = "", pub how: Match = Match {} }
 
 /// A note on its way. `new`: its line has none yet.
 /// `to`: it is an answer to what was said there. `busy`: it is being sent.
@@ -576,6 +586,8 @@ pub struct Sending {
     pub now: Option<codeblood.repo.Standing> = .None
     pub busy: str = ""
     pub problem: str = ""
+    /// All of the problem is shown, and not only what is wrong.
+    pub full: bool = false
     /// How often something was staged, and how much of that isn't done yet. What Git said before the last one is old.
     pub turns: u64 = 0
     pub waits: u64 = 0
@@ -590,7 +602,8 @@ pub struct Sending {
 pub struct Regret { pub id: u64, pub root: str, pub path: str, pub words: str, pub at: u64, pub all: Vec<codeblood.repo.Undone> }
 
 /// A file or a folder that is to be made in `dir`, while its name is written in the list. `was`: the path of one that is there and gets another name.
-pub struct Naming { pub dir: str, pub folder: bool, pub was: str = "", pub text: str = "", pub busy: bool = false }
+/// `wrong`: why it can't be called that.
+pub struct Naming { pub dir: str, pub folder: bool, pub was: str = "", pub text: str = "", pub busy: bool = false, pub wrong: str = "" }
 
 /// What lies behind one tab. The review of the worktree in front is there without one too, for the side bar to list.
 pub struct View {
@@ -636,7 +649,15 @@ pub struct View {
     pub paper: Vec<codeblood.paper.Part> = []
     /// The thread about a line that the words under a conversation answer, or "".
     pub answers: str = ""
+    /// What stood on its tab when that was known last.
+    pub label: Label = Label {}
 }
+/// What a tab is called and what it is about, for when only the place is known: after a start, and for one of another repository.
+@derive(Eq, Show)
+pub struct Label { pub title: str = "", pub kind: Option<TalkKind> = .None }
+/// What a number on GitHub stands for, or how a run there went.
+@derive(Copy, Eq, Show, std.Json)
+pub enum TalkKind { Pull, Merged, Issue, Passed, Failed }
 
 /// All of a pane that its page depends on: a wider one with room for as many letters has the same.
 @derive(Copy, Eq, Show)
@@ -651,8 +672,8 @@ pub struct Checked { pub root: str, pub sign: u64, pub busy: bool, pub report: O
 /// The pointer rests on a name, until `due`.
 pub struct Rest { pub view: u64, pub word: Word, pub x: f32, pub y: f32, pub due: u64 }
 /// The list that the other button of the pointer opens, at a place in the window. `right` of a row has its keys.
-/// `on`: what it is about.
-pub struct Menu { pub x: f32, pub y: f32, pub all: Vec<Item>, pub on: Option<Thing> = .None }
+/// `on`: what it is about. `ends`: it is to end at `x`, under a button at the right, and not begin there.
+pub struct Menu { pub x: f32, pub y: f32, pub all: Vec<Item>, pub on: Option<Thing> = .None, pub ends: bool = false }
 /// `to`: where it would land, and nowhere while the pointer is outside the code. `gone`: it was pulled, and not only pressed on.
 @derive(Copy)
 pub struct Carry { pub from: codeblood.edit.Place, pub to: Option<codeblood.edit.Place> = .None, pub gone: bool = false }
@@ -724,13 +745,15 @@ pub struct State {
     pub term_held: bool = false
     pub term_back: bool = false
     pub term_h: f32 = 260.0
-    /// How high it was before it took all the room, or 0.
-    pub term_was: f32 = 0.0
+    /// It takes all the room under the tabs, and not only `term_h`.
+    pub term_tall: bool = false
     /// What it was given, for the window to hand on.
     pub term_in: Vec<TermIn> = []
     /// Less than a line of the wheel.
     pub term_roll: f32 = 0.0
     pub cell: f32 = 7.8
+    /// How wide the letters from the space to the tilde are in the font of the program when it is 1 pt large. Empty before they were measured.
+    pub letters: Vec<f32> = []
     pub focused: bool = true
     /// Nanoseconds, as the window counts them.
     pub clock: u64 = 0
@@ -751,6 +774,8 @@ pub struct State {
     pub dress: bool = true
     /// The page of the settings that is open.
     pub settings: Option<SettingsPage> = .None
+    /// The page of them that was seen last.
+    pub settings_page: SettingsPage = .General
     pub fonts_app: Vec<str> = []
     pub fonts_code: Vec<str> = []
     /// The window has to find out which fonts there are.
@@ -871,6 +896,10 @@ pub struct State {
     pub match_: Match = Match {}
 
     pub finder: Option<Finder> = .None
+    /// Where the pointer was last seen over it. Rows that come or roll under one that rests are not chosen.
+    pub finder_at: Option<(f32, f32)> = .None
+    /// The field whose words are chosen as soon as it has the keyboard, so that the first letter takes their place.
+    pub whole: ui.Id = ui.Id.none()
     pub draft: Option<Draft> = .None
     /// What was begun and left without being kept, by the place it belongs to. It is there again when its line is.
     pub left_off: Vec<(str, Draft)> = []
@@ -886,12 +915,18 @@ pub struct State {
     /// How many files the branch of a worktree has changed, as it was last read, and which worktree that is.
     pub changed: u64 = 0
     pub changed_in: str = ""
+    /// The state of it that was counted, as `Review.sign` has it.
+    pub changed_sign: u64 = 0
     /// The last place that was gone to, such as that of a problem.
     pub went_path: str = ""
     pub went_line: u64 = 0
     /// A list was rolled under the pointer, which is here. The window hears nothing of what came under it before the pointer moves.
     pub rolled: Option<(f32, f32)> = .None
     pub send_back: bool = false
+    /// The box under the conversation in front gets the keyboard the next time that somebody does.
+    pub say_back: bool = false
+    /// How far the page of a conversation is to roll, and its view.
+    pub talk_roll: Option<(u64, f32)> = .None
     /// Messages that were begun in other worktrees.
     pub unsent: std.Map<str, str> = std.Map.new()
     /// What is being worked on, in words for the bar at the top. The latest is last.
@@ -975,10 +1010,18 @@ pub fn State.top_row(s: State) -> TopRow {
     let field_x = std.f32.max(std.f32.round((s.w - wish) * 0.5), left + std.f32.clamp(std.f32.round(s.w * 0.3), s.z(150.0), s.z(250.0)) + ways)
     TopRow { left, name: field_x - ways - left - s.z(84.0), field_x, field_w: std.f32.max(std.f32.min(wish, s.w - field_x - s.z(EDGE)), 0.0) }
 }
-/// The box under a conversation, where Tab gets to it.
-fn say_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("over").child("say").child("in").child("pad") }
+/// The box under a conversation, and the words in it, where Tab and a press get to.
+fn say_box(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("over").child("say").child("in") }
+fn say_id(view: u64) -> ui.Id { say_box(view).child("pad") }
+/// The page of a conversation, which rolls.
+fn talk_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("over").child("page").child("page") }
+/// Whether the keyboard is in that box: in its words, and with `near` also on a button under them, which would go away otherwise.
+pub fn State.says_in(s: State, view: u64, near: bool = false) -> bool {
+    let row = say_box(view).child("do")
+    s.keyed == say_id(view) || near && (s.keyed == row.child("end") || s.keyed == row.child("say"))
+}
 /// Whether what is typed goes into the view with this number: its pane is the one in use, and Tab hasn't gone on to a button.
-pub fn State.types_in(s: State, view: u64) -> bool { s.layout.focused().shown() == .Some(view) && (s.keyed.is_none() || s.keyed == code_id(view) || s.keyed == say_id(view)) }
+pub fn State.types_in(s: State, view: u64) -> bool { s.layout.focused().shown() == .Some(view) && (s.keyed.is_none() || s.keyed == code_id(view)) }
 /// Whether the pointer is on something in that bar, or the palette lies over it. Then a Mac may not take a press for the window.
 pub fn State.on_top(s: State) -> bool { s.finder.is_some() || s.clock < s.arrow_until || if s.hint is .Some(h) { h.at.y < s.top_h() } else { false } }
 
@@ -998,7 +1041,9 @@ pub fn State.page_side(s: State) -> Option<Tab> {
 /// code to such a page or back: a list that was chosen there stays as long as one stays. `again`: also without that.
 fn State.suit_side(mut s: State, again: bool = false) {
     if !(s.side is .Graph | .Hub) { s.side_code = s.side }
-    let by = s.page_side()
+    // The changes of a pull request are the other side of its conversation, so the list it was chosen from stays beside them.
+    let side_of = if s.here() is .Some(i) { s.views[i].goal.base is .Ref { .. } && s.views[i].goal.path.is_empty() && s.side_by is .Some(.Hub) } else { false }
+    let by = if side_of { s.side_by } else { s.page_side() }
     if by == s.side_by && !again { return }
     s.side_by = by
     let to = by ?? s.side_code
@@ -1015,10 +1060,10 @@ const CODE_LEAST: f32 = 360.0
 /// The code keeps the larger part, also in a small window.
 pub fn State.side_w(s: State) -> f32 { if s.side_shown && !s.root().is_empty() { std.f32.clamp(s.z(s.look.side.to_f32()), s.z(codeblood.look.SIDE_LEAST.to_f32()), std.f32.max(std.f32.min((s.w - s.rail_w()) * 0.6, s.w - s.rail_w() - s.z(CODE_LEAST)), s.z(codeblood.look.SIDE_LEAST.to_f32()))) } else { 0.0 } }
 
-/// The room for the panes.
+/// The room for the panes. A terminal that has all of it lies over them, so that they are as they were when it gives it back.
 pub fn State.stage(s: State) -> codeblood.panes.Rect {
     let x = s.left_w()
-    codeblood.panes.Rect { x, y: s.top_h(), w: std.f32.max(s.w - x, 200.0), h: std.f32.max(s.h - s.top_h() - s.offer_h() - (if s.term && !s.term_docked() { s.term_room().h } else { 0.0 }), 120.0) }
+    codeblood.panes.Rect { x, y: s.top_h(), w: std.f32.max(s.w - x, 200.0), h: std.f32.max(s.h - s.top_h() - s.offer_h() - (if s.term && !s.term_docked() && !s.term_tall { s.term_room().h } else { 0.0 }), 120.0) }
 }
 /// The row that tells of a new version. It has a place of its own under the panes, so that it covers nothing.
 pub fn State.offer_h(s: State) -> f32 { if s.offer is .Some(o) { if o.shown { s.z(44.0) } else { 0.0 } } else { 0.0 } }
@@ -1026,6 +1071,10 @@ pub fn State.offer_h(s: State) -> f32 { if s.offer is .Some(o) { if o.shown { s.
 pub fn State.term_room(s: State) -> codeblood.panes.Rect {
     if s.term_docked() { for (p, r) in s.layout.areas(s.stage()) { if p.tabs.contains(TERM_TAB) { return codeblood.panes.Rect { x: r.x + 4.0, y: r.y + s.tabs_h(), w: r.w - 8.0, h: std.f32.max(r.h - s.tabs_h() - 4.0, 40.0) } } } }
     let x = s.left_w()
+    if s.term_tall {
+        let y = s.top_h() + s.tabs_h()
+        return codeblood.panes.Rect { x, y, w: std.f32.max(s.w - x, 200.0), h: std.f32.max(s.h - y - s.offer_h(), s.z(110.0)) }
+    }
     let h = std.f32.clamp(s.term_h, s.z(110.0), std.f32.max(s.h - s.top_h() - s.z(160.0), s.z(110.0)))
     codeblood.panes.Rect { x, y: s.h - h, w: std.f32.max(s.w - x, 200.0), h }
 }
@@ -1044,7 +1093,7 @@ pub fn State.columns(s: State, v: View) -> Columns {
     let split = s.is_split(v)
     let half = if split { std.f32.floor(v.w * 0.5) } else { 0.0 }
     let code = std.f32.round((if split || !v.goal.path.is_empty() { number } else { number * 2.0 }) + s.cell * 2.0 + 10.0)
-    let turns = if v.goal.path.is_empty() && v.goal.is_here() && !v.since { s.row() * (if v.goal.base is .Unstaged { 2.0 } else { 1.0 }) + s.z(10.0) + RULER } else if s.map_w(v) > 0.0 { s.map_w(v) + RULER } else { 0.0 }
+    let turns = if v.goal.path.is_empty() && v.goal.is_here() { s.row() * (if v.goal.base is .Unstaged { 2.0 } else { 1.0 }) + s.z(10.0) + RULER } else if s.map_w(v) > 0.0 { s.map_w(v) + RULER } else { 0.0 }
     let room = std.f32.max((if split { half } else { v.w }) - code - 18.0 - turns, s.cell)
     Columns { number, code, half, turns, room, cols: std.num.max((room / s.cell).to_u64(), 10) }
 }
@@ -1210,11 +1259,44 @@ pub fn State.branch(s: State, root: str) -> str {
 pub fn State.tab_title(s: State, tab: u64) -> str { if tab == TERM_TAB { "Terminal" } else if s.view_at(tab) is .Some(i) { s.title(s.views[i]) } else { "" } }
 /// What is read, in a few words.
 pub fn State.title(s: State, v: View) -> str {
+    let now = s.title_now(v)
+    // A name or a number alone says that the title isn't known here.
+    if !v.label.title.is_empty() && now == bare_title(v.goal) { v.label.title.clone() } else { now }
+}
+priv fn bare_title(g: Goal) -> str {
+    if g.topic() is .Some(n) { return "#$n" }
+    if g.run().is_some() { return "Run" }
+    match g.base {
+        .Commit(id) => codeblood.repo.brief(id)
+        .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "#$n" } else { "" }
+        _ => ""
+    }
+}
+/// Whether it is a pull request or an issue, or how the run went, as far as is known.
+pub fn State.talk_kind(s: State, v: View) -> Option<TalkKind> {
+    if v.goal.run() is .Some(id) { if s.run_known(id) is .Some(r) { return match r.went { .Well => .Some(.Passed), .Badly => .Some(.Failed), _ => .None } } }
+    let n = v.goal.topic() ?? return v.label.kind
+    if s.topic(n) is .Some(t) { if t.off.is_empty() { return .Some(if t.pull.is_none() { .Issue } else if t.stand is .Merged { .Merged } else { .Pull }) } }
+    v.label.kind
+}
+fn State.label_of(s: State, v: View) -> Label {
+    let title = s.title(v)
+    Label { title: if title == bare_title(v.goal) || bare_title(v.goal).is_empty() || !v.goal.path.is_empty() && v.goal.topic().is_none() && v.goal.run().is_none() { "" } else { title }, kind: s.talk_kind(v) }
+}
+/// Keeps in each tab what stands on it, while what tells it is here.
+fn State.label_tabs(mut s: State) {
+    for i in 0..s.views.len() {
+        let now = s.label_of(s.views[i])
+        if now != s.views[i].label { s.views[i].label = now }
+    }
+}
+priv fn State.title_now(s: State, v: View) -> str {
     if v.goal.is_chart() { return "Graph: ${s.base_title(v.goal)}" }
     if v.goal.topic() is .Some(n) { return s.topic_title(n) }
     if v.goal.run() is .Some(id) { return s.run_title(id) }
     if !v.goal.path.is_empty() { return "${codeblood.patch.name_of(v.goal.path)}${if v.goal.shown { " (preview)" } else { "" }}" }
     if v.pull is .Some(p) { return "#${p.number} ${p.title}" }
+    if v.review is .Some(r) { if r.about is .Some(a) { if !a.words.trim().is_empty() { return a.words.trim().split("\n")[0].clone() } } }
     s.base_title(v.goal)
 }
 /// What a review is of.

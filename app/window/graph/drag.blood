@@ -366,10 +366,10 @@ priv fn Chart.home_of(c: Chart, path: str) -> Pick {
 }
 
 /// What was moved, what that does, and what can be done with it.
-fn Chart.tell_moved(c: Chart, mut out: Vec<ChartRow>, fits: u64, view: u64) {
+fn Chart.tell_moved(c: Chart, mut out: Vec<ChartRow>, view: u64) {
     if c.moves.is_empty() && c.steps.is_empty() { return }
     out.push(.Head("Your moves  ·  ${c.moves.len() + c.steps.len()}"))
-    say(mut out, fits, "Only here in the graph. Nothing is moved on disk.")
+    say(mut out, "Only here in the graph. Nothing is moved on disk.")
     let rows: Vec<ChartRow> = []
     for k in 0..c.moves.len() {
         let m = c.moves[k]
@@ -381,7 +381,7 @@ fn Chart.tell_moved(c: Chart, mut out: Vec<ChartRow>, fits: u64, view: u64) {
     for x in c.steps { rows.push(.Line { label: x.path.clone(), right: if x.was == x.now { "layer ${x.now}" } else { "layer ${x.was} to ${x.now}" }, tell: .Moved, msg: .ChartShow { view, path: x.path.clone() } }) }
     tell_some(mut out, c, view, .Moves, rows)
     let n = c.news
-    if !c.moves.is_empty() { say(mut out, fits, "${count(n.files, "file")} in all, and ${count(n.imports, "import")} to change.") }
+    if !c.moves.is_empty() { say(mut out, "${count(n.files, "file")} in all, and ${count(n.imports, "import")} to change.") }
     if !n.better.is_empty() { out.push(.Line { label: "${count(n.better.len(), "import")} no longer ${if n.better.len() == 1 { "goes" } else { "go" }} against the flow", right: "", tell: .New, msg: .Nothing }) }
     if !n.worse.is_empty() {
         out.push(.Line { label: "${count(n.worse.len(), "import")} now ${if n.worse.len() == 1 { "goes" } else { "go" }} against the flow", right: "", tell: .Odd, msg: .Nothing })

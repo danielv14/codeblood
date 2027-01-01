@@ -28,7 +28,6 @@ fn State.open_down(mut s: State, dir: str) {
     }
     s.lay_names()
 }
-fn State.roll_to_row(mut s: State, k: u64) { s.side_top = std.f32.clamp(seen_row(k, s.side_top, s.side_room() - s.side_row(), s.side_row()), 0.0, s.side_most()) }
 
 fn State.begin_naming(mut s: State, dir: str, folder: bool) {
     if s.project.is_empty() { return }
@@ -48,12 +47,14 @@ fn State.name_it(mut s: State) {
     let path = if n.dir.is_empty() { name } else { "${n.dir}/$name" }
     let wrong = codeblood.repo.misnamed(path)
     if !wrong.is_empty() {
-        s.fault(wrong)
+        s.misname(wrong)
         return
     }
-    s.naming = .Some(Naming { busy: true, ..n.clone() })
+    s.naming = .Some(Naming { busy: true, wrong: "", ..n.clone() })
     s.jobs.push(if n.was.is_empty() { .Make { root: s.project.clone(), path, folder: n.folder } } else { .Rename { root: s.project.clone(), from: n.was.clone(), to: path } })
 }
+/// Says it under the field, where the name is put right. Without a field it is said at the bottom.
+priv fn State.misname(mut s: State, wrong: str) { if s.naming is .Some(n) { s.naming = .Some(Naming { busy: false, wrong: wrong.clone(), ..n.clone() }) } else { s.fault(wrong) } }
 /// What was made. `ignored`: by Git, so that it won't be listed.
 struct Fresh { path: str, folder: bool, ignored: bool }
 /// With a problem the name is still there to be written in another way.
@@ -61,7 +62,7 @@ fn State.made(mut s: State, root: str, x: Fresh, problem: str) {
     let (path, folder) = (x.path.clone(), x.folder)
     if s.naming is .Some(n) { s.naming = if problem.is_empty() || root != s.project { .None } else { .Some(Naming { busy: false, ..n.clone() }) } }
     if !problem.is_empty() {
-        s.fault(problem)
+        s.misname(problem)
         return
     }
     s.after_disk(root)
@@ -102,7 +103,7 @@ fn State.renamed(mut s: State, root: str, names: (str, str), problem: str) {
     let (from, to) = (names.0.clone(), names.1.clone())
     if s.naming is .Some(n) { s.naming = if problem.is_empty() || root != s.project { .None } else { .Some(Naming { busy: false, ..n.clone() }) } }
     if !problem.is_empty() {
-        s.fault(problem)
+        s.misname(problem)
         return
     }
     // What is open goes along, with what isn't saved in it.

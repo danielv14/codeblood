@@ -42,8 +42,16 @@ fn State.begin_seek(mut s: State, mut c: ui.Cmds<Msg>) {
     if s.views[i].text is .Some(t) { if !t.chosen().is_empty() && !t.chosen().contains("\n") { text = t.chosen() } }
     s.finder = .None
     s.seek = .Some(Seek { view: s.views[i].id, how: s.match_ })
+    s.whole = if text.is_empty() { ui.Id.none() } else { seek_id(s.views[i].id) }
     s.seek_for(text)
     c.focus(seek_id(s.views[i].id))
+}
+/// Chooses all the words in the field that asked for it, when the keyboard has come there. Whether it did.
+fn State.choose_whole(mut s: State, mut w: ui.Scene<Msg>) -> bool {
+    if s.whole.is_none() || w.focused() != s.whole { return false }
+    let at = std.mem.replace(mut s.whole, ui.Id.none())
+    let n = if at == finder_id() { if s.finder is .Some(f) { f.text.len() } else { 0 } } else if s.seek is .Some(k) { k.text.len() } else { 0 }
+    n > 0 && w.eph.select(at, 0, n.to_u32())
 }
 /// Looks anew, and goes to the first one from where the reader is.
 fn State.seek_for(mut s: State, text: str) {

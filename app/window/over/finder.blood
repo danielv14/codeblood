@@ -18,6 +18,8 @@ pub fn hub_id() -> ui.Id { ui.key("window").child("side").child("find").child("i
 
 /// The lists that Tab goes through.
 pub const KINDS: [FinderKind; 5] = [.All, .Project, .Changes, .Actions, .Trees]
+/// Whether Tab goes to it.
+pub fn FinderKind.is_turned(k: FinderKind) -> bool { !(k is .Repos | .Heads | .Make) }
 pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and actions", .Project => "Search project", .Changes => "Search changes", .Actions => "Actions", .Trees => "Worktrees", .Repos => "Repositories", .Heads => "Find a branch, or name a new one", .Make => "Name of the new branch" } }
 
 const SHOWN_MOST: u64 = 400
@@ -81,7 +83,7 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
                 }
                 f.all = sure
                 f.all.append_move(move weak)
-                f.all.push(Item { label: "Search the project for “$text”", right: key("⇧F"), group: "Search", msg: .Finder(.Project) })
+                f.all.push(Item { label: "Search the project for “$text”", right: key("⇧F"), group: "Search", msg: .FinderFor(text.clone()) })
             }
         }
     }
@@ -273,7 +275,9 @@ priv fn State.changes_with(s: State, text: str) -> Vec<Item> {
     let low = std.text.ascii_lower_str(text)
     let exact = low != text
     let own = !s.views[i].goal.path.is_empty()
-    for f in s.views[i].list { for l in f.lines { if !own && l.kind is .Same { continue } else if (if exact { l.text.contains(text) } else { std.text.ascii_lower_str(l.text).contains(low) }) {
+    // Also what is read, when the page leaves that out.
+    let all = if s.views[i].since && s.views[i].review is .Some(r) { if s.look.smart { [r.files[k].clone() for (k, _) in r.order if k < r.files.len()] } else { r.files.clone() } } else { s.views[i].list.clone() }
+    for f in all { for l in f.lines { if !own && l.kind is .Same { continue } else if (if exact { l.text.contains(text) } else { std.text.ascii_lower_str(l.text).contains(low) }) {
         let (old, line) = codeblood.page.place_of(l)
         out.push(Item { label: l.text.trim(), detail: "$line", right: if own { "" } else if old { "−" } else { "+" }, group: f.path.clone(), code: true, msg: if own { .Open { path: f.path.clone(), line, col: 1 } } else { .ToLine { path: f.path.clone(), old, line } } })
         if out.len() >= SHOWN_MOST { return out }

@@ -285,6 +285,11 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
                     dressed = turns < WARM
                 }
             }
+            let (size, ends): (f32, Vec<f32>) = (LETTERS_AT, [])
+            if ui.host_field_offsets(window, std.bytes.of_str(LETTERS), size, ui.Font.sized(size, MEDIUM).measure_key().to_u64(), [k for k in 0..LETTERS.len() + 1], mut ends) == LETTERS.len() + 1 {
+                let all = [(ends[k + 1] - ends[k]).abs() / size for k in 0..LETTERS.len()]
+                if all != s.letters { tell(mut r, mut s, .Letters(all)) }
+            }
         }
         if std.mem.replace(mut s.seek_fonts, false) {
             let (app, code): (Vec<str>, Vec<str>) = ([], [])
@@ -363,8 +368,10 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
             let slot = move x
             let (now, rolled) = follow(mut slot.session.scene, focus)
             focus = now
+            let chose = s.choose_whole(mut slot.session.scene)
+            if std.mem.replace(mut s.talk_roll, .None) is .Some((view, dy)) { if roll_talk(mut slot.session.scene, view, dy, ui.WindowHost.now_ns()) { rolled = true } }
             r.restore_slot(n, move slot)
-            if rolled || now != s.keyed {
+            if rolled || chose || now != s.keyed {
                 s.keyed = now
                 turns = std.num.min(turns, WARM - 2)
                 r.invalidate(ui.app.MAIN)
@@ -464,6 +471,12 @@ priv fn follow(mut w: ui.Scene<Msg>, was: ui.Id) -> (ui.Id, bool) needs { ui.Win
     (id, w.set_host_scroll(of, y, .Settled, ui.WindowHost.now_ns()))
 }
 
+/// Rolls a conversation. The window stops it at the ends.
+fn roll_talk(mut w: ui.Scene<Msg>, view: u64, dy: f32, now: u64) -> bool {
+    let of = talk_id(view)
+    w.set_host_scroll(of, std.f32.max(w.scroll_of(of) + dy, 0.0), .Settled, now)
+}
+
 /// Hands the terminals what was typed, and the window what they wrote. Whether it looks different, and in how many
 /// milliseconds they want to be looked after again.
 priv fn terminals(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut terms: codeblood.term.Terms, home: str) -> (bool, Option<u64>) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
@@ -525,6 +538,9 @@ priv const SPIN_NS: u64 = 125_000_000
 
 /// Ten letters, to see how wide one is.
 priv const TEN: str = "0000000000"
+/// All that `State.letters` has, and the size they are measured at.
+priv const LETTERS: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+priv const LETTERS_AT: f32 = 13.0
 
 priv fn dress(mut w: ui.Window, l: codeblood.look.Look) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let dir = fonts_dir()

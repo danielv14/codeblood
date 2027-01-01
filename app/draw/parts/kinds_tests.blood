@@ -19,3 +19,7 @@ test "a file of a kind that isn't known has the page" {
     assert file_sign("x.zzz") == .File
     assert file_sign("x.") == .File
 }
+test "a long name keeps what comes last in it" {
+    assert at_most(["No open", "pull requests", "match", "\u{201c}a", "b\u{201d}"], 3) == ["No open", "pull requests", "match \u{201c}a b\u{201d}"]
+    assert at_most(["No files", "yet"], 3) == ["No files", "yet"]
+}

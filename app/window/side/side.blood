@@ -1,4 +1,4 @@
-/// The rows of the side bar, whatever is listed in it. All are equally high.
+/// The rows of the side bar, whatever is listed in it, and where each of them stands.
 namespace codeblood
 
 pub enum SideRow {
@@ -14,6 +14,8 @@ pub enum SideRow {
     File { depth: u64, name: str, path: str }
     /// Where the name of a new one is written, or another one for what is there.
     Naming { depth: u64, folder: bool }
+    /// Why it can't be called that, under it.
+    Misnamed { depth: u64, why: str }
     Commit(u64)
     /// A file with problems, and one of these by its place in the report.
     Bad { name: str, dir: str, count: u64 }
@@ -22,6 +24,8 @@ pub enum SideRow {
     /// The head of what is staged or of what isn't, and a file in it by its place there.
     Pile { staged: bool, count: u64 }
     Pending { staged: bool, at: u64 }
+    /// Why GitHub gave nothing, in words and with the way out of it.
+    Trouble(str)
     /// Something to press.
     Deed { label: str, msg: Msg }
 }
@@ -41,7 +45,7 @@ fn State.unfold_here(mut s: State) {
         let _ = s.folders.insert("+$at")
     }
     s.lay_names()
-    if s.name_rows.find_index({ r => r.file.is_some() && r.path == path }) is .Some(k) { s.side_top = std.f32.clamp(seen_row(k, s.side_top, s.side_room() - s.side_row(), s.side_row()), 0.0, s.side_most()) }
+    if s.name_rows.find_index({ r => r.file.is_some() && r.path == path }) is .Some(k) { s.roll_to_row(k) }
 }
 
 pub fn State.side_list(s: State) -> Vec<SideRow> {
@@ -79,12 +83,12 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
         .Files => {
             let new = s.naming_row()
             if s.names_of == root { for k in 0..s.name_rows.len() {
-                if new is .Some((at, depth, folder)) { if at == k { out.push(.Naming { depth, folder }) } }
+                if new is .Some((at, depth, folder)) { if at == k { s.push_naming(mut out, depth, folder) } }
                 if s.naming is .Some(n) { if n.was == s.name_rows[k].path { continue } }
                 let r = s.name_rows[k]
                 out.push(if r.file.is_some() { .File { depth: r.depth, name: r.name.clone(), path: r.path.clone() } } else { .Folder { depth: r.depth, name: r.name.clone(), path: "+${r.path}", open: r.open } })
             } }
-            if new is .Some((at, depth, folder)) { if s.names_of != root || s.name_rows.is_empty() || at >= s.name_rows.len() { out.push(.Naming { depth, folder }) } }
+            if new is .Some((at, depth, folder)) { if s.names_of != root || s.name_rows.is_empty() || at >= s.name_rows.len() { s.push_naming(mut out, depth, folder) } }
         }
         .Commits => if s.commits_of == root {
             if s.commits.is_empty() { return [.Word(if s.commits_busy { "Searching" } else if s.commits_for.is_empty() { "Nothing is committed yet" } else { "None with these words, by that name or number" })] }
@@ -138,6 +142,11 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
     out
 }
 
+priv fn State.push_naming(s: State, mut out: Vec<SideRow>, depth: u64, folder: bool) {
+    out.push(.Naming { depth, folder })
+    if s.naming is .Some(n) { if !n.wrong.is_empty() { out.push(.Misnamed { depth, why: n.wrong.clone() }) } }
+}
+
 /// "2 errors, 1 warning, 3 files to format"
 pub fn told_problems(r: codeblood.checks.Report) -> str {
     let wrong = [1u64 for p in r.problems if p.grave is .Wrong].len()
@@ -148,6 +157,17 @@ pub fn told_problems(r: codeblood.checks.Report) -> str {
     if careful > 0 { out.push(count(careful, "warning")) }
     if form > 0 { out.push("${count(form, "file")} to format") }
     std.text.join(out, ", ")
+}
+/// Whether more than one person wrote the commits in the list. Otherwise it says nothing on a row who did.
+pub fn State.many_wrote(s: State) -> bool { s.commits.any({ c => c.who != s.commits[0].who }) }
+/// Who wrote them, the one who wrote the oldest first, so that nobody gets another colour when a commit comes.
+pub fn State.writers(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for k in 0..s.commits.len() {
+        let who = s.commits[s.commits.len() - 1 - k].who
+        if !out.contains(who) { out.push(who.clone()) }
+    }
+    out
 }
 /// The newest commits are those that the server lacks.
 pub fn State.unpushed(s: State, n: u64) -> bool {
@@ -206,8 +226,7 @@ priv fn State.branch_list(s: State) -> Vec<SideRow> {
     let off = if s.pulls is .Some(p) { p.off.clone() } else { ASKING.clone() }
     if !off.is_empty() {
         out.push(.Label("Pull requests"))
-        out.push(.Word(off.clone()))
-        if off.contains("gh auth login") { out.push(.Deed { label: "Sign in from the terminal", msg: .SignIn }) } else if off == codeblood.github.NO_ANSWER { out.push(.Deed { label: "Try again", msg: .Fetch }) }
+        out.push(if off == ASKING { .Word(off) } else { .Trouble(off) })
     } else if s.pulls is .Some(p) { if p.total > p.all.len() { out.push(.Deed { label: "All ${p.total} pull requests", msg: .Side(.Hub) }) } }
     out
 }
@@ -232,7 +251,10 @@ pub fn State.side_most(s: State) -> f32 {
     match s.side {
         .Hub => s.hub_most()
         .Graph => if s.chart_here() is .Some(k) { std.f32.max(s.chart_long(s.charts[k]) - s.side_room(), 0.0) } else { 0.0 }
-        _ => std.f32.max(s.side_list().len().to_f32() * s.side_row() - s.side_room(), 0.0)
+        _ => {
+            let all = s.side_list()
+            std.f32.max(s.side_y(all, all.len()) - s.side_room(), 0.0)
+        }
     }
 }
 /// How far it is. The hub and each graph keep a place of their own, so that `side_top` is still that of the code when one comes back.
@@ -266,11 +288,100 @@ fn State.roll_side_to(mut s: State, y: f32) {
 /// The room for the rows.
 pub fn State.side_room(s: State) -> f32 { std.f32.max(s.h - s.top_h() - s.side_head_h() - s.sift_h() - s.send_h() - s.work_h(), s.side_row()) }
 
-/// How far a list is rolled so that row `at` is in sight.
-pub fn seen_row(at: u64, top: f32, room: f32, row: f32) -> f32 {
-    seen_at(at.to_f32() * row, row, top, room)
+/// How high a row is. A heading has air over it, as much in every list.
+pub fn State.side_row_h(s: State, r: SideRow) -> f32 {
+    match r {
+        .Label(_) | .Pile { .. } => s.z(HEAD_H)
+        .Problem(n) => s.side_row() + (s.problem_rows(n).len() - 1).to_f32() * s.z(LINE_MORE)
+        .Trouble(off) => s.trouble_h(off)
+        .Misnamed { depth, why } => s.misnamed_rows(depth, why).len().to_f32() * s.z(LINE_MORE) + s.z(6.0)
+        _ => s.side_row()
+    }
 }
-/// The same for what is `high` and begins at `y`.
+/// A heading in a list, here and in the hub.
+pub const HEAD_H: f32 = 34.0
+/// What a row grows by when its words go on in a second line.
+pub const LINE_MORE: f32 = 18.0
+/// Where row `k` begins, from the top of the first one.
+pub fn State.side_y(s: State, all: Vec<SideRow>, k: u64) -> f32 {
+    let y: f32 = 0.0
+    for i in 0..std.num.min(k, all.len()) { y += s.side_row_h(all[i]) }
+    y
+}
+/// The row that is so far down, and where it begins. Under the last one it is as many as there are.
+pub fn State.side_row_at(s: State, all: Vec<SideRow>, down: f32) -> (u64, f32) {
+    let y: f32 = 0.0
+    for k in 0..all.len() {
+        let low = y + s.side_row_h(all[k])
+        if down < low { return (k, y) }
+        y = low
+    }
+    (all.len(), y)
+}
+/// Rolls the list until the row is in sight, with one more under it.
+fn State.roll_to_row(mut s: State, k: u64) {
+    let all = s.side_list()
+    if k >= all.len() { return }
+    s.side_top = std.f32.clamp(seen_at(s.side_y(all, k), s.side_row_h(all[k]), s.side_top, s.side_room() - s.side_row()), 0.0, s.side_most())
+}
+/// Keeps rows in sight when they take less room.
+fn State.hold_side(mut s: State) { if s.side_top > 0.0 && !(s.side is .Hub | .Graph) { s.side_top = std.f32.min(s.side_top, s.side_most()) } }
+
+/// How wide words are in the font of the program. It is known without a window, so that the height of a row is too.
+pub fn State.long(s: State, words: str, size: f32) -> f32 {
+    let out: f32 = 0.0
+    for c in words.chars() {
+        let n: u32 = c
+        // What isn't measured is as wide as most letters, and a picture as two of them.
+        let k: u64 = if n >= 32 && n < 127 { (n - 32).to_u64() } else { 78 }
+        out += (if k < s.letters.len() { s.letters[k] } else { LETTER_W }) * (if n >= 0x2e80 { 2.0 } else { 1.0 })
+    }
+    out * size * s.look.scale()
+}
+const LETTER_W: f32 = 0.54
+/// Words broken into lines that are at most `w` wide. The last of `most` lines takes all that is left, and is cut where it is drawn.
+pub fn State.broken(s: State, words: str, size: f32, w: f32, most: u64) -> Vec<str> {
+    let all = words.trim().replace("\n", " ")
+    let out: Vec<str> = []
+    let now = ""
+    for x in all.split(" ") {
+        let longer = if now.is_empty() { x.clone() } else { "$now $x" }
+        if !now.is_empty() && out.len() + 1 < most && s.long(longer, size) > w {
+            out.push(now)
+            now = x.clone()
+        } else { now = longer }
+    }
+    out.push(now)
+    out
+}
+/// Under the field and as wide as it.
+pub fn State.misnamed_rows(s: State, depth: u64, why: str) -> Vec<str> { s.broken(why, 12.0, s.side_w() - s.z(EDGE * 2.0 + 52.0) - depth.to_f32() * s.z(12.0), 4) }
+/// What GitHub gave instead of a list, among the rows: why, and the buttons under each other where they have no room beside each other.
+/// What the first button says already is left out.
+pub fn State.trouble_rows(s: State, off: str) -> Vec<str> {
+    let x = trouble(off)
+    s.broken(if off.contains("gh auth login") { x.more } else { "${x.name}. ${x.more}" }, 12.0, s.side_w() - s.z(EDGE * 2.0 + 16.0), 5)
+}
+pub fn State.trouble_deeds(s: State, off: str) -> Vec<Vec<Deed>> {
+    let all = trouble(off).deeds
+    let long = s.z(16.0) - s.z(8.0)
+    for d in all { long += s.long(d.label, 12.0) + s.z(28.0) }
+    if all.is_empty() { [] } else if long > s.side_w() - s.z(EDGE * 2.0) { [[d.clone()] for d in all] } else { [all] }
+}
+fn State.trouble_h(s: State, off: str) -> f32 { s.trouble_rows(off).len().to_f32() * s.z(LINE_MORE) + s.trouble_deeds(off).len().to_f32() * s.z(TROUBLE_DO) }
+pub const TROUBLE_DO: f32 = 34.0
+/// What a problem is, in one line or two.
+pub fn State.problem_rows(s: State, n: u64) -> Vec<str> {
+    let root = s.root()
+    for c in s.checked { if c.root == root { if c.report is .Some(r) { if n < r.problems.len() {
+        let p = r.problems[n]
+        let right = if p.grave is .Form { 0.0 } else { s.long("line ${p.line}", 12.0) + s.z(8.0) }
+        return s.broken(p.words, 12.0, s.side_w() - s.z(EDGE * 2.0 + 48.0) - right, 2)
+    } } } }
+    [""]
+}
+
+/// How far a list is rolled so that what is `high` and begins at `y` is in sight.
 fn seen_at(y: f32, high: f32, top: f32, room: f32) -> f32 { if y < top { y } else if y + high > top + room { y + high - room } else { top } }
 
 /// The latest made first.

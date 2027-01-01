@@ -80,3 +80,16 @@ test "chosen files are committed, sent to a branch of the same name, and brought
         t.close()?
     }
 }
+
+test "a server that isn't there is told from none at all, without what is secret in its address" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main a && cd a && git config user.name t && git config user.email t@t && echo a > a && git add . && git commit -qm a")
+        assert push("$top/a") == NO_SERVER && fetch("$top/a") == NO_SERVER
+        sh("$top/a", "git remote add origin ../gone")
+        assert push("$top/a") == "The server of this repository can't be found: ../gone" && fetch("$top/a") == push("$top/a")
+        t.close()?
+    }
+    assert bare_address("https://me:secret@host/a/b@c.git") == "https://host/a/b@c.git" && bare_address("git@host:a/b.git") == "git@host:a/b.git" && bare_address("https://host/a") == "https://host/a"
+}

@@ -44,6 +44,23 @@ test "the graph tells what was changed and what goes against the flow" {
     assert !graph_rows(s).contains("# This change")
 }
 
+test "what couldn't be followed is no proof that nothing uses it, and long words go on in another row" {
+    let s = graph_open()
+    s.charts[0].graph.links = []
+    s.charts[0].plan.flows = []
+    s.charts[0].inside = []
+    s.look.side = 640
+    assert graph_rows(s).contains("Nothing else uses what was changed.") && graph_rows(s).contains("# No links go against the flow")
+    s.charts[0].graph.lost = 2
+    assert graph_rows(s).contains("No use of what was changed was found.") && graph_rows(s).contains("# No link that was found goes against the flow")
+    // With large letters none of it is cut.
+    s.look.side = 240
+    s.look.app_size = 20
+    let w = s.side_w() - s.z(40.0)
+    for r in s.chart_rows(s.charts[0], page(s).id) { if r is .Words(words) | .Head(words) { assert s.long(words, 12.0) <= w } }
+    assert std.text.join(graph_rows(s), " ").contains("No use of what was changed was found.")
+}
+
 test "a press chooses a file, another lets go of it, and two open it" {
     let s = graph_open()
     graph_press(mut s, "src/core/exec.ts")

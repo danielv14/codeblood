@@ -62,6 +62,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⌘W` | Close the tab. It never closes the window; on a Mac `⇧⌘W` does |
 | `⌘1` to `⌘6` | Files, changes, branches, pull requests and issues, commits, problems |
 | `J` / `K`, `N` / `P` | Next and previous change, file |
+| `J` / `K`, arrows, space | Roll a conversation, until you go to the box under it |
 | `R` / `U` | Mark as read and go on / only what is new since then |
 | `S` | Old and new side by side |
 | `C` | Note on the line under the pointer |

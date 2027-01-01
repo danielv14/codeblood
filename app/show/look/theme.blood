@@ -57,8 +57,6 @@ pub enum Hue {
     Found
     OnFound
     OnFoundNow
-    /// Drawn thinly behind words that are not written again.
-    Glow
     /// What a note says.
     Note
     /// A number that asks for nothing.
@@ -90,13 +88,15 @@ pub fn Theme.rgb(t: Theme, h: Hue) -> u32 {
     match t {
         .Own => own(h)
         .Latte => LATTE.light(h)
-        .Frappe => FRAPPE.dark(h)
+        .Frappe => FRAPPE.pale(h)
         .Macchiato => MACCHIATO.dark(h)
         .Mocha => MOCHA.dark(h)
     }
 }
 /// So much of `h` over the ground of the code: 1 is all of it.
 pub fn Theme.faded(t: Theme, h: Hue, part: f32) -> u32 { mix(t.rgb(.Back), t.rgb(h), part) }
+/// The same colour for the words of a line that are others than before: their ground is so strong that it is closer to that of text.
+pub fn Theme.clear(t: Theme, h: Hue) -> u32 { mix(t.rgb(h), t.rgb(.Text), 0.6) }
 /// How strong something that is drawn thinly has to be. The window blends as light does, where a little of a colour shows at once on
 /// a dark ground and hardly at all on a light one.
 pub fn Theme.strength(t: Theme, a: f32) -> f32 { if t.is_light() { std.f32.sqrt(a) } else { a } }
@@ -111,6 +111,11 @@ pub fn Theme.veil(t: Theme, a: f32) -> (u32, f32) {
         .Mocha => (MOCHA.text, a * a * 0.42)
     }
 }
+/// How much a row is lifted: under the pointer, when it is chosen, and when it is both. More than this takes the small words on it
+/// below what can be read, see the tests.
+pub const ROW_OVER: f32 = 0.17
+pub const ROW_ON: f32 = 0.22
+pub const ROW_BOTH: f32 = 0.24
 /// How much a shadow or what lies behind a question darkens.
 pub fn Theme.shade(t: Theme, a: f32) -> f32 { if t.is_light() { a * 0.45 } else { a } }
 /// The sixteen colours of a terminal.
@@ -143,7 +148,7 @@ priv fn own(h: Hue) -> u32 {
         .Body => 0xd3d6dc
         .Soft => 0xc9cdd4
         .Dim => 0xa8aeb8
-        .Faint => 0x828892
+        .Faint => 0x8d939d
         .Out => 0x565b64
         .Accent | .Caret | .Chosen => 0x8aa4ff
         .AccentOver => 0xa3b7ff
@@ -153,7 +158,7 @@ priv fn own(h: Hue) -> u32 {
         .Gone => 0xf07178
         .GoneOver => 0xff8f95
         .GoneDown => 0xd95f67
-        .Amber | .Glow => 0xe3b566
+        .Amber => 0xe3b566
         .Shifted => 0xcf8be8
         .BandAdded => 0x11211a
         .BandGone => 0x27161a
@@ -241,24 +246,26 @@ priv fn Flavour.dark(f: Flavour, h: Hue) -> u32 {
         .Over => mix(f.base, f.surface0, 0.7)
         .Text | .Body | .OnFound | .Note => f.text
         .Soft => f.subtext1
-        .Dim => f.subtext0
-        // The guide has overlay 1 for what is faint and for the numbers of lines. On the lighter of these grounds that can't be read.
-        .Faint | .Comment | .Punctuation | .Chosen => f.overlay2
+        // The guide has overlay 1 for what is faint and for the numbers of lines. On a row that is chosen that can't be read.
+        .Dim => mix(f.subtext0, f.subtext1, 0.4)
+        .Faint => mix(f.overlay2, f.subtext0, 0.6)
+        .Comment | .Punctuation => mix(f.overlay2, f.subtext0, 0.3)
+        .Chosen => f.overlay2
         .Out => f.overlay0
         .Accent | .Function => f.blue
         .AccentOver => mix(f.blue, f.text, 0.35)
         .AccentDown => mix(f.blue, f.base, 0.2)
         .OnAccent | .OnFoundNow => f.crust
         .Added | .Written => f.green
-        .Gone => f.red
+        .Gone => mix(f.red, WHITE, 0.05)
         .GoneOver => mix(f.red, f.text, 0.35)
         .GoneDown => mix(f.red, f.base, 0.2)
-        .Amber | .Type | .Glow => f.yellow
+        .Amber | .Type => f.yellow
         .Shifted | .Keyword => f.mauve
-        .BandAdded => mix(f.base, f.green, 0.12)
-        .BandGone => mix(f.base, f.red, 0.14)
-        .WordAdded => mix(f.base, f.green, 0.26)
-        .WordGone => mix(f.base, f.red, 0.3)
+        .BandAdded => mix(f.base, f.green, 0.09)
+        .BandGone => mix(f.base, f.red, 0.11)
+        .WordAdded => mix(f.base, f.green, 0.2)
+        .WordGone => mix(f.base, f.red, 0.24)
         .Current => mix(f.base, f.blue, 0.18)
         .Incoming => mix(f.base, f.mauve, 0.18)
         .Mark => f.surface0
@@ -275,30 +282,65 @@ priv fn Flavour.dark(f: Flavour, h: Hue) -> u32 {
         .Far => mix(f.base, f.lavender, 0.5)
     }
 }
+/// Frappé has the lightest of the dark grounds, so there the words are a step lighter, and what lies over the rest a little darker.
+priv fn Flavour.pale(f: Flavour, h: Hue) -> u32 {
+    match h {
+        .Raised => mix(f.base, f.surface0, 0.15)
+        .Over => mix(f.base, f.surface0, 0.45)
+        .Soft => mix(f.subtext1, f.text, 0.5)
+        .Dim => mix(f.subtext1, f.text, 0.2)
+        .Faint => mix(f.subtext0, f.subtext1, 0.35)
+        .Comment | .Punctuation => mix(f.overlay2, f.subtext0, 0.9)
+        .Function => mix(f.blue, WHITE, 0.08)
+        .BandAdded => mix(f.base, f.green, 0.08)
+        .BandGone => mix(f.base, f.red, 0.1)
+        .WordAdded => mix(f.base, f.green, 0.18)
+        .WordGone => mix(f.base, f.red, 0.21)
+        .Accent => mix(f.blue, WHITE, 0.12)
+        .AccentOver => mix(f.blue, WHITE, 0.35)
+        .AccentDown => f.blue
+        .Gone => mix(f.red, WHITE, 0.23)
+        .GoneOver => mix(f.red, WHITE, 0.4)
+        .GoneDown => f.red
+        .Shifted => mix(f.mauve, WHITE, 0.12)
+        _ => f.dark(h)
+    }
+}
+priv const WHITE: u32 = 0xffffff
 /// Most of Latte's colours are too light for words on its light grounds. There they are darkened as little as it takes, so they keep
 /// their hue.
 priv fn Flavour.light(f: Flavour, h: Hue) -> u32 {
     match h {
-        .Side => f.crust
+        .Side => mix(f.crust, f.mantle, 0.5)
         .Raised | .Over => f.mantle
-        .Body | .Soft => mix(f.text, f.subtext1, 0.4)
-        .Dim => f.subtext1
-        .Faint | .Comment | .Punctuation => mix(0, f.subtext0, 0.93)
-        .Accent | .Function => mix(0, f.blue, 0.92)
-        .AccentOver => mix(0, f.blue, 0.84)
-        .AccentDown => mix(0, f.blue, 0.74)
+        .Body | .Soft => mix(f.text, f.subtext1, 0.15)
+        .Dim => mix(f.text, f.subtext1, 0.45)
+        .Faint => mix(0, f.subtext1, 0.97)
+        .Comment | .Punctuation => mix(0, f.subtext0, 0.88)
+        .Accent => mix(0, f.blue, 0.82)
+        .AccentOver => mix(0, f.blue, 0.74)
+        .AccentDown => mix(0, f.blue, 0.64)
+        .Function => mix(0, f.blue, 0.87)
         .OnAccent | .OnFoundNow => f.base
-        .Added | .Written => mix(0, f.green, 0.75)
-        .GoneOver => mix(0, f.red, 0.88)
-        .GoneDown => mix(0, f.red, 0.76)
-        .Amber | .Type => mix(0, f.yellow, 0.65)
-        .Constant | .Clay => mix(0, f.peach, 0.7)
-        .Property => mix(0, f.lavender, 0.72)
-        .Operator | .Sky => mix(0, f.sky, 0.68)
+        .Added => mix(0, f.green, 0.66)
+        .Written => mix(0, f.green, 0.7)
+        .Gone => mix(0, f.red, 0.88)
+        .GoneOver => mix(0, f.red, 0.8)
+        .GoneDown => mix(0, f.red, 0.7)
+        .Amber => mix(0, f.yellow, 0.58)
+        .Type => mix(0, f.yellow, 0.61)
+        .Shifted => mix(0, f.mauve, 0.88)
+        .Found => mix(f.base, f.yellow, 0.4)
+        .Constant | .Clay => mix(0, f.peach, 0.66)
+        .Keyword => mix(0, f.mauve, 0.91)
+        .Property => mix(0, f.lavender, 0.68)
+        .Operator | .Sky => mix(0, f.sky, 0.64)
         .Pink => mix(0, f.pink, 0.66)
-        .Glow => f.yellow
         .Chosen => f.overlay0
-        .WordGone => mix(f.base, f.red, 0.26)
+        .BandAdded => mix(f.base, f.green, 0.11)
+        .BandGone => mix(f.base, f.red, 0.09)
+        .WordAdded => mix(f.base, f.green, 0.25)
+        .WordGone => mix(f.base, f.red, 0.19)
         .Badge => f.surface0
         .Ground => f.surface0
         .Squares => f.surface1

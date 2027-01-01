@@ -144,8 +144,8 @@ fn State.tab_sign(s: State, id: u64) -> Sign {
     let i = s.view_at(id) ?? return .File
     let g = s.views[i].goal
     if g.is_chart() { return .Graph }
-    if g.topic() is .Some(n) { return if s.topic(n) is .Some(t) { if !t.off.is_empty() { .Talk } else if t.pull.is_some() { if t.stand is .Merged { .Merged } else { .Pull } } else { .Issue } } else { .Talk } }
-    if g.run() is .Some(n) { return if s.run_known(n) is .Some(r) { run_look(r).0 } else { .Runs } }
+    if g.topic().is_some() { return match s.talk_kind(s.views[i]) { .Some(.Pull) => .Pull, .Some(.Merged) => .Merged, .Some(.Issue) => .Issue, _ => .Talk } }
+    if g.run() is .Some(n) { return if s.run_known(n) is .Some(r) { run_look(r).0 } else { match s.talk_kind(s.views[i]) { .Some(.Passed) => .Check, .Some(.Failed) => .Alert, _ => .Runs } } }
     if !g.path.is_empty() { return file_sign(g.path) }
     match g.base { .Commit(_) => .Commits, .Ref { .. } => .Pull, _ => .Changes }
 }
@@ -244,9 +244,9 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             let main = x.goal.base is .Branch
             let part = x.goal.is_part()
             let root = x.goal.root.clone()
-            left.push(Tool { key: "all", label: "Whole branch", what: .Some(.Branch), msg: .Visit { goal: Goal { root: root.clone() }, keep: false }, how: Look_ { on: main, quiet: !main }, rank: if main { 9 } else { 7 }, tip: if x.review is .Some(r) { if main && !r.against.is_empty() { "All changes since ${r.against}" } else { "" } } else { "" } })
-            left.push(Tool { key: "now", label: "Uncommitted", what: .Some(.Changes), msg: .Visit { goal: Goal { root, base: .Uncommitted }, keep: false }, how: Look_ { on: !main && !part, quiet: main || part }, rank: if main { 7 } else { 9 } })
-            if part { left.push(Tool { key: "part", label: if x.goal.base is .Staged { "Staged" } else { "Not staged" }, how: Look_ { rgb: TEXT }, rank: 9 }) }
+            left.push(Tool { key: "all", label: "Whole branch", what: .Some(.Branch), msg: .Visit { goal: Goal { root: root.clone() }, keep: false }, how: Look_ { on: main, quiet: !main }, rank: CHOICE, tip: if x.review is .Some(r) { if main && !r.against.is_empty() { "All changes since ${r.against}" } else { "" } } else { "" } })
+            left.push(Tool { key: "now", label: "Uncommitted", what: .Some(.Changes), msg: .Visit { goal: Goal { root, base: .Uncommitted }, keep: false }, how: Look_ { on: !main && !part, quiet: main || part }, rank: CHOICE })
+            if part { left.push(Tool { key: "part", label: if x.goal.base is .Staged { "Staged" } else { "Not staged" }, msg: .Front(x.id), how: Look_ { on: true }, rank: CHOICE }) }
         }
         .Commit(id) => {
             left.push(Tool { key: "id", label: "Commit ${codeblood.repo.brief(id)}", what: .Some(.Commits), rank: 9 })
@@ -258,8 +258,10 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     // First how one reads it, then what others say, and last what comes after it.
     if all > 0 {
         if !x.goal.is_part() {
-            right.push(Tool { key: "n", label: "$done of $all read", how: Look_ { rgb: if done == all { ADDED } else { DIM } }, rank: 3 })
-            if done > 0 || x.since { right.push(Tool { key: "since", label: "Only unread", msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since }, rank: 2, tip: if x.since { "Show all of it" } else { "Hide what is marked as read" } }) }
+            right.push(Tool { key: "n", label: "$done of $all read", widest: "${"0".repeat("$all".len())} of $all read", how: Look_ { rgb: if done == all { ADDED } else { DIM } }, rank: 3 })
+            // It has its place also when nothing is read, or the buttons would move when a file is marked.
+            let none = done == 0 && !x.since
+            right.push(Tool { key: "since", label: "Only unread", what: .Some(.Sift), msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since, off: none }, rank: 1, tip: if none { "Nothing is marked as read" } else if x.since { "Show all of it" } else { "Hide what is marked as read" } })
         }
         right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "Where in the code these changes are" })
         right.push(Tool { key: "up", what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 4 })
@@ -269,32 +271,33 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     }
     if s.number_of(x) is .Some(n) { right.append_cloned(talk_tools(s, n, x.number().is_none())) }
     if x.goal.base is .Ref { .. } { if tree_tool(s, x.pull) is .Some(y) { right.push(y) } }
-    if x.goal.is_here() && !(x.goal.base is .Branch) && !s.writes() { right.push(Tool { key: "send", label: "Commit", what: .Some(.Commits), msg: .Sending, how: Look_ { quiet: true }, rank: 6 }) }
-    if s.theirs(x) { right.push(Tool { key: "ask", label: "Review with Claude", what: .Some(.Terminal), msg: .AskReview, how: Look_ { quiet: true }, rank: 1 }) }
+    if x.goal.is_here() && !(x.goal.base is .Branch) && !s.writes() && (all > 0 || x.goal.is_part() && s.has_turns()) { right.push(Tool { key: "send", label: "Commit", what: .Some(.Commits), msg: .Sending, how: Look_ { quiet: true }, rank: 6 }) }
+    if s.theirs(x) { right.push(Tool { key: "ask", label: "Review with Claude", what: .Some(.Terminal), msg: .AskReview, how: Look_ { quiet: true }, rank: 3 }) }
     if x.pull.is_some() && (if x.review is .Some(r) { r.problem.is_empty() || !r.files.is_empty() } else { false }) {
         let own = if x.pull is .Some(p) { p.mine } else { false }
-        right.push(Tool { key: "end", label: if own { "Comment" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, keys: key("Enter"), rank: 9 })
+        right.push(Tool { key: "end", label: if own { "Comment" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, keys: key("Enter"), rank: CHOICE })
     }
     draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
 }
 
 // Under the panes
 
-/// `of`: what it is a row for, which stays lit while the list that the other button opened there is open.
-fn row_style(mut v: ui.View<Msg>, s: State, on: bool, id: ui.Id = ui.Id.none(), of: Option<Thing> = .None) -> ui.StyleId {
-    let over = s.veil(if on { 0.34 } else { ROW_OVER })
+/// `of`: what it is a row for, which stays lit while the list that the other button opened there is open. `lift`: what the
+/// pointer does to one that isn't chosen.
+fn row_style(mut v: ui.View<Msg>, s: State, on: bool, id: ui.Id = ui.Id.none(), of: Option<Thing> = .None, lift: f32 = ROW_OVER) -> ui.StyleId {
+    let over = s.veil(if on { codeblood.look.ROW_BOTH } else { lift })
     let under = !id.is_none() && v.hover_within(id)
-    let base = ui.Style { radius: s.z(5.0), bg: .Some(if under || of.is_some() && (if s.menu is .Some(m) { m.on == of } else { false }) { over } else if on { s.veil(0.26) } else { clear() }), hover_bg: .Some(over), pressed_bg: .Some(s.veil(0.38)) }
+    let base = ui.Style { radius: s.z(5.0), bg: .Some(if under || of.is_some() && (if s.menu is .Some(m) { m.on == of } else { false }) { over } else if on { s.veil(codeblood.look.ROW_ON) } else { clear() }), hover_bg: .Some(over), pressed_bg: .Some(s.veil(if on { ROW_OVER } else { codeblood.look.ROW_BOTH })) }
     let ring = ringed(s, base)
     // The ring is for the keyboard. With the pointer in the window a row that is pressed would have it too, also while one drags away from it.
     v.style(if v.hover_within(ui.key("window")) { ui.Style { pressed_border: .Some(clear()), ..ring } } else { ring })
 }
 /// A row under the pointer. It is fainter than the one that is chosen.
-const ROW_OVER: f32 = 0.21
+const ROW_OVER: f32 = codeblood.look.ROW_OVER
 
 /// Words that can be pressed.
 fn press(mut v: ui.View<Msg>, s: State, key: str, words: str, rgb: codeblood.look.Hue, move msg: Msg) {
-    v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(0.22)), pressed_bg: .Some(s.veil(0.3)) })) }) { v =>
+    v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(codeblood.look.ROW_ON)), pressed_bg: .Some(s.veil(ROW_OVER)) })) }) { v =>
         v.on_click(move msg)
         word(mut v, "t", words, type_of(s, 12.0, REGULAR, rgb))
     }
@@ -303,7 +306,7 @@ fn press(mut v: ui.View<Msg>, s: State, key: str, words: str, rgb: codeblood.loo
 
 /// The same with a sign before them.
 fn tool(mut v: ui.View<Msg>, look: Signs, s: State, key: str, what: Sign, words: str, rgb: codeblood.look.Hue, move msg: Msg, keys: str = "") {
-    v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), gap: s.z(5.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(0.22)), pressed_bg: .Some(s.veil(0.3)) })) }) { v =>
+    v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), gap: s.z(5.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(codeblood.look.ROW_ON)), pressed_bg: .Some(s.veil(ROW_OVER)) })) }) { v =>
         v.on_click(move msg)
         sign(mut v, look, s, "i", what, 14.0, 13.0, rgb)
         word(mut v, "t", words, type_of(s, 12.0, REGULAR, rgb))
@@ -406,7 +409,10 @@ priv fn draw_toast(mut v: ui.View<Msg>, look: Signs, s: State) {
     let back = s.back_told()
     let w = std.f32.min(wide(mut v, s.toast, st.font) + s.z(32.0 + (if s.toast_bad { 56.0 } else { 0.0 })) + (if back.is_empty() { 0.0 } else { wide(mut v, back, font_of(s, 13.0, MEDIUM)) + s.z(28.0) }), s.w - 40.0)
     let h = s.z(36.0)
-    let (x, y) = (std.f32.round((s.w - w) * 0.5), s.h - h - s.z(16.0) - s.offer_h() - (if s.term && !s.term_docked() { s.term_room().h } else { 0.0 }) - (if s.talks() { s.z(104.0) } else { 0.0 }))
+    let term = s.term_room()
+    // Over the terminal, or under its head when it has all the room: the last lines are what one reads there.
+    let y = if s.term_fills() { term.y + s.term_head() + s.z(8.0) } else { s.h - h - s.z(16.0) - s.offer_h() - (if s.term && !s.term_docked() { term.h } else { 0.0 }) - (if s.talks() { s.z(104.0) } else { 0.0 }) }
+    let x = std.f32.round((s.w - w) * 0.5)
     v.col("toast", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: s.z(8.0), transition: .Curve(QUICK) }) }) { v =>
         v.row("p", ui.Box { w: px(w), h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(if s.toast_bad { 12.0 } else { 16.0 })), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(if s.toast_bad { s.ink(GONE, 0.5) } else { s.veil(0.3) }), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: s.look.theme.shade(0.5), blocks_input: s.toast_bad || !back.is_empty() }) }) { v =>
             if s.toast_bad { sign(mut v, look, s, "bad", .Alert, 16.0, 15.0, GONE) }

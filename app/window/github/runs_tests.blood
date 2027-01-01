@@ -1,14 +1,14 @@
 namespace codeblood
 
 priv fn ran(id: u64, went: codeblood.github.Went) -> codeblood.github.Run { codeblood.github.Run { id, number: id, name: "Test", title: "R$id", who: "ada", branch: "main", event: "push", url: "https://github.com/o/r/actions/runs/$id", went, how: match went { .Badly => "Failed", .Running => "Running", _ => "Passed" }, age: "1h", took: "8s" } }
-priv fn page_in(went: codeblood.github.Went) -> codeblood.github.RunPage {
+fn page_in(went: codeblood.github.Went) -> codeblood.github.RunPage {
     let step = codeblood.github.Step { name: "Build", went, how: "", took: "2s" }
     codeblood.github.RunPage { run: ran(7, went), works: [
         codeblood.github.Work { id: 70, name: "app", went, how: "Failed", url: "j", steps: [step.clone(), codeblood.github.Step { name: "Clean up", went: .Well, how: "Passed" }], log: if went is .Badly { ["not ok", "Error: 1"] } else { [] } }
         codeblood.github.Work { id: 71, name: "look", went: .Well, how: "Passed", steps: [codeblood.github.Step { name: "Look", went: .Well, how: "Passed" }] }
     ] }
 }
-priv fn frames(s: State) -> Vec<u64> {
+fn frames(s: State) -> Vec<u64> {
     let out: Vec<u64> = []
     for p in s.views[s.here() ?? 0].paper { if p.kind is .Stand(rows) { out.push(rows.len()) } }
     out

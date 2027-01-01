@@ -41,6 +41,8 @@ fn State.term_hide(mut s: State, mut c: ui.Cmds<Msg>) {
     s.type_into(mut c)
 }
 pub fn State.term_docked(s: State) -> bool { s.layout.pane_of(TERM_TAB).is_some() }
+/// It lies over all but the tabs.
+pub fn State.term_fills(s: State) -> bool { s.term && s.term_tall && !s.term_docked() }
 /// It is open, and no other tab is before it.
 pub fn State.term_seen(s: State) -> bool { s.term && (if s.layout.pane_of(TERM_TAB) is .Some(p) { p.shown() == .Some(TERM_TAB) } else { true }) }
 /// Beside the code. The pane of the code stays the one where files are opened.

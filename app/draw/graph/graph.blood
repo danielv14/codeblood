@@ -269,7 +269,7 @@ priv fn draw_band(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet, b: Band
     if sheet.scale < 0.45 { return }
     let rgb: codeblood.look.Hue = if quiet { .Grey(2) } else { FAINT }
     let font = font_of(s, 11.0, MEDIUM)
-    if common || apart { put_words(mut v, s, if common { "Used by most" } else if sheet.across { if c.graph.lost > 0 { "No links found" } else { "No links" } } else if c.graph.lost > 0 { "No links found to each other" } else { "No links to each other" }, b.x + s.z(8.0), b.y + s.z(2.0) - (if sheet.across { 0.0 } else { s.z(17.0) * sheet.scale }), s.z(200.0), font, rgb) } else { put_words(mut v, s, "${b.row + 1}", b.x + s.z(7.0) * std.f32.min(sheet.scale, 1.0), b.y + s.z(5.0) * sheet.scale, s.z(24.0), font_of(s, 11.0 * std.f32.min(words_at(sheet.scale), 1.0), MEDIUM), rgb) }
+    if common || apart { put_words(mut v, s, if common { "Used by most" } else if sheet.across { if c.graph.lost > 0 { "No links found" } else { "No links" } } else if c.graph.lost > 0 { "No links found to each other" } else { "No links to each other" }, b.x + s.z(8.0), b.y + s.z(2.0) - (if sheet.across { 0.0 } else { std.f32.max(s.z(17.0) * sheet.scale, s.z(16.0)) }), s.z(200.0), font, rgb) } else { put_words(mut v, s, "${b.row + 1}", b.x + s.z(7.0) * std.f32.min(sheet.scale, 1.0), b.y + s.z(5.0) * sheet.scale, s.z(24.0), font_of(s, 11.0 * std.f32.min(words_at(sheet.scale), 1.0), MEDIUM), rgb) }
 }
 
 /// What has nothing to do with what is chosen gives way altogether, and what has through others only says less.

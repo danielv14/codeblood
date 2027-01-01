@@ -1,10 +1,10 @@
-/// The field for the search in a page, over the code at its top right.
+/// The field for the search in a page. It lies over the name of the file, so that it never hides a hit.
 namespace codeblood
 
 fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
-    let w = std.f32.min(s.z(430.0), x.w - s.map_w(x) - 24.0)
+    let w = std.f32.min(s.z(430.0), x.w - s.z(16.0))
     let h = s.z(38.0)
-    let (left, top) = (x.w - s.map_w(x) - w - 20.0, s.row() * 2.0 + s.z(8.0))
+    let (left, top) = (x.w - w - s.z(8.0), std.f32.max((s.row() * 2.0 - h) * 0.5, 0.0))
     v.col("seek", ui.Box { w: px(left + w), h: px(top + h), pad: corner(left, top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.row("in", ui.Box { w: px(w), h: px(h), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.45), blocks_input: true }) }) { v =>
             let high = s.z(30.0)
@@ -31,7 +31,7 @@ fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
 fn draw_match(mut v: ui.View<Msg>, s: State) {
     let how = s.match_
     for (key, label, tip, on, msg) in [("case", "Aa", "Capitals count", how.capitals, Msg.SeekHow(Match { capitals: !how.capitals, whole: how.whole })), ("whole", "Word", "Only whole words", how.whole, .SeekHow(Match { capitals: how.capitals, whole: !how.whole }))] {
-        button(mut v, s, key, label, msg.clone(), Look_ { on, quiet: !on, rgb: FAINT })
+        button(mut v, s, key, label, msg.clone(), Look_ { on, quiet: !on })
         v.describe_label(tip)
         hinted(mut v, s, tip)
     }

@@ -383,19 +383,45 @@ priv fn bring(root: str, what: Vec<str>) -> str needs { std.sys.Process, std.sys
     if said is .Failed(why) { if why.contains("cannot lock ref") { said = ask(root, args, codeblood.tools.How { seconds: SLOW_SECONDS, english: true }) } }
     match said {
         .Done(_) => ""
-        .Failed(why) => plain(why)
+        .Failed(why) => at_server(root, plain(why))
         .Missing => "git isn't installed."
     }
 }
 pub const NO_SERVER: str = "This repository has no server to fetch from or push to"
+/// Git says the same when it has no address of a server and when nothing is there.
+fn at_server(root: str, why: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if why != NO_SERVER { return why.clone() }
+    let at = bare_address((git(root, ["remote", "get-url", "origin"]) ?? "").trim())
+    if at.is_empty() { why.clone() } else { "The server of this repository can't be found: $at" }
+}
+/// Without the name and the password that may stand in it.
+fn bare_address(at: str) -> str {
+    let from = at.find("://") ?? return at.clone()
+    let rest = at[from + 3..].clone()
+    let host = rest.split("/")[0].clone()
+    let parts = host.split("@")
+    if parts.len() < 2 { at.clone() } else { "${at[..from + 3]}${parts[parts.len() - 1]}${rest[host.len()..]}" }
+}
 /// What Git says about the server, in words that tell what to do about it. What isn't known here is told as Git tells it.
 pub fn plain(why: str) -> str {
     for x in ["does not appear to be a git repository", "No configured push destination", "No such remote"] { if why.contains(x) { return NO_SERVER.clone() } }
     for x in ["could not read Username", "could not read Password", "Authentication failed", "Permission denied (publickey"] { if why.contains(x) { return "Git isn't signed in to the server. Run gh auth setup-git in the terminal" } }
     for x in ["Could not resolve host", "Could not connect", "Failed to connect", "Connection timed out", "Operation timed out", "Connection refused", "unable to access"] { if why.contains(x) { return "The server can't be reached. Check the network and try again" } }
-    if why.contains("couldn't find remote ref") { return "GitHub no longer has these changes. The branch may be deleted" }
+    // All of it follows, for how to tell Git stands there.
+    if why.contains("git config --global user.email") { return "$NO_NAME\n$why" }
+    if why.contains("couldn't find remote ref") { return "GitHub no longer has these changes. The branch may be deleted." }
     if why.contains("Repository not found") { return "The server has no such repository, or you may not read it" }
     if why.starts_with("fatal: ") { why["fatal: ".len()..].clone() } else { why.clone() }
+}
+
+const NO_NAME: str = "Git doesn't know who you are. Tell it your name and your email in the terminal"
+/// Which of the lines that Git or a hook wrote says what is wrong. Where none does it is the last one, which mostly sums up.
+pub fn wrong_line(lines: Vec<str>) -> u64 {
+    for i in 0..lines.len() {
+        let l = std.text.ascii_lower_str(lines[i].trim())
+        if lines[i] == NO_NAME || ["fatal:", "error", "\u{2716}", "\u{2717}", "\u{d7}"].any({ x => l.starts_with(x) }) || l.contains("error:") || l.contains("failed") { return i }
+    }
+    std.num.max(lines.len(), 1) - 1
 }
 
 /// How long the server, or a large worktree, may take.

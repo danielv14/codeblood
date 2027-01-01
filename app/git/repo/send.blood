@@ -110,7 +110,7 @@ pub fn push(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs }
     let b = branch_of(root)
     if b.is_empty() { return "This worktree is on no branch." }
     let why = said(ask_with_hooks(root, ["push", "--quiet", "--set-upstream", "origin", "refs/heads/$b:refs/heads/$b"], codeblood.tools.How { seconds: HOOKS_SECONDS, english: true }))
-    if why.contains("[rejected]") { "The server has commits that aren't here. Pull first." } else { why }
+    if why.contains("[rejected]") { "The server has commits that aren't here. Pull first." } else { at_server(root, why) }
 }
 
 /// Brings what the server has on this branch. Only when nothing has to be merged.

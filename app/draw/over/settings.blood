@@ -12,7 +12,9 @@ priv const FONT_H: f32 = 30.0
 
 fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage) {
     behind(mut v, s, 0.4, [(',', .Settings)])
-    let w = std.f32.min(s.z(840.0), s.w - 32.0)
+    // It stands clear of the signs at the left edge, or they would be cut in half.
+    let left = s.rail_w() + 16.0
+    let w = std.f32.min(s.z(840.0), s.w - left - 16.0)
     let room = w - s.z(PAGES_W) - s.z(PAGE_X) * 2.0
     let inner = match page {
         .General => general_h(mut v, s, room)
@@ -25,7 +27,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     let h = std.f32.min(std.f32.max(need, s.z(LEAST_H)), s.h - top - 16.0)
     // It goes on under the edge.
     let rolls = match page { .General | .Theme => need > h, .Fonts => !beside(s, room), .Updates => false }
-    float(mut v, s, "settings", std.f32.round((s.w - w) * 0.5), std.f32.round(top), w, h) { v =>
+    float(mut v, s, "settings", std.f32.max(std.f32.round((s.w - w) * 0.5), left), std.f32.round(top), w, h) { v =>
         v.row("in", ui.Box { h: .Fill }) { v =>
             v.col("pages", ui.Box { w: px(s.z(PAGES_W)), h: .Fill, gap: s.z(2.0), pad: insets(s.z(10.0), s.z(PAGE_Y)), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
                 v.row("head", ui.Box { h: px(s.z(26.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => line(mut v, "t", "Settings", .Fill, type_of(s, 13.0, HALF, TEXT)) }

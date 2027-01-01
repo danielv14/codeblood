@@ -177,7 +177,7 @@ pub fn State.hub_rows(s: State) -> Vec<HubRow> {
         }
         .Runs => {}
     }
-    if s.hub.kind is .Branches && !seek { out.push(.Word("Other local branches are at the bottom left.")) }
+    if s.hub.kind is .Branches && !seek { out.push(.Deed { label: "Show local branches", msg: .Finder(.Heads) }) }
     if s.hub_others() > 0 {
         let (label, msg) = s.hub_over()
         out.push(.Deed { label, msg })
@@ -210,7 +210,17 @@ pub fn State.opens(s: State, r: HubRow) -> Option<Msg> {
 pub fn State.hub_head(s: State) -> f32 { s.z(72.0) + s.hub_sieve() }
 /// The row under the tabs, with the choice between open and closed, or between all runs and those that failed. A branch is none of it.
 pub fn State.hub_sieve(s: State) -> f32 { if s.hub.kind is .Branches { 0.0 } else { s.z(32.0) } }
-pub fn State.hub_row_h(s: State, r: HubRow) -> f32 { match r { .Head(_) => s.z(34.0), .Pull(_) | .Issue(_) | .Branch(_) | .Tree(_) | .Run(_) => s.z(46.0), .Word(_) | .Deed { .. } => s.z(28.0) } }
+pub fn State.hub_row_h(s: State, r: HubRow) -> f32 { match r { .Head(_) => s.z(HEAD_H), .Pull(_) | .Issue(_) | .Run(_) => s.z(46.0) + (s.title_rows(r).len() - 1).to_f32() * s.z(LINE_MORE), .Branch(_) | .Tree(_) => s.z(46.0), .Word(_) | .Deed { .. } => s.z(28.0) } }
+/// The title of a pull request, an issue or a run, in one line or two. `signs`: how many stand at the right of it.
+pub fn State.title_rows(s: State, r: HubRow) -> Vec<str> {
+    let (title, signs): (str, u64) = match r {
+        .Pull(n) => if s.pull_ix(n) is .Some(p) { (p.title.clone(), if p.stand is .Open { (if p.decision.is_empty() { 0 } else { 1 }) + (if p.went is .Nothing { 0 } else { 1 }) } else { 0 }) } else { ("", 0) }
+        .Issue(n) => if s.issue_ix(n) is .Some(x) { (x.title.clone(), 0) } else { ("", 0) }
+        .Run(n) => if s.runs is .Some(l) { (if n < l.all.len() { l.all[n].title.clone() } else { "" }, 0) } else { ("", 0) }
+        _ => ("", 0)
+    }
+    s.broken(title, 13.0, s.side_w() - s.z((EDGE + INSET) * 2.0 + 26.0) - signs.to_f32() * s.z(22.0), 2)
+}
 /// How far the list can be rolled.
 fn State.hub_most(s: State) -> f32 {
     let high: f32 = s.z(HUB_END)

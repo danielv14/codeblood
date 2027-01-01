@@ -151,6 +151,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "staged" => .Part { path: with, staged: true }
         "unstaged" => .Part { path: with, staged: false }
         "send" => .Send(if with == "push" { .Both } else { .Commit })
+        "send-full" => .SendFull
         "folder" => .Folder("+$with")
         "new-file" => .NewFile { dir: with, folder: false }
         "new-folder" => .NewFile { dir: with, folder: true }
@@ -173,6 +174,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         }
         "updated" => .Heard(.Updated { done: with.is_empty(), words: with })
         "term" => .Term
+        "term-tall" => .TermTall
         "term-type" => .TermKeys(.Commit { text: with, composed: true })
         "term-enter" => .TermKeys(.Key(vt.KeyEvent { key: .Enter }))
         _ => return false

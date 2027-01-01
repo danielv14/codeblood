@@ -3,7 +3,7 @@
 namespace codeblood
 
 @derive(Copy, Eq, Hash)
-pub enum Sign { Close, Check, Branch, Right, Down, Up, Search, SplitRight, SplitDown, Gear, Letters, Fetch, File, Dot, Command, FoldAll, Plus, Minus, Pull, Undo, Alert, Changes, Commits, Folder, Filled, Cloud, Terminal, Bar, Beside, Box, Boxed, Full, Half, Before, After, Copy, Out, Talk, More, Came, Went, Edited, Moved, Warning, Issue, Draft, Merged, Shut, Picture, Window, Under, Clock, Apart, Erase, Tall, Spin(u8), Revise, Pen, Bin, Again, Agree, Same, Map, Slashes, Below, Twice, Link, Scissors, Paint, Graph, FilePlus, FolderPlus, Runs, Glyph(u32) }
+pub enum Sign { Close, Check, Branch, Right, Down, Up, Search, SplitRight, SplitDown, Gear, Letters, Fetch, File, Dot, Command, FoldAll, Plus, Minus, Pull, Undo, Alert, Changes, Commits, Folder, Filled, Cloud, Terminal, Bar, Beside, Box, Boxed, Full, Half, Before, After, Copy, Out, Talk, More, Came, Went, Edited, Moved, Warning, Issue, Draft, Merged, Shut, Picture, Window, Under, Clock, Apart, Erase, Tall, Spin(u8), Revise, Pen, Bin, Again, Agree, Same, Map, Slashes, Below, Twice, Link, Sift, Scissors, Paint, Graph, FilePlus, FolderPlus, Runs, Glyph(u32) }
 
 /// GitHub's own mark, for the way there. A pull request has `Pull`.
 pub const OCTOCAT: Sign = .Glyph(0xf408)
@@ -71,6 +71,7 @@ priv fn Sign.lines(x: Sign) -> str {
         .Shut => "<circle cx='8' cy='8' r='6'/><path d='M5.9 5.9l4.2 4.2M10.1 5.9l-4.2 4.2'/>"
         .Picture => "<rect x='2' y='2.8' width='12' height='10.4' rx='1.8'/><circle cx='5.6' cy='6.2' r='1.1'/><path d='M2.4 11.6l3.4-3 2.4 2 2.6-3 3 3.2'/>"
         .Window => "<rect x='2' y='2.8' width='12' height='10.4' rx='1.8'/><path d='M2 6.2h12M6.4 2.8v3.4'/>"
+        .Sift => "<path d='M2.4 3.2h11.2L9.5 8.4v4.5l-3-1.7V8.4z'/>"
         .Map => "<rect x='2' y='2.8' width='12' height='10.4' rx='1.8'/><path d='M9.4 2.8v10.4M11.2 5.4h1M11.2 7.6h1M11.2 9.8h1'/>"
         .Under => "<rect x='2' y='2.8' width='12' height='10.4' rx='1.8'/><path d='M8 5v3.6M6.2 7L8 8.8 9.8 7M2 10.8h12'/>"
         .Clock => "<circle cx='8' cy='8' r='6'/><path d='M8 4.6V8l2.4 1.6'/>"

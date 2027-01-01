@@ -28,6 +28,7 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
                     v.field("f", "Search commits", s.sift, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, s.sift.is_empty()) }) { move t => .Sift(t) }
                     v.on_key(.Enter, ui.Mods {}, .SiftTake)
                     v.on_key(.Escape, ui.Mods {}, .SiftEnd)
+                    if !s.sift.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear the search", .Sift(""), 10.0, 20.0) }
                 }
             }
         }
@@ -44,17 +45,24 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
         } }
     }
 }
-/// The rows of a list whose rows are equally high.
 priv fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
     let all = s.side_list()
-    let row = s.side_row()
+    // Without a single row that is more than words there is no list, but a word about why.
+    if all.all({ r => r is .Word(_) | .Deed { .. } }) {
+        if !s.root().is_empty() { draw_side_empty(mut v, look, s) }
+        return
+    }
     let room = s.side_room()
-    let top = std.f32.clamp(s.side_top, 0.0, std.f32.max(all.len().to_f32() * row - room, 0.0))
-    let first = std.num.min((top / row).to_u64(), all.len())
-    let end = std.num.min(first + (room / row).to_u64() + 2, all.len())
+    let top = std.f32.clamp(s.side_top, 0.0, std.f32.max(s.side_y(all, all.len()) - room, 0.0))
+    let (first, from) = s.side_row_at(all, top)
+    let (end, low) = (first, from)
+    while end < all.len() && low < top + room {
+        low += s.side_row_h(all[end])
+        end += 1
+    }
     let here = s.here()
     let tally = tally_w(mut v, s)
-    v.list("list", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * row - top, sticky: .None, count: all.len() }) { v => for k in first..end { draw_side_row(mut v, look, s, all[k], k, here, tally) } }
+    v.list("list", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top: from - top, sticky: .None, count: all.len() }) { v => for k in first..end { draw_side_row(mut v, look, s, all[k], k, here, tally) } }
 }
 
 /// What the list is rolled with, at the edge of the side bar.
@@ -234,14 +242,24 @@ priv fn cut_name(mut v: ui.View<Msg>, s: State, name: str, depth: u64) -> str { 
 priv fn pending_rgb(x: Uncommitted, else_: codeblood.look.Hue) -> codeblood.look.Hue { match x { .New => ADDED, .Changed => AMBER, .Nothing => else_ } }
 priv fn pending_told(x: Uncommitted) -> str { match x { .New => ", new", .Changed => ", changed", .Nothing => "" } }
 
+/// In the place of the pull requests: why there are none, and what can be done about it.
+priv fn draw_side_trouble(mut v: ui.View<Msg>, s: State, off: str, k: u64) {
+    v.col_ix(k, ui.Box { h: px(s.side_row_h(.Trouble(off.clone()))), pad: insets(s.z(8.0)) }) { v =>
+        let (why, deeds) = (s.trouble_rows(off), s.trouble_deeds(off))
+        for n in 0..why.len() { v.row_ix(n, ui.Box { h: px(s.z(LINE_MORE)), align: .Center }) { v => line(mut v, "t", why[n], .Fill, type_of(s, 12.0, REGULAR, DIM)) } }
+        for n in 0..deeds.len() { v.row("do$n", ui.Box { h: px(s.z(TROUBLE_DO)), gap: s.z(8.0), align: .End }) { v => for d in deeds[n] { button(mut v, s, d.label, d.label, d.msg.clone(), Look_ { main: d.main }) } } }
+    }
+}
+
 priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u64, here: Option<u64>, tally: f32) {
-    let row = s.side_row()
+    let row = s.side_row_h(r)
     let gap_ = s.z(6.0)
     match r {
         .Tree(i) => draw_tree(mut v, look, s, i, k)
         .Pull(i) => draw_pull(mut v, look, s, i, k)
-        .Label(words) => v.row_ix(k, ui.Box { h: px(row), align: .End, pad: ui.Insets { left: s.z(8.0), top: 0.0, right: s.z(8.0), bottom: s.z(4.0) } }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
+        .Label(words) => v.row_ix(k, ui.Box { h: px(row), align: .End, pad: ui.Insets { left: s.z(8.0), top: 0.0, right: s.z(8.0), bottom: s.z(6.0) } }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
         .Word(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, REGULAR, DIM)) }
+        .Trouble(off) => draw_side_trouble(mut v, s, off, k)
         .Deed { label, msg } => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
             v.on_click(msg.clone())
             line(mut v, "t", label, .Fill, if msg is .Folder(_) { type_of(s, 12.0, REGULAR, DIM) } else { type_of(s, 13.0, MEDIUM, ACCENT) })
@@ -277,10 +295,14 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             v.row("naming", ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: ui.Insets { right: 0.0, ..deep(s, depth) } }) { v =>
                 v.spacer("o", px(s.z(14.0)), px(1.0))
                 sign(mut v, look, s, "i", if folder { .Folder } else { file_sign(n.text) }, 14.0, 13.0, ACCENT)
-                v.field("f", if folder { "Name of the folder" } else { "Name of the file" }, n.text, ui.FieldSpec { h: px(high), style: v.style(ui.Style { bg: .Some(s.veil(0.14)), radius: s.z(4.0), border_w: 1.0, border: .Some(s.ink(ACCENT)), color: .Some(s.ink(if n.text.is_empty() { FAINT } else { TEXT })), caret_ink: .Some(s.ink(ACCENT)), pad: insets(s.z(6.0), std.f32.round((high - 13.0 * s.look.scale() * 1.25) * 0.5)), font: font_of(s, 13.0) }) }) { move t => .Naming(t) }
+                v.field("f", if folder { "Name of the folder" } else { "Name of the file" }, n.text, ui.FieldSpec { h: px(high), style: v.style(ui.Style { bg: .Some(s.veil(0.14)), radius: s.z(4.0), border_w: 1.0, border: .Some(s.ink(if n.wrong.is_empty() { ACCENT } else { GONE })), color: .Some(s.ink(if n.text.is_empty() { FAINT } else { TEXT })), caret_ink: .Some(s.ink(ACCENT)), pad: insets(s.z(6.0), std.f32.round((high - 13.0 * s.look.scale() * 1.25) * 0.5)), font: font_of(s, 13.0) }) }) { move t => .Naming(t) }
                 v.on_key(.Enter, ui.Mods {}, .NamingDone)
                 v.on_key(.Escape, ui.Mods {}, .NamingEnd)
             }
+        }
+        .Misnamed { depth, why } => v.col_ix(k, ui.Box { h: px(row), pad: ui.Insets { top: s.z(2.0), left: deep(s, depth).left + s.z(42.0), right: 0.0, bottom: 0.0 } }) { v =>
+            let told = s.misnamed_rows(depth, why)
+            for n in 0..told.len() { v.row_ix(n, ui.Box { h: px(s.z(LINE_MORE)), align: .Center }) { v => line(mut v, "t", told[n], .Fill, type_of(s, 12.0, REGULAR, GONE)) } }
         }
         .Changed { depth, name, dir, file } => {
             let i = s.review_here() ?? return
@@ -327,7 +349,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             let on = if here is .Some(i) { s.views[i].goal.base == .Commit(c.id.clone()) } else { false }
             v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Commit(n))) }) { v =>
                 v.on_click(.Visit { goal: Goal { root: s.root(), base: .Commit(c.id.clone()) }, keep: false })
-                draw_face(mut v, s, c.who, 16.0)
+                if s.many_wrote() { draw_face(mut v, s, c.who, 16.0, s.writers()) }
                 line(mut v, "t", c.title, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on || !c.pushed { TEXT } else { DIM }))
                 if s.unpushed(n) { sign(mut v, look, s, "up", .Up, 14.0, 11.0, ACCENT) }
                 word(mut v, "a", c.age, type_of(s, 12.0, REGULAR, FAINT))
@@ -350,7 +372,8 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: deep(s, 1), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
                 v.on_click(.OpenNow { path: p.path.clone(), line: p.line, col: p.col })
                 sign(mut v, look, s, "g", match p.grave { .Wrong => .Alert, .Careful => .Warning, .Form => .Letters }, 14.0, 12.0, match p.grave { .Wrong => GONE, .Careful => AMBER, .Form => FAINT })
-                line(mut v, "w", p.words, .Fill, type_of(s, 12.0, REGULAR, DIM))
+                let told = s.problem_rows(n)
+                v.col("w", ui.Box {}) { v => for l in 0..told.len() { v.row_ix(l, ui.Box { h: px(s.z(LINE_MORE)), align: .Center }) { v => line(mut v, "l", told[l], .Fill, type_of(s, 12.0, REGULAR, DIM)) } } }
                 if !(p.grave is .Form) { word(mut v, "l", "line ${p.line}", type_of(s, 12.0, REGULAR, FAINT)) }
             }
             v.describe_label("${p.words} ${p.by}, line ${p.line}")

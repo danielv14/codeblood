@@ -105,12 +105,19 @@ priv fn draw_part(mut v: ui.View<Msg>, look: Signs, s: State, x: View, p: codebl
             }
         }
         .Stand(rows) => v.col_ix(k, ui.Box { pad: ui.Insets { left, top: s.z(8.0), right: 0.0, bottom: s.z(4.0) } }) { v => v.col("in", ui.Box { pad: insets(s.z(14.0), s.z(8.0)), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(RAISED)), border_w: 1.0, border: .Some(s.veil(0.24)) }) }) { v =>
+            let under = false
             for n in 0..rows.len() {
                 let (mark, bits) = rows[n]
                 let (what, rgb) = looks(mark)
-                v.row_ix(n, ui.Box { gap: s.z(8.0), pad: insets(0.0, s.z(2.0)) }) { v =>
+                // What opens the steps under a row is pressed anywhere on it.
+                let turn = [b.link.clone() for b in bits if b.link.starts_with("unfold:")]
+                // And the steps stand in from it.
+                let deep = if under && turn.is_empty() { s.z(22.0) } else { 0.0 }
+                under = under || !turn.is_empty()
+                v.row_ix(n, ui.Box { gap: s.z(8.0), pad: ui.Insets { left: deep, ..insets(0.0, s.z(2.0)) }, style: if turn.is_empty() { v.style(ui.Style {}) } else { v.style(ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(ROW_OVER)) }) } }) { v =>
+                    if !turn.is_empty() { v.on_click(.Follow(turn[0].clone())) }
                     sign(mut v, look, s, "i", what, 21.0, if mark is .None { 6.0 } else { 14.0 }, rgb)
-                    flow(mut v, s, "t", bits, room - s.z(60.0), 13.5, REGULAR, TEXT)
+                    flow(mut v, s, "t", bits, room - s.z(60.0) - deep, 13.5, REGULAR, TEXT)
                 }
             }
         } }
@@ -170,9 +177,17 @@ priv fn looks(m: codeblood.paper.Mark) -> (Sign, codeblood.look.Hue) {
         .None => (.Dot, FAINT)
     }
 }
-priv fn face_rgb(who: str) -> codeblood.look.Hue {
-    let all: [codeblood.look.Hue; 6] = [ACCENT, ADDED, AMBER, .Pink, .Sky, .Clay]
-    all[std.hash.xxh64(std.bytes.of_str(who), 0) % 6]
+const FACES: [codeblood.look.Hue; 6] = [ACCENT, ADDED, AMBER, .Pink, .Sky, .Clay]
+/// Which of the colours somebody has. `among`: see `draw_face`.
+fn face_of(who: str, among: Vec<str>) -> u64 {
+    let taken: Vec<u64> = []
+    for x in if among.contains(who) { among.clone() } else { [who.clone()].to_vec() } {
+        let k = std.hash.xxh64(std.bytes.of_str(x), 0) % 6
+        if taken.len() < 6 { while taken.contains(k) { k = (k + 1) % 6 } }
+        if x == who { return k }
+        taken.push(k)
+    }
+    0
 }
 priv fn initial(who: str) -> str {
     let out = ""
@@ -183,17 +198,18 @@ priv fn initial(who: str) -> str {
     std.text.ascii_upper_str(out)
 }
 /// The same where rows are painted, `n` large. The letter is centred by its own height, without the room a line has under it.
-fn paint_face(mut v: ui.View<Msg>, s: State, who: str, x: f32, y: f32, n: f32) {
-    box(mut v, x, y, n, n, s.ink(face_rgb(who)), n * 0.5)
+fn paint_face(mut v: ui.View<Msg>, s: State, who: str, x: f32, y: f32, n: f32, rgb: codeblood.look.Hue) {
+    box(mut v, x, y, n, n, s.ink(rgb), n * 0.5)
     let font = ui.Font.aligned(std.f32.round(n * 0.55), HALF, .Center)
     let _ = v.paint_text(initial(who), ui.PaintText { at: ui.Rect { x, y, w: n, h: n }, color: s.ink(ON_ACCENT), font, trim_cap: true })
 }
 /// The first letter of a name in a colour of its own, so that one sees who goes on and who is another.
-fn draw_face(mut v: ui.View<Msg>, s: State, who: str, size: f32 = 20.0) {
+/// `among`: all in the same list, where no two have the same colour as long as there are colours.
+fn draw_face(mut v: ui.View<Msg>, s: State, who: str, size: f32 = 20.0, among: Vec<str> = []) {
     let n = s.z(size)
     v.col("face", ui.Box { w: px(n), h: px(n) }) { v =>
         v.decorative()
-        paint_face(mut v, s, who, 0.0, 0.0, n)
+        paint_face(mut v, s, who, 0.0, 0.0, n, FACES[face_of(who, among)])
     }
 }
 /// `picture`: what stands there instead of the words, and how large.

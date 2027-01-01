@@ -16,7 +16,7 @@ fn draw_topic_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
             right.push(Tool { key: "copy", label: "Copy for Claude", what: .Some(.Copy), msg: .CopyTopic, how: Look_ { quiet: true }, rank: 3, tip: "Copies all of it, to paste into Claude" })
             if t.stand is .Open { if t.pull is .Some(p) { right.push(Tool { key: "end", label: if p.mine { "Comment" } else { "Finish review" }, what: .Some(if p.mine { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, rank: 9 }) } }
         }
-    } else if (if s.pulls is .Some(p) { p.all.any({ y => y.number == n }) } else { false }) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "#$n", what: .Some(.Talk), rank: 9 }) }
+    } else if (if s.pulls is .Some(p) { p.all.any({ y => y.number == n }) } else { false }) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "#$n", what: .Some(s.tab_sign(x.id)), rank: 9 }) }
     draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
 }
 /// The way to the worktree that has the branch of a pull request, when one does.
@@ -27,7 +27,7 @@ fn tree_tool(s: State, pull: Option<codeblood.github.Pull>) -> Option<Tool> {
 /// The two sides of a pull request: what is said about it and its code. They stand in the same place over both.
 fn sides(s: State, n: u64, g: Goal) -> Vec<Tool> {
     let talk = g.topic().is_some()
-    [way_tool(s, n, talk), Tool { key: "code", label: "Changes", what: .Some(.Changes), msg: .Visit { goal: Goal { path: "", shown: false, line: 0, ..g.clone() }, keep: false }, how: Look_ { on: !talk, quiet: talk }, rank: 8 }]
+    [Tool { rank: CHOICE, ..way_tool(s, n, talk) }, Tool { key: "code", label: "Changes", what: .Some(.Changes), msg: .Visit { goal: Goal { path: "", shown: false, line: 0, ..g.clone() }, keep: false }, how: Look_ { on: !talk, quiet: talk }, rank: CHOICE }]
 }
 priv fn way_tool(s: State, n: u64, on: bool) -> Tool {
     let all = if s.topic(n) is .Some(t) { t.count() } else { 0 }
@@ -51,10 +51,10 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
     let empty = codeblood.edit.Text.new("")
     let text = if x.text is .Some(t) { t.clone() } else { empty }
     let here = s.layout.focused().shown() == .Some(id) && !s.drafting()
-    let held = here && s.types_in(id)
+    let held = here && s.says_in(id)
     v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         unseen(mut v, s, "keys", s.title(x), .Front(id))
-        v.on_input { move e => pad_keys(e, here, false) }
+        v.on_input { move e => talk_keys(e, id, x.h * 0.8) }
         if x.paper.is_empty() {
             draw_nothing(mut v, look, s, x)
             return
@@ -68,7 +68,10 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
             v.stack("page", ui.Box { h: .Fill }) { v =>
                 draw_sheet(mut v, look, s, x, w)
                 // The words fade out over the box, or the last line would be cut in half.
-                v.col("fade", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("g", ui.Box { h: px(s.z(28.0)), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: s.ink(BACK, 0.0), to: s.ink(BACK), vertical: true }) }) }) }
+                v.col("fade", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+                    v.rect("g", ui.Box { h: px(s.z(36.0)), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: s.ink(BACK, 0.0), to: s.ink(BACK), vertical: true }) }) })
+                    v.rect("air", ui.Box { h: px(s.z(12.0)), style: v.style(ui.Style { bg: .Some(s.ink(BACK)) }) })
+                }
             }
             let t = s.topic(n) ?? return
             v.col("say", ui.Box { w: px(x.w), pad: ui.Insets { left: std.f32.floor((x.w - w) * 0.5) - s.z(12.0), top: 0.0, right: std.f32.floor((x.w - w) * 0.5) - s.z(12.0), bottom: s.z(14.0) } }) { v =>
@@ -80,12 +83,9 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
                         icon(mut v, look, s, "x", .Close, "Write a comment of its own instead", .Answers { view: id, thread: "" }, 10.0, 20.0)
                     } }
                     let bare = text.text().trim().is_empty()
-                    // In a small place the box is one line until something is written.
-                    if to.is_none() && bare && !s.posting && (w < s.z(480.0) || x.h < s.z(520.0)) {
-                        draw_pad(mut v, s, text, "Write a comment", w, id, held, 1, 12)
-                        return
-                    }
                     draw_pad(mut v, s, text, if to.is_some() { "Write a reply" } else { "Write a comment" }, w, id, held, 1, 12)
+                    // One comes to read, so it is one line until it is gone to.
+                    if to.is_none() && bare && !s.posting && !(here && s.says_in(id, true)) { return }
                     v.row("do", ui.Box { h: px(s.z(26.0)), gap: s.z(6.0), align: .Center }) { v =>
                         let what = if t.pull.is_some() { "pull request" } else { "issue" }
                         if to.is_none() && t.closes && !(t.stand is .Merged) { signed(mut v, look, s, "end", if !(t.stand is .Open) { .Undo } else if t.pull.is_some() { .Shut } else { .Check }, if t.stand is .Open { "Close the $what" } else { "Open it again" }, .Reopen(!(t.stand is .Open))) }
@@ -94,6 +94,8 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
                         button(mut v, s, "say", if to.is_some() { "Reply" } else { "Comment" }, .Say, Look_ { main: true, off: bare || s.posting })
                     }
                 }
+                // Its rim is a part of it.
+                v.on_input_masked(.of(.Down)) { move e => if e.kind is .Down { button: .Left, .. } { .Send(.PadAt { view: id, place: text.caret, clicks: 1, keep: false }) } else { .Pass } }
             }
         }
     }
@@ -216,6 +218,23 @@ priv fn pad_keys(e: ui.InputEvent, held: bool, short: bool) -> ui.Reply<Msg> {
     }
 }
 
+/// The same keys that roll through a review.
+priv fn talk_keys(e: ui.InputEvent, id: u64, far: f32) -> ui.Reply<Msg> {
+    match e.kind {
+        .Text { text } => match text {
+            "j" => .Send(.Scroll { view: id, dy: 60.0 })
+            "k" => .Send(.Scroll { view: id, dy: -60.0 })
+            _ => .Pass
+        }
+        .Key { key: .PageDown, .. } => .Send(.Scroll { view: id, dy: far })
+        .Key { key: .PageUp, .. } => .Send(.Scroll { view: id, dy: -far })
+        .Key { key: .Space, .. } => .Send(.Scroll { view: id, dy: if e.mods.shift { -far } else { far } })
+        .Key { key: .Left, .. } | .Key { key: .Right, .. } => .Pass
+        .Key { key, .. } => read_key(key, id, e.mods)
+        _ => .Pass
+    }
+}
+
 /// The ground that what was said about a line stands on.
 fn talk_ground(mut v: ui.View<Msg>, s: State, y: f32, span: (f32, f32), mine: bool) {
     let left = span.0 - s.z(10.0)
@@ -258,7 +277,7 @@ fn draw_said(mut v: ui.View<Msg>, s: State, i: u64, n: u64, y: f32) {
             let cut = d.words.split("  ")
             let font = ui.Font.sized(13.0 * s.look.scale(), HALF)
             let high = std.f32.min(s.z(18.0), s.row())
-            paint_face(mut v, s, cut[0], from, y + std.f32.round((s.row() - high) * 0.5), high)
+            paint_face(mut v, s, cut[0], from, y + std.f32.round((s.row() - high) * 0.5), high, FACES[face_of(cut[0], [])])
             from += high + s.z(7.0)
             let _ = v.paint_text(cut[0], ui.PaintText { at: ui.Rect { x: from, y: y + std.f32.round((s.row() - font.size_pt * 1.4) * 0.5), w: room, h: std.f32.ceil(font.size_pt * 1.4) }, color: s.ink(TEXT), font })
             if cut.len() > 1 { paint(mut v, s, ago_in(cut[1]), from + v.measure_text(cut[0], font) + s.z(8.0), y, s.z(120.0), DIM, 12.0) }

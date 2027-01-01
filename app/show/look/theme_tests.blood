@@ -13,6 +13,17 @@ priv fn part(n: u32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
 }
 
+/// What `veil` makes of a ground: the window blends as light does.
+priv fn lifted(t: Theme, ground: u32, a: f32) -> u32 {
+    let (rgb, much) = t.veil(a)
+    let out = 0u32
+    for at in [65536u32, 256, 1] {
+        let c = part(ground / at % 256) * (1.0 - much) + part(rgb / at % 256) * much
+        out += std.f32.round((if c <= 0.0031308 { c * 12.92 } else { std.f32.pow(c, 1.0 / 2.4) * 1.055 - 0.055 }) * 255.0).to_u32() * at
+    }
+    out
+}
+
 test "words can be read in every theme" {
     for t in THEMES {
         for h in [Hue.Text, .Body, .Soft, .Dim, .Faint, .Accent, .Added, .Gone, .Amber, .Shifted, .Keyword, .Written, .Comment, .Constant, .Type, .Function, .Property, .Operator, .Punctuation] {
@@ -20,17 +31,39 @@ test "words can be read in every theme" {
             assert apart(t.rgb(h), t.rgb(.Side)) >= 4.0
             assert apart(t.rgb(h), t.rgb(.Raised)) >= 4.0
             // Of what came and went too, where the ground has a colour of its own.
-            for band in [Hue.BandAdded, .BandGone] { assert apart(t.rgb(h), t.rgb(band)) >= 3.3 }
+            for band in [Hue.BandAdded, .BandGone] { assert apart(t.rgb(h), t.rgb(band)) >= 4.5 }
+            for word in [Hue.WordAdded, .WordGone] { assert apart(t.clear(h), t.rgb(word)) >= 4.5 }
         }
         for band in [Hue.WordAdded, .WordGone, .Current, .Incoming, .Mark, .Badge] { assert apart(t.rgb(.Text), t.rgb(band)) >= 4.5 }
         for ground in [Hue.Accent, .AccentOver, .AccentDown, .Gone, .GoneOver, .GoneDown, .Amber, .Added, .Pink, .Sky, .Clay] { assert apart(t.rgb(.OnAccent), t.rgb(ground)) >= 4.0 }
+        // The ground of a hit covers the row it stands in, so it is the same also where that is chosen.
         assert apart(t.rgb(.OnFound), t.rgb(.Found)) >= 4.5 && apart(t.rgb(.OnFoundNow), t.rgb(.Amber)) >= 4.5
     }
+}
+
+test "small words can be read on every ground, also in a row that is chosen" {
+    for t in THEMES {
+        let grounds: Vec<u32> = [t.rgb(.Over)]
+        for g in [Hue.Back, .Side, .Raised] { for a in [0.0f32, ROW_OVER, ROW_ON, ROW_BOTH] { grounds.push(lifted(t, t.rgb(g), a)) } }
+        for g in grounds {
+            for h in [Hue.Text, .Body, .Soft, .Dim, .Faint, .Accent, .Added, .Gone, .Amber, .Shifted] { assert apart(t.rgb(h), g) >= 4.5 }
+            // And still one can tell what matters most.
+            assert apart(t.rgb(.Text), g) > apart(t.rgb(.Dim), g) * 1.1 && apart(t.rgb(.Dim), g) > apart(t.rgb(.Faint), g) * 1.08
+        }
+    }
+}
+
+test "a row that is chosen stands out more than one under the pointer" {
+    for t in THEMES { for g in [Hue.Side, .Raised] {
+        let (over, on) = (apart(lifted(t, t.rgb(g), ROW_OVER), t.rgb(g)), apart(lifted(t, t.rgb(g), ROW_ON), t.rgb(g)))
+        assert over > 1.08 && on > over
+    } }
 }
 
 test "the grounds of a theme can be told apart" {
     for t in THEMES {
         assert t.rgb(.Side) != t.rgb(.Back) && t.rgb(.Raised) != t.rgb(.Back) && t.rgb(.Raised) != t.rgb(.Side)
+        for band in [Hue.BandAdded, .BandGone] { assert apart(t.rgb(band), t.rgb(.Back)) > 1.1 }
         assert apart(t.rgb(.WordAdded), t.rgb(.BandAdded)) > 1.15 && apart(t.rgb(.WordGone), t.rgb(.BandGone)) > 1.15
     }
 }
