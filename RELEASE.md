@@ -4,3 +4,4 @@
 - Graph and GitHub lists sit in that panel
 - A slimmer left edge, with signs only
 - A calmer minimap
+
