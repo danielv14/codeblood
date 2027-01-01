@@ -5,6 +5,9 @@ namespace codeblood
 @derive(Copy, Eq, Hash)
 pub enum Sign { Close, Check, Branch, Right, Down, Up, Search, SplitRight, SplitDown, Gear, Letters, Fetch, File, Dot, Command, FoldAll, Plus, Minus, Pull, Undo, Alert, Changes, Commits, Folder, Filled, Cloud, Terminal, Bar, Beside, Box, Boxed, Full, Half, Before, After, Copy, Out, Talk, More, Came, Went, Edited, Moved, Warning, Issue, Draft, Merged, Shut, Picture, Window, Under, Clock, Apart, Erase, Tall, Spin(u8), Revise, Pen, Bin, Again, Agree, Same, Map, Slashes, Below, Twice, Link, Scissors, Paint, Graph, FilePlus, FolderPlus, Glyph(u32) }
 
+/// GitHub's own mark, for the way there. A pull request has `Pull`.
+pub const OCTOCAT: Sign = .Glyph(0xf408)
+
 /// A turn of `Sign.Spin`.
 pub const SPINS: u64 = 8
 

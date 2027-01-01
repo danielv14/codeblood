@@ -1,11 +1,11 @@
-/// The signs at the left edge, each with its name under it. One goes back and forth between the files and what is changed, so these
-/// are first. Under them is the way to other code, and at the foot, as small signs without names, what is looked at now and then. Most of them choose what
+/// The signs at the left edge. Their names come up under the pointer, which leaves the room to the code. One goes back and forth between the files and what is changed, so these
+/// are first. Under them is the way to other code, and at the foot, as smaller signs, what is looked at now and then. Most of them choose what
 /// the panel beside them shows.
 namespace codeblood
 
 /// One of them, and what pressing it does in words. `open`: it is in the window, in the panel or somewhere else, which a line at the edge tells. `front`: it is what
 /// one looks at, and only one is. `n`: how many wait there, or `mark` instead, in the colour `rgb`.
-/// `small`: one of those at the foot. Its name comes up under the pointer.
+/// `small`: one of those at the foot.
 struct Stop { name: str, what: Sign, msg: Msg, keys: str, tip: str, open: bool = false, front: bool = false, n: u64 = 0, mark: str = "", rgb: codeblood.look.Hue = DIM, small: bool = false }
 
 /// How high each is. In a low window they move together rather than fall out of it.
@@ -13,7 +13,7 @@ priv fn State.stop_h(s: State, small: bool) -> f32 {
     let room = (s.h - s.top_h() - s.z(APART + 8.0)) / s.z(5.0 * HIGH + 4.0 * LOW)
     std.f32.floor(s.z(if small { LOW } else { HIGH }) * std.f32.min(room, 1.0))
 }
-const HIGH: f32 = 58.0
+const HIGH: f32 = 44.0
 const LOW: f32 = 36.0
 /// Between those one reads in and the ways to other code.
 const APART: f32 = 14.0
@@ -28,10 +28,10 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
                 draw_stop(mut v, look, s, s.panel(.Files, "Files", .File, key("1"), 0, DIM))
                 draw_stop(mut v, look, s, s.panel(.Changes, "Changes", .Changes, key("2"), changed, DIM, if changed > 0 { count(changed, "changed file") } else { "" }))
                 let graphs = s.charts_here()
-                draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: .Chart(.Branch), keys: "", tip: "How the code is built, and where the changes are in it", open: graphs, front: graphs && s.settings.is_none() })
+                draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: .Chart(.Branch), keys: "", tip: "Graph  ·  How the code is built, and where the changes are in it", open: graphs, front: graphs && s.settings.is_none() })
                 gap(mut v, "apart", s.z(APART))
                 draw_stop(mut v, look, s, s.panel(.Branches, "Branches", .Branch, key("3"), asked, ACCENT, if asked == 1 { "1 waits for your review" } else if asked > 1 { "$asked wait for your review" } else { "" }))
-                draw_stop(mut v, look, s, Stop { name: "GitHub", what: .Pull, msg: .Hub, keys: key("4"), tip: "Pull requests and issues", open: s.talks_here(), front: s.talks_here() && s.settings.is_none() })
+                draw_stop(mut v, look, s, Stop { name: "GitHub", what: OCTOCAT, msg: .Hub, keys: key("4"), tip: "GitHub  ·  Pull requests and issues", open: s.talks_here(), front: s.talks_here() && s.settings.is_none() })
             }
             v.space()
             if !s.root().is_empty() {
@@ -59,16 +59,17 @@ priv fn State.talks_here(s: State) -> bool { if s.here() is .Some(i) { s.views[i
 priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {
     let h = s.stop_h(x.small)
     let (w, rgb) = (s.rail_w() - s.z(8.0), if x.open { TEXT } else { DIM })
+    let face = h - s.z(if x.small { 2.0 } else { 4.0 })
     v.stack(x.name, ui.Box { w: px(w), h: px(h) }) { v =>
-        v.col("b", ui.Box { w: px(w), h: px(h - s.z(if x.small { 2.0 } else { 4.0 })), gap: s.z(if x.small { 2.0 } else { 4.0 }), align: .Center, justify: .Center, style: row_style(mut v, s, x.front) }) { v =>
+        v.col("b", ui.Box { w: px(w), h: px(face), align: .Center, justify: .Center, style: row_style(mut v, s, x.front) }) { v =>
             v.on_click(x.msg.clone())
             sign(mut v, look, s, "i", x.what, if x.small { 18.0 } else { 21.0 }, if x.small { 16.0 } else { 20.0 }, rgb)
-            if !x.small { word(mut v, "t", x.name, type_of(s, 11.0, if x.open { MEDIUM } else { REGULAR }, rgb)) }
         }
         v.describe_label(if x.n > 0 { "${x.name}, ${x.n}" } else { x.name.clone() })
         hinted(mut v, s, x.tip, x.keys)
         if x.open {
-            let (top, high) = (s.z(if x.small { 9.0 } else { 15.0 }), s.z(if x.small { 16.0 } else { 24.0 }))
+            let high = std.f32.min(s.z(if x.small { 16.0 } else { 24.0 }), face)
+            let top = (face - high) * 0.5
             v.col("open", ui.Box { w: px(s.z(3.0)), h: px(top + high), pad: corner(0.0, top), style: v.style(ui.Style { blocks_input: false }) }) { v =>
                 v.rect("line", ui.Box { w: px(s.z(3.0)), h: px(high), style: v.style(ui.Style { radius: s.z(1.5), bg: .Some(s.ink(ACCENT)), blocks_input: false }) })
                 v.decorative()
@@ -78,7 +79,9 @@ priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {
             let st = type_of(s, 11.0, MEDIUM, if x.rgb == DIM { TEXT } else { ON_ACCENT })
             let words = if x.n == 0 { x.mark.clone() } else if x.n > 99 { "99+" } else { "${x.n}" }
             let (bw, bh) = (std.f32.max(wide(mut v, words, st.font) + s.z(8.0), s.z(16.0)), s.z(16.0))
-            v.col("n", ui.Box { w: px(w), h: px(s.z(2.0) + bh), pad: corner(w * 0.5 + s.z(11.0), s.z(2.0)), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+            // Over the corner of the sign, and further in when it is long, so it stays in the rail.
+            let at = std.f32.min(w * 0.5 + s.z(3.0), w - bw)
+            v.col("n", ui.Box { w: px(w), h: px(s.z(2.0) + bh), pad: corner(at, s.z(2.0)), style: v.style(ui.Style { blocks_input: false }) }) { v =>
                 v.row("p", ui.Box { w: px(bw), h: px(bh), align: .Center, justify: .Center, style: v.style(ui.Style { radius: bh * 0.5, bg: .Some(if x.rgb == DIM { s.ink(.Badge) } else { s.ink(x.rgb) }), blocks_input: false }) }) { v => word(mut v, "t", words, st) }
                 v.decorative()
             }

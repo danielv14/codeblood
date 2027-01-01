@@ -10,7 +10,7 @@ Everything here is written in Blood, a young language that you don't know from y
 
 ## The window
 
-It is opened seldom, so it has to be understood at once, with only the pointer. Everything that can be done is a button in sight where it is done, with a sign (`draw/signs.blood`) and, unless the sign is common, words. Keys are only the quick way: they stand in the hint that comes up when the pointer rests (`icon`, `signed` and `tool` take them), in `⌘P` and in `README.md`, and never as what a button is called.
+It is opened seldom, so it has to be understood at once, with only the pointer. Everything that can be done is a button in sight where it is done, with a sign (`draw/signs.blood`) and, unless the sign is common, words. Only the signs at the left edge have their names in the hint, to leave the room to the code. Keys are only the quick way: they stand in the hint that comes up when the pointer rests (`icon`, `signed` and `tool` take them), in `⌘P` and in `README.md`, and never as what a button is called.
 
 ## Releases
 

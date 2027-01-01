@@ -996,7 +996,7 @@ fn State.show_side(mut s: State) {
     s.side_by = if s.fills() { s.here_id() } else { 0 }
 }
 /// The list of signs at the left edge, which is always there, and the panel beside it. `left_w`: both of them.
-pub fn State.rail_w(s: State) -> f32 { s.z(76.0) }
+pub fn State.rail_w(s: State) -> f32 { s.z(48.0) }
 pub fn State.left_w(s: State) -> f32 { s.rail_w() + s.side_w() }
 /// What the panel leaves for the code, as long as it has its own least width.
 const CODE_LEAST: f32 = 360.0

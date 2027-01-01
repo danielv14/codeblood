@@ -140,7 +140,7 @@ fn State.tab_sign(s: State, id: u64) -> Sign {
     if id == TERM_TAB { return .Terminal }
     let i = s.view_at(id) ?? return .File
     let g = s.views[i].goal
-    if g.is_hub() { return .Pull }
+    if g.is_hub() { return OCTOCAT }
     if g.is_chart() { return .Graph }
     if g.topic() is .Some(n) { return if s.topic(n) is .Some(t) { if !t.off.is_empty() { .Talk } else if t.pull.is_some() { if t.stand is .Merged { .Merged } else { .Pull } } else { .Issue } } else { .Talk } }
     if !g.path.is_empty() { return file_sign(g.path) }

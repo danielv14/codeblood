@@ -24,7 +24,8 @@ fn in_room(all: Vec<Item>, at: u64, grouped: bool, row: f32, head: f32, room: f3
 priv fn sign_for(m: Msg) -> Sign {
     match m {
         .Seek | .Finder(.Project) | .Finder(.Changes) | .ToName => .Search
-        .Hub | .Verdicts => .Pull
+        .Hub => OCTOCAT
+        .Verdicts => .Pull
         .Finder(.Trees) | .Finder(.Heads) | .Finder(.Make) => .Branch
         .Finder(.Repos) | .Choose | .CloseFolders => .Folder
         .Side(.Branches) => .Branch
