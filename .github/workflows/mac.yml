@@ -40,9 +40,11 @@ jobs:
           ditto -c -k --keepParent "$RUNNER_TEMP/app/Codeblood.app" "$RUNNER_TEMP/Codeblood.zip"
       # How a Mac tells of changes in a folder is its own, and is tried nowhere else.
       - name: Hear of changes in a worktree
+        working-directory: app
         run: '"$HOME"/.local/share/codeblood/blood-*/blood test stir --timeout 120'
       # Also for a release: this is tried nowhere else, and a file is at stake.
       - name: Throw a file away
+        working-directory: app
         run: '"$HOME"/.local/share/codeblood/blood-*/blood test -k "trash of a Mac"'
       - name: Install, update and refuse, with a curl that has this one as its latest release
         run: tools/get_test.sh "$RUNNER_TEMP/Codeblood.zip"

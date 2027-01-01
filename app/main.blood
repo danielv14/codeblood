@@ -539,7 +539,7 @@ priv fn own(mut w: ui.Window, face: u8, family: str, weight: u8) -> bool needs {
 /// Beside the program, in a Mac app among its resources, or in the project folder.
 priv fn fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
     let me = codeblood.patch.dir_of(std.sys.Process.self_path() ?? "")
-    for x in ["$me/fonts", "$me/../Resources/fonts"] { if std.sys.Fs.exists(x) ?? false { return x.clone() } }
+    for x in ["$me/assets/fonts", "$me/../Resources/fonts"] { if std.sys.Fs.exists(x) ?? false { return x.clone() } }
     "fonts"
 }
 

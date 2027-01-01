@@ -15,7 +15,7 @@ pub const ICONS: u8 = 23
 pub const APP_FACES: u8 = 32
 pub const CODE_FACES: u8 = 96
 
-// What a colour is for. The theme says which it is, see `look/theme.blood`.
+// What a colour is for. The theme says which it is, see `show/look/theme.blood`.
 const BACK: codeblood.look.Hue = .Back
 const SIDE: codeblood.look.Hue = .Side
 const RAISED: codeblood.look.Hue = .Raised

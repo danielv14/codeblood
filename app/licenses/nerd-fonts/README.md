@@ -1,4 +1,4 @@
-# The icons in `fonts/nerd-symbols.ttf`
+# The icons in `assets/fonts/nerd-symbols.ttf`
 
 That font is Symbols Nerd Font Mono 3.4.0, unchanged, from [Nerd Fonts](https://github.com/ryanoasis/nerd-fonts). Its icons come from these projects, each with a licence of its own:
 

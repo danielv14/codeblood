@@ -3,4 +3,4 @@
 set -euo pipefail
 
 # What ends up in the app, or decides how it is built.
-git diff --name-only "${1:?"Say which release it is compared with."}" HEAD -- '*.blood' ':!*_tests.blood' package.lock mac assets fonts licenses tools/bundle.sh tools/get.sh
+git diff --name-only "${1:?"Say which release it is compared with."}" HEAD -- app ':!*_tests.blood' tools/bundle.sh tools/get.sh

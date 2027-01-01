@@ -6,11 +6,19 @@ Everything here is written in Blood, a young language that you don't know from y
 
 ## Done
 
-`blood test` and `blood check` pass, and `blood lint` says nothing new.
+In `app`: `blood test` and `blood check` pass, and `blood lint` says nothing new.
+
+## Where things are
+
+`app` and `site` are two packages of Blood that know nothing of each other, so run `blood` inside the one you work on. `tools` builds and releases the app.
+
+In `app` the folders only sort: a name comes from the `namespace` in the file, never from its path. All of `window` and `draw` is the one namespace `codeblood`, and every other folder with code in it has its own. `window` holds what the window knows and does, and `draw` draws it, with the same folders in both.
+
+`tools/get.sh` stays where it is: the site, the README and people's notes fetch it from main by that address.
 
 ## The window
 
-It is opened seldom, so it has to be understood at once, with only the pointer. Everything that can be done is a button in sight where it is done, with a sign (`draw/signs.blood`) and, unless the sign is common, words. Only the signs at the left edge have their names in the hint, to leave the room to the code. Keys are only the quick way: they stand in the hint that comes up when the pointer rests (`icon`, `signed` and `tool` take them), in `⌘P` and in `README.md`, and never as what a button is called.
+It is opened seldom, so it has to be understood at once, with only the pointer. Everything that can be done is a button in sight where it is done, with a sign (`app/draw/parts/signs.blood`) and, unless the sign is common, words. Only the signs at the left edge have their names in the hint, to leave the room to the code. Keys are only the quick way: they stand in the hint that comes up when the pointer rests (`icon`, `signed` and `tool` take them), in `⌘P` and in `README.md`, and never as what a button is called.
 
 ## Releases
 
@@ -28,4 +36,4 @@ GitHub writes the private address of the account in every commit that it merges,
 
 ## The skill `blood`
 
-It is Blood's own (MIT, `licenses/Blood-LICENSE.txt`), from the version that the project is built with. Only the description is ours. When Blood is updated, take the new one from `share/skill` in its folder, and `references` and `examples` from `skills/blood` at the same tag, and keep the description.
+It is Blood's own (MIT, `app/licenses/Blood-LICENSE.txt`), from the version that the project is built with. Only the description is ours. When Blood is updated, take the new one from `share/skill` in its folder, and `references` and `examples` from `skills/blood` at the same tag, and keep the description.

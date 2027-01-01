@@ -88,6 +88,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 ## Work on it
 
 ```
+cd app
 blood test
 blood build -o codeblood codeblood.main && ./codeblood .
 ```
@@ -96,12 +97,20 @@ blood build -o codeblood codeblood.main && ./codeblood .
 
 GitHub builds and releases a new version when `RELEASE.md` on main gets one. Ask Claude for it, or press *Run workflow* for [Release](https://github.com/danielv14/codeblood/actions/workflows/release.yml).
 
-It runs on Linux as well. `codeblood --shots WIDTH HEIGHT STEP...` saves pictures of the app without a window; the steps are in `shots.blood`.
+It runs on Linux as well. `codeblood --shots WIDTH HEIGHT STEP...` saves pictures of the app without a window; the steps are in `app/shots.blood`.
 
-Each folder is a module of its own. `app` holds what the window knows and what each message does, `draw` draws it, and the others know nothing of the window.
+The app is in `app`, its web site in `site`, and what builds and releases the app in `tools`. In `app`:
 
-What it remembers, also the size of the window, is in `~/Library/Application Support/Codeblood`. Licences of the fonts and other people's work are in `licenses`.
+- `window` holds what the window knows and what each message does, and `draw` draws it. The folders in them are the same.
+- `code` reads and edits code: languages, references, the graph, and the checks of a project.
+- `git` has Git, GitHub and the changes.
+- `show` gets things ready to be looked at: pages, Markdown, pictures, panes and themes.
+- `system` is what has to do with the computer: terminals, programs, updates, and what is remembered.
+
+Each folder in the last four is a module of its own, and knows nothing of the window.
+
+What it remembers, also the size of the window, is in `~/Library/Application Support/Codeblood`. Licences of the fonts and other people's work are in `app/licenses`.
 
 ## Licence
 
-[MIT](LICENSE). The fonts and the icons in them have licences of their own, in `licenses`.
+[MIT](LICENSE). The fonts and the icons in them have licences of their own, in `app/licenses`.

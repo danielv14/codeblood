@@ -52,4 +52,6 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/blood" "$RUNNER_TEMP/clang" >> "$GITHUB_PATH"
       - run: tools/next_test.sh
       - run: blood check
+        working-directory: app
       - run: blood test
+        working-directory: app

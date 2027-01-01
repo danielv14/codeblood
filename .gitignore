@@ -1,5 +1,5 @@
-/codeblood
-/out/
+/app/codeblood
+/app/out/
 *.png
-!/assets/**/*.png
+!/app/assets/**/*.png
 !/site/public/*.png

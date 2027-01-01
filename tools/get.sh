@@ -33,7 +33,7 @@ main() {
         esac
     done
 
-    [ "$(uname -s)" = Darwin ] || stop "This installs a Mac app. On Linux: blood build --release -o codeblood codeblood.main"
+    [ "$(uname -s)" = Darwin ] || stop "This installs a Mac app. On Linux, in app: blood build --release -o codeblood codeblood.main"
     [ "$(uname -m)" = arm64 ] || stop "$NAME needs a Mac with Apple Silicon."
     [ "$(printf '%s\n' 14.4 "$(sw_vers -productVersion)" | sort -V | head -n 1)" = 14.4 ] || stop "$NAME needs macOS 14.4 or later."
     mkdir -p "$apps"

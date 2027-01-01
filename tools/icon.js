@@ -1,4 +1,4 @@
-// Draws the icon of the app: node tools/icon.js [folder]   (needs Playwright). The result is kept in assets, and with a folder the signs for a web site are written there.
+// Draws the icon of the app: node tools/icon.js [folder]   (needs Playwright). The result is kept in app/assets, and with a folder the signs for a web site are written there.
 const fs = require("fs"), path = require("path"), { chromium } = require("playwright");
 
 const half = (end, turn, tip) => `M${end} 292H${turn}Q296 292 296 362V442Q296 512 ${tip} 512Q296 512 296 582V662Q296 732 ${turn} 732H${end}`;
@@ -23,7 +23,7 @@ const web = (small, round = 186) => svg("100 100 824 824", `<rect x="100" y="100
     await page.setContent(`<body style="margin:0;background:transparent"><img style="display:block" width="${n}" height="${n}" src="data:image/svg+xml;base64,${Buffer.from(image).toString("base64")}"></body>`);
     await page.screenshot({ path: file, omitBackground: true });
   };
-  const assets = path.join(__dirname, "../assets"), set = path.join(assets, "icon.iconset"), site = process.argv[2];
+  const assets = path.join(__dirname, "../app/assets"), set = path.join(assets, "icon.iconset"), site = process.argv[2];
   fs.mkdirSync(set, { recursive: true });
   await draw(app(false), 1024, path.join(assets, "icon.png"));
   for (const n of [16, 32, 128, 256, 512]) for (const k of [1, 2]) await draw(app(n * k <= 32), n * k, path.join(set, `icon_${n}x${n}${k == 2 ? "@2x" : ""}.png`));

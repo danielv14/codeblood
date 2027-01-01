@@ -14,5 +14,5 @@ It needs Blood 0.0.30 and Clang, as the app does.
 
 - `words.blood` has all that the page says, also the name of the command and the address of the repository.
 - `blood.blood` draws the cells and the tube that fills as the page is read.
-- `page.blood` puts it together, and `public/site.css` is how it looks. The colours are those in the app's `look/theme.blood`.
+- `page.blood` puts it together, and `public/site.css` is how it looks. The colours are those in the app's `app/show/look/theme.blood`.
 - `public/img` has each picture four times: dark and light, and both in a smaller size too. They come from the app itself, with `--shots`, in the themes `own` and `latte`. They show an open repository and nothing of ours, since anybody can see them.

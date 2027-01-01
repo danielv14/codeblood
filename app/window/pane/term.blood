@@ -1,5 +1,5 @@
 /// The terminal of the worktree that one is in: when it is open, who has the keyboard, and where its wishes go. The shells
-/// themselves are in `term/`, and belong to the window loop.
+/// themselves are in `system/term/`, and belong to the window loop.
 namespace codeblood
 
 /// The number of its tab, where views have theirs. It is a view of nothing, and there is one at most.

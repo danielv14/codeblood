@@ -12,7 +12,7 @@ stop() { printf '%s\n' "$*" >&2; exit 1; }
 out=${1:?"Say which folder Codeblood.app is to be put in."}
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 
-[ "$(uname -s)" = Darwin ] || stop "This builds a Mac app. On Linux: blood build --release -o codeblood codeblood.main"
+[ "$(uname -s)" = Darwin ] || stop "This builds a Mac app. On Linux, in app: blood build --release -o codeblood codeblood.main"
 [ "$(uname -m)" = arm64 ] || stop "Blood needs a Mac with Apple Silicon."
 # Blood says that it needs macOS 15, but it works here too.
 [ "$(printf '%s\n' 14.4 "$(sw_vers -productVersion)" | sort -V | head -n 1)" = 14.4 ] || stop "This needs macOS 14.4 or later."
@@ -40,7 +40,7 @@ fi
 say "Building"
 # The oldest macOS that Blood can build for. It says nothing of a lower one, and builds for 15.0.
 export MACOSX_DEPLOYMENT_TARGET=14.4
-(cd "$here" && "$blood" build --release -o "$work/codeblood" codeblood.main)
+(cd "$here/app" && "$blood" build --release -o "$work/codeblood" codeblood.main)
 
 app="$work/Codeblood.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources/fonts"
@@ -51,9 +51,9 @@ oldest=$(otool -l "$work/codeblood" | awk '$1 == "minos" {print $2}')
 [ "$oldest" = "$MACOSX_DEPLOYMENT_TARGET" ] || stop "The program needs macOS $oldest, not $MACOSX_DEPLOYMENT_TARGET."
 cp "$work/codeblood" "$app/MacOS/codeblood"
 cp "$here/tools/get.sh" "$app/Resources/get.sh"
-cp "$here"/fonts/*.ttf "$app/Resources/fonts/"
-cp -R "$here/licenses" "$app/Resources/licenses"
-iconutil -c icns "$here/assets/icon.iconset" -o "$app/Resources/icon.icns"
+cp "$here"/app/assets/fonts/*.ttf "$app/Resources/fonts/"
+cp -R "$here/app/licenses" "$app/Resources/licenses"
+iconutil -c icns "$here/app/assets/icon.iconset" -o "$app/Resources/icon.icns"
 # Without one it is that of the last release, with how many commits came after it as a fourth number.
 version=${2:-$(git -C "$here" describe --tags --long --match 'v[0-9]*' 2>/dev/null | sed -E 's/^v(.*)-([0-9]+)-g[0-9a-f]+$/\1.\2/' || true)}
 [[ "${version:=0.0.0}" =~ ^[0-9]+(\.[0-9]+)+$ ]] || stop "$version is not a version."
