@@ -1,0 +1,113 @@
+namespace codeblood
+
+/// How high up the row of a changed file stands.
+priv fn row_y(s: State, path: str) -> f32 {
+    let i = s.review_here() ?? return 0.0
+    let all = s.side_list()
+    let k = all.find_index({ x => if x is .Changed { file, .. } { s.views[i].list[file].path == path } else { false } }) ?? 99
+    s.top_h() + s.side_head_h() + s.send_h() + s.work_h() + s.side_y(all, k) + 10.0
+}
+
+test "the other button shows what can be done with a row, and a button in a row has its own hint" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo more >> src/a.ts && git add src/a.ts && echo more >> src/a.ts && printf 'x\\n' >> src/b.ts && git add src/b.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        // Staged in part, all of it, and nothing of it.
+        for (path, staged, loose) in [("src/a.ts", true, true), ("src/b.ts", true, false), ("src/n.ts", false, true)] {
+            assert r.s.parts_of(path) == (staged, loose)
+            let y = row_y(r.s, path)
+            r.turn(.Move { x: r.s.rail_w() + 60.0, y })
+            // The pointer of the tests has only one button.
+            let file = r.s.views[r.s.review_here() ?? 0].list.find_index({ f => f.path == path }) ?? 99
+            r.tell(.MenuOn { x: 60.0, y, on: .Changed(file) })
+            let all = in_menu(r.s)
+            assert all.contains("Stage") == loose && all.contains("Unstage") == staged && all.contains("Undo changes") == (loose && path != "src/n.ts") && all.contains("Move to Trash") == (path == "src/n.ts") && all.contains("Copy path")
+            r.tell(.Close)
+            // The arrow of the last one keeps its words however the pointer moves on it.
+            if loose {
+                let told: Vec<str> = []
+                for k in 0..30 {
+                    r.turn(.Move { x: r.s.left_w() - 134.0 + k.to_f32() * 4.0, y })
+                    let words = if r.s.hint is .Some(h) { h.words.clone() } else { "" }
+                    if told.is_empty() || told[told.len() - 1] != words { told.push(words) }
+                }
+                assert told.len() == 4 && told[1] == (if path == "src/n.ts" { "Move $path to the Trash. Git doesn't have it" } else { "Undo the changes in $path" }) && told[2] == "Stage $path" && told[0] == told[3]
+            }
+        }
+        // Escape takes it away, and another press of the same button moves it to what is there.
+        r.tell(.MenuOn { x: 60.0, y: row_y(r.s, "src/a.ts"), on: .Changed(0) })
+        r.hit(.Escape)
+        assert r.s.menu.is_none()
+        for path in ["src/b.ts", "src/n.ts"] { assert if r.s.thing_at(r.s.rail_w() + 60.0, row_y(r.s, path)) is .Some(.Changed(f)) { r.s.views[r.s.review_here() ?? 0].list[f].path == path } else { false } }
+        assert r.s.thing_at(r.s.stage().x + 40.0, r.s.stage().y + 10.0) is .Some(.Tab(_))
+        assert r.s.thing_at(20.0, row_y(r.s, "src/b.ts")).is_none()
+        // The worktrees have a list of their own, under its heading.
+        r.tell(.Side(.Branches))
+        r.settle()
+        let all = r.s.side_list()
+        let k = all.find_index({ x => x is .Tree(_) }) ?? 99
+        let y = r.s.h - r.s.side_room() + r.s.side_y(all, k) + r.s.side_row() * 0.5
+        assert r.s.thing_at(r.s.rail_w() + 60.0, y) == .Some(.Tree(0)) && r.s.thing_at(r.s.rail_w() + 60.0, y - r.s.side_row()).is_none()
+        r.tell(.MenuAt { x: r.s.rail_w() + 60.0, y })
+        assert in_menu(r.s).contains("Copy branch name")
+        // One is there already.
+        for i in 0..r.s.trees.len() {
+            r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Tree(i) })
+            assert in_menu(r.s).contains("Go to worktree") == (r.s.trees[i].root != r.s.project)
+        }
+        r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "src", open: false } })
+        assert in_menu(r.s) == ["Open folder", "Copy path", "Open in VS Code"]
+        t.close()?
+    }
+}
+
+test "the other button opens what can be done with a name, and a press beside it does nothing else" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        let n = v.page.rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE && v.list[x.file].lines[x.a].text.contains("lane") }) ?? 0
+        let col = v.list[v.page.rows[n].file].lines[v.page.rows[n].a].text.find("lane") ?? 0
+        let (x, y) = (v.x + r.s.columns(v).code + r.s.cell * (col.to_f32() + 1.5), v.y + n.to_f32() * r.s.row() + 4.0)
+        // The pointer of the tests has only one button.
+        let e = ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: x - v.x, y: y - v.y, rect: ui.Rect { x: v.x, y: v.y, w: v.w, h: v.h }, mods: ui.Mods {}, time_ns: 0 }
+        assert code_input(e, v.id, false, true, false) is .Send(.Menu { .. })
+        let menu: Msg = .Menu { view: v.id, x: x - v.x, y: y - v.y }
+        r.tell(menu.clone())
+        r.show()
+        let labels: Vec<str> = if r.s.menu is .Some(m) { [a.label.clone() for a in m.all] } else { [] }
+        assert labels.contains("Go to definition") && labels.contains("Write a note here") && labels.contains("Open the file here")
+        r.turn(.Down { x: 900.0, y: 700.0 })
+        r.turn(.Up { x: 900.0, y: 700.0 })
+        assert r.s.menu.is_none() && !r.s.drafting()
+        r.tell(menu.clone())
+        r.tell(.MenuTake(labels.find_index({ l => l == "Write a note here" }) ?? 99))
+        assert r.s.drafting() && r.s.menu.is_none()
+        t.close()?
+    }
+}
+
+test "the list behind the dots ends under them" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Resized { w: 720.0, h: 620.0, focused: true })
+        r.show()
+        let dots = r.w.rect_of(ui.key("window").child("stage").index(r.front().id).child("bar").child("rest")) ?? ui.Rect.zero()
+        r.press(dots)
+        r.show()
+        let list = r.w.rect_of(ui.key("window").child("menu")) ?? ui.Rect.zero()
+        assert dots.w > 0.0 && list.w > 0.0 && std.f32.abs(list.x + list.w - dots.x - dots.w) < 2.0
+        std.r#test.TempDir.close(move t)?
+    }
+}

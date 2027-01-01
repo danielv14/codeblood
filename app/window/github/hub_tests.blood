@@ -1,0 +1,216 @@
+namespace codeblood
+
+test "a pull request and the browser don't wait for a push" {
+    let push = Job.Branches { root: "/a", fetch: true }.lane()
+    assert !(Job.Browse("https://github.com").lane() == push)
+    assert !(Job.Read { root: "/a", base: .Ref { name: codeblood.repo.pull_ref(3), onto: "" }, known: 0, pull: 3 }.lane() == push)
+}
+
+test "pull requests of another repository don't reach this one" {
+    let s = State { project: "/b" }
+    s.views.push(View { id: 1, goal: Goal { root: "/b", base: .Ref { name: codeblood.repo.pull_ref(3), onto: "" } } })
+    s.layout.put(1, 1, .Middle, 0)
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { off: "x" } }), mut c)
+    assert s.pulls.is_none()
+    on(mut s, .Heard(.Pulls { root: "/b", after: "", page: codeblood.github.Pulls { off: "x" } }), mut c)
+    assert s.pulls.is_some()
+}
+
+test "an answer about a repository is for all its worktrees, and one about a worktree only for that one" {
+    let s = State { project: "/b/fix" }
+    s.homes.insert("/b/fix", "/b")
+    assert s.wants(.Topic { root: "/b", topic: codeblood.github.Topic { number: 3 } })
+    assert !s.wants(.Topic { root: "/a", topic: codeblood.github.Topic { number: 3 } })
+    assert s.wants(.Names { root: "/b/fix", all: [] })
+    assert !s.wants(.Names { root: "/b", all: [] })
+    assert !s.wants(.Commits { root: "/b", words: "", page: 0, all: [] })
+    assert s.wants(.Fixed(""))
+}
+
+test "a page of a list that GitHub didn't give is asked for again" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    let first = codeblood.github.Issues { all: [codeblood.github.Issue { number: 1, title: "One", who: "ada", url: "", updated: "" }], total: 2, next: "N" }
+    on(mut s, .Heard(.Issues { root: "/r", after: "", page: first }), mut c)
+    // The list asked for the page, and forgot where it begins meanwhile.
+    s.issues = .Some(codeblood.github.Issues { next: "", ..s.issues.clone() ?? codeblood.github.Issues {} })
+    on(mut s, .Heard(.Issues { root: "/r", after: "N", page: codeblood.github.Issues { off: "no net" } }), mut c)
+    assert if s.issues is .Some(p) { p.next == "N" && p.all.len() == 1 } else { false }
+    let pulls = codeblood.github.Pulls { all: [codeblood.github.Pull { number: 3, title: "T", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: false }], total: 2, next: "N" }
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: pulls }), mut c)
+    s.pulls = .Some(codeblood.github.Pulls { next: "", ..s.pulls.clone() ?? codeblood.github.Pulls {} })
+    on(mut s, .Heard(.Pulls { root: "/r", after: "N", page: codeblood.github.Pulls { off: "no net" } }), mut c)
+    assert if s.pulls is .Some(p) { p.next == "N" && p.all.len() == 1 } else { false }
+}
+
+test "the hub stays in the panel beside what is opened from it" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: false }, mut c)
+    on(mut s, .Side(.Hub), mut c)
+    assert s.hub_here() && s.views.len() == 1 && s.jobs.any({ j => j is .Pulls { .. } }) && s.jobs.any({ j => j is .Issues { .. } })
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, true, false), listed(9, false, false), listed(7, false, true)], total: 3 } }), mut c)
+    let heads: Vec<str> = []
+    for r in s.hub_rows() { if r is .Head(x) { heads.push(x.clone()) } }
+    assert heads == ["Waiting for your review", "Yours", "Others"] && s.asked_of_me() == 1
+    // The first press shows where one is, and the next leads to the second one in the order that they stand in.
+    assert !s.hub.keyed
+    on(mut s, .HubMove(1), mut c)
+    assert s.hub.keyed && s.hub.at == 0
+    on(mut s, .HubMove(1), mut c)
+    on(mut s, .HubTake, mut c)
+    assert s.views.len() == 2 && s.talks() && s.hub_here() && s.views[s.here() ?? 0].number() == .Some(7)
+    // Its code is in the same tab. Another one gets its own, and that of the worktree is left alone.
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(7) }, keep: false }, mut c)
+    assert s.views.len() == 2 && !s.talks() && s.views[s.here() ?? 0].number() == .Some(7)
+    on(mut s, .Side(.Hub), mut c)
+    on(mut s, .Topic { number: 9 }, mut c)
+    assert s.views.len() == 3 && s.hub_here() && s.views.any({ v => v.goal == Goal { root: "/r" } })
+    // What is known about one is there at once the next time.
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(9, "1", false) }), mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(9) }, keep: false }, mut c)
+    on(mut s, .Topic { number: 9 }, mut c)
+    let i = s.here() ?? 0
+    assert s.talks() && !s.views[i].loading && !s.views[i].paper.is_empty()
+}
+
+test "the hub shows those that are open or those that are closed" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Side(.Hub), mut c)
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, true, false)], total: 1 } }), mut c)
+    s.jobs = []
+    on(mut s, .HubClosed(true), mut c)
+    // Nothing of the open ones is taken for an answer about the closed.
+    assert s.hub_waits() && s.hub_count(.Pulls) == "" && s.jobs.any({ j => if j is .Pulls { closed, .. } { closed } else { false } }) && s.jobs.any({ j => if j is .Issues { closed, .. } { closed } else { false } })
+    let done = [codeblood.github.Pull { stand: .Merged, ..listed(4, false, true) }, codeblood.github.Pull { stand: .Closed, ..listed(3, false, false) }]
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: done.to_vec(), total: 70, next: "N" }, closed: true }), mut c)
+    assert numbers(s) == [4, 3] && s.hub_count(.Pulls) == "70" && !s.hub_rows().any({ r => r is .Head(_) })
+    // The side bar tells only of the open ones.
+    assert s.branch_pulls().len() == 1 && s.asked_of_me() == 1
+    s.jobs = []
+    on(mut s, .RollSide { dy: 10.0, x: 0.0, y: 0.0 }, mut c)
+    assert s.jobs.any({ j => if j is .Pulls { after, closed, .. } { closed && after == "N" } else { false } })
+    on(mut s, .Heard(.Pulls { root: "/r", after: "N", page: codeblood.github.Pulls { all: [codeblood.github.Pull { stand: .Merged, ..listed(2, false, false) }], total: 70 }, closed: true }), mut c)
+    assert numbers(s) == [4, 3, 2]
+    on(mut s, .HubClosed(false), mut c)
+    assert numbers(s) == [5] && s.hub_count(.Pulls) == "1"
+}
+
+test "a search leads on to the closed ones that have the words" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Side(.Hub), mut c)
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, false, false)], total: 1 } }), mut c)
+    on(mut s, .HubFind("P4"), mut c)
+    on(mut s, .Heard(.Hunt { root: "/r", words: "P4", pulls: [codeblood.github.Pull { stand: .Merged, ..listed(4, false, false) }], issues: [] }), mut c)
+    assert numbers(s).is_empty() && s.hub_rows().any({ r => if r is .Deed { label, .. } { label == "Show closed matches (1)" } else { false } })
+    // Enter goes on to them, and then opens the first.
+    on(mut s, .HubTake, mut c)
+    assert s.hub.closed && s.hub.words == "P4" && s.hub_here()
+    // The page that comes now has the same one in it.
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [codeblood.github.Pull { stand: .Merged, ..listed(4, false, false) }], total: 1 }, closed: true }), mut c)
+    assert numbers(s) == [4]
+    on(mut s, .HubTake, mut c)
+    assert s.views[s.here() ?? 0].number() == .Some(4)
+}
+
+priv fn numbers(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for r in s.hub_rows() { if r is .Pull(i) { if s.pull_ix(i) is .Some(p) { out.push(p.number) } } }
+    out
+}
+
+test "the wheel rolls the hub where an entry is under the pointer" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("")
+        r.s.project = "/r"
+        r.tell(.Side(.Hub))
+        r.tell(.Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(n, false, false) for n in 1..40], total: 39 } }))
+        r.s.jobs = []
+        r.show()
+        r.turn(.Wheel { x: r.s.rail_w() + 100.0, y: 300.0, dy: 12.0 })
+        assert r.s.hub.top == 12.0
+    }
+}
+
+test "another repository asks for its own lists and branches, and a shorter list stays in sight" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/a" }
+    on(mut s, .Side(.Hub), mut c)
+    s.branches = [codeblood.repo.Branch { name: "x", who: "ada", age: "1d" }]
+    on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { all: [listed(k, false, false) for k in 1..=40], total: 40 } }), mut c)
+    on(mut s, .RollSide { dy: 9000.0, x: 0.0, y: 0.0 }, mut c)
+    assert s.hub.top > 500.0
+    on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { all: [listed(1, false, false)], total: 1 } }), mut c)
+    assert s.hub.top == 0.0
+    on(mut s, .Visit { goal: Goal { root: "/b" }, keep: false }, mut c)
+    s.jobs = []
+    on(mut s, .Visit { goal: Goal { root: "/a" }, keep: false }, mut c)
+    on(mut s, .Side(.Hub), mut c)
+    assert s.jobs.any({ j => if j is .Branches { root, .. } { root == "/a" } else { false } }) && s.jobs.any({ j => if j is .Pulls { root, .. } { root == "/a" } else { false } })
+}
+
+test "a list is looked through here first and then on GitHub" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    let page = codeblood.github.Issues { all: [codeblood.github.Issue { number: k, title: "Lane $k", who: "ada", url: "", updated: "" } for k in 1..=30], total: 30 }
+    on(mut s, .Heard(.Issues { root: "/r", after: "", page }), mut c)
+    on(mut s, .HubTurn(.Issues), mut c)
+    assert [1u64 for r in s.hub_rows() if r is .Issue(_)].len() == 30 && s.hub_count(.Issues) == "30"
+    on(mut s, .HubFind("lane 30"), mut c)
+    assert [1u64 for r in s.hub_rows() if r is .Issue(_)].len() == 1 && s.hub_count(.Issues) == "1"
+    on(mut s, .HubFind("lane 3"), mut c)
+    assert [1u64 for j in s.jobs if j is .Hunt { .. }].len() == 1
+    on(mut s, .Heard(.Hunt { root: "/r", words: "lane 30", pulls: [], issues: [] }), mut c)
+    // What was typed since is asked for now.
+    assert s.hunt.busy == .Some("lane 3")
+}
+
+test "a job opens and closes wherever its row is pressed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("/tmp/none")
+        r.s.project = "/r"
+        r.tell(.Run(7))
+        r.tell(.Heard(.Run { root: "/r", page: page_in(.Badly) }))
+        r.show()
+        assert frames(r.s) == [2, 1]
+        let sheet = ui.key("window").child("stage").index(r.front().id).child("code").child("page").child("sheet")
+        let k = r.front().paper.find_index({ p => p.kind is .Stand(_) }) ?? 99
+        let row = r.w.rect_of(sheet.index(k).child("in").index(0)) ?? ui.Rect.zero()
+        assert row.w > 100.0
+        // Once each time, also when it is the words for it that are pressed.
+        for x in [row.w - 4.0, 30.0, row.w - 4.0] {
+            let was = frames(r.s)
+            r.turn(.Down { x: row.x + x, y: row.y + row.h * 0.5 })
+            r.turn(.Up { x: row.x + x, y: row.y + row.h * 0.5 })
+            assert frames(r.s) != was
+            r.show()
+        }
+    }
+}
+
+test "the list from GitHub stays beside both sides of a pull request" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.side is .Hub
+    let code = Goal { root: "/r", base: .Ref { name: codeblood.repo.pull_ref(12), onto: "" } }
+    on(mut s, .Visit { goal: code.clone(), keep: false }, mut c)
+    assert s.side is .Hub
+    // What was changed in it is listed when one asks for that.
+    on(mut s, .Side(.Changes), mut c)
+    assert s.side is .Changes && s.views[s.here() ?? 0].goal.same(code)
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.side is .Changes
+    on(mut s, .Visit { goal: Goal { root: "/r", path: "a.ts" }, keep: false }, mut c)
+    assert s.side is .Changes
+}
+
+test "no two who wrote in the same list have the same colour" {
+    let all = ["ada", "bo", "cy", "dan", "eve", "flo"].to_vec()
+    let got = [face_of(x, all) for x in all]
+    for k in 0..got.len() { for n in 0..k { assert got[n] != got[k] } }
+    assert face_of("ada", []) == face_of("ada", ["ada"].to_vec())
+}

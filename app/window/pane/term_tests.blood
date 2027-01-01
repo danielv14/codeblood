@@ -1,0 +1,163 @@
+namespace codeblood
+
+test "the terminal takes the room under the panes, and each worktree has its own" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let all = r.s.stage().h
+        r.tell(.Term)
+        assert r.s.term && r.s.term_held && r.s.stage().h == all - r.s.term_room().h
+        // It is dragged no further than leaves room for both.
+        r.tell(.TermGrow(-500.0))
+        assert r.s.stage().h >= 120.0
+        r.tell(.Project("$top/main"))
+        assert !r.s.term && !r.s.term_held && r.s.stage().h == all
+        r.tell(.Project("$top/fix"))
+        assert r.s.term && !r.s.term_held
+        // The palette gives the keyboard back to it.
+        r.tell(.Term)
+        r.tell(.Finder(.All))
+        r.tell(.TermHeld(false))
+        r.tell(.Close)
+        assert r.s.term_held
+        // What it wants pasted goes to it and not into the page.
+        r.tell(.Pasted("ls"))
+        assert r.s.term_in.len() == 1
+        // A file that a program in it wrote about is opened.
+        r.tell(.TermWish(.Open { path: "src/b.ts", line: 3, col: 1 }))
+        r.settle()
+        assert r.front().goal.path == "src/b.ts" && !r.s.term_held
+        r.tell(.TermWish(.Ended("$top/fix")))
+        assert !r.s.term && r.s.stage().h == all
+        // Programs in a terminal hold the window once.
+        r.tell(.Leave)
+        assert r.s.leaving && !r.s.ending
+        r.tell(.LeaveNow(["bun"]))
+        assert !r.s.ending && asks(r.s).contains("bun still runs")
+        r.tell(.Answer(.Yes))
+        assert r.s.ending
+        t.close()?
+    }
+}
+
+test "Option goes by words in a terminal on a Mac, and still writes its signs" {
+    let alt = vt.KeyMods { alt: true }
+    assert sent(.Left, alt, true) == "\u{1b}b" && sent(.Right, alt, true) == "\u{1b}f"
+    assert sent(.Backspace, alt, true) == "\u{1b}\u{7f}" && sent(.Delete, alt, true) == "\u{1b}d"
+    assert typed(.Char { ch: '7' }, alt, false, true) is .Pass
+    assert sent(.Left, vt.KeyMods {}, true) == "\u{1b}[D" && sent(.Left, alt, false) == "\u{1b}[1;3D"
+}
+
+/// What a program in the terminal gets for a key.
+priv fn sent(key: ui.KeyIn, mods: vt.KeyMods, mac: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    if typed(key, mods, false, mac) is .Send(m) { if m is .TermKeys(x) { if x is .Key(ev) { vt.encode_key_into(ev, vt.KeyEncodeConfig { option_as_alt: codeblood.term.option_as_alt(mac) }, mut out) } } }
+    out.to_str() ?? "?"
+}
+
+test "the terminal can be a tab beside the code, and stays the same one" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let (all, view) = (r.s.stage(), r.front().id)
+        r.tell(.Term)
+        r.tell(.TermMove)
+        r.show()
+        // The code has all of the height again, and is still what is read.
+        assert r.s.term_docked() && r.s.term_seen() && r.s.term_held && r.s.stage().h == all.h
+        assert r.s.layout.panes().len() == 2 && r.front().id == view && r.s.review_here().is_some()
+        assert r.s.term_room().x > all.x + all.w * 0.4 && r.s.view_at(view) is .Some(i) && r.s.views[i].w < all.w * 0.6
+        // A file opens beside it and not over it.
+        r.tell(.TermWish(.Open { path: "src/b.ts", line: 3, col: 1 }))
+        r.settle()
+        assert r.front().goal.path == "src/b.ts" && r.s.term_seen() && !r.s.term_held
+        // From pane to pane, and back.
+        r.tell(.NextPane)
+        assert r.s.term_held
+        r.tell(.NextPane)
+        assert !r.s.term_held && r.front().goal.path == "src/b.ts"
+        // Among the tabs of the code it is before them or behind them.
+        let pane = r.s.layout.focus
+        r.s.layout.put(TERM_TAB, pane, .Middle)
+        r.tell(.Front(TERM_TAB))
+        assert r.s.layout.panes().len() == 1 && r.s.term_seen() && r.front().goal.root == "$top/fix"
+        r.tell(.Front(view))
+        assert !r.s.term_seen() && !r.s.term_held && r.s.term && r.front().id == view
+        r.tell(.Term)
+        assert r.s.term_seen() && r.s.term_held
+        // Each worktree has its own, and it isn't there at the next start.
+        r.tell(.Project("$top/main"))
+        assert !r.s.term && !r.s.term_docked()
+        assert !r.s.desk_text().contains("$TERM_TAB")
+        r.tell(.Project("$top/fix"))
+        assert r.s.term && r.s.term_docked()
+        // Closed it opens where it was, until it is put back.
+        r.tell(.CloseTab(TERM_TAB))
+        assert !r.s.term && !r.s.term_docked()
+        r.tell(.Term)
+        assert r.s.term_docked()
+        r.tell(.TermMove)
+        assert r.s.term && !r.s.term_docked() && r.s.term_held && r.s.stage().h < all.h
+        t.close()?
+    }
+}
+
+test "a program in a terminal holds the window until one says that it may stop" {
+    let s = State {}
+    hear(mut s, .Restart)
+    assert s.leaving && s.again
+    s.leaving = false
+    hear(mut s, .LeaveNow(["claude"]))
+    assert !s.ending && asks(s).contains("claude still runs") && asks(s).contains("Restart anyway")
+    hear(mut s, .Close)
+    assert !s.ending && s.ask.is_none()
+    hear(mut s, .Leave)
+    assert s.leaving && !s.ending && !s.again
+    hear(mut s, .LeaveNow(["claude"]))
+    hear(mut s, .Answer(.Yes))
+    assert s.ending && !s.again
+}
+
+test "the terminal gets the keyboard back also after a second list" {
+    let s = two_tabs()
+    s.term = true
+    s.term_held = true
+    hear(mut s, .Finder(.All))
+    hear(mut s, .TermHeld(false))
+    hear(mut s, .Finder(.Trees))
+    hear(mut s, .Close)
+    assert s.term_held
+}
+
+test "the terminal takes all the room and gets back to where it was" {
+    let s = State { project: "/r", w: 1000.0, h: 800.0, term: true }
+    let (r, room) = (s.term_room(), s.stage().h)
+    hear(mut s, .TermTall)
+    assert s.term_fills() && s.term_room().y == s.top_h() + s.tabs_h() && s.term_room().y + s.term_room().h == s.h
+    hear(mut s, .TermTall)
+    assert s.term_room().h == r.h && s.stage().h == room
+    // Its edge can be dragged from there too.
+    hear(mut s, .TermTall)
+    hear(mut s, .TermGrow(500.0))
+    assert !s.term_fills() && s.term_room().y == 500.0
+}
+
+test "what is opened isn't left under a terminal that has all the room" {
+    let s = State { project: "/r", w: 1000.0, h: 800.0 }
+    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
+    hear(mut s, .Term)
+    hear(mut s, .TermTall)
+    hear(mut s, .SideGrow(300.0))
+    assert s.term_fills()
+    hear(mut s, .Front(s.views[0].id))
+    assert !s.term_fills() && s.term
+    hear(mut s, .TermTall)
+    hear(mut s, .Topic { number: 4 })
+    assert !s.term_fills()
+}

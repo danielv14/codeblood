@@ -1,0 +1,121 @@
+namespace codeblood
+
+test "notes go to the clipboard, with the lines they are about" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        for row in 0..v.page.rows.len() { if v.page.rows[row].kind is .Line { if v.list[0].lines[v.page.rows[row].a].text == "export const other = 3;" {
+            r.tell(.Hover { view: v.id, x: 200.0, y: row.to_f32() * r.s.row() + 2.0 })
+            break
+        } } }
+        r.type_("c")
+        r.type_("Why three?")
+        // An agent writes above it meanwhile.
+        sh("$top/fix", "sed -i '1i // new' src/a.ts")
+        r.tell(.Beat)
+        r.settle()
+        assert r.s.draft.is_some()
+        r.hit(.Enter)
+        assert r.s.memory.notes(r.s.root()).len() == 1 && r.s.draft.is_none()
+        r.cmd('c', true)
+        assert r.clip.contains("src/a.ts:3") && r.clip.contains("Why three?")
+        t.close()?
+    }
+}
+
+priv fn Rig.note_at(mut r: Rig, code: str, words: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let v = r.front()
+    for row in 0..v.page.rows.len() { if v.page.rows[row].kind is .Line { if v.list[v.page.rows[row].file].lines[v.page.rows[row].a].text == code {
+        r.tell(.Hover { view: v.id, x: 200.0, y: row.to_f32() * r.s.row() + 2.0 - v.top })
+        break
+    } } }
+    r.type_("c")
+    r.type_(words)
+}
+
+test "a note that is being written is kept when another review takes its tab" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.note_at("export const other = 3;", "Why three?")
+        assert r.s.draft.is_some()
+        r.tell(.Visit { goal: Goal { root: "$top/fix", base: .Uncommitted }, keep: false })
+        r.settle()
+        let kept = r.s.memory.notes("$top/fix")
+        assert r.s.draft.is_none() && kept.len() == 1 && kept[0].words == "Why three?"
+        t.close()?
+    }
+}
+
+test "a note that is being written is kept when the next one begins in another worktree" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/main", "echo x >> src/c.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.note_at("export const other = 3;", "Why three?")
+        r.tell(.Project("$top/main"))
+        r.settle()
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.note_at("x", "And this?")
+        r.hit(.Enter)
+        let kept = r.s.memory.notes("$top/fix")
+        assert kept.len() == 1 && kept[0].words == "Why three?"
+        assert r.s.memory.notes("$top/main").len() == 1
+        t.close()?
+    }
+}
+
+test "a note needs the pointer on a line that can be seen" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Hover { view: s.views[0].id, x: 200.0, y: 200.0 })
+    hear(mut s, .Front(s.views[1].id))
+    hear(mut s, .NoteHere)
+    assert s.draft.is_none()
+}
+
+test "the page makes room for the box of a note, and a note that is kept can be written in or deleted" {
+    let s = two_tabs()
+    let id = s.views[0].id
+    hear(mut s, .Front(id))
+    hear(mut s, .NoteAt { view: id, row: 5, right: true })
+    let at = s.views[0].page.room(1) ?? 0
+    assert at == 6 && s.views[0].page.rows[at + s.draft_rows(s.views[0])].kind is .Line
+    for _ in 0..8 { hear(mut s, .Type(.Put("more\n"))) }
+    assert s.views[0].page.rows[at + s.draft_rows(s.views[0])].kind is .Line && s.draft_rows(s.views[0]) > 9
+    hear(mut s, .NoteDone)
+    assert s.views[0].page.room(1).is_none() && s.views[0].page.rows[6].kind is .Note
+    hear(mut s, .NoteEdit { view: id, note: 0 })
+    // While it is written in only its box is there.
+    assert s.views[0].page.rows[6].kind is .Room && (if s.draft is .Some(d) { !d.new } else { false })
+    hear(mut s, .NoteCancel)
+    assert s.views[0].page.rows[6].kind is .Note
+    hear(mut s, .NoteDrop { view: id, note: 0 })
+    assert s.ask.is_some()
+    hear(mut s, .Answer(.Yes))
+    assert s.views[0].page.rows[6].kind is .Line
+}
+
+test "a note that is left half written is there again on its line" {
+    let s = two_tabs()
+    let n = s.views[0].page.rows.find_index({ r => r.kind is .Line }) ?? 0
+    let view = s.views[0].id
+    hear(mut s, .Front(view))
+    hear(mut s, .NoteAt { view, row: n, right: true })
+    hear(mut s, .Type(.Put("Why?")))
+    hear(mut s, .Close)
+    assert s.draft.is_none() && s.ask.is_none() && s.left_off.len() == 1
+    hear(mut s, .NoteAt { view, row: n, right: true })
+    assert (if s.draft is .Some(d) { d.text.text() } else { "" }) == "Why?"
+    assert s.left_off.is_empty()
+}

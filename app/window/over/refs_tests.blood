@@ -1,0 +1,136 @@
+namespace codeblood
+
+test "a name is followed to where it is made, and back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1:2"])
+        r.hit(.F { n: 12 })
+        assert r.front().goal.path == "src/a.ts"
+        r.cmd('[')
+        assert r.front().goal.path == "src/c.ts"
+        r.hit(.F { n: 12 }, ui.Mods { shift: true })
+        r.turn(.Focus { id: refs_id() })
+        let .Some(f) = r.s.refs.clone() else {
+            t.close()?
+            assert false
+            return
+        }
+        assert f.all.len() == 5 && f.files() == 4 && f.all[0].path == "src/a.ts" && f.all[0].makes && f.all[2].import && f.all[3].path == f.all[2].path
+        // The box lies over the code, shows where the name is made, and leaves it to be opened.
+        assert f.open && f.at == 0 && r.front().goal.path == "src/c.ts"
+        // With more of them than there is room for, the wheel rolls the list, also where a row is under the pointer.
+        let many = f.clone()
+        for _ in 0..60 {
+            many.all.push(f.all[1].clone())
+            many.rows.push(.Place(many.all.len() - 1))
+        }
+        r.s.refs = .Some(many)
+        r.show()
+        r.turn(.Wheel { x: 200.0, y: 240.0, dy: 12.0 })
+        assert (if r.s.refs is .Some(now) { now.top == 12.0 } else { false })
+        r.s.refs = .Some(f.clone())
+        r.show()
+        r.hit(.Down)
+        assert (if r.s.refs is .Some(x) { x.at == 1 && (if x.file is .Some(d) { d.path == x.all[1].path } else { false }) } else { false })
+        r.hit(.Enter)
+        assert r.front().goal.path == f.all[1].path && !r.s.refs_open()
+        // `F4` goes on from there, and a double click in the list opens as well.
+        r.hit(.F { n: 4 })
+        assert r.front().goal.path == f.all[2].path
+        // The caret is at the name, in `import { lane }`.
+        assert (if r.front().text is .Some(t) { t.caret.at == 9 } else { false })
+        // The list is still there, with the one that is open chosen.
+        r.tell(.RefsAgain)
+        r.settle()
+        assert r.s.refs_open() && (if r.s.refs is .Some(x) { x.at == 2 && x.file.is_some() } else { false })
+        // A click on another one shows that, and the keys go on from there.
+        let (b, row) = (r.s.refs_box(), r.s.side_row())
+        let y = b.y + r.s.refs_head_h(f) + row * 1.5
+        r.turn(.Down { x: b.x + 120.0, y })
+        r.turn(.Up { x: b.x + 120.0, y })
+        assert (if r.s.refs is .Some(x) { x.open && x.at == 0 } else { false })
+        r.hit(.Down)
+        assert (if r.s.refs is .Some(x) { x.at == 1 } else { false })
+        let fold = b.y + r.s.refs_head_h(f) + r.s.refs_y(f, 4) + r.s.refs_gap(f, 4) + row * 0.5
+        // A file stands apart from what is over it, but not the first one.
+        assert r.s.refs_gap(f, 0) == 0.0 && r.s.refs_gap(f, 4) > 0.0 && r.s.refs_y(f, 2) == row * 2.0 && r.s.refs_y(f, 3) > row * 3.0
+        // Its file is folded together and out again, and the keys go past it meanwhile.
+        r.turn(.Down { x: b.x + 120.0, y: fold })
+        r.turn(.Up { x: b.x + 120.0, y: fold })
+        assert (if r.s.refs is .Some(x) { x.shut.contains("src/b.ts") && x.rows.len() == f.rows.len() - 2 } else { false })
+        r.hit(.Down)
+        assert (if r.s.refs is .Some(x) { x.at == 4 } else { false })
+        r.turn(.Down { x: b.x + 120.0, y: fold })
+        r.turn(.Up { x: b.x + 120.0, y: fold })
+        assert (if r.s.refs is .Some(x) { x.shut.is_empty() } else { false })
+        // A press on nothing leaves the keys with the box: under the list, on the code, and over both.
+        for (x, y) in [(b.x + 120.0, b.y + b.h - 20.0), (b.x + b.w - 60.0, b.y + b.h - 20.0), (b.x + b.w * 0.6, b.y + 20.0)] {
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+            r.hit(.Up)
+        }
+        assert (if r.s.refs is .Some(x) { x.at == 1 } else { false })
+        r.turn(.Down { x: b.x + 120.0, y: b.y + b.h - 20.0 })
+        // Closed again it is as easy to come back to.
+        r.hit(.Escape)
+        assert !r.s.refs_open() && r.s.refs_kept().is_some()
+        // One that changed their mind while it was looking gets no box.
+        r.tell(.Refer)
+        r.tell(.Close)
+        r.settle()
+        assert !r.s.refs_open() && r.s.busy.is_empty()
+        t.close()?
+    }
+}
+
+test "what a name is goes away with the pointer, and with the view" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["README.md"])
+        let other = r.front().id
+        r.open("$top/fix", [])
+        let id = r.front().id
+        let tip = Tip { view: id, word: Word { path: "src/a.ts", line: 1, name: "lane" }, x: 400.0, y: 300.0, words: "const lane: 1" }
+        r.turn(.Move { x: r.front().x + 200.0, y: r.front().y + 100.0 })
+        r.s.tip = .Some(tip.clone())
+        r.show()
+        r.turn(.Move { x: 20.0, y: 400.0 })
+        assert r.s.tip.is_none()
+        r.s.tip = .Some(tip.clone())
+        r.tell(.NextChange(true))
+        assert r.s.tip.is_none()
+        r.s.tip = .Some(tip.clone())
+        r.tell(.Grab { view: other, x: 0.0, y: 0.0 })
+        assert r.s.tip.is_none()
+        r.tell(.CloseTab(other))
+        assert r.s.hold.is_none()
+        t.close()?
+    }
+}
+
+test "a name that is found late takes nobody away from another tab" {
+    let s = two_tabs()
+    s.views[1].word = .Some(Word { name: "two", path: "b.ts", line: 2 })
+    hear(mut s, .Define)
+    let back = s.views[1].id
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Heard(.Places { view: back, word: Word { name: "line", path: "b.ts", line: 2 }, all: [codeblood.find.Place { path: "c.ts", line: 1, code: "line", makes: true, import: false }], go: true, served: false, lacks: "" }))
+    assert s.views.len() == 2
+}
+
+test "the next reference opens when the box with them is behind another tab" {
+    let s = two_tabs()
+    let w = Word { name: "line", path: "b.ts", line: 2 }
+    s.show_refs(1, w, [codeblood.find.Place { path: "c.ts", line: 1, code: "line", makes: false, import: false }, codeblood.find.Place { path: "d.ts", line: 1, code: "line", makes: false, import: false }], false, "")
+    assert s.refs_open()
+    hear(mut s, .Front(s.views[0].id))
+    assert !s.refs_open() && s.refs_kept().is_none()
+    hear(mut s, .RefsAt(1))
+    assert s.views[s.here() ?? 0].goal.path == "d.ts"
+}

@@ -1,0 +1,304 @@
+namespace codeblood
+
+test "the branch of somebody else is switched to, and its checks wait for a yes" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh(top, "git clone -q --bare main server.git && git -C server.git update-ref refs/pull/7/head refs/heads/fix && git -C server.git branch -m fix theirs && git -C main remote add origin ../server.git && git -C main fetch -q origin")
+        let r = rig("$top/own")
+        r.open("$top/main", ["pr", "7"])
+        // The file that isn't committed is no part of it.
+        assert r.names() == ["src/a.ts", "src/b.ts"] && r.looks == 0
+        r.tell(.Visit { goal: Goal { root: "$top/main", base: .Ref { name: "origin/theirs", onto: "" } }, keep: true })
+        r.settle()
+        r.tell(.Switch { name: "theirs", from: "origin/theirs" })
+        r.settle()
+        r.tell(.Visit { goal: Goal { root: "$top/main" }, keep: true })
+        r.settle()
+        assert r.s.branch("$top/main") == "theirs" && r.names().len() == 2
+        assert r.looks == 0
+        r.tell(.Trust)
+        r.settle()
+        assert r.looks == 1
+        t.close()?
+    }
+}
+
+test "the local branches are a press away from those on GitHub" {
+    let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Hub, branches: [codeblood.repo.Branch { name: "a", who: "ada", age: "1d" }] }
+    s.hub.kind = .Branches
+    s.sift_branches()
+    let rows = s.hub_rows()
+    assert if rows[rows.len() - 1] is .Deed { label, msg } { label == "Show local branches" && msg is .Finder(.Heads) } else { false }
+}
+
+test "a branch is made by name, and a worktree is removed when nothing would be lost" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Finder(.Heads))
+        r.settle()
+        // Wherever Git says that it is, a branch in another worktree is never switched to.
+        for i in 0..r.s.heads.len() { if r.s.heads[i].name == "main" { r.s.heads[i].at = "" } }
+        assert r.s.head_items().any({ x => x.label == "main" && x.msg is .Project(_) })
+        r.tell(.FinderText("my idea"))
+        let all: Vec<str> = if r.s.finder is .Some(f) { [x.label.clone() for x in f.all] } else { [] }
+        assert all == ["New branch “my-idea”"]
+        assert r.s.new_heads("main").is_empty() && r.s.new_heads(" ").is_empty()
+
+        // What others wrote isn't trusted more for having a new name.
+        r.s.memory.set_trust(r.s.root(), false)
+        r.tell(.FinderTake(.None))
+        r.settle()
+        sh("$top/fix", "test \"$(git branch --show-current)\" = my-idea && test -f src/n.ts")
+        assert !r.s.memory.trusts(r.s.root()) && r.s.toast.starts_with("Made my-idea")
+
+        // The repository itself stays, and so does one with work in it.
+        r.tell(.DropTree("$top/main"))
+        assert r.s.ask.is_none()
+        let here = r.s.trees.find_index({ x => x.root == r.s.root() }) ?? 9
+        r.s.trees[here].loose = 1
+        r.tell(.DropTree(r.s.root()))
+        assert if r.s.ask is .Some(a) { a.yes == "See changes" && a.more.starts_with("1 file in it isn't") } else { false }
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert r.front().goal.base is .Uncommitted
+        // What was counted may be old. Git knows.
+        r.s.trees[here].loose = 0
+        r.tell(.DropTree(r.s.root()))
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert on_disk("$top/fix", "src/n.ts") != "" && r.s.toast.contains("isn't committed")
+        sh("$top/fix", "git add . && git commit -qm all")
+        let root = r.s.trees[1].root.clone()
+        r.s.trees[1].loose = 0
+        r.tell(.DropTree(root))
+        r.tell(.Answer(.Yes))
+        r.settle()
+        r.settle()
+        assert on_disk("$top/fix", "src/n.ts") == "" && r.s.trees.len() == 1
+        sh("$top/main", "git rev-parse -q --verify my-idea >/dev/null")
+        t.close()?
+    }
+}
+
+test "without gh the branches say the same as the list of GitHub, and the face is shown only among several" {
+    let off = "Sign in first: gh auth login"
+    let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Branches, letters: [0.5f32 for _ in 0..95], pulls: .Some(codeblood.github.Pulls { off: off.clone() }) }
+    let all = s.side_list()
+    assert all[all.len() - 1] is .Trouble(_)
+    // The button says already that one has to sign in.
+    assert !std.text.join(s.trouble_rows(off), " ").contains("Sign in") && std.text.join(s.trouble_rows(codeblood.github.NO_ANSWER), " ").starts_with("GitHub didn't answer. Check")
+    let deeds = s.trouble_deeds(off)
+    assert deeds.len() == 1 && deeds[0].len() == 2 && deeds[0][0].msg is .SignIn && deeds[0][1].msg is .Fetch
+    let high = s.side_row_h(.Trouble(off.clone()))
+    // In a narrow panel the buttons stand under each other, and have the room for it.
+    s.look.side = codeblood.look.SIDE_LEAST
+    assert s.trouble_deeds(off).len() == 2 && s.side_row_h(.Trouble(off.clone())) > high
+    let c = codeblood.repo.Commit { id: "1", title: "T", who: "ada", age: "1d", pushed: true }
+    s.commits = [c.clone(), c.clone()]
+    assert !s.many_wrote()
+    s.commits.push(codeblood.repo.Commit { who: "bo", ..c.clone() })
+    assert s.many_wrote()
+}
+
+test "a worktree stands with its pull request, and those of others for themselves" {
+    let s = State { project: "/r", w: 1200.0, h: 800.0, side: .Branches, trees: [codeblood.repo.Worktree { root: "/r", name: "main", main: true }, codeblood.repo.Worktree { root: "/r/a", name: "a", main: false }, codeblood.repo.Worktree { root: "/r/b", name: "pr-4", main: false }] }
+    assert s.side_list().any({ r => r is .Word(_) })
+    let p = codeblood.github.Pull { number: 1, title: "T", who: "ada", branch: "a", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: true }
+    s.pulls = .Some(codeblood.github.Pulls { all: [p.clone(), codeblood.github.Pull { number: 2, branch: "x", wanted: false, ..p.clone() }, codeblood.github.Pull { number: 3, branch: "y", ..p.clone() }, codeblood.github.Pull { number: 4, branch: "main", fork: true, ..p.clone() }], total: 9 })
+    let told = [match r { .Label(w) => w.clone(), .Tree(i) => "tree $i", .Pull(i) => "pull $i", .Deed { label, .. } => label.clone(), _ => "?" } for r in s.side_list()]
+    assert told == ["Waiting for your review", "pull 2", "On this computer", "tree 0", "tree 1", "tree 2", "Other pull requests", "pull 1", "All 9 pull requests"]
+    assert s.pull_for("main").is_none() && (if s.pull_for("pr-4") is .Some(x) { x.number == 4 } else { false })
+    // Its code is opened at once, and its files are listed beside it.
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .SeePull(3), mut c)
+    assert s.side is .Changes && s.views[s.here() ?? 9].goal.base == .Ref { name: codeblood.repo.pull_ref(3), onto: "origin/main" }
+}
+
+test "of many worktrees the side bar has those that one was in last" {
+    let s = State { project: "/w9" }
+    s.trees = [codeblood.repo.Worktree { root: "/w$k", name: "w$k", main: k == 0 } for k in 0..12]
+    for r in ["/w3", "/w7", "/w11"] { s.desks.push(Desk { root: r.clone(), home: "/w0", layout: codeblood.panes.Layout.new(), views: [] }) }
+    assert s.trees_shown() == [0, 1, 3, 7, 9, 11]
+}
+
+test "a worktree that another program makes comes by itself, and is new until one has been there" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.settle()
+        assert r.s.came.is_empty()
+        sh("$top/main", "git worktree add -q .claude/worktrees/fox -b claude/fox fix")
+        for _ in 0..30 { r.tell(.Beat) }
+        r.settle()
+        let fox = "$top/main/.claude/worktrees/fox"
+        assert r.s.came == [fox.clone()]
+        r.tell(.Project(fox.clone()))
+        r.settle()
+        assert r.s.came.is_empty() && r.front().goal.root == fox && r.names() == ["src/a.ts", "src/b.ts"]
+        // A review is asked for in its terminal.
+        r.tell(.AskReview)
+        assert r.s.term_held && r.s.term_in.is_empty()
+        r.tell(.Agent(codeblood.agent.Heard { term: fox.clone(), at: fox.clone(), does: .None }))
+        assert r.s.term_in.len() == 1
+        t.close()?
+    }
+}
+
+test "of worktrees that one hasn't been in the latest are seen" {
+    let s = State { project: "/w1" }
+    s.trees = [codeblood.repo.Worktree { root: "/w$k", name: "w$k", main: k == 0, born: k.to_i64() } for k in 0..12]
+    assert s.trees_shown() == [0, 1, 8, 9, 10, 11]
+}
+
+test "what Claude does is on its worktree, and one that is done leads to what is new" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.type_("r")
+        let read = r.names()[0].clone()
+        r.open("$top/main", [])
+        // It was started in one worktree, and went to work in the other.
+        r.tell(.Agent(codeblood.agent.Heard { term: "$top/main", at: "$top/fix/src", does: .Some(.Waits) }))
+        assert r.s.claude_in("$top/fix") == .Some(.Waits) && r.s.claude_in("$top/main").is_none()
+        // The answer is typed into its terminal.
+        r.tell(.TermKeys(.Key(vt.KeyEvent { key: .Enter })))
+        assert r.s.claude_in("$top/fix") == .Some(.Works)
+        r.tell(.Agent(codeblood.agent.Heard { term: "$top/main", at: "$top/fix", does: .Some(.Done) }))
+        r.tell(.Project("$top/fix"))
+        r.settle()
+        assert r.s.claude_in("$top/fix").is_none() && r.front().goal.root == "$top/fix" && r.front().since
+        assert !r.names().contains(read) && !r.names().is_empty()
+        t.close()?
+    }
+}
+
+test "the other worktrees are still listed when the one in front is taken away" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        assert [x.root.clone() for x in r.s.trees] == ["$top/main", "$top/fix"]
+        sh("$top/main", "git worktree remove --force ../fix && git worktree add -q ../other -b other")
+        r.s.look_around()
+        r.settle()
+        assert [x.root.clone() for x in r.s.trees] == ["$top/main", "$top/other"]
+        t.close()?
+    }
+}
+
+test "a Claude that was killed with its shell doesn't work any more" {
+    let s = State {}
+    let c = ui.Cmds.new<Msg>()
+    for x in ["/a", "/b"] { on(mut s, .Agent(codeblood.agent.Heard { term: x.clone(), at: x.clone(), does: .Some(.Works) }), mut c) }
+    on(mut s, .TermWish(.Ended("/a")), mut c)
+    assert s.claude_in("/a").is_none() && s.claude_in("/b") == .Some(.Works)
+}
+
+test "a worktree that is gone takes its tabs with it, wherever it stood among the others" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("/none")
+        r.s.project = "/r/main"
+        for x in ["a", "b", "c"] { r.s.desks.push(Desk { root: "/r/$x", home: "/r/main", layout: codeblood.panes.Layout.new(), views: [] }) }
+        r.tell(.Heard(.Trees { root: "/r/main", all: [codeblood.repo.Worktree { root: "/r/$x", name: x.clone(), main: x == "main" } for x in ["main", "a", "c"]] }))
+        assert [d.root.clone() for d in r.s.desks] == ["/r/a", "/r/c"]
+    }
+}
+
+test "the branch in the bar is pressed, and another one is chosen from the list" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let root = "$top/main"
+        project(top)
+        sh(root, "git branch other && git clone -q --bare . ../server.git && git -C ../server.git branch far && git remote add origin ../server.git && git push -q origin other && git branch -D -q other && git branch other && echo more >> README.md")
+        let r = rig("$top/own")
+        r.open(root, [])
+        r.press_branch()
+        assert if r.s.finder is .Some(f) { f.kind is .Heads } else { false }
+        let all = r.s.head_items()
+        assert all[0].label == "main" && all[0].right == "You are here"
+        // The server was asked as well.
+        assert [x.right.clone() for x in all if x.label == "fix"] == ["Go there"] && all[all.len() - 1].label == "far" && all[all.len() - 1].group == "Only on GitHub" && r.s.heads_loose == 1
+
+        r.type_("othe")
+        r.hit(.Enter)
+        assert r.s.branch(root) == "other" && codeblood.repo.standing(root).branch == "other"
+        assert r.s.toast == "Switched to other. 1 file that isn't committed came along" && r.s.busy.is_empty()
+        assert r.s.memory.trusts(root)
+
+        // Nobody has looked at what the server has, so its tools don't run until somebody says yes.
+        r.s.toast = ""
+        let looks = r.looks
+        r.tell(.Switch { name: "far", from: "origin/far" })
+        r.settle()
+        assert r.s.branch(root) == "far" && !r.s.memory.trusts(root) && r.looks == looks
+        r.tell(.Switch { name: "main", from: "" })
+        r.settle()
+        assert r.s.branch(root) == "main" && r.s.memory.trusts(root)
+
+        // A branch that is open in another worktree is gone to there.
+        r.press_branch()
+        r.type_("fix")
+        r.hit(.Enter)
+        assert r.s.project == "$top/fix" && codeblood.repo.standing(root).branch == "main"
+        t.close()?
+    }
+}
+
+priv fn Rig.press_branch(mut r: Rig) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let at = r.w.rect_of(ui.key("window").child("top").child("in").child("branch"))
+    assert at.is_some()
+    if at is .Some(b) {
+        r.turn(.Down { x: b.x + 10.0, y: b.y + 10.0 })
+        r.turn(.Up { x: b.x + 10.0, y: b.y + 10.0 })
+    }
+}
+
+test "a branch isn't switched while something would be lost by it" {
+    let s = State { project: "/a", side: .Problems }
+    let c = ui.Cmds.new<Msg>()
+    let text = codeblood.edit.Text.new("one")
+    let _ = text.do(.Put("two"))
+    s.views = [View { id: 1, goal: Goal { root: "/a", path: "a.ts" }, text: .Some(text) }]
+    on(mut s, .Switch { name: "x", from: "" }, mut c)
+    assert s.jobs.is_empty() && s.toast == "Not switched. a.ts is not saved"
+    s.views = []
+    s.busy = ["Pulling"]
+    on(mut s, .Switch { name: "x", from: "" }, mut c)
+    assert s.jobs.is_empty() && s.toast.contains("Pulling")
+    s.busy = []
+    // Claude would go on with its work on the other branch. It is asked about once.
+    s.claudes = [Claude { term: "/a", root: "/a", does: .Works }]
+    on(mut s, .Switch { name: "x", from: "" }, mut c)
+    assert s.jobs.is_empty() && asks(s).contains("Claude works")
+    on(mut s, .Answer(.Yes), mut c)
+    assert s.jobs.len() == 1 && s.switching == "/a"
+    // No tool begins while the files of another branch come.
+    s.jobs = []
+    on(mut s, .Fix, mut c)
+    assert s.jobs.is_empty() && !s.runs_tools("/a")
+}
+
+test "nothing of the project runs when the branch of somebody else comes" {
+    let s = State { project: "/a", side: .Problems, checked: [Checked { root: "/a", sign: 1, busy: true }] }
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Switch { name: "far", from: "origin/far" }, mut c)
+    assert s.jobs.is_empty() && s.toast.contains("checks")
+    s.checked = []
+    on(mut s, .Switch { name: "far", from: "origin/far" }, mut c)
+    assert s.jobs.len() == 1 && s.jobs[0] is .Hush { .. }
+}

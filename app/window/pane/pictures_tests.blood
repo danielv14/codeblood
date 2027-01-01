@@ -1,0 +1,120 @@
+namespace codeblood
+
+priv fn png(w: u32, h: u32) -> Vec<u8> { (try image.png_encode(image.Image { w, h, pixels: Vec.filled(w.to_u64() * h.to_u64() * 4, 255u8) })).ok() ?? [] }
+
+priv fn put(path: str, raw: Vec<u8>) needs { std.sys.Fs } { assert (try std.sys.Fs.write(path, raw)).is_ok() }
+
+/// How wide the pictures of a changed file are, the old one first.
+priv fn wide_in(v: View, s: State, path: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for f in v.list { if f.path == path { for (_, p) in v.sides(f) { if s.picture(p) is .Some(x) { out.push(x.size.w.to_u64()) } } } }
+    out
+}
+
+priv fn rows_of(v: View, path: str) -> u64 { [1u64 for x in v.page.rows if x.kind is .Picture && v.list[x.file].path == path].len() }
+
+test "pictures are shown as files, beside each other when they changed, and in texts" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        put("$top/fix/a.png", png(30, 20))
+        put("$top/fix/src/gone.png", png(8, 8))
+        sh("$top/fix", "git add . && git commit -qm pictures")
+        put("$top/fix/a.png", png(60, 900))
+        put("$top/fix/b.png", png(5, 6))
+        put("$top/fix/c.svg", std.bytes.of_str("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='9' height='9'/></svg>"))
+        put("$top/fix/README.md", std.bytes.of_str("![a](a.png) ![b](/b.png) ![c](src/none.png)\n"))
+        sh("$top/fix", "rm src/gone.png")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Visit { goal: Goal { root: "$top/fix", base: .Uncommitted }, keep: true })
+        r.settle()
+        let v = r.front()
+        assert wide_in(v, r.s, "a.png") == [30, 60] && wide_in(v, r.s, "b.png") == [5] && wide_in(v, r.s, "src/gone.png") == [8]
+        // The high one takes no more than its share, and a small one only what it needs.
+        assert rows_of(v, "a.png") > rows_of(v, "b.png") && rows_of(v, "a.png") < 30 && rows_of(v, "b.png") > 0
+        // An agent makes it anew.
+        put("$top/fix/a.png", png(70, 90))
+        r.s.stirred = true
+        r.tell(.Beat)
+        r.settle()
+        assert wide_in(r.front(), r.s, "a.png") == [30, 70]
+
+        r.open("$top/fix", ["b.png"])
+        assert r.front().goal.is_picture() && r.s.picture(r.front().goal.picture()).is_some()
+        put("$top/fix/b.png", png(11, 6))
+        r.tell(.Beat)
+        r.settle()
+        let b = r.s.picture(r.front().goal.picture()) ?? Hung {}
+        assert b.size.w == 11.0 && b.told().starts_with("11 × 6")
+        put("$top/fix/b.png", std.bytes.of_str("words"))
+        r.tell(.Beat)
+        r.settle()
+        let bad = r.s.picture(r.front().goal.picture()) ?? Hung {}
+        assert !bad.why.is_empty()
+
+        // It isn't read over and over when it can't be shown.
+        assert !bad.stamp.is_empty() && codeblood.picture.fetch(r.front().goal.picture(), bad.stamp) is .Same
+
+        // One that is written as a text is shown as that first.
+        r.open("$top/fix", ["c.svg"])
+        assert !r.front().goal.is_picture() && r.front().text.is_some()
+        r.cmd('v', true)
+        assert r.front().goal.is_picture() && r.s.picture(r.front().goal.picture()).is_some()
+
+        r.open("$top/fix", ["README.md"])
+        r.cmd('v', true)
+        let found = [if b.picture is .Some(p) { if r.s.picture(p) is .Some(x) { x.why.is_empty() } else { false } } else { false } for b in r.front().paper[0].bits if b.picture.is_some()]
+        assert found == [true, false, false]
+        t.close()?
+    }
+}
+
+test "much that nobody sees is given back" {
+    let s = State { project: "/r" }
+    for k in 0..4 {
+        let p = codeblood.picture.Place.Web("https://github.com/$k")
+        s.pictures.insert(p.clone(), Hung { id: ui.ImageId { raw: (k + 1).to_u32() }, stamp: "web", cost: 100_000_000, size: Size { w: 1.0, h: 1.0 } })
+    }
+    s.take_picture(.Web("https://github.com/0"), .Here { picture: codeblood.picture.Picture { w: 1, h: 1, wide: 1, high: 1, pixels: [0, 0, 0, 0] }, stamp: "web" })
+    assert s.dropped.len() == 1 && s.pictures.len() == 3
+}
+
+test "GitHub isn't asked all the time for a picture that it doesn't send" {
+    let web = codeblood.picture.Place.Web("https://github.com/o/r/raw/main/a.png")
+    let s = State { clock: 5 }
+    s.views.push(View { id: 1, goal: Goal { root: "/r", path: "a.md", shown: true }, paper: [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: "a", how: codeblood.paper.How {}, picture: .Some(web.clone()) }] }] })
+    s.layout.put(1, 1, .Middle)
+    s.look_for(0, true)
+    assert s.jobs.len() == 1
+    s.take_picture(web, .Not { why: "GitHub didn't send it", stamp: "" })
+    s.look_for(0, true)
+    assert s.jobs.len() == 1
+    s.clock += MISSED_NS
+    s.look_for(0, true)
+    assert s.jobs.len() == 2
+}
+
+test "a picture that is known only after it is out of sight still gets its room" {
+    let place = codeblood.picture.Place.File { root: "/r", at: "", path: "a.png" }
+    let s = State {}
+    let file = codeblood.patch.untracked("a.png", .None)
+    s.views.push(View { id: 1, goal: Goal { root: "/r" }, w: 900.0, h: 300.0, list: [file], review: .Some(codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: [] }) })
+    s.lay(0)
+    let before = s.views[0].page.rows.len()
+    s.views[0].top = 100_000.0
+    assert s.places_in(0).is_empty()
+    s.take_picture(place, .Here { picture: codeblood.picture.Picture { w: 800, h: 400, wide: 1, high: 1, pixels: [0, 0, 0, 0] }, stamp: "x" })
+    assert s.views[0].page.rows.len() > before
+}
+
+test "pictures in sight have an end as well" {
+    let s = State { project: "/r" }
+    let all = [codeblood.picture.Place.Web("https://github.com/$k") for k in 0..8u64]
+    s.views.push(View { id: 1, goal: Goal { root: "/r", path: "a.md", shown: true }, paper: [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: "a", how: codeblood.paper.How {}, picture: .Some(p.clone()) } for p in all] }] })
+    s.layout.put(1, 1, .Middle)
+    for k in 0..7 { s.pictures.insert(all[k].clone(), Hung { stamp: "web", cost: 100_000_000, size: Size { w: 1.0, h: 1.0 } }) }
+    s.take_picture(all[7], .Here { picture: codeblood.picture.Picture { w: 1, h: 1, wide: 1, high: 1, pixels: [0, 0, 0, 0] }, stamp: "web" })
+    assert s.pixels.is_empty() && !(s.picture(all[7]) ?? Hung {}).why.is_empty()
+}

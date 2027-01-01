@@ -1,0 +1,356 @@
+namespace codeblood
+
+test "what is said about a pull request stands in the worktree that it is checked out in, where the lines are now" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    assert s.jobs.any({ j => j is .Link { .. } })
+    on(mut s, .Heard(.Link { root: "/r", number: 12 }), mut c)
+    assert s.number_of(s.views[0]) == .Some(12) && s.jobs.any({ j => j is .Topic { number: 12, .. } })
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    // Until it is known where the line is now it isn't shown at a wrong one.
+    assert s.threads_in(s.views[0])[0].line == 0
+    assert s.jobs.any({ j => if j is .Shifts { head, paths, .. } { head == "h" && paths == ["a.ts"] } else { false } })
+    on(mut s, .Heard(.Shifts { root: "/r", head: "h", all: [codeblood.repo.Shift { path: "a.ts", at: 1, gone: 0, new: 3 }] }), mut c)
+    assert s.threads_in(s.views[0])[0].line == 5 && s.theirs(s.views[0])
+    // One can answer there.
+    s.begin_reply(0, "T1", mut c)
+    on(mut s, .Type(.Put("Yes")), mut c)
+    on(mut s, .NoteNow, mut c)
+    assert s.jobs.any({ j => if j is .Post { number, what, .. } { number == 12 && what is .Reply { to: 5, .. } } else { false } })
+    on(mut s, .Heard(.Link { root: "/r", number: 0 }), mut c)
+    assert s.number_of(s.views[0]).is_none() && s.threads_in(s.views[0]).is_empty()
+}
+
+priv fn State.ways_out(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.hub_rows() { if r is .Deed { label, .. } { out.push(label.clone()) } }
+    out
+}
+
+test "trouble with GitHub comes with a way out of it" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    s.pulls = .Some(codeblood.github.Pulls { off: codeblood.github.NO_ANSWER.clone() })
+    s.issues = .Some(codeblood.github.Issues { off: codeblood.github.NO_ANSWER.clone() })
+    assert s.ways_out() == ["Try again"]
+    s.pulls = .Some(codeblood.github.Pulls { off: "Sign in first: gh auth login" })
+    s.issues = .Some(codeblood.github.Issues { off: "Sign in first: gh auth login" })
+    assert s.ways_out() == ["Sign in from the terminal"]
+    // The command waits for the shell, and is there for the user to start.
+    on(mut s, .SignIn, mut c)
+    assert s.term && s.command == "gh auth login" && s.writes_in == "/r"
+    s.write_command(true)
+    assert s.writes_in.is_empty() && s.term_in.any({ x => if x is .Keys(.Paste(w)) { w == "gh auth login" } else { false } })
+    // A review that couldn't be read is asked for again.
+    let i = s.review_here() ?? 0
+    s.views[i].loading = false
+    s.jobs = []
+    on(mut s, .Again(s.views[i].id), mut c)
+    assert s.views[i].loading && s.jobs.any({ j => j is .Read { .. } })
+}
+
+test "what others say on GitHub is news until it is looked at" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.views[0].loading && s.jobs.any({ j => j is .Topic { number: 12, .. } })
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    assert !s.views[0].loading && s.title(s.views[0]) == "#12 T" && s.views[0].paper.any({ p => p.bits.any({ b => b.link == "#7" }) })
+    // It is a pull request, so its code is what is compared.
+    assert s.views[0].goal.base == .Ref { name: codeblood.repo.pull_ref(12), onto: "origin/main" }
+    on(mut s, .Follow("line:+2:a.ts"), mut c)
+    assert s.views.len() == 1 && s.views[0].goal.path.is_empty() && s.views[0].want.is_some()
+    let more = topic(12, "1", false)
+    more.says.push(codeblood.github.Say { who: "cy", words: "Hi", at: "2" })
+    on(mut s, .Heard(.Topic { root: "/r", topic: more }), mut c)
+    assert s.toast == "cy commented on #12" && s.news_in(12) == 1
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.views.len() == 1 && s.news_in(12) == 0
+    // Without an answer from GitHub, what was known stays.
+    on(mut s, .Heard(.Topic { root: "/r", topic: codeblood.github.Topic { number: 12, off: "x" } }), mut c)
+    assert if s.topic(12) is .Some(t) { t.off.is_empty() } else { false }
+}
+
+test "a comment is sent once and stays until it is there" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Topic { number: 12 }, mut c)
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    on(mut s, .Type(.Put("Hello")), mut c)
+    on(mut s, .Say, mut c)
+    on(mut s, .Say, mut c)
+    assert [1u64 for j in s.jobs if j is .Post { .. }].len() == 1
+    on(mut s, .Heard(.Posted { root: "/r", what: .Say("Hello"), problem: "no net", topic: .None }), mut c)
+    assert s.toast == "Your comment was not sent. no net" && s.views[0].is_dirty()
+    on(mut s, .Heard(.Posted { root: "/r", what: .Say("Hello"), problem: "", topic: .None }), mut c)
+    assert !s.views[0].is_dirty()
+}
+
+test "a note on its way to GitHub is kept when its tab is closed" {
+    for problem in ["no net", ""] {
+        let c = ui.Cmds.new<Msg>()
+        let s = State { project: "/r", side: .Files }
+        on(mut s, .Topic { number: 12 }, mut c)
+        on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+        on(mut s, .Follow("line:+2:a.ts"), mut c)
+        let id = s.views[0].id
+        let place = s.place(s.views[0].goal)
+        let note = codeblood.memory.Note { path: "a.ts", line: 2, old: false, code: "", words: "" }
+        s.draft = .Some(Draft { view: id, note: note.clone(), new: true, text: codeblood.edit.Text.new("Why?") })
+        on(mut s, .NoteNow, mut c)
+        assert s.posting && s.jobs.any({ j => j is .Post { .. } })
+        on(mut s, .CloseTab(id), mut c)
+        assert s.memory.notes(place).len() == 1 && s.memory.notes(place)[0].words == "Why?"
+        on(mut s, .Heard(.Posted { root: "/r", what: .Remark { tip: "", note: codeblood.memory.Note { words: "Why?", ..note.clone() } }, problem: problem.clone(), topic: .None }), mut c)
+        // What GitHub didn't take goes along with the review. What it took isn't sent a second time.
+        assert s.memory.notes(place).len() == (if problem.is_empty() { 0 } else { 1 })
+    }
+}
+
+test "an answer that GitHub didn't take stays as a note when its tab is closed" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    on(mut s, .Topic { number: 12 }, mut c)
+    let said = topic(12, "1", false)
+    on(mut s, .Heard(.Topic { root: "/r", topic: said.clone() }), mut c)
+    on(mut s, .Follow("line:+2:a.ts"), mut c)
+    let id = s.views[0].id
+    let place = s.place(s.views[0].goal)
+    s.draft = .Some(Draft { view: id, note: codeblood.memory.Note { path: "a.ts", line: 2, old: false, code: "", words: "" }, new: true, text: codeblood.edit.Text.new("Because."), to: .Some(said.threads[0].clone()) })
+    on(mut s, .NoteNow, mut c)
+    assert s.posting && s.jobs.any({ j => j is .Post { .. } })
+    on(mut s, .CloseTab(id), mut c)
+    on(mut s, .Heard(.Posted { root: "/r", what: .Reply { to: 5, words: "Because." }, problem: "no net", topic: .None }), mut c)
+    assert s.draft.is_none() && s.memory.notes(place).len() == 1 && s.memory.notes(place)[0].words == "Because."
+    assert s.toast == "Your comment was not sent. no net. Your reply is kept as a note on a.ts:2"
+}
+
+/// The conversation in front, and its code at the commit `tip` behind it, closed or not.
+priv fn read_pull(mut s: State, mut c: ui.Cmds<Msg>) {
+    on(mut s, .Topic { number: 12 }, mut c)
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(12) }, keep: false }, mut c)
+    let f = codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -2,1 +2,1 @@\n-x\n+y\n")
+    on(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: s.base_of(12), against: "main", files: f, tip: "h" })), mut c)
+}
+
+test "the code of a pull request knows what was heard while its conversation was in front" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    read_pull(mut s, mut c)
+    // It can be reviewed at once.
+    assert s.views.len() == 1 && s.pull_here().is_some() && !s.views[0].loading
+    on(mut s, .Topic { number: 12 }, mut c)
+    let more = topic(12, "1", false)
+    more.pull = .Some(codeblood.github.Pull { head: "h2", ..more.pull ?? listed(12, false, false) })
+    on(mut s, .Heard(.Topic { root: "/r", topic: more }), mut c)
+    s.jobs = []
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(12) }, keep: false }, mut c)
+    assert s.views[0].loading && s.jobs.any({ j => j is .Read { .. } })
+    assert if s.pull_here() is .Some(p) { p.head == "h2" } else { false }
+}
+
+test "a conversation is come back to where it was left" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let c = ui.Cmds.new<Msg>()
+        let r = rig("/tmp/none")
+        r.s.project = "/r"
+        r.s.side = .Files
+        on(mut r.s, .Resized { w: 1280.0, h: 800.0, focused: true }, mut c)
+        on(mut r.s, .Topic { number: 12 }, mut c)
+        let long = topic(12, "1", false)
+        long.words = std.text.join(["Words $k" for k in 0..80], "\n\n")
+        on(mut r.s, .Heard(.Topic { root: "/r", topic: long }), mut c)
+        r.show()
+        let page = talk_id(r.s.views[0].id)
+        let _ = r.w.eph.scroll_by(page, 300.0, 1000.0, 0)
+        r.show()
+        assert r.w.scroll_of(page) == 300.0
+        on(mut r.s, .Visit { goal: Goal { root: "/r", base: r.s.base_of(12) }, keep: false }, mut c)
+        r.show()
+        r.show()
+        assert r.s.views.len() == 1 && !r.s.talks()
+        on(mut r.s, .Topic { number: 12 }, mut c)
+        r.show()
+        assert r.s.talks() && r.w.scroll_of(talk_id(r.s.views[0].id)) == 300.0
+    }
+}
+
+test "a conversation is read until one goes to the box under it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        for (w, h) in [(1440.0f32, 900.0f32), (900.0, 620.0)] {
+            let c = ui.Cmds.new<Msg>()
+            let r = Rig { w: ui.Scene.open<Msg>(1024, w, h), s: State { project: "/r", side: .Files }, home: "/tmp/none" }
+            on(mut r.s, .Resized { w, h, focused: true }, mut c)
+            let long = topic(12, "1", false)
+            long.closes = true
+            long.words = std.text.join(["Words $k" for k in 0..80], "\n\n")
+            on(mut r.s, .Topic { number: 12 }, mut c)
+            on(mut r.s, .Heard(.Topic { root: "/r", topic: long }), mut c)
+            r.s.jobs = []
+            r.show()
+            let id = r.s.views[0].id
+            r.turn(.Focus { id: code_id(id) })
+            let (page, row) = (talk_id(id), say_box(id).child("do"))
+            let room = r.w.rect_of(page) ?? ui.Rect.zero()
+            let box = r.w.rect_of(say_box(id)) ?? ui.Rect.zero()
+            assert room.h > 300.0 && !r.s.says_in(id) && r.w.rect_of(row) is .None && box.h < 50.0 && box.y >= room.y + room.h
+
+            // The keys are for the page, and none of them writes.
+            r.type_("j")
+            assert r.w.scroll_of(page) == 60.0
+            r.type_("k")
+            r.type_("x")
+            assert r.w.scroll_of(page) == 0.0 && r.s.views[0].text.is_none()
+            r.hit(.Down)
+            assert r.w.scroll_of(page) == 60.0
+            r.hit(.Space)
+            r.hit(.PageDown)
+            assert r.w.scroll_of(page) > room.h
+            r.hit(.Home)
+            assert r.w.scroll_of(page) == 0.0
+            r.hit(.End)
+            assert r.w.scroll_of(page) > 1000.0 && r.w.scroll_of(page) < 1.0e6
+
+            // A press on its rim is one on the box. Then there are buttons, and they stay while one of them is pressed.
+            r.press(ui.Rect { w: 8.0, h: 8.0, ..box })
+            assert r.s.says_in(id) && r.w.rect_of(row).is_some()
+            r.press(r.w.rect_of(row.child("end")) ?? ui.Rect.zero())
+            assert r.s.ask.is_some()
+            r.hit(.Escape)
+            assert r.s.ask.is_none() && !r.s.says_in(id) && r.w.rect_of(row) is .None
+
+            // What is written stays when one goes back to the page.
+            r.press(r.w.rect_of(say_id(id)) ?? ui.Rect.zero())
+            r.type_("jk")
+            r.cmd('p')
+            r.hit(.Escape)
+            assert r.s.says_in(id)
+            r.press(ui.Rect { h: 60.0, ..room })
+            assert !r.s.says_in(id) && r.w.rect_of(row).is_some()
+            r.type_("j")
+            assert (if r.s.views[0].text is .Some(t) { t.text() == "jk" } else { false })
+
+            // Tab gets there too.
+            for _ in 0..60 { if !r.s.says_in(id) { r.hit(.Tab) } }
+            assert r.s.says_in(id)
+            r.type_("l")
+            r.hit(.Escape)
+            assert !r.s.says_in(id) && (if r.s.views[0].text is .Some(t) { t.text() == "jkl" } else { false })
+        }
+    }
+}
+
+test "an answer that is being written keeps its tab" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    read_pull(mut s, mut c)
+    s.begin_reply(0, "T1", mut c)
+    on(mut s, .Type(.Put("Because")), mut c)
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.views.len() == 2 && s.draft.is_some()
+}
+
+test "a pull request is closed on GitHub only after a yes" {
+    let s = State { project: "/r", topics: [Known { home: "/r", topic: codeblood.github.Topic { number: 12, title: "Seats" }, seen: 0 }], views: [View { id: 1, goal: Goal { root: "/r", path: "#12", shown: true } }] }
+    s.layout.put(1, s.layout.focused().id, .Middle, 0)
+    hear(mut s, .Reopen(false))
+    assert asks(s).contains("#12") && !s.posting
+    hear(mut s, .Answer(.No))
+    assert !s.posting
+    hear(mut s, .Reopen(false))
+    hear(mut s, .Answer(.Yes))
+    assert s.posting
+}
+
+test "the box that sends a review goes with its tab" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    read_pull(mut s, mut c)
+    let pull = s.views[0].id
+    on(mut s, .Verdicts, mut c)
+    assert s.verdicts
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    assert !s.verdicts
+    on(mut s, .Front(pull), mut c)
+    assert !s.verdicts
+}
+
+test "a review is sent once, whatever else is done meanwhile" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    read_pull(mut s, mut c)
+    on(mut s, .Submit(.Approve), mut c)
+    s.views[0].word = .Some(Word { name: "y", path: "a.ts", line: 2 })
+    on(mut s, .Refer, mut c)
+    on(mut s, .Close, mut c)
+    s.jobs = []
+    on(mut s, .Submit(.Approve), mut c)
+    assert !s.jobs.any({ j => j is .Submit { .. } })
+}
+
+priv fn links_in(t: codeblood.github.Topic, open: std.Set<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in paper_of(t, open) { for b in p.bits { if !b.link.is_empty() { out.push(b.link.clone()) } } }
+    out
+}
+
+test "a solved thread is folded until somebody asks for it" {
+    let says: Vec<codeblood.github.Say> = [codeblood.github.Say { who: "maja", words: "Why?", at: "1" }, codeblood.github.Say { who: "erik", words: "Because", at: "2" }]
+    let t = codeblood.github.Topic { number: 3, title: "T", who: "erik", threads: [codeblood.github.Thread { id: "x", path: "a.ts", line: 4, old: false, done: true, says }], checks: [codeblood.github.Check { name: "test", went: .Badly, url: "u" }, codeblood.github.Check { name: "lint", went: .Well, url: "u" }] }
+    let none: std.Set<str> = std.Set.new()
+    assert links_in(t, none) == ["unfold:x"]
+    let _ = none.insert("x")
+    assert links_in(t, none) == ["line:+4:a.ts"]
+    // Opened it can be answered, opened again and hidden right there.
+    assert paper_of(t, none).any({ p => if p.kind is .Deeds { thread, done, link } { thread == "x" && done && link == "line:+4:a.ts" } else { false } })
+    assert paper_of(t).any({ p => if p.kind is .Stand(rows) { rows.len() == 2 && rows[0].0 is .Bad && rows[1].0 is .Good } else { false } })
+}
+
+priv fn tags(t: codeblood.github.Topic) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in paper_of(t) { if p.kind is .Tags(all) { for x in all { out.push("${x.0 is .Merged}${x.0 is .Asks} ${x.1}") } } }
+    out
+}
+
+test "under the title stands what came of it, with a sign of its own" {
+    let pull = listed(3, false, false)
+    assert tags(codeblood.github.Topic { number: 3, title: "T", pull: .Some(pull.clone()), stand: .Merged }) == ["truefalse Merged"]
+    assert tags(codeblood.github.Topic { number: 3, title: "T", pull: .Some(codeblood.github.Pull { draft: true, ..pull }), decision: "Changes requested" }) == ["falsefalse Draft", "falsetrue Changes requested"]
+    assert tags(codeblood.github.Topic { number: 3, title: "T", labels: ["bug"] }) == ["falsefalse Open", "falsefalse bug"]
+}
+
+test "a thread is answered from the conversation" {
+    let s = State { project: "/r" }
+    let says: Vec<codeblood.github.Say> = [codeblood.github.Say { who: "maja", words: "Why?", at: "1" }]
+    s.take_topic(codeblood.github.Topic { number: 3, title: "T", who: "erik", threads: [codeblood.github.Thread { id: "x", path: "a.ts", line: 4, old: false, done: false, reply: 7, says }] })
+    hear(mut s, .Topic { number: 3 })
+    let i = s.here() ?? 9
+    let view = s.views[i].id
+    assert s.answering(i).is_none()
+    hear(mut s, .Answers { view, thread: "x" })
+    assert if s.answering(i) is .Some(t) { t.reply == 7 } else { false }
+    hear(mut s, .Type(.Put("Because")))
+    hear(mut s, .Say)
+    assert s.jobs.any({ j => if j is .Post { what, .. } { what is .Reply { to: 7, .. } } else { false } })
+    // What couldn't be sent is still there, and still an answer.
+    hear(mut s, .Heard(.Posted { root: "/r", what: .Reply { to: 7, words: "Because" }, problem: "no net", topic: .None }))
+    assert s.answering(i).is_some() && s.views[i].is_dirty()
+    hear(mut s, .Heard(.Posted { root: "/r", what: .Reply { to: 7, words: "Because" }, problem: "", topic: .None }))
+    assert s.answering(i).is_none() && !s.views[i].is_dirty()
+}
+
+test "a file of a pull request is fetched when it isn't here yet" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main main && cd main && echo a > a.txt && git add . && git commit -qm a && cd .. && git clone -q main server && git -C main remote add origin ../server && cd server && echo x > t.txt && git add . && git commit -qm t && git update-ref refs/pull/7/head HEAD && git reset -q --hard HEAD~1")
+        let at = codeblood.repo.pull_ref(7)
+        assert !codeblood.repo.has("$top/main", at)
+        assert text_of("$top/main", at, "t.txt") == .Some("x\n")
+        assert codeblood.repo.has("$top/main", "$at:t.txt") && !codeblood.repo.has("$top/main", "$at:no.txt")
+        std.r#test.TempDir.close(move t)?
+    }
+}

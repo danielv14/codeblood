@@ -1,0 +1,158 @@
+namespace codeblood
+
+priv fn Rig.panel(r: Rig) -> Sending { if r.s.sending is .Some(x) { x.clone() } else { Sending { root: "" } } }
+
+test "files are staged and committed in the side bar, and what isn't staged stays" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "git config user.name t && git config user.email t@t && echo more >> README.md && echo '// more' >> src/n.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.ToggleSide)
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.writes() && r.s.side_shown && r.s.send_held
+        r.turn(.Focus { id: send_id() })
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.panel().problem.starts_with("Write")
+        r.type_("Say more")
+        r.hit(.Enter)
+        r.type_("and why")
+        assert r.panel().text.text() == "Say more\nand why" && r.panel().problem.is_empty()
+
+        // What isn't committed stands in its two parts. Under the head: the folder first, then what stands beside it.
+        assert [p.path.clone() for p in (r.panel().now ?? codeblood.repo.Standing { branch: "" }).loose] == ["src/n.ts", "README.md"]
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Uncommitted }, keep: false })
+        r.settle()
+        r.click(2, "turn")
+        assert r.panel().takes() == (["README.md"], false) && r.s.send_held
+        r.click(1)
+        assert r.front().goal.base is .Staged && r.names() == ["README.md"] && !r.s.send_held
+        // The code has the keyboard now, and its letters are no part of the message.
+        r.type_("j")
+        assert r.panel().text.text() == "Say more\nand why"
+        r.click(3)
+        assert r.front().goal.base is .Unstaged && r.front().list[r.s.file_at_top(r.s.here() ?? 9)].path == "src/n.ts"
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.send_held
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.toast == "Committed" && r.panel().text.text().is_empty()
+        sh("$top/fix", "test \"$(git log -1 --format=%B | head -2 | tr '\\n' '|')\" = 'Say more|and why|' && test \"$(git status --porcelain)\" = '?? src/n.ts'")
+        // What was read before the parts is there again, and at last the panel is as it was.
+        assert r.front().goal.base is .Uncommitted && r.names() == ["src/n.ts"]
+        r.hit(.Escape)
+        r.hit(.Escape)
+        assert !r.s.send_held && !r.s.side_shown
+
+        // With nothing staged it is all of it. The words are there again after it was closed, or was left for another worktree, and
+        // the branch of somebody else runs no hooks.
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.send_held
+        r.type_("Later")
+        assert r.panel().text.text() == "Later"
+        r.tell(.Project("$top/main"))
+        r.settle()
+        r.tell(.Sending)
+        assert r.panel().text.text().is_empty()
+        r.tell(.Project("$top/fix"))
+        r.settle()
+        r.tell(.Sending)
+        r.settle()
+        assert r.panel().text.text() == "Later" && r.panel().takes() == (["src/n.ts"], true)
+        r.s.memory.set_trust(r.s.root(), false)
+        r.tell(.Send(.Commit))
+        r.settle()
+        assert r.panel().text.text() == "Later" && r.panel().problem.contains("hooks")
+        // Asked for before Git has staged it, it waits for that.
+        r.s.memory.set_trust(r.s.root(), true)
+        r.tell(.Stage { path: "src/n.ts", on: true })
+        r.tell(.Send(.Commit))
+        assert r.panel().busy.is_empty()
+        r.settle()
+        sh("$top/fix", "test \"$(git log -1 --format=%s)\" = Later && test -z \"$(git status --porcelain)\"")
+        t.close()?
+    }
+}
+
+test "what Git or a hook said begins with what is wrong, and the rest can be had" {
+    let why = codeblood.repo.plain("Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email \"you@example.com\"\n  git config --global user.name \"Your Name\"\n\nto set your account's default identity.\nOmit --global to set the identity only in this repository.\n\nfatal: unable to auto-detect email address")
+    let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Changes }
+    s.sending = .Some(Sending { root: "/r", problem: "Not committed\n$why" })
+    let x = s.sending.clone() ?? return
+    let few = s.send_told(x)
+    assert few[0] == "Not committed" && std.text.join(few, " ").contains("Git doesn't know who you are") && !std.text.join(few, " ").contains("user.email") && s.says_more(x)
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .SendFull, mut c)
+    let all = s.send_told(s.sending.clone() ?? return)
+    assert all.len() > few.len() && std.text.join(all, " ").contains("user.email")
+    // A hook that says much: its first error, and at most a part of the panel.
+    let lines = ["line $k" for k in 0..200]
+    lines[120] = "src/a.ts error Unexpected any"
+    lines[121] = "error: no"
+    let y = Sending { root: "/r", problem: "Not committed\n${std.text.join(lines, "\n")}" }
+    assert s.send_told(y) == ["Not committed", "error: no"]
+    let long = s.send_told(Sending { full: true, ..y })
+    assert long[0] == "Not committed" && long[long.len() - 1] == "line 199" && long.len() < 30
+    // What is short is told whole.
+    let z = Sending { root: "/r", problem: "Not committed\nlint\nno" }
+    assert s.send_told(z).len() == 3 && !s.says_more(z)
+}
+
+test "what Git said before something was staged is old" {
+    let one: Vec<codeblood.repo.Pending> = [codeblood.repo.Pending { path: "a", sign: "M" }]
+    let before = codeblood.repo.Standing { branch: "b", loose: one.clone() }
+    let s = State { sending: .Some(Sending { root: "/w", now: .Some(before.clone()) }) }
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Stage { path: "", on: true }, mut c)
+    on(mut s, .Heard(.Staged { root: "/w", now: codeblood.repo.Standing { branch: "b", staged: one.clone() }, problem: "" }), mut c)
+    on(mut s, .Heard(.Standing { root: "/w", turns: 0, now: before.clone() }), mut c)
+    // Asked for after it was, but read before.
+    on(mut s, .Heard(.Standing { root: "/w", turns: 1, now: before }), mut c)
+    assert if s.sending is .Some(x) { x.takes() == (["a"], false) } else { false }
+}
+
+test "the message of a commit gives back the keyboard and the side bar, and marks nothing" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let top_at = r.front().top
+        r.hit(.Enter, ui.Mods { cmd: true })
+        r.cmd('b')
+        assert !r.s.send_held && !r.s.side_shown
+        r.type_("n")
+        assert r.front().top > top_at
+        r.cmd('b')
+
+        // What was read of the whole branch is no less read for a look at a part of it.
+        r.type_("r")
+        let read = r.s.progress(r.front())
+        r.tell(.Sending)
+        r.settle()
+        r.tell(.Part { path: "src/n.ts", staged: false })
+        r.settle()
+        assert r.s.views.len() == 1 && r.front().goal.is_part()
+        r.tell(.ReadOn)
+        r.settle()
+        // Its files open as they are on the disk, to be written in.
+        r.tell(.Open { path: "src/n.ts", line: 1, col: 0 })
+        r.settle()
+        assert r.front().text.is_some()
+        r.tell(.CloseTab(r.front().id))
+        r.tell(.Visit { goal: Goal { root: r.s.root() }, keep: false })
+        r.settle()
+        assert r.s.progress(r.front()) == read
+
+        // A commit that fails while one is at it in another worktree is told.
+        r.tell(.Sending)
+        r.tell(.Project("$top/main"))
+        r.tell(.Sending)
+        r.settle()
+        r.tell(.Heard(.Sent { root: "$top/fix", committed: false, pushed: false, problem: "lint failed" }))
+        assert r.s.toast.contains("lint failed") && r.panel().problem.is_empty()
+        t.close()?
+    }
+}

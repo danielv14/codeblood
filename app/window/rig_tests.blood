@@ -1,0 +1,170 @@
+/// The window without a screen, over a real repository in a folder of its own. The tests beside this file, and in the folders, have it in
+/// common: what keys, the pointer and the disk do to the window is tried with `Rig.turn`, which goes through what is drawn.
+namespace codeblood
+
+struct Rig { w: ui.Scene<Msg>, s: State, home: str, clip: str = "", looks: u64 = 0 }
+
+fn sh(dir: str, line: str) needs { std.sys.Process } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null; $line"]
+    c.cwd = dir.clone()
+    let out = try { std.sys.Process.run_status(c)?.status is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+    // Else only this line is named, and not which of all commands it was.
+    if !out { let _ = dbg(line.clone()) }
+    assert out
+}
+
+/// `main`, and the worktree `fix` with two changed files, one new one, and one that isn't touched.
+fn project(top: str) needs { std.sys.Process } {
+    sh(top, "git init -q -b main main && cd main && mkdir src && printf 'export const lane = 1;\\nexport const other = 2;\\n' > src/a.ts && printf 'import { lane } from \"./a\";\\n\\nlane;\\n' > src/b.ts && printf 'lane;\\n' > src/c.ts && printf '# Title\\n\\nWords.\\n' > README.md && git add . && git commit -qm first && git worktree add -q ../fix -b fix && cd ../fix && printf 'export const lane = 1;\\nexport const other = 3;\\n' > src/a.ts && printf 'import { lane } from \"./a\";\\n\\nlane + 1;\\n' > src/b.ts && git commit -qam second && echo 'const n = lane;' > src/n.ts")
+}
+
+fn on_disk(dir: str, name: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text("$dir/$name")).ok() ?? "" }
+
+fn rig(home: str) -> Rig needs { pty.PtySys, std.os.Libc } {
+    let r = Rig { w: ui.Scene.open<Msg>(1024, 1280.0, 800.0), s: State {}, home: home.clone() }
+    r.show()
+    r
+}
+
+fn Rig.show(mut r: Rig) needs { pty.PtySys, std.os.Libc } {
+    let look = Signs.new()
+    defer look.close()
+    let terms = codeblood.term.Terms.new()
+    defer terms.close()
+    // As `main.blood` does between two pictures.
+    r.s.keyed = r.w.focused()
+    if std.mem.replace(mut r.s.talk_roll, .None) is .Some((view, dy)) { let _ = roll_talk(mut r.w, view, dy, 0) }
+    r.w.invalidate()
+    let _ = r.w.step_with(r.s, mut ui.FakeShell {}, ui.OutlineText { advance: 7.0 }, { s, mut v => draw(mut v, look, terms, s) })
+    let _ = r.s.choose_whole(mut r.w)
+}
+
+/// What the threads and the window do in `main.blood`, until nothing is left to do.
+fn Rig.settle(mut r: Rig) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let servers = codeblood.talk.Servers.new()
+    for _ in 0..20 {
+        if !r.s.copied.is_empty() { r.clip = std.mem.replace(mut r.s.copied, "") }
+        if r.s.jobs.is_empty() { break }
+        for j in std.mem.replace(mut r.s.jobs, []) {
+            if j is .Check { .. } { r.looks += 1 }
+            if work(j, r.home, mut servers) is .Some(n) { r.tell(.Heard(n)) }
+        }
+    }
+    servers.close()
+    // One that is still left would make the test after it fail now and then.
+    assert r.s.jobs.is_empty()
+    r.show()
+}
+
+fn Rig.tell(mut r: Rig, move m: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    on(mut r.s, move m, mut c)
+}
+
+fn Rig.turn(mut r: Rig, ev: ui.Input) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let look = Signs.new()
+    defer look.close()
+    let terms = codeblood.term.Terms.new()
+    defer terms.close()
+    r.w.input_with(mut r.s, ev, { s, mut v => draw(mut v, look, terms, s) }, { mut s, move m, move c =>
+        on(mut s, move m, mut c)
+        move c
+    })
+    r.show()
+    r.settle()
+}
+
+fn Rig.hit(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } { r.turn(.Key { key, mods }) }
+
+fn Rig.cmd(mut r: Rig, ch: u32, shift: bool = false) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } { r.hit(.Char { ch }, ui.Mods { cmd: true, shift }) }
+
+fn Rig.type_(mut r: Rig, text: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } { r.turn(.Commit { text: text.clone() }) }
+
+fn Rig.open(mut r: Rig, cwd: str, words: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    r.s.jobs.push(.Enter { cwd: cwd.clone(), words: words.clone() })
+    r.settle()
+    // In the window the message does this itself.
+    r.turn(.Focus { id: code_id(r.front().id) })
+}
+
+fn Rig.front(r: Rig) -> View { if r.s.here() is .Some(i) { r.s.views[i].clone() } else { View { id: 0, goal: Goal { root: "" } } } }
+
+/// Whether a review is read at the next beat.
+fn Rig.asks(mut r: Rig) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    r.tell(.Beat)
+    let out = r.s.jobs.any({ j => j is .Read { .. } })
+    r.settle()
+    out
+}
+
+fn Rig.files(r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in r.s.side_list() { if x is .File { path, .. } { out.push(path.clone()) } }
+    out
+}
+
+fn Rig.names(r: Rig) -> Vec<str> { [f.path.clone() for f in r.front().list] }
+
+fn Rig.listed(r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in r.s.side_list() { match x {
+        .Changed { name, .. } => out.push(name.clone())
+        .Word(w) => out.push(w.clone())
+        .Deed { label, .. } => out.push(label.clone())
+        _ => {}
+    } }
+    out
+}
+
+/// Presses row `k` of the list at the side, or the button in it.
+fn Rig.click(mut r: Rig, k: u64, button: str = "") needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let row = ui.key("window").child("side").child("list").index(k)
+    let at = r.w.rect_of(if button.is_empty() { row } else if button == "all" { row.child(button) } else { row.child("turns").child(button) })
+    assert at.is_some()
+    if at is .Some(b) {
+        let (x, y) = (b.x + (if button.is_empty() { 20.0 } else { b.w * 0.5 }), b.y + b.h * 0.5)
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+    }
+}
+
+fn topic(number: u64, at: str, done: bool) -> codeblood.github.Topic {
+    let p = codeblood.github.Pull { number, title: "T", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: false }
+    let x = codeblood.github.Say { who: "bo", words: "See #7", at: at.clone() }
+    codeblood.github.Topic { number, title: "T", who: "ada", pull: .Some(p), says: [x.clone()], threads: [codeblood.github.Thread { id: "T1", path: "a.ts", line: 2, old: false, done, reply: 5, says: [x.clone()] }] }
+}
+
+fn listed(number: u64, wanted: bool, mine: bool) -> codeblood.github.Pull { codeblood.github.Pull { number, title: "P$number", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted, mine } }
+
+fn Rig.press(mut r: Rig, at: ui.Rect) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let (x, y) = (at.x + at.w * 0.5, at.y + at.h * 0.5)
+    r.turn(.Down { x, y })
+    r.turn(.Up { x, y })
+}
+
+fn in_menu(s: State) -> Vec<str> { if s.menu is .Some(m) { [x.label.clone() for x in m.all] } else { [] } }
+
+fn problem(line: u64, words: str) -> codeblood.checks.Problem { codeblood.checks.Problem { path: "a.ts", line, col: 1, grave: .Wrong, words: words.clone(), by: "TypeScript" } }
+
+fn hear(mut s: State, move m: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, move m, mut c)
+}
+
+/// What is asked, all of its words.
+fn asks(s: State) -> str { if s.ask is .Some(a) { "${a.name} ${a.more} ${a.yes}" } else { "" } }
+
+/// A review of `/r` with forty lines in one file, and a file of the same worktree in a tab of its own.
+fn two_tabs() -> State {
+    let s = State { project: "/r", look: codeblood.look.Look { smart: false } }
+    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
+    let body = ""
+    for n in 0..40 { body.push("+line $n\n") }
+    hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1,40 @@\n$body"), tip: "h" })))
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "b.ts" }, keep: true })
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: 9, text: .Some("one\nline two\nline three\n"), exact: true }))
+    s
+}
+
+fn Rig.list(r: Rig) -> Finder { r.s.finder.clone() ?? Finder { kind: .Make } }

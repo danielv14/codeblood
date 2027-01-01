@@ -1,0 +1,182 @@
+namespace codeblood
+
+test "a folder opens as a review, and the palette goes to another worktree, a file and an action" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix/src", [])
+        assert r.names() == ["src/a.ts", "src/b.ts", "src/n.ts"]
+        assert r.s.trees.len() == 2 && r.s.branch(r.s.root()) == "fix"
+        assert r.looks == 1
+
+        r.cmd('p')
+        r.type_("readme")
+        r.hit(.Enter)
+        assert r.front().goal.path == "README.md" && r.s.finder.is_none()
+        r.cmd('p')
+        r.type_("side by side")
+        r.hit(.Enter)
+        assert r.s.look.split
+        r.cmd('e')
+        r.type_("main")
+        r.hit(.Enter)
+        assert r.s.root() == "$top/main" && r.front().review.is_some()
+        r.open(top, ["fix/src/c.ts:1"])
+        assert r.s.root() == "$top/fix" && r.front().goal.path == "src/c.ts"
+        r.open("$top/main", ["fix"])
+        assert r.front().goal.path.is_empty() && r.s.root() == "$top/fix"
+        r.open("$top/main", ["nowhere"])
+        assert r.s.toast == "Nothing here is called nowhere"
+        t.close()?
+    }
+}
+
+test "the palette stands in groups, each of them once, and only offers actions that have the words" {
+    let s = State { project: "/r", look: codeblood.look.Look { smart: false }, names_of: "/r", names: ["src/settle.ts", "lib/other.ts"] }
+    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
+    hear(mut s, .Finder(.All))
+    hear(mut s, .FinderText("sett"))
+    let f = s.finder ?? return
+    let groups: Vec<str> = []
+    for x in f.all { if groups.is_empty() || groups[groups.len() - 1] != x.group { groups.push(x.group.clone()) } }
+    assert groups == ["Actions", "Files", "Search"]
+    hear(mut s, .FinderText("sgs"))
+    assert if s.finder is .Some(g) { !g.all.any({ x => x.group == "Actions" }) } else { false }
+}
+
+test "the list of the palette keeps the chosen row in sight, with its group" {
+    let all = [Item { label: "$k", group: "g${k / 5}", msg: .Nothing } for k in 0..40]
+    assert in_room(all, 0, true, 10.0, 10.0, 60.0) == (0, 5)
+    for at in 0..40 {
+        let (a, z) = in_room(all, at, true, 10.0, 10.0, 60.0)
+        assert a <= at && at < z
+    }
+}
+
+test "what was searched for is lit in the path only when the name hasn't got it" {
+    let x = Item { label: "mapper.ts", detail: "src/mapper/core", msg: .Nothing }
+    assert !x.by_path("mapper") && !x.by_path("mpr") && !x.by_path("")
+    assert x.by_path("core") && x.by_path("CORE")
+}
+
+/// The palette over the changes of `fix`, with these words in it.
+priv fn Rig.ask(mut r: Rig, words: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    r.cmd('p')
+    r.type_(words)
+}
+
+/// The middle of a row in the palette.
+priv fn Rig.row_at(r: Rig, k: u64) -> (f32, f32) {
+    let at = r.w.rect_of(ui.key("window").child("finder").child("panel").child("in").child("list").index(k)) ?? ui.Rect.zero()
+    (at.x + at.w * 0.5, at.y + at.h * 0.5)
+}
+
+test "the words go along from one list of the palette to another" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.ask("lane")
+        // By the row that offers it, by a key and by the buttons over the list.
+        r.tell(.FinderTake(.Some(r.list().all.len() - 1)))
+        r.settle()
+        assert r.list().kind is .Project && r.list().text == "lane" && !r.list().all.is_empty()
+        r.type_("s")
+        assert r.list().text == "lanes"
+        r.cmd('p')
+        assert r.list().kind is .All && r.list().text == "lanes"
+        r.cmd('f', true)
+        assert r.list().kind is .Project && r.list().text == "lanes"
+        for k in KINDS {
+            r.tell(.Finder(k))
+            assert r.list().kind == k && r.list().text == "lanes"
+        }
+        // Only the way to search the project is left.
+        r.tell(.Finder(.All))
+        assert r.s.finder_told(r.list()) == "No files or actions match “lanes”" && r.list().all.len() == 1
+        r.tell(.Finder(.Changes))
+        r.tell(.FinderText("lane"))
+        assert r.s.finder_told(r.list()).is_empty() && r.list().sum() == "3 lines in 2 files"
+        // What is typed to find a folder is nothing to look for in it.
+        r.tell(.Finder(.Repos))
+        assert r.list().text.is_empty()
+        // An action that was found by its name isn't searched for.
+        r.hit(.Escape)
+        r.ask("search the project")
+        r.tell(.FinderTake(.Some(r.list().all.find_index({ x => x.msg is .Finder(.Project) }) ?? 99)))
+        assert r.list().kind is .Project && r.list().text.is_empty()
+        std.r#test.TempDir.close(move t)?
+    }
+}
+
+test "the pointer chooses a row in the palette when it moves, and not when rows move under it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.cmd('p')
+        let (x, y) = r.row_at(2)
+        r.hit(.Escape)
+        r.turn(.Move { x, y })
+        r.cmd('p')
+        r.turn(.Move { x, y })
+        assert r.list().at == 0
+        r.turn(.Move { x: x + 3.0, y })
+        assert r.list().at == 2
+        r.hit(.Down)
+        r.turn(.Move { x: x + 3.0, y })
+        assert r.list().at == 3
+        // The last one in sight is chosen where it is.
+        let (_, end) = in_room(r.list().all, 3, true, 32.0, 26.0, 416.0)
+        let (_, low) = r.row_at(end - 1)
+        r.turn(.Move { x, y: low })
+        assert r.list().at == end - 1 && r.row_at(end - 1).1 == low
+        r.turn(.Move { x: x + 1.0, y: low })
+        assert r.list().at == end - 1
+        r.hit(.Down)
+        assert r.list().at == end && r.row_at(end).1 > 0.0
+        std.r#test.TempDir.close(move t)?
+    }
+}
+
+test "the cross in the palette takes the words away and leaves the keyboard in the field" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let cross = ui.key("window").child("finder").child("panel").child("in").child("ask").child("clear")
+        r.ask("lane")
+        r.tell(.Finder(.Actions))
+        r.show()
+        r.press(r.w.rect_of(cross) ?? ui.Rect.zero())
+        r.settle()
+        assert r.list().kind is .Actions && r.list().text.is_empty() && r.list().all.len() > 3
+        r.show()
+        assert r.w.rect_of(cross).is_none() && r.w.focused() == finder_id()
+        std.r#test.TempDir.close(move t)?
+    }
+}
+
+test "a long line is cut between words, and no more than it takes to see what was searched for" {
+    let line = "one two three four five six seven eight neither the plan nor the rest of what is said here"
+    assert around_hit("the plan", "plan", Match {}, 20) == "the plan"
+    // It is in sight already.
+    assert around_hit(line, "two", Match {}, 30) == "one two three four five six s…"
+    let got = around_hit(line, "plan", Match {}, 40)
+    assert got.starts_with("…") && got.ends_with("…") && got.contains("neither the plan") && [c for c in got.chars()].len() == 40
+    assert " ${line}".contains(" ${got.replace("…", "")}")
+    // Near the end the room is filled from before it.
+    let end = around_hit(line, "said", Match {}, 40)
+    assert end.ends_with("is said here") && [c for c in end.chars()].len() > 30 && [c for c in end.chars()].len() <= 40
+    // One long word, where there is nowhere else to cut.
+    let long = "${"x".repeat(60)}plan${"y".repeat(60)}"
+    assert around_hit(long, "plan", Match {}, 40).contains("plan")
+}

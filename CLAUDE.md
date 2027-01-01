@@ -8,7 +8,7 @@ On Linux, `tools/linux.sh` puts Blood and all it needs in place, in half a minut
 
 ## Done
 
-`tools/check.sh` passes. It is all that GitHub runs, and takes a minute and a half. While you work, run `blood test FOLDER` in `app`, which takes seconds.
+`tools/check.sh` passes. It is all that GitHub runs, and takes one to two minutes. While you work, run `blood test FOLDER` in `app`, which takes seconds.
 
 What is drawn or pressed is also looked at, with `tools/shots.sh`, in the smallest window (`SIZE=640x520`) and with large letters (`size=18,18`) too. Its steps send messages straight to the window, so what the pointer does needs a test with `r.turn(...)` as well, and not with `r.tell(...)`.
 
@@ -27,6 +27,8 @@ What is drawn or pressed is also looked at, with `tools/shots.sh`, in the smalle
 `app` and `site` are two packages of Blood that know nothing of each other, so run `blood` inside the one you work on. `tools` builds and releases the app.
 
 In `app` the folders only sort: a name comes from the `namespace` in the file, never from its path. All of `window` and `draw` is the one namespace `codeblood`, and every other folder with code in it has its own. `window` holds what the window knows and does, and `draw` draws it, with the same folders in both.
+
+Tests of the window stand in the folder of what they try, such as `window/side/side_tests.blood`, and share the window of `window/rig_tests.blood`. Put a new one beside those it is like, and not last in the file, where that of every other branch goes.
 
 `tools/get.sh` stays where it is: the site, the README and people's notes fetch it from main by that address.
 

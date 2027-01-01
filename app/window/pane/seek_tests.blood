@@ -1,0 +1,105 @@
+namespace codeblood
+
+test "the search on a page goes from hit to hit, and the palette to a line and a name" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        r.cmd('f')
+        r.type_("const")
+        assert if r.s.seek is .Some(x) { x.hits.len() == 2 && x.at == 0 } else { false }
+        r.hit(.Enter)
+        assert (if r.front().text is .Some(x) { x.caret.line == 1 && x.chosen() == "const" } else { false })
+        r.hit(.Enter)
+        assert if r.s.seek is .Some(x) { x.at == 0 } else { false }
+        r.hit(.Escape)
+        assert r.s.seek.is_none()
+        r.cmd('/')
+        assert if r.front().text is .Some(x) { x.lines[0].starts_with("// export") } else { false }
+        r.cmd('/')
+        r.cmd('o', true)
+        r.type_("other")
+        r.hit(.Enter)
+        assert if r.front().text is .Some(x) { x.caret.line == 1 } else { false }
+        r.tell(.ToNumber)
+        r.tell(.FinderText(":1"))
+        r.tell(.FinderTake(.None))
+        r.settle()
+        assert if r.front().text is .Some(x) { x.caret.line == 0 } else { false }
+        t.close()?
+    }
+}
+
+test "the search goes on in the tab in front, and not in one behind it" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("line"))
+    hear(mut s, .Front(s.views[1].id))
+    hear(mut s, .SeekNext(true))
+    assert if s.seek is .Some(x) { x.view == s.views[1].id && x.text == "line" && x.hits.len() == 2 } else { false }
+}
+
+test "Escape has nothing to do with a search that is out of sight" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("line"))
+    hear(mut s, .Front(s.views[1].id))
+    s.views[1].word = .Some(Word { name: "two", path: "b.ts", line: 2 })
+    hear(mut s, .Close)
+    assert s.views[1].word.is_none()
+}
+
+test "what was searched for in another worktree isn't listed in this one" {
+    let s = two_tabs()
+    hear(mut s, .Finder(.Project))
+    hear(mut s, .FinderText("line"))
+    hear(mut s, .Close)
+    hear(mut s, .Project("/q"))
+    hear(mut s, .Finder(.Project))
+    hear(mut s, .FinderText("line"))
+    hear(mut s, .Heard(.Grep { root: "/r", text: "line", all: [codeblood.find.Place { path: "b.ts", line: 2, code: "line two", makes: false, import: false }] }))
+    assert if s.finder is .Some(f) { f.all.is_empty() } else { false }
+}
+
+test "a search can count capitals and only whole words" {
+    assert seek_in("Cart cart carts", "cart") == [0, 5, 10]
+    assert seek_in("Cart cart carts", "cart", Match { capitals: true }) == [5, 10]
+    assert seek_in("Cart cart carts", "cart", Match { whole: true }) == [0, 5]
+    let s = two_tabs()
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("LINE"))
+    hear(mut s, .SeekHow(Match { whole: true }))
+    // How one searched is kept for the next time.
+    hear(mut s, .SeekEnd)
+    hear(mut s, .Seek)
+    assert if s.seek is .Some(x) { x.how == (Match { whole: true }) } else { false }
+}
+
+test "a search begins with what is chosen in the file, and the first letter takes its place" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        let view = r.front().id
+        // The first line is `export const lane = 1;`.
+        let i = r.s.here() ?? 0
+        if std.mem.replace(mut r.s.views[i].text, .None) is .Some(x) { r.s.views[i].text = .Some(codeblood.edit.Text { mark: codeblood.edit.Place { line: 0, at: 13 }, caret: codeblood.edit.Place { line: 0, at: 17 }, ..x }) }
+        r.cmd('f', true)
+        assert if r.s.finder is .Some(f) { f.text == "lane" } else { false }
+        r.type_("o")
+        r.type_("t")
+        assert if r.s.finder is .Some(f) { f.text == "ot" } else { false }
+        r.hit(.Escape)
+        r.cmd('f')
+        assert r.w.focused() == seek_id(view) && (if r.s.seek is .Some(k) { k.text == "lane" } else { false })
+        r.type_("x")
+        assert if r.s.seek is .Some(k) { k.text == "x" } else { false }
+        std.r#test.TempDir.close(move t)?
+    }
+}

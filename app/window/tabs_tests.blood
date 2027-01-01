@@ -1,0 +1,209 @@
+namespace codeblood
+
+test "tabs go into panes and are there the next time" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.open("$top/fix", ["README.md"])
+        r.cmd('v', true)
+        assert r.front().goal.shown && r.front().paper.len() == 2
+        // From its strip to the right half of the window.
+        let id = r.front().id
+        r.tell(.Grab { view: id, x: 500.0, y: r.s.stage().y + 10.0 })
+        r.tell(.Drag { x: 1270.0, y: 400.0 })
+        r.tell(.Drop)
+        r.settle()
+        let areas = r.s.layout.areas(r.s.stage())
+        assert areas.len() == 2 && areas[1].0.tabs == [id] && areas[1].1.w == areas[0].1.w
+        let text = r.s.desk_text()
+        // The pointer tells what can be pulled, and that a tab is held.
+        let (tab, line) = (areas[0].1.x + 50.0, areas[1].1.x)
+        // At the very top of it.
+        let high = areas[0].1.y + 5.0
+        r.turn(.Move { x: line - 0.5, y: 400.0 })
+        assert r.w.cursor() == .ResizeEW
+        r.turn(.Move { x: tab, y: high })
+        assert r.w.cursor() == .Default
+        r.turn(.Down { x: tab, y: high })
+        assert r.w.cursor() == .Pointer
+        r.turn(.Move { x: tab, y: 400.0 })
+        assert r.w.cursor() == .Pointer
+        r.turn(.Move { x: tab, y: high })
+        r.turn(.Up { x: tab, y: high })
+        assert r.w.cursor() == .Default
+        r.tell(.Term)
+        r.show()
+        r.turn(.Move { x: line + 50.0, y: r.s.term_room().y + 2.0 })
+        assert r.w.cursor() == .ResizeNS
+
+        let next = rig("$top/own")
+        assert next.s.come_back(text)
+        next.settle()
+        assert next.s.desk_text() == text && next.s.layout.areas(next.s.stage()).len() == 2
+        assert next.front().paper.len() == 2
+        for _ in 0..3 { next.cmd('w') }
+        assert next.s.here().is_none() && next.s.layout.areas(next.s.stage()).len() == 1
+        next.show()
+        assert !next.s.come_back("{") && next.s.here().is_none()
+        t.close()?
+    }
+}
+
+test "each worktree keeps its own tabs, also those that aren't saved, and from one time to the next" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.open("$top/fix", ["src/b.ts:3"])
+        r.type_("x")
+        let ids = [v.id for v in r.s.views]
+        // The other worktree begins with its review and nothing of this one.
+        r.tell(.Project("$top/main"))
+        r.settle()
+        assert r.s.views.len() == 1 && r.front().goal == (Goal { root: "$top/main" }) && r.s.desks.len() == 1
+        r.open("$top/main", ["README.md"])
+        // It isn't seen here, but the window knows of it.
+        r.tell(.Leave)
+        assert !r.s.ending && asks(r.s).contains("b.ts in fix")
+        r.tell(.Answer(.No))
+        // The palette has the one that was left first.
+        r.cmd('e')
+        r.hit(.Enter)
+        assert r.s.root() == "$top/fix" && [v.id for v in r.s.views] == ids
+        assert r.front().is_dirty() && r.front().goal.path == "src/b.ts"
+        // A file that is written as one goes away is written all the same.
+        r.tell(.Write)
+        r.tell(.Project("$top/main"))
+        r.settle()
+        assert r.front().goal.path == "README.md"
+        r.tell(.Project("$top/fix"))
+        r.settle()
+        assert !r.front().is_dirty() && !r.front().torn
+
+        let text = r.s.desk_text()
+        let next = rig("$top/own")
+        assert next.s.come_back(text)
+        next.settle()
+        assert next.s.root() == "$top/fix" && next.s.views.len() == 2 && next.front().goal.path == "src/b.ts" && next.s.desk_text() == text
+        next.tell(.Project("$top/main"))
+        next.settle()
+        assert next.s.views.len() == 2 && next.front().goal.path == "README.md" && !next.front().list.is_empty()
+        // One that is deleted takes its tabs along.
+        sh("$top/main", "git worktree remove --force ../fix")
+        next.s.look_around()
+        next.settle()
+        assert next.s.desks.is_empty()
+        t.close()?
+    }
+}
+
+test "a tab with the list of pull requests from an earlier version is left out" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", path: "#", shown: true }, keep: true }, mut c)
+    let back = State {}
+    assert back.come_back(s.desk_text())
+    assert back.views.len() == 1 && back.layout.focused().tabs.len() == 1 && back.views[back.here() ?? 9].goal == Goal { root: "/r", line: back.views[0].goal.line }
+}
+
+test "a tab is called the same and has the same sign after a start" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", look: codeblood.look.Look { keep_commits: true, keep_pulls: true } }
+    let id = "9e637179aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    s.commits = [codeblood.repo.Commit { id: id.clone(), title: "Count the lanes", who: "ada", age: "1d", pushed: true }]
+    on(mut s, .Visit { goal: Goal { root: "/r", base: .Commit(id) }, keep: true }, mut c)
+    let issue = codeblood.github.Topic { pull: .None, ..topic(7, "1", false) }
+    let merged = codeblood.github.Topic { stand: .Merged, ..topic(9, "1", false) }
+    for t in [topic(12, "1", false), merged, issue] {
+        on(mut s, .Topic { number: t.number }, mut c)
+        on(mut s, .Heard(.Topic { root: "/r", topic: t.clone() }), mut c)
+    }
+    on(mut s, .Run(7), mut c)
+    on(mut s, .Heard(.Run { root: "/r", page: page_in(.Badly) }), mut c)
+    let tabs = s.layout.focused().tabs
+    let (names, signs) = ([s.tab_title(t) for t in tabs], [s.tab_sign(t) for t in tabs])
+    assert names == ["Count the lanes", "#12 T", "#9 T", "#7 T", "Test: R7"] && signs == [.Commits, .Pull, .Merged, .Issue, .Alert]
+    let text = s.desk_text()
+    let back = State {}
+    assert back.come_back(text)
+    assert [back.tab_title(t) for t in tabs] == names && [back.tab_sign(t) for t in tabs] == signs && back.desk_text() == text
+    // In another worktree they are kept too, and a number there is another thing.
+    on(mut back, .Visit { goal: Goal { root: "/q" }, keep: true }, mut c)
+    on(mut back, .Heard(.Topic { root: "/q", topic: codeblood.github.Topic { title: "Other", ..topic(12, "1", false) } }), mut c)
+    let again = State {}
+    assert again.come_back(back.desk_text())
+    on(mut again, .Project("/r"), mut c)
+    assert [again.tab_title(t) for t in tabs] == names
+}
+
+test "tabs that an earlier version kept are read, without what stood on them" {
+    let back = State {}
+    assert back.come_back("""
+        {"project":"/r","desks":[{"root":"/r","home":"/r","layout":{"nodes":[{"Leaf":{"0":{"id":1,"tabs":[3],"at":0}}}],"next":2,"focus":1},"views":[{"id":3,"goal":{"root":"/r","base":"Branch","path":"#12","shown":true,"line":0,"col":0},"pinned":false}],"open":[]}],"next":4,"side":true}
+        """)
+    assert back.tab_title(3) == "#12" && back.tab_sign(3) == .Talk
+}
+
+test "a tab that is pressed and let go hangs on to nothing" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let review = r.front().id
+        r.open("$top/fix", ["README.md"])
+        r.s.views[r.s.here() ?? 0].pinned = true
+        r.show()
+        let file = r.front().id
+        let (pane, area) = r.s.layout.areas(r.s.stage())[0]
+        assert pane.tabs == [review, file]
+        let (x0, room) = r.s.tab_row(area)
+        let w = r.s.tabs_in(pane, room).1[0]
+        let y = area.y + 15.0
+        // The one behind comes in front at the press.
+        r.turn(.Down { x: x0 + 20.0, y })
+        assert r.front().id == review && r.s.hold.is_some()
+        r.turn(.Up { x: x0 + 20.0, y })
+        assert r.s.hold.is_none()
+        r.turn(.Move { x: x0 + w + 20.0, y })
+        assert r.s.hold.is_none()
+        // And it can be pulled to the other side of the next one.
+        r.turn(.Down { x: x0 + w + 20.0, y })
+        r.turn(.Move { x: x0 + 5.0, y })
+        assert if r.s.hold is .Some(h) { h.on && h.view == file } else { false }
+        r.turn(.Up { x: x0 + 5.0, y })
+        assert r.s.hold.is_none() && r.s.layout.areas(r.s.stage())[0].0.tabs == [file, review]
+        t.close()?
+    }
+}
+
+test "a tab that is closed while it is dragged is dropped nowhere" {
+    let s = two_tabs()
+    let id = s.views[1].id
+    hear(mut s, .Grab { view: id, x: 10.0, y: 10.0 })
+    hear(mut s, .CloseTab(id))
+    hear(mut s, .Drag { x: 1200.0, y: 400.0 })
+    hear(mut s, .Drop)
+    for p in s.layout.panes() { for t in p.tabs { assert s.view_at(t).is_some() } }
+}
+
+priv fn some_tabs(n: u64, at: u64) -> codeblood.panes.Pane { codeblood.panes.Pane { id: 1, tabs: [1000 + k for k in 0..n], at } }
+
+test "tabs that don't fit are in a list, and the one in front is always seen" {
+    let s = State { w: 1000.0 }
+    assert s.tabs_in(some_tabs(3, 2), 700.0).0 == 0 && s.tabs_in(some_tabs(3, 2), 700.0).1.len() == 3
+    for at in 0..12 {
+        let (from, all) = s.tabs_in(some_tabs(12, at), 700.0)
+        let sum: f32 = 0.0
+        for w in all { sum += w }
+        assert at >= from && at < from + all.len() && from + all.len() <= 12 && all.len() < 12 && sum <= 700.0
+    }
+    assert s.tabs_in(some_tabs(5, 4), 60.0).1.len() == 1
+}

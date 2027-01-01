@@ -1,0 +1,391 @@
+namespace codeblood
+
+test "a file is written in and saved, but not over what somebody else wrote" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.type_("// ")
+        assert r.front().is_dirty()
+        r.cmd('s')
+        assert !r.front().is_dirty() && on_disk("$top/fix", "src/c.ts") == "// lane;\n"
+        r.type_("x")
+        sh("$top/fix", "chmod 755 src/c.ts; echo theirs > src/c.ts")
+        r.tell(.Beat)
+        r.settle()
+        assert r.front().is_dirty() && r.front().torn
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "theirs\n" && r.front().is_dirty()
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "// xlane;\n" && !r.front().is_dirty()
+        sh("$top/fix", "test -x src/c.ts && echo yes > ran")
+        assert on_disk("$top/fix", "ran") == "yes\n"
+        // What isn't saved asks before it goes, and nothing can be written in the meantime.
+        r.type_("y")
+        r.cmd('w')
+        r.type_("z")
+        assert r.front().goal.path == "src/c.ts" && asks(r.s).contains("Save c.ts?") && !(if r.front().text is .Some(t) { t.text().contains("z") } else { true })
+        r.hit(.Escape)
+        assert r.s.ask.is_none()
+        assert r.front().is_dirty()
+        r.type_("z")
+        r.tell(.Leave)
+        assert !r.s.ending && !r.s.leaving && asks(r.s).contains("Save c.ts?")
+        // It is saved first, and then the window goes on closing.
+        r.tell(.Answer(.Save))
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts").contains("z")
+        assert r.s.leaving
+        r.s.leaving = false
+        // So does a tab, and the key for the button to press is Enter.
+        r.type_("w")
+        r.cmd('w')
+        r.hit(.Enter)
+        assert on_disk("$top/fix", "src/c.ts").contains("w") && !r.s.views.any({ v => v.goal.path == "src/c.ts" })
+        t.close()?
+    }
+}
+
+test "who types on while it is saved has more than the disk, and nothing old comes back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["README.md"])
+        r.tell(.Type(.Put("x")))
+        // Read before it was written, and heard after.
+        r.tell(.Beat)
+        let old: Vec<Job> = [j.clone() for j in std.mem.replace(mut r.s.jobs, []) if j is .Text { .. }]
+        r.tell(.Write)
+        r.tell(.Type(.Put("y")))
+        r.settle()
+        assert r.front().is_dirty()
+        r.tell(.Write)
+        r.settle()
+        assert !r.front().is_dirty() && !old.is_empty()
+        for j in old { if j is .Text { root, at, path, asked } { r.tell(.Heard(.Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: .Some("old"), exact: true })) } }
+        assert (if r.front().text is .Some(x) { x.lines[0].starts_with("xy") } else { false })
+        t.close()?
+    }
+}
+
+test "both panes with a file follow the disk, and so does a review that was put away while it was read" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Beat)
+        r.tell(.Visit { goal: Goal { root: "$top/main" }, keep: false })
+        r.settle()
+        r.tell(.Visit { goal: Goal { root: "$top/fix" }, keep: false })
+        sh("$top/fix", "echo x > late.ts")
+        r.tell(.Beat)
+        r.settle()
+        r.tell(.Beat)
+        r.settle()
+        assert r.names().contains("late.ts")
+        r.open("$top/fix", ["README.md"])
+        r.tell(.Split(.Right))
+        r.settle()
+        sh("$top/fix", "echo more >> README.md")
+        r.tell(.Beat)
+        r.settle()
+        let all = [v.disk for v in r.s.views if v.goal.path == "README.md"]
+        assert all.len() == 2 && all[0] == all[1] && all[0] == print_of("# Title\n\nWords.\nmore\n")
+        t.close()?
+    }
+}
+
+test "two clicks in a diff choose the word, and the same is lit wherever it stands" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        let n = v.page.rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE && v.list[x.file].lines[x.a].text.contains("lane") }) ?? 0
+        let text = v.list[v.page.rows[n].file].lines[v.page.rows[n].a].text.clone()
+        let at = text.find("lane") ?? 0
+        let (x, y) = (v.x + r.s.columns(v).code + r.s.cell * (at.to_f32() + 1.5), v.y + (n.to_f32() + 0.5) * r.s.row())
+        r.turn(.Move { x, y })
+        for _ in 0..2u64 {
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+        }
+        // It is still the review, and nothing is opened.
+        assert r.front().goal.path.is_empty() && r.s.sweep.is_none()
+        assert r.s.picked_words(r.front()) == "lane" && r.s.same_as(r.front()).text == "lane"
+        r.cmd('c')
+        assert r.clip == "lane"
+        // Held and pulled it grows by words, and a third click takes the line.
+        let (px, py) = (x - v.x, y - v.y)
+        r.tell(.Press { view: v.id, x: px, y: py, clicks: 2, follow: false, keep: false })
+        r.tell(.Sweep { view: v.id, x: px + r.s.cell * 4.0, y: py })
+        assert r.s.picked_words(r.front()).starts_with("lane ") && r.s.same_as(r.front()).text.starts_with("lane ")
+        r.tell(.Press { view: v.id, x: px, y: py, clicks: 3, follow: false, keep: false })
+        r.tell(.Release)
+        assert r.s.picked_words(r.front()) == text
+        t.close()?
+    }
+}
+
+test "a file is written in at several places at once, by the pointer and by keys" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/b.ts:3"])
+        let was = r.front().text ?? codeblood.edit.Text.new("")
+        let v = r.front()
+        let (x, y) = (r.s.columns(v).code + r.s.cell * 1.5, (r.s.caret_spot(0, codeblood.edit.Place { line: 2, at: 0 }) ?? (0, 0)).0.to_f32() * r.s.row() + 4.0)
+        // The other button, and what it lists. It takes the keyboard from the message of a commit.
+        r.s.send_held = true
+        r.tell(.Menu { view: v.id, x, y })
+        let labels: Vec<str> = if r.s.menu is .Some(m) { [a.label.clone() for a in m.all] } else { [] }
+        r.tell(.MenuTake(labels.find_index({ l => l == "Select all occurrences" }) ?? 99))
+        r.show()
+        assert r.has_carets()
+        r.type_("way")
+        assert (if r.front().text is .Some(x) { x.text() == was.text().replace("lane", "way") } else { false })
+        r.hit(.Char { ch: 'z' }, ui.Mods { cmd: true })
+        // One at a time, and back to one caret.
+        r.hit(.Escape)
+        assert !r.has_carets()
+        r.hit(.Home)
+        r.cmd('d')
+        assert !r.has_carets()
+        r.cmd('d')
+        assert r.has_carets()
+        r.tell(.Press { view: v.id, x, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Release)
+        assert !r.has_carets()
+        // One more with Option and a click, and the same again takes it away.
+        let e = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x, y: y - r.s.row() * 2.0, rect: ui.Rect { x: v.x, y: v.y, w: v.w, h: v.h }, mods: ui.Mods { opt: true }, time_ns: 0 }
+        assert code_input(e, v.id, true, true, false) is .Send(.Plant { .. }) && code_input(e, v.id, false, true, false) is .Send(.Press { .. })
+        r.tell(.Plant { view: v.id, x, y: y - r.s.row() * 2.0, clicks: 1 })
+        assert r.has_carets() && r.s.sweep.is_some()
+        r.tell(.Release)
+        r.tell(.Plant { view: v.id, x, y: y - r.s.row() * 2.0, clicks: 1 })
+        assert !r.has_carets() && r.s.sweep.is_none()
+        t.close()?
+    }
+}
+
+test "what is chosen in a file is pulled, and a line is copied without being chosen" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "{ echo one two; seq -f 'lane %g' 100 300; } > src/long.txt")
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/long.txt:1"])
+        let v = r.front()
+        let id = v.id
+        let code = r.s.columns(v).code
+        let y = (r.s.caret_spot(0, codeblood.edit.Place {}) ?? (0, 0)).0.to_f32() * r.s.row() + 4.0
+        r.tell(.Press { view: id, x: code + r.s.cell * 1.5, y, clicks: 2, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        // Pressed on and pulled, it goes along once it is let go.
+        r.tell(.Press { view: id, x: code + r.s.cell, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: id, x: code + r.s.cell * 7.0, y })
+        assert r.first_line() == "one two"
+        r.tell(.Let { copy: false })
+        assert r.first_line() == " twoone" && r.s.sweep.is_none() && r.s.carry.is_none()
+        // Only pressed on, nothing is chosen any more.
+        r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        assert r.first_line() == " twoone" && !r.s.has_chosen()
+        // Let go outside the code, or called off, it stays where it was, and is still chosen.
+        r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 2, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        for (ox, oy) in [(-40.0f32, y + 100.0f32), (code + 30.0, -30.0), (code + 30.0, v.h + 30.0), (code + 30.0, r.s.row())] {
+            r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 1, follow: false, keep: false })
+            r.tell(.Sweep { view: id, x: code + r.s.cell * 2.0, y: y + r.s.row() * 2.0 })
+            assert if r.s.carry is .Some(c) { c.to.is_some() } else { false }
+            r.tell(.Sweep { view: id, x: ox, y: oy })
+            assert if r.s.carry is .Some(c) { c.to.is_none() } else { false }
+            r.tell(.Let { copy: false })
+            assert r.first_line() == " twoone" && r.s.has_chosen() && r.front().top == 0.0
+        }
+        r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: id, x: code + r.s.cell * 2.0, y: y + r.s.row() * 2.0 })
+        r.hit(.Escape)
+        r.tell(.Let { copy: false })
+        assert r.first_line() == " twoone" && r.s.has_chosen() && r.s.sweep.is_none()
+        r.hit(.Escape)
+        // With nothing chosen it is the line that is copied, and it goes in over this one.
+        r.cmd('c')
+        assert r.clip == " twoone\n"
+        r.tell(.Pasted(r.clip.clone()))
+        assert if r.front().text is .Some(x) { x.lines[1] == " twoone" && x.caret.line == 1 && x.caret.at == 7 } else { false }
+        // To choose all places rolls the page nowhere, and Escape first takes the carets and then the choice.
+        r.tell(.Press { view: id, x: code + r.s.cell * 1.5, y: y + r.s.row() * 3.0, clicks: 2, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        let top_ = r.front().top
+        r.tell(.Type(.Every))
+        assert r.has_carets() && r.front().top == top_
+        r.hit(.Escape)
+        assert !r.has_carets() && r.s.has_chosen()
+        r.hit(.Escape)
+        assert !r.s.has_chosen()
+        r.hit(.PageDown)
+        assert r.front().top > top_
+        t.close()?
+    }
+}
+
+test "what is chosen is pulled over the edge, and the code rolls until the button is let go" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "seq -f 'lane %g' 100 400 > src/long.txt")
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/long.txt:1"])
+        let v = r.front()
+        let (x, y) = (r.s.columns(v).code + r.s.cell, r.s.row() * 3.0)
+        r.tell(.Press { view: v.id, x, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: v.id, x, y: v.h - 1.0 })
+        // The pointer stays where it is.
+        let seen: Vec<f32> = [r.front().top]
+        for _ in 0..3u64 {
+            r.s.clock += 20_000_000
+            r.tell(.Roll)
+            seen.push(r.front().top)
+        }
+        assert seen[1] > seen[0] && seen[2] > seen[1] && seen[3] > seen[2]
+        for _ in 0..2000u64 {
+            if r.s.pulled.is_none() { break }
+            r.s.clock += 50_000_000
+            r.tell(.Roll)
+        }
+        assert r.s.pulled.is_none() && r.front().page.rows.len().to_f32() * r.s.row() <= r.front().top + v.h
+        assert if r.front().text is .Some(w) { w.caret.line + 2 >= w.lines.len() && w.mark.line < 3 } else { false }
+        // Back in the code it stands still, and so it does when the button is let go.
+        r.tell(.Sweep { view: v.id, x, y: 0.0 })
+        assert r.s.pulled.is_some()
+        r.tell(.Sweep { view: v.id, x, y: v.h * 0.5 })
+        assert r.s.pulled.is_none()
+        r.tell(.Sweep { view: v.id, x, y: 0.0 })
+        r.tell(.Let { copy: false })
+        assert r.s.pulled.is_none()
+        t.close()?
+    }
+}
+
+test "what is chosen in a review goes to the edges of its file and no further" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "for n in 1 2 3; do seq -f \"line %g\" 1 90 > src/n$$n.txt; done")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        let f = v.list.find_index({ x => x.path == "src/n2.txt" }) ?? 99
+        r.tell(.ToFile("src/n2.txt"))
+        r.tell(.Scroll { view: v.id, dy: r.s.row() * 30.0 })
+        let (x, y) = (r.s.columns(v).code + r.s.cell, v.h * 0.5)
+        for down in [true, false] {
+            r.tell(.Press { view: v.id, x, y, clicks: 1, follow: false, keep: false })
+            r.tell(.Sweep { view: v.id, x, y: if down { v.h + 30.0 } else { -30.0 } })
+            for _ in 0..3000u64 {
+                if r.s.pulled.is_none() { break }
+                r.s.clock += 50_000_000
+                r.tell(.Roll)
+            }
+            assert r.s.pulled.is_none()
+            let p = r.s.picked ?? Picked { view: 0, file: 0, print: 0, right: false, from: codeblood.edit.Place {}, to: codeblood.edit.Place {} }
+            assert p.file == f && (if down { p.to.line == 89 } else { p.to == codeblood.edit.Place {} })
+            let h = r.front().page.heads
+            let at = r.front().top / r.s.row()
+            assert at >= h[f].to_f32() && (f + 1 == h.len() || at + v.h / r.s.row() <= h[f + 1].to_f32() + 1.0)
+            r.tell(.Let { copy: false })
+        }
+        // Over the name of the file, and over what stands between its lines, it is the code next to it that counts.
+        r.tell(.ToFile("src/n1.txt"))
+        r.tell(.Scroll { view: v.id, dy: -100_000.0 })
+        let rows = r.front().page.rows
+        let file = rows[rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE }) ?? 0].file
+        let code = [n for n in 0..rows.len() if rows[n].file == file && rows[n].kind is .Line && rows[n].a != codeblood.patch.NONE]
+        let (low, high) = (code[code.len() - 1], code[0])
+        assert high > 0
+        r.tell(.Press { view: v.id, x, y: r.row_y(low), clicks: 1, follow: false, keep: false })
+        for n in r.front().page.heads[file]..high {
+            r.tell(.Sweep { view: v.id, x, y: r.row_y(high + 1) })
+            r.tell(.Sweep { view: v.id, x, y: r.row_y(n) })
+            assert if r.s.picked is .Some(p) { p.to == codeblood.edit.Place { line: rows[high].a, at: 0 } } else { false }
+        }
+        r.tell(.Let { copy: false })
+        r.tell(.Press { view: v.id, x, y: r.row_y(high), clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: v.id, x, y: r.row_y(low + 1) })
+        assert if r.s.picked is .Some(p) { p.to.line == rows[low].a && p.to.at == r.front().list[file].lines[rows[low].a].text.len() } else { false }
+        r.tell(.Let { copy: false })
+        t.close()?
+    }
+}
+
+priv fn Rig.row_y(r: Rig, n: u64) -> f32 { (n.to_f32() + 0.5) * r.s.row() - r.front().top }
+
+priv fn Rig.has_carets(r: Rig) -> bool { if r.front().text is .Some(x) { x.is_many() } else { false } }
+
+priv fn Rig.first_line(r: Rig) -> str { if r.front().text is .Some(x) { x.lines[0].clone() } else { "" } }
+
+test "a tab that isn't saved is closed only after a yes, and not when it couldn't be saved" {
+    let s = two_tabs()
+    let id = s.views[1].id
+    hear(mut s, .Type(.Put("x")))
+    for _ in 0..2 { hear(mut s, .CloseTab(id)) }
+    assert s.view_at(id).is_some() && s.ask.is_some()
+    hear(mut s, .Answer(.Save))
+    assert s.jobs.any({ j => j is .Write { .. } }) && s.view_at(id).is_some()
+    hear(mut s, .Heard(.Written { view: id, print: 1, problem: "The file is read-only" }))
+    assert s.view_at(id).is_some() && s.saves.is_none() && s.toast_bad
+    hear(mut s, .CloseTab(id))
+    hear(mut s, .Answer(.Yes))
+    assert s.view_at(id).is_none()
+}
+
+test "code in a diff is chosen over lines that are gone too, and copied" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        for split in [false, true] {
+            r.tell(.SetLook(codeblood.look.Look { split, ..r.s.look.clone() }))
+            r.show()
+            let v = r.front()
+            assert r.s.is_split(v) == split
+            let gone = v.page.rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE && v.list[x.file].lines[x.a].kind is .Gone }) ?? 0
+            let row = v.page.rows[gone]
+            let text = v.list[row.file].lines[row.a].text.clone()
+            let (left, y) = (r.s.columns(v).code + r.s.cell, gone.to_f32() * r.s.row() + 4.0)
+            r.tell(.Press { view: v.id, x: left, y, clicks: 1, follow: false, keep: false })
+            assert r.s.picked_words(r.front()).is_empty()
+            // Past the next lines and back, and over the edge of the code.
+            r.tell(.Sweep { view: v.id, x: left, y: y + r.s.row() })
+            // The sign for a note is where the pointer is once it is let go.
+            assert r.s.hover == .Some((v.id, gone + 1))
+            r.tell(.Sweep { view: v.id, x: 0.0, y })
+            r.tell(.Sweep { view: v.id, x: left + 4000.0, y })
+            r.show()
+            r.tell(.Release)
+            assert r.s.picked_words(r.front()) == text[1..]
+            r.hit(.Char { ch: 'c' }, ui.Mods { cmd: true })
+            assert r.clip == text[1..]
+            r.tell(.Press { view: v.id, x: left, y, clicks: 1, follow: false, keep: false })
+            r.tell(.Release)
+            assert r.s.picked_words(r.front()).is_empty()
+        }
+        t.close()?
+    }
+}

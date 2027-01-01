@@ -1,0 +1,107 @@
+namespace codeblood
+
+test "the settings go away with Escape, wherever the keyboard was, and give it back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        for _ in 0..2 {
+            r.cmd(',')
+            assert r.s.settings.is_some()
+            if r.w.rect_of(ui.key("window").child("settings").child("panel").child("in").child("pages").child("Fonts and sizes")) is .Some(b) {
+                r.turn(.Down { x: b.x + 10.0, y: b.y + 10.0 })
+                r.turn(.Up { x: b.x + 10.0, y: b.y + 10.0 })
+            }
+            assert r.s.settings == .Some(.Fonts)
+            r.hit(.Escape)
+            assert r.s.settings.is_none()
+        }
+        r.cmd(',')
+        assert r.s.settings.is_some()
+        r.cmd(',')
+        assert r.s.settings.is_none()
+        r.type_("z")
+        assert r.front().is_dirty()
+        t.close()?
+    }
+}
+
+test "the settings stand clear of the signs at the left edge" {
+    provide { pty.PtySys, std.os.Libc } {
+        for (w, h) in [(1440.0f32, 900.0f32), (900.0, 620.0), (640.0, 420.0)] {
+            let r = Rig { w: ui.Scene.open<Msg>(1024, w, h), s: State { project: "/r", w, h, settings: .Some(.General) }, home: "/tmp/none" }
+            r.show()
+            let at = r.w.rect_of(ui.key("window").child("settings").child("panel")) ?? ui.Rect.zero()
+            assert at.w > 500.0 && at.x > r.s.rail_w() && at.x + at.w < w
+        }
+    }
+}
+
+test "the settings open at the page that was seen last, and the same key closes them from any page" {
+    let s = State {}
+    hear(mut s, .Settings)
+    assert s.settings == .Some(.General)
+    hear(mut s, .SettingsPage(.Fonts))
+    assert s.seek_fonts
+    hear(mut s, .SettingsPage(.Updates))
+    assert s.settings == .Some(.Updates)
+    hear(mut s, .Settings)
+    assert s.settings.is_none()
+    hear(mut s, .Settings)
+    assert s.settings == .Some(.Updates)
+}
+
+test "the settings say which kinds of tabs give their place to the next one" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files, look: codeblood.look.Look { keep_files: true, keep_commits: false, keep_pulls: false } }
+    for path in ["a.ts", "b.ts"] { on(mut s, .OpenNow { path: path.clone(), line: 0, col: 0 }, mut c) }
+    assert s.views.len() == 2
+    for id in ["1", "2"] { on(mut s, .Visit { goal: Goal { root: "/r", base: .Commit(id.clone()) }, keep: false }, mut c) }
+    assert s.views.len() == 3
+    for number in [5u64, 7] { on(mut s, .Topic { number }, mut c) }
+    assert s.views.len() == 4
+    // One that was kept stays kept when it is turned to its other side.
+    on(mut s, .Pin(s.views[s.here() ?? 0].id), mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", base: .Ref { name: codeblood.repo.pull_ref(7), onto: "origin/main" } }, keep: false }, mut c)
+    assert s.views.len() == 4
+    on(mut s, .Topic { number: 9 }, mut c)
+    assert s.views.len() == 5
+}
+
+test "a press on nothing in the settings leaves them open, and one beside them closes them" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = rig("${t.path()}/own")
+        r.tell(.Settings)
+        r.show()
+        for (x, y) in [(900.0f32, 600.0f32), (300.0f32, 600.0f32), (900.0f32, 110.0f32)] {
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+            assert r.s.settings.is_some()
+        }
+        r.turn(.Down { x: 60.0, y: 400.0 })
+        r.turn(.Up { x: 60.0, y: 400.0 })
+        assert r.s.settings.is_none()
+        t.close()?
+    }
+}
+
+test "a theme is chosen with a press in the settings, and the window and what is remembered follow" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = rig("${t.path()}/own")
+        r.tell(.SettingsPage(.Theme))
+        r.show()
+        // The rows begin at the same height whichever theme is on.
+        let (x, y) = (r.s.w * 0.5, std.f32.clamp(r.s.h * 0.12, 16.0, 110.0) + 56.0)
+        for (k, want) in [(1u64, codeblood.look.Theme.Latte), (4, .Mocha), (0, .Own)] {
+            let at = y + (k.to_f32() + 0.5) * 84.0
+            r.turn(.Down { x, y: at })
+            r.turn(.Up { x, y: at })
+            assert r.s.look.theme == want && r.s.settings == .Some(.Theme)
+        }
+        t.close()?
+    }
+}

@@ -1,0 +1,61 @@
+namespace codeblood
+
+test "the pointer chooses, lights and rolls in the graph" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Chart(.Branch))
+        r.settle()
+        let v = r.front()
+        let a = r.s.charts[0].graph.files.find_index({ f => f.path == "src/a.ts" }) ?? 99
+        // The folder that has it is a place to press, and opens there.
+        if r.s.charts[0].plan.find("src", false) is .Some(g) { if r.s.charts[0].plan.groups[g].shut() {
+            let sheet = r.s.sheet(r.s.charts[0], v)
+            let (t, (left, top)) = (sheet.stalls[sheet.stall(g) ?? 0], r.s.corner(r.s.charts[0], v, sheet))
+            let (x, y) = (v.x + t.x - left + 30.0, v.y + r.s.chart_head() + t.y - top + 10.0)
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+        } }
+        let c = r.s.charts[0].clone()
+        let sheet = r.s.sheet(c, v)
+        let ((fx, fy), (left, top)) = (r.s.spot_of(c, sheet, a) ?? (0.0, 0.0), r.s.corner(c, v, sheet))
+        let (x, y) = (v.x + fx - left, v.y + r.s.chart_head() + fy - top)
+        r.turn(.Move { x, y })
+        assert r.s.charts[0].over == .File(a)
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+        assert r.s.charts[0].pick == .File(a)
+        // Pulled to the place of the top folder, it is let go of there, and the arrow at the top takes that back.
+        r.tell(.ChartPick { view: v.id, pick: .Nothing })
+        r.turn(.Down { x, y })
+        for by in [5.0f32, 12.0] { r.turn(.Move { x: x + by, y }) }
+        let d = r.s.charts[0].drag ?? Drag { path: "", file: .None, x: 0.0, y: 0.0 }
+        assert d.path == "src/a.ts"
+        let (tx, ty, tw, th) = r.s.top_place(d, r.s.chart_room(v).1) ?? (0.0, 0.0, 0.0, 0.0)
+        let (to_x, to_y) = (v.x + tx + tw * 0.5, v.y + r.s.chart_head() + ty + th * 0.5)
+        r.turn(.Move { x: to_x, y: to_y })
+        // A file that is saved meanwhile changes nothing of that.
+        let anew = r.s.charts[0].graph.clone()
+        anew.sign += 1
+        r.tell(.Heard(.Chart { root: r.s.charts[0].root.clone(), base: r.s.charts[0].base.clone(), graph: .Some(anew) }))
+        assert r.s.charts[0].drag.is_some()
+        r.turn(.Up { x: to_x, y: to_y })
+        assert r.s.charts[0].drag.is_none() && r.s.charts[0].moves == [codeblood.graph.Shift { from: "src/a.ts", to: "a.ts" }]
+        r.tell(.Back)
+        assert r.s.charts[0].moves.is_empty() && r.front().goal.is_chart()
+        // In a low window the list rolls by itself, in the panel.
+        r.s.h = 260.0
+        r.s.arrange()
+        r.w = ui.Scene.open<Msg>(1024, 1280.0, 260.0)
+        r.show()
+        r.tell(.ChartPick { view: v.id, pick: .File(a) })
+        let before = r.s.charts[0].mid
+        r.show()
+        r.turn(.Wheel { x: r.s.rail_w() + 100.0, y: 220.0, dy: 12.0 })
+        assert r.s.charts[0].list_top > 0.0 && r.s.charts[0].mid == before
+        t.close()?
+    }
+}
