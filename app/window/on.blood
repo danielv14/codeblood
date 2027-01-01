@@ -1,18 +1,6 @@
 /// What each message does.
 namespace codeblood
 
-/// Rows between the top of the pane and a place that was gone to, so that what is before it can be seen.
-pub const ABOVE: u64 = 4
-/// How long the pointer rests on a name before it is asked about.
-const REST_NS: u64 = 450_000_000
-/// How often the code rolls when something is pulled over its edge.
-const ROLL_NS: u64 = 16_000_000
-/// So near the edge counts as beyond it, since there is nothing under it when the window fills the screen.
-const RIM: f32 = 4.0
-/// How soon a second press counts as a double one.
-const DOUBLE_NS: u64 = 700_000_000
-const SHELF_MOST: u64 = 10
-
 pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     // A button that is clicked takes the keyboard. After these one goes on with the page.
     let goes = m is .ToFile(_) | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Visit { .. }
@@ -54,18 +42,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
 priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     match move m {
         .Nothing => {}
-        .Resized { w, h, focused } => {
-            if focused && !s.focused {
-                s.look_around()
-                s.stirred = true
-            }
-            s.focused = focused
-            if w != s.w || h != s.h {
-                s.w = w
-                s.h = h
-                s.arrange()
-            }
-        }
+        .Resized { w, h, focused } => s.resize(w, h, focused)
         .Cell(x) => if x != s.cell {
             s.cell = x
             s.lay_all()
@@ -77,15 +54,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.hold_side()
         }
         .Beat => s.beat()
-        .Stir(x) => match x {
-            // It may have changed before that.
-            .Watched(root) => {
-                s.watched = root.clone()
-                s.stirred = true
-            }
-            .Moved(root) => if root == s.watched { s.stirred = true }
-            .Blind => s.watched = ""
-        }
+        .Stir(x) => s.stir(x)
         .Heard(n) => {
             let (was, had) = (s.send_held, s.refs_open())
             s.heard(move n)
@@ -100,35 +69,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.visit(goal, keep, .None)
             s.type_into(mut c)
         }
-        .Project(root) => {
-            s.keep_spot()
-            // It is done there: one goes to see what it did.
-            let done = s.claude_in(root) is .Some(.Done)
-            if done {
-                s.seen_claude(root)
-                s.fresh = root.clone()
-            }
-            // The one that is open: from a pull request or a file back to what it has changed itself.
-            if done || root == s.project {
-                // What it has changed is listed beside them already.
-                let reads = !done && s.review_of(.Branch) is .Some(k) && !s.has_tab(s.views[k].id) && s.here() is .Some(i) && !s.views[i].goal.is_remote() && s.page_side().is_none() && s.changes_of().is_empty()
-                s.keep_side()
-                s.turn_to(root)
-                s.side = .Changes
-                s.side_top = 0.0
-                if !reads { s.visit(Goal { root }, false, .None) }
-                if done { if s.review_here() is .Some(i) { s.refresh(i) } }
-            } else {
-                s.turn_to(root)
-                // One chose it to see what is in it.
-                if s.side is .Branches {
-                    s.side = .Changes
-                    s.side_top = 0.0
-                }
-                if s.here().is_none() { s.visit(Goal { root }, false, .None) }
-            }
-            s.type_into(mut c)
-        }
+        .Project(root) => s.to_project(move root, mut c)
         .Topic { number } => {
             s.open_topic(number)
             s.type_into(mut c)
@@ -144,89 +85,30 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         } } }
         .Settle { number, thread, done } => s.post(number, .Settle { thread, done })
         .Reply { view, thread } => if s.view_at(view) is .Some(i) { s.begin_reply(i, thread, mut c) }
-        .Answers { view, thread } => if s.view_at(view) is .Some(i) {
-            s.views[i].answers = thread
-            s.front(view)
-            s.term_held = false
-            s.say_back = true
-            s.type_into(mut c)
-        }
+        .Answers { view, thread } => s.answer_in(view, move thread, mut c)
         .Run(id) => {
             s.open_run(id)
             s.type_into(mut c)
         }
-        .CopyTopic => if s.here() is .Some(i) { if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) {
-            s.copied = told_run(p)
-            s.say("Copied. Paste it into Claude")
-        } } else if s.topic(s.views[i].number() ?? return) is .Some(t) {
-            s.copied = told(t)
-            s.say("#${t.number} copied. Paste it into Claude")
-        } }
+        .CopyTopic => s.copy_topic()
         .Follow(link) => s.follow(link, mut c)
-        .Front(id) => {
-            s.front(id)
-            s.term_held = false
-            s.type_into(mut c)
-        }
+        .Front(id) => s.to_tab(id, mut c)
         .Pin(id) => if s.view_at(id) is .Some(i) { s.views[i].pinned = true }
         .Keep(to) => {
             on(mut s, to.clone(), mut c)
             if s.here() is .Some(i) { s.views[i].pinned = true }
         }
-        .CloseTab(id) => {
-            if id == TERM_TAB {
-                s.term_hide(mut c)
-                return
-            }
-            s.close_tab(id)
-        }
+        .CloseTab(id) => s.shut_tab(id, mut c)
         .CloseOthers(id) => {
             s.close_others(id)
             s.type_into(mut c)
         }
-        .NextTab(ahead) => {
-            let p = s.layout.focused()
-            let n = p.tabs.len()
-            if n > 1 { s.front(p.tabs[(p.at + (if ahead { 1 } else { n - 1 })) % n]) }
-            s.type_into(mut c)
-        }
-        .NextPane => {
-            if s.term_held { if s.layout.pane_of(TERM_TAB) is .Some(p) { s.layout.focus = p.id } }
-            s.layout.next_pane()
-            s.term_held = false
-            if s.layout.focused().shown() is .Some(id) { s.front(id) }
-            s.type_into(mut c)
-        }
+        .NextTab(ahead) => s.next_tab(ahead, mut c)
+        .NextPane => s.next_pane(mut c)
         .Split(side) => s.split_view(side)
-        .Grab { view, x, y } => {
-            s.term_held = false
-            s.front(view)
-            s.hold = .Some(Hold { view, x0: x, y0: y, x, y, on: false })
-            s.type_into(mut c)
-        }
+        .Grab { view, x, y } => s.grab_tab(view, x, y, mut c)
         .Drag { x, y } => if s.hold is .Some(h) { s.hold = .Some(Hold { x, y, on: h.on || (x - h.x0).abs() + (y - h.y0).abs() > 8.0, ..h }) }
-        .Drop => {
-            let h = s.hold ?? return
-            s.hold = .None
-            if !h.on { return }
-            if s.landing(h) is .Some((pane, side, before, _)) {
-                let alone = !(side is .Middle) && s.layout.pane_of(h.view) is .Some(p) && p.id == pane && p.tabs.len() == 1
-                if alone {
-                    if h.view == TERM_TAB { return }
-                    // The only tab of its pane can't leave it: it is there twice, as with the split button.
-                    s.split_view(side)
-                    return
-                }
-                let was = s.layout.focus
-                s.layout.put(h.view, pane, side, before)
-                if h.view == TERM_TAB {
-                    s.term_keep(true)
-                    s.settle(was)
-                }
-                if s.view_at(h.view) is .Some(i) { s.views[i].pinned = true }
-                s.arrange()
-            }
-        }
+        .Drop => s.drop_tab()
         .Term => s.term_turn(mut c)
         .AskReview => s.type_command("claude '/code-review'", mut c)
         .InTerminal(command) => s.type_command(command, mut c)
@@ -241,32 +123,13 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .TermReady => if s.term_held { c.focus(term_id()) }
         .TermClear => s.term_in.push(.Clear)
         .TermHeld(yes) => s.term_held = yes && s.term
-        .SideGrow(x) => {
-            let side = std.num.clamp((std.f32.max(x - s.rail_w(), 0.0) / s.look.scale()).to_u64(), codeblood.look.SIDE_LEAST, codeblood.look.SIDE_MOST)
-            if side != s.look.side {
-                s.look.side = side
-                s.jobs.push(.SaveLook(s.look.text()))
-                s.arrange()
-            }
-        }
-        .TermGrow(y) => {
-            s.term_tall = false
-            s.term_h = s.h - y
-            s.term_h = s.term_room().h
-            s.arrange()
-        }
+        .SideGrow(x) => s.grow_side(x)
+        .TermGrow(y) => s.grow_term(y)
         .TermTall => {
             s.term_tall = !s.term_tall
             s.arrange()
         }
-        .TermKeys(k) => {
-            if k is .PointerDown { .. } && !s.term_held {
-                s.term_held = true
-                c.focus(term_id())
-            }
-            if k is .Key(e) { s.answered(e) }
-            s.term_in.push(.Keys(k))
-        }
+        .TermKeys(k) => s.term_keys(move k, mut c)
         .Agent(h) => s.agent_heard(h)
         .Spin(n) => s.spin = n
         .TermWheel { dy, col, row, x, y, mods } => s.term_wheel(dy, col, row, x, y, mods)
@@ -276,66 +139,19 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.arrange()
         }
 
-        .Side(t) => {
-            // Beside a page that isn't about them one wants to go to them.
-            if t is .Changes && s.page_side().is_some() && !s.project.is_empty() {
-                s.side_shown = true
-                on(mut s, .Project(s.project.clone()), mut c)
-                return
-            }
-            s.keep_side()
-            if s.side != t {
-                s.side = t
-                s.sift_for("")
-            }
-            if !(t is .Graph | .Hub) { s.side_top = 0.0 }
-            s.unfold_here()
-            if s.sifts() { c.focus(sift_id()) } else if t is .Hub { c.focus(hub_id()) } else { s.type_into(mut c) }
-            if !s.side_shown {
-                s.side_shown = true
-                s.arrange()
-            }
-            s.fill_side()
-        }
-        .SeePull(n) => {
-            for p in s.branch_pulls() { if p.number == n {
-                s.keep_side()
-                s.keep_spot()
-                s.side = .Changes
-                s.side_top = 0.0
-                s.visit(Goal { root: s.root(), base: .Ref { name: codeblood.repo.pull_ref(n), onto: "origin/${p.onto}" } }, false, .None)
-                s.type_into(mut c)
-                return
-            } }
-        }
-        .ToggleSide => {
-            s.keep_side()
-            // The button that did it may be gone with the panel, and then nothing tells that the pointer left it.
-            s.hint = .None
-            s.side_shown = !s.side_shown
-            s.arrange()
-            s.type_into(mut c)
-        }
+        .Side(t) => s.show_side(t, mut c)
+        .SeePull(n) => s.see_pull(n, mut c)
+        .ToggleSide => s.turn_side(mut c)
         .ToggleSplit => s.set_look(codeblood.look.Look { split: !s.look.split, ..s.look.clone() })
         .ToggleOrder => s.set_look(codeblood.look.Look { smart: !s.look.smart, ..s.look.clone() })
         .SetLook(l) => s.set_look(l)
-        .ToggleSince => {
-            let i = s.review_here() ?? return
-            if s.views[i].goal.is_part() { return }
-            s.views[i].since = !s.views[i].since
-            s.views[i].top = 0.0
-            s.choose(i)
-        }
+        .ToggleSince => s.turn_since()
         .Folder(path) => {
             turn(mut s.folders, path)
             s.lay_names()
         }
         .CloseFolders => s.close_folders()
-        .NewFile { dir, folder } => {
-            if !(s.side is .Files) || !s.side_shown { heed(mut s, .Side(.Files), mut c) }
-            s.begin_naming(dir, folder)
-            s.type_into(mut c)
-        }
+        .NewFile { dir, folder } => s.new_file(dir, folder, mut c)
         .Rename(path) => {
             s.begin_rename(path)
             s.type_into(mut c)
@@ -360,254 +176,56 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .SiftTake => on(mut s, s.first_hit(), mut c)
         .SiftEnd => if s.sift.is_empty() { s.type_into(mut c) } else { s.sift_for("") }
 
-        .Scroll { view, dy } => if s.view_at(view) is .Some(i) {
-            if s.views[i].goal.topic().is_none() { s.scroll_to(i, s.views[i].top + dy) } else {
-                // Only the window knows how far it is rolled.
-                s.talk_roll = .Some((view, dy + (if s.talk_roll is .Some((v, had)) { if v == view { had } else { 0.0 } } else { 0.0 })))
-            }
-        }
+        .Scroll { view, dy } => s.roll_page(view, dy)
         .Slide { view, y, dx } => if s.view_at(view) is .Some(i) { s.slide(i, s.views[i].page.file_at(s.row_at(i, y)), dx) }
-        .ToFile(path) => {
-            s.keep_spot()
-            let i = s.show_review() ?? return
-            if s.views[i].since && !s.views[i].list.any({ f => f.path == path }) {
-                s.views[i].since = false
-                s.choose(i)
-            }
-            for f in 0..s.views[i].list.len() { if s.views[i].list[f].path == path { s.scroll_to(i, s.head_y(i, f)) } }
-        }
-        .ToLine { path, old, line } => {
-            s.keep_spot()
-            let i = s.show_review() ?? return
-            s.to_line(i, codeblood.page.Anchor { path, old, line, into: 0 })
-        }
-        .Open { path, line, col } => {
-            s.keep_spot()
-            // From the side bar also when no tab is open.
-            if s.here() is .Some(i) { s.visit(Goal { path, line, col, shown: false, ..s.views[i].goal.clone() }, false, s.views[i].pull.clone()) } else { s.visit(Goal { root: s.root(), path, line, col }, false, .None) }
-            s.type_into(mut c)
-        }
-        .OpenNow { path, line, col } => {
-            s.keep_spot()
-            s.went_path = path.clone()
-            s.went_line = line
-            let base: codeblood.repo.Base = if s.here() is .Some(i) { if s.views[i].goal.is_here() && s.views[i].goal.root == s.root() { s.views[i].goal.base.clone() } else { .Branch } } else { .Branch }
-            s.visit(Goal { root: s.root(), base, path, line, col }, false, .None)
-            s.type_into(mut c)
-        }
-        .NextChange(down) => {
-            let i = s.here() ?? return
-            let here = (s.views[i].top / s.row()).to_u64() + ABOVE
-            if s.views[i].page.next_change(s.views[i].list, here, down) is .Some(row) { s.show_row(i, row) } else if !down { s.scroll_to(i, 0.0) }
-        }
-        .NextFile(down) => {
-            let i = s.here() ?? return
-            let f = s.file_at_top(i)
-            let n = s.views[i].page.heads.len()
-            if f >= n || (down && f + 1 == n) { return }
-            // Back goes to the top of this file first.
-            let to = if down { f + 1 } else if s.views[i].top > s.head_y(i, f) || f == 0 { f } else { f - 1 }
-            s.scroll_to(i, s.head_y(i, to))
-        }
-        .Fold { view, file } => {
-            let i = s.view_at(view) ?? return
-            if !s.views[i].goal.path.is_empty() || file >= s.views[i].list.len() { return }
-            let path = s.views[i].list[file].path.clone()
-            turn(mut s.views[i].turned, path)
-            s.lay(i)
-            s.hold_head(i, file)
-        }
-        .OpenFrom { view, file } => {
-            let i = s.view_at(view) ?? return
-            if file >= s.views[i].list.len() { return }
-            let path = s.views[i].list[file].path.clone()
-            s.front(view)
-            on(mut s, .Open { path, line: 0, col: 0 }, mut c)
-        }
+        .ToFile(path) => s.to_file(path)
+        .ToLine { path, old, line } => s.to_line_of(move path, old, line)
+        .Open { path, line, col } => s.open_file(move path, line, col, mut c)
+        .OpenNow { path, line, col } => s.open_now(move path, line, col, mut c)
+        .NextChange(down) => s.next_change(down)
+        .NextFile(down) => s.next_file(down)
+        .Fold { view, file } => s.fold_file(view, file)
+        .OpenFrom { view, file } => s.open_from(view, file, mut c)
         .Read { view, file } => if s.view_at(view) is .Some(i) { s.mark(i, file) }
-        .ReadOn => {
-            let i = s.here() ?? return
-            if !s.views[i].goal.path.is_empty() || s.views[i].goal.is_part() || s.views[i].list.is_empty() { return }
-            let f = s.file_at_top(i)
-            if !(s.memory.reading(s.place(s.views[i].goal), s.views[i].list[f]) is .Read) { s.mark(i, f) }
-            s.to_unread(i, f)
-        }
+        .ReadOn => s.read_on()
 
-        .Press { view, x, y, clicks, follow, keep } => {
-            s.tip = .None
-            s.rest = .None
-            s.front(view)
-            s.term_held = false
-            s.press(x, y, clicks, follow, keep, mut c)
-        }
-        .Plant { view, x, y, clicks } => {
-            s.untip()
-            s.front(view)
-            s.term_held = false
-            s.send_held = false
-            let i = s.here() ?? return
-            if s.place_at(i, x, y) is .Some(p) {
-                let had = if s.views[i].text is .Some(t) { t.carets().len() } else { 0 }
-                s.write(i, if clicks >= 2 { .Last(p, clicks >= 3) } else { .Also(p) })
-                // One that came is pulled on. One that went is not.
-                s.sweep = if clicks >= 2 || (if s.views[i].text is .Some(t) { t.carets().len() > had } else { false }) { .Some((view, false)) } else { .None }
-            }
-            s.type_into(mut c)
-        }
-        .Frame { view, x, y } => {
-            s.untip()
-            s.front(view)
-            s.term_held = false
-            s.send_held = false
-            let i = s.here() ?? return
-            if s.views[i].text is .Some(t) {
-                // From the caret that is there, as the other ways to choose with Shift.
-                s.frame = .Some((t.mark.line, codeblood.patch.width(t.lines[t.mark.line][0..t.mark.at].clone())))
-                s.sweep = .Some((view, false))
-                s.frame_to(i, x, y)
-            }
-            s.type_into(mut c)
-        }
-        .Sweep { view, x, y } => if s.view_at(view) is .Some(i) {
-            if s.sweep is .Some((_, true)) {
-                if s.map_hold.is_some() { s.pull_map(i, y) } else { s.scroll_to_part(i, y) }
-                return
-            }
-            s.hover_y = y
-            s.hover = s.row_under(i)
-            let (dx, dy) = s.beyond(i, x, y)
-            if dx == 0.0 && dy == 0.0 { s.pulled = .None } else {
-                let (last, due) = if s.pulled is .Some(p) { (p.last, p.due) } else { (s.clock, s.clock) }
-                s.pulled = .Some(Pulled { view, x, y, last, due })
-            }
-            if s.carry is .Some(was) {
-                let to: Option<codeblood.edit.Place> = if s.on_code(i, x, y) { s.place_at(i, x, y) } else { .None }
-                if to != .Some(was.from) || was.gone { s.carry = .Some(Carry { to, gone: true, ..was }) }
-                return
-            }
-            // What rolls in is chosen as it comes, and no more than can be seen.
-            let y = if dy < 0.0 { y - dy } else if dy > 0.0 { s.views[i].h - 1.0 } else { y }
-            if s.frame.is_some() { s.frame_to(i, x, y) } else if s.views[i].text.is_some() { if s.place_at(i, x, y) is .Some(p) { s.write(i, .Pull(p)) } } else { s.pick_to(i, x, y) }
-        }
-        .Roll => if s.pulled is .Some(p) {
-            let .Some(i) = s.view_at(p.view) else {
-                s.pulled = .None
-                return
-            }
-            if s.sweep.is_none() {
-                s.pulled = .None
-                return
-            }
-            let (dx, dy) = s.beyond(i, p.x, p.y)
-            // A window that was busy doesn't leap.
-            let past = std.num.min(s.clock - std.num.min(p.last, s.clock), ROLL_NS * 4).to_f32() / 1_000_000_000.0
-            if dy != 0.0 { s.scroll_to(i, std.f32.clamp(s.views[i].top + pace(dy, s.row(), s.views[i].h) * past, s.pull_room(i).0, s.pull_room(i).1)) }
-            if dx != 0.0 { s.slide(i, 0, pace(dx, s.cell, s.columns(s.views[i]).room) * 0.5 * past) }
-            s.pulled = .Some(Pulled { last: s.clock, due: s.clock + ROLL_NS, ..p })
-            heed(mut s, .Sweep { view: p.view, x: p.x, y: p.y }, mut c)
-        }
+        .Press { view, x, y, clicks, follow, keep } => s.press(view, x, y, clicks, follow, keep, mut c)
+        .Plant { view, x, y, clicks } => s.plant(view, x, y, clicks, mut c)
+        .Frame { view, x, y } => s.begin_frame(view, x, y, mut c)
+        .Sweep { view, x, y } => s.sweep_to(view, x, y)
+        .Roll => s.roll_on(mut c)
         .Release => s.unhand()
-        .Let { copy } => {
-            let held = s.carry
-            let view = if s.sweep is .Some((v, _)) { v } else { 0 }
-            s.unhand()
-            if held is .Some(was) { if s.view_at(view) is .Some(i) { if s.views[i].text is .Some(t) {
-                // Let go outside the code, nothing comes of it.
-                if was.gone && was.to.is_none() { return }
-                // Let go where it was pressed, it was only a press.
-                let p = was.to ?? was.from
-                let (a, z) = t.span()
-                if !was.gone || p != a && p != z && t.holds(p) { s.write(i, .To { place: p, keep: false }) } else {
-                    s.write(i, .Carry { to: p, copy })
-                }
-            } } }
-        }
-        .Menu { view, x, y } => {
-            s.untip()
-            s.front(view)
-            s.term_held = false
-            s.send_held = false
-            s.type_into(mut c)
-            if s.view_at(view) is .Some(i) { s.open_menu(i, x, y) }
-        }
+        .Let { copy } => s.let_pulled(copy)
+        .Menu { view, x, y } => s.menu_at(view, x, y, mut c)
         .MenuWith(u) => s.menu = .Some(u)
         .MenuTake(k) => if std.mem.replace(mut s.menu, .None) is .Some(u) {
             s.type_into(mut c)
             if k < u.all.len() { on(mut s, u.all[k].msg.clone(), mut c) }
         }
         .Hover { view, x, y } => s.over(view, x, y)
-        .Point { words, keys, at, x, y } => {
-            // A row hears of the pointer also while it is on a button in it, and the button is what it is about.
-            if s.hint is .Some(h) { if h.at.w * h.at.h < at.w * at.h && x >= h.at.x && x < h.at.x + h.at.w && y >= h.at.y && y < h.at.y + h.at.h { return } }
-            s.hint = .Some(Hint { words, keys, at, due: s.clock + REST_NS })
-        }
+        .Point { words, keys, at, x, y } => s.point_at(move words, move keys, at, x, y)
         .PointOut => s.hint = .None
         .Pointed => if s.hint is .Some(h) { if !h.spent && !(h.words.is_empty() && h.keys.is_empty()) { s.hint = .Some(Hint { shown: true, ..h.clone() }) } }
         .HoverOut => {
             s.hover = .None
             s.untip()
         }
-        .Rested => if std.mem.replace(mut s.rest, .None) is .Some(r) {
-            let i = s.view_at(r.view) ?? return
-            s.tip = .Some(Tip { view: r.view, word: r.word.clone(), x: r.x, y: r.y, words: s.wrong_at(s.views[i].goal, r.word) })
-            s.jobs.push(.About { root: s.views[i].goal.root.clone(), word: r.word.clone(), changed: s.changed_in(s.views[i].goal.root) })
-        }
+        .Rested => s.rest_done()
 
         .Type(step) => s.write_on(move step)
         .Copy => if s.in_code() { s.copy_code() } else if s.pad() is .Some(t) { if !t.chosen().is_empty() { s.copied = t.chosen() } } else if s.here() is .Some(i) {
             let words = s.picked_words(s.views[i])
             if !words.is_empty() { s.copied = words }
         }
-        .Cut => if s.in_code() {
-            s.copy_code()
-            s.write_on(.Cut)
-        } else if s.pad() is .Some(t) { if !t.chosen().is_empty() {
-            s.copied = t.chosen()
-            s.write_on(.Put(""))
-        } }
+        .Cut => s.cut()
         .Paste => s.paste = true
-        .Pasted(x) => if s.term_held { if !x.is_empty() { s.term_in.push(.Keys(.Paste(x))) } } else if !x.is_empty() {
-            // What was copied here goes back caret by caret, and a line over the line.
-            let each: Vec<str> = [x.clone()]
-            let line = false
-            if s.clip is .Some(k) { if x == clip_text(k.0) {
-                each = k.0.clone()
-                line = k.1
-            } }
-            s.write_on(if !s.in_code() || each.len() == 1 && !line { .Put(x) } else if line { .PutRows(x) } else { .PutEach(each) })
-        }
-        .PadAt { view, place, clicks, keep } => {
-            // The message of the panel for commits is in no pane, and neither is the summary of a review.
-            if view == REVIEW_PAD { if !s.verdicts { return } } else if view == 0 { s.send_held = true } else if !s.drafting() {
-                s.front(view)
-                s.say_back = true
-            }
-            s.sweep = .Some((0, false))
-            s.write_on(clicked(place, clicks, keep))
-            s.type_into(mut c)
-        }
+        .Pasted(x) => s.pasted(move x)
+        .PadAt { view, place, clicks, keep } => s.pad_at(view, place, clicks, keep, mut c)
         .Write => {
             let i = s.here() ?? return
             if s.views[i].saving() is .Some(j) { s.jobs.push(j) }
         }
-        .Preview => {
-            let i = s.here() ?? return
-            let g = s.views[i].goal.clone()
-            if g.is_talk() { return }
-            if g.path.is_empty() {
-                let f = s.file_at_top(i)
-                if f >= s.views[i].list.len() { return }
-                g.path = s.views[i].list[f].path.clone()
-            }
-            if !has_preview(g.path) {
-                s.say("Only Markdown and SVG have a preview")
-                return
-            }
-            g.shown = !g.shown
-            g.line = 0
-            s.keep_spot()
-            s.visit(g, false, s.views[i].pull.clone())
-        }
+        .Preview => s.turn_preview()
 
         .Seek => s.begin_seek(mut c)
         .SeekText(t) => s.seek_for(t)
@@ -615,18 +233,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             turn(mut s.views[i].turned, ABOUT)
             s.arrange()
         }
-        .SeekHow(how) => {
-            s.match_ = how
-            if std.mem.replace(mut s.seek, .None) is .Some(x) {
-                let text = x.text.clone()
-                s.seek = .Some(Seek { how, ..x })
-                s.seek_for(text)
-            }
-            if s.finder is .Some(f) {
-                let (kind, text) = (f.kind, f.text.clone())
-                s.open_finder(kind, text)
-            }
-        }
+        .SeekHow(how) => s.seek_how(how)
         .MenuOn { x, y, on: what } => {
             let all = s.things_to_do(what)
             if !all.is_empty() { s.menu = .Some(Menu { x, y, all, on: .Some(what) }) }
@@ -645,11 +252,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             on(mut s, .Finder(.All), mut c)
             s.open_finder(.All, "@")
         }
-        .Comment => {
-            if s.send_held { return }
-            let i = s.here() ?? return
-            s.write(i, .Comment)
-        }
+        .Comment => s.comment_out()
         .Define => s.ask_places(true)
         .Refer => s.ask_places(false)
         .RefsAt(d) => s.next_ref(d)
@@ -671,80 +274,16 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.open_ref(r.at, line)
             s.type_into(mut c)
         }
-        .Back => if s.chart_past() is .Some(view) {
-            s.chart_undo(view, false)
-            if !s.can_back() { s.leave_arrow() }
-            s.type_into(mut c)
-        } else if (try s.back.pop()).ok() is .Some(g) {
-            if s.spot() is .Some(now) { s.ahead.push(now) }
-            s.visit(g, false, .None)
-            if !s.can_back() { s.leave_arrow() }
-            s.type_into(mut c)
-        }
-        .Ahead => if (try s.ahead.pop()).ok() is .Some(g) {
-            if s.spot() is .Some(now) { s.back.push(now) }
-            s.visit(g, false, .None)
-            if s.ahead.is_empty() { s.leave_arrow() }
-            s.type_into(mut c)
-        }
+        .Back => s.go_back(mut c)
+        .Ahead => s.go_ahead(mut c)
 
-        .Finder(k) => {
-            s.verdicts = false
-            s.settings = .None
-            // What is typed goes along between the lists that Tab goes through.
-            let kept = if s.finder is .Some(f) { if k.is_turned() && f.kind.is_turned() { f.text.clone() } else { "" } } else { "" }
-            let text = if !kept.is_empty() { kept.clone() } else if k is .Project { if s.here() is .Some(i) { if s.views[i].text is .Some(t) { t.chosen() } else { "" } } else { "" } } else { "" }
-            if text.contains("\n") { text = "" }
-            // From one list to another nobody else had the keyboard in between.
-            if s.finder.is_none() {
-                s.term_back = s.term_held
-                s.send_back = s.send_held
-                s.say_back = s.says_in(s.here_id())
-                s.finder_at = .None
-            }
-            if k is .Heads { s.ask_heads() }
-            s.whole = if text.is_empty() || !kept.is_empty() { ui.Id.none() } else { finder_id() }
-            s.open_finder(k, text)
-            c.focus(finder_id())
-        }
-        .FinderFor(text) => {
-            s.finder_at = .None
-            s.open_finder(.Project, text)
-            c.focus(finder_id())
-        }
-        .FinderOver { at, from, x, y } => {
-            let was = std.mem.replace(mut s.finder_at, .Some((x, y)))
-            if was.is_none() || was == .Some((x, y)) { return }
-            if std.mem.replace(mut s.finder, .None) is .Some(f) { s.finder = .Some(Finder { at: std.num.min(at, std.num.max(f.all.len(), 1) - 1), from, held: true, ..f }) }
-        }
-        .FinderText(t) => if s.finder is .Some(f) {
-            let kind = f.kind
-            // By the cross the keyboard would be left at a button that is gone.
-            if t.is_empty() { c.focus(finder_id()) }
-            s.open_finder(kind, t)
-        }
-        .FinderTurn(ahead) => if s.finder is .Some(f) {
-            let (kind, text) = (f.kind, f.text.clone())
-            let k: u64 = 0
-            while k + 1 < KINDS.len() && KINDS[k] != kind { k += 1 }
-            s.open_finder(KINDS[(k + (if ahead { 1 } else { KINDS.len() - 1 })) % KINDS.len()], text)
-            c.focus(finder_id())
-        }
-        .FinderMove(d) => if std.mem.replace(mut s.finder, .None) is .Some(f) {
-            let n = std.num.max(f.all.len(), 1).to_i64()
-            let at = (((f.at.to_i64() + d) % n + n) % n).to_u64()
-            s.finder = .Some(Finder { at, from: std.num.min(f.from, at), held: false, ..f })
-        }
-        .FinderTake(k) => if std.mem.replace(mut s.finder, .None) is .Some(f) {
-            let at = k ?? f.at
-            if at >= f.all.len() { return }
-            // What was chosen decides who has the keyboard.
-            s.term_back = false
-            s.send_back = false
-            s.say_back = false
-            on(mut s, f.all[at].msg.clone(), mut c)
-            if s.finder.is_none() { s.type_into(mut c) }
-        }
+        .Finder(k) => s.show_finder(k, mut c)
+        .FinderFor(text) => s.finder_for(text, mut c)
+        .FinderOver { at, from, x, y } => s.finder_over(at, from, x, y)
+        .FinderText(t) => s.finder_text(t, mut c)
+        .FinderTurn(ahead) => s.finder_turn(ahead, mut c)
+        .FinderMove(d) => s.finder_move(d)
+        .FinderTake(k) => s.finder_take(k, mut c)
 
         .NoteHere => if s.hover is .Some((view, row)) { if s.view_at(view) is .Some(i) { s.begin_note(i, row, true, mut c) } } else { s.say("Click a line number to write a note there") }
         .NoteAt { view, row, right } => if s.view_at(view) is .Some(i) { s.begin_note(i, row, right, mut c) }
@@ -761,11 +300,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             let all = s.memory.notes(s.place(s.views[i].goal))
             if note < all.len() && s.done_drafting() { s.write_note(i, all[note].clone(), mut c) }
         }
-        .NoteDrop { view, note } => if s.view_at(view) is .Some(i) {
-            let place = s.place(s.views[i].goal)
-            let all = s.memory.notes(place)
-            if note < all.len() { s.put(Ask { name: "Delete this note?", more: all[note].words.split("\n")[0].clone(), yes: "Delete", what: .Note { place, note: all[note].clone() } }) }
-        }
+        .NoteDrop { view, note } => s.ask_note_drop(view, note)
         .Unfold { view, thread } => if s.view_at(view) is .Some(i) {
             turn(mut s.views[i].turned, thread)
             if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { s.views[i].paper = paper_of(t, s.views[i].turned) } } else if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) { s.views[i].paper = paper_of_run(p, s.views[i].turned) } } else { s.lay(i) }
@@ -823,38 +358,15 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .HubFind(words) => s.hub_for(words)
         .HubMove(by) => s.hub_move(by)
         .HubTake => on(mut s, s.hub_first(), mut c)
-        .CopyNotes => {
-            let i = s.review_here() ?? return
-            let place = s.place(s.views[i].goal)
-            let n = s.memory.notes(place).len()
-            if n == 0 {
-                s.say("No notes yet. Click a line number to write one")
-                return
-            }
-            s.copied = s.memory.as_message(place, s.title(s.views[i]))
-            s.say("${count(n, "note")} copied. Paste them into Claude")
-        }
-        .ClearNotes => {
-            let i = s.review_here() ?? return
-            let place = s.place(s.views[i].goal)
-            let n = s.memory.notes(place).len()
-            if n == 0 { s.say("There are no notes here") } else { s.put(Ask { name: if n == 1 { "Delete the note here?" } else { "Delete all $n notes here?" }, more: "They can't be brought back.", yes: "Delete", what: .Notes(place) }) }
-        }
+        .CopyNotes => s.copy_notes()
+        .ClearNotes => s.ask_notes_drop()
         .Switch { name, from } => s.switch_branch(name, from, false)
         .NewBranch(name) => s.switch_branch(name, codeblood.repo.HERE, false)
         .DropTree(root) => s.ask_drop(root)
         .SendFull => if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(Sending { full: !x.full, ..x }) }
         .Sending => s.begin_send(mut c)
         .SendHeld(yes) => s.send_held = yes
-        .Stage { path, on } => {
-            s.stage_files(path, on)
-            s.tell_problem()
-            // One goes on with a message that is begun.
-            if s.writes() && (if s.sending is .Some(x) { !x.text.text().trim().is_empty() } else { false }) {
-                s.send_held = true
-                c.focus(send_id())
-            } else { s.type_into(mut c) }
-        }
+        .Stage { path, on } => s.stage_one(path, on, mut c)
         .StageBlock { view, file, line, on } => {
             s.stage_block(view, file, line, on)
             s.type_into(mut c)
@@ -871,79 +383,21 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.solve(view, path, line, keep)
             s.type_into(mut c)
         }
-        .PutBack(id) => {
-            if s.regrets.find({ r => r.id == id }) is .Some(r) { s.jobs.push(.PutBack { root: r.root.clone(), id, all: r.all.clone() }) }
-            s.hush()
-            s.type_into(mut c)
-        }
+        .PutBack(id) => s.bring_back(id, mut c)
         .Part { path, staged } => {
             s.send_held = false
             s.show_part(path, staged)
             s.type_into(mut c)
         }
-        .Send(what) => {
-            s.send(what)
-            s.tell_problem()
-            // What was wrong with it is mended there.
-            if s.writes() && (if s.sending is .Some(x) { !x.problem.is_empty() } else { false }) { s.send_held = true }
-            s.type_into(mut c)
-        }
+        .Send(what) => s.send_now(what, mut c)
         .PullIn => s.pull_in()
-        .Verdicts => {
-            if s.verdicts { s.verdicts = false } else if s.here() is .Some(i) {
-                // From what is said about it to the code: that is what one has an opinion of.
-                if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { if t.pull is .Some(p) { s.visit(Goal { path: "", shown: false, line: 0, ..s.views[i].goal.clone() }, false, .Some(p.clone())) } } }
-                let now = s.review_here() ?? return
-                if s.views[now].number().is_none() { return }
-                if s.verdicts_in != s.views[now].id { s.remark = codeblood.edit.Text.new("") }
-                s.verdicts_in = s.views[now].id
-                s.verdicts = true
-            }
-            s.type_into(mut c)
-        }
-        .Submit(v) => {
-            let i = s.review_here() ?? return
-            if s.views[i].pull is .Some(p) { if s.views[i].review is .Some(r) {
-                // Pressed twice it would be there twice.
-                if s.busy.contains(SENDING) || !(v is .Approve) && s.remark.text().trim().is_empty() && s.memory.notes(s.place(s.views[i].goal)).is_empty() { return }
-                if r.tip != p.head {
-                    s.verdicts = false
-                    s.say("There are newer commits than the ones you have read. They are fetched now")
-                    s.load(i)
-                    return
-                }
-                let place = s.place(s.views[i].goal)
-                s.verdicts = false
-                s.begin(SENDING)
-                s.jobs.push(.Submit { root: s.views[i].goal.root.clone(), place, pull: p.clone(), tip: r.tip.clone(), verdict: v, notes: s.memory.notes(place), words: s.remark.text().trim(), files: r.files.clone() })
-            } }
-        }
-        .Fetch => {
-            s.begin("Fetching")
-            s.jobs.push(.Branches { root: s.root(), fetch: true })
-            s.ask_lists()
-            for n in s.topics_open() { s.ask_topic(n) }
-            for i in 0..s.views.len() { if s.views[i].goal.run() is .Some(id) { s.ask_run(id) } }
-        }
+        .Verdicts => s.turn_verdicts(mut c)
+        .Submit(v) => s.submit(v)
+        .Fetch => s.fetch()
 
         .Lacks => if s.review_here() is .Some(i) { if s.views[i].review is .Some(r) { s.say(r.problem.clone()) } }
-        .Fix => {
-            let root = s.root()
-            if s.switching == root { return }
-            if !s.memory.trusts(root) {
-                s.say("Trust this branch first, in the list of problems")
-                return
-            }
-            s.begin("Fixing")
-            s.jobs.push(.Fix { root, paths: s.changed_in(root) })
-        }
-        .Trust => {
-            let root = s.root()
-            s.memory.set_trust(root, true)
-            s.memory.set_theirs(s.home(root), s.branch(root), false)
-            s.save()
-            s.check(root, true)
-        }
+        .Fix => s.fix()
+        .Trust => s.trust()
         .Browse(url) => s.jobs.push(.Browse(url))
         .Elsewhere => if s.place_here() is .Some((g, line)) { if !g.is_here() { s.say("Switch to its branch first to open it elsewhere") } else { s.jobs.push(.Browse(elsewhere(g, line))) } }
         .CopyPlace => if s.place_here() is .Some((g, line)) {
@@ -957,24 +411,11 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.say("Copied $words")
             s.copied = words
         }
-        .Settings => {
-            s.finder = .None
-            let page = s.settings_page
-            if s.settings.is_some() {
-                s.settings = .None
-                s.type_into(mut c)
-            } else { s.open_settings(page) }
-        }
+        .Settings => s.turn_settings(mut c)
         .Leave => s.leave(false)
         .Restart => s.leave(true)
         .SettingsPage(p) => s.open_settings(p)
-        .LookForUpdate => {
-            s.open_settings(.Updates)
-            if !(s.lookup is .Busy) {
-                s.lookup = .Busy
-                s.jobs.push(.Latest { asked: true })
-            }
-        }
+        .LookForUpdate => s.ask_update()
         .Update => s.install()
         .UpdateLater => if std.mem.replace(mut s.offer, .None) is .Some(o) { s.offer = .Some(Offer { shown: false, ..o }) }
         .LeaveNow(what) => s.leave_now(what)
@@ -983,55 +424,12 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.fonts_app = app
             s.fonts_code = code
         }
-        .Close => {
-            if s.carry.is_some() { s.unhand() } else if s.ask.is_some() { s.ask = .None } else if s.verdicts { s.verdicts = false } else if s.hold.is_some() { s.hold = .None } else if s.finder.is_some() { s.finder = .None } else if s.settings.is_some() { s.settings = .None } else if s.refs_open() { s.shut_refs() } else if s.send_held { s.end_send() } else if s.drafting() { s.drop_draft() } else if s.tip.is_some() { s.tip = .None } else if s.looking {
-                s.looking = false
-                s.done(LOOKING)
-            } else if s.seeks() { s.seek = .None } else if s.has_chosen() {
-                let i = s.here() ?? return
-                s.write(i, .One)
-            } else if s.lent_side() { s.end_send() } else if s.chart_leave() {} else if s.here() is .Some(i) { s.views[i].word = .None }
-            s.type_into(mut c)
-        }
+        .Close => s.close_top(mut c)
     }
 }
 
-/// Something is on its way that Git or GitHub would only get half of.
-fn State.at_work(s: State) -> bool { s.posting || s.busy.contains(SENDING) || (if s.sending is .Some(x) { !x.busy.is_empty() } else { false }) }
-
 fn turn(mut set: std.Set<str>, x: str) { if !set.remove(x) { let _ = set.insert(x.clone()) } }
-/// The address of a line for VS Code.
-fn elsewhere_of(path: str) -> str { "vscode://file${in_address(path)}" }
-priv fn elsewhere(g: Goal, line: u64) -> str { "vscode://file${in_address("${g.root}/${g.path}")}:$line" }
-/// A path as it is written in an address.
-priv fn in_address(path: str) -> str { path.replace("%", "%25").replace(" ", "%20").replace("#", "%23").replace("?", "%3F") }
-pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 
-/// What the bar says while a review is on its way.
-const SENDING: str = "Sending the review"
-const LOOKING: str = "Looking for"
-/// Several things can be worked on at once. The end of one says nothing of the others.
-fn State.begin(mut s: State, words: str) { if !s.busy.contains(words) { s.busy.push(words.clone()) } }
-/// `start`: how the words of it begin.
-fn State.done(mut s: State, start: str) { if s.busy.find_index({ x => x.starts_with(start) }) is .Some(k) { let _ = (try s.busy.remove(k)).ok() } }
-
-/// The toast goes away by itself.
-fn State.say(mut s: State, words: str) {
-    // It has one line. Git goes on for several.
-    s.toast = words.trim().split("\n")[0].clone()
-    s.toast_bad = false
-    s.gives_back = 0
-    s.toast_due = s.clock + 3_500_000_000
-}
-/// Something went wrong. It stays until it is closed, or something else is said.
-fn State.fault(mut s: State, words: str) {
-    s.say(words)
-    s.toast_bad = !s.toast.is_empty()
-}
-priv fn State.hush(mut s: State) {
-    s.toast = ""
-    s.toast_bad = false
-}
 fn State.save(mut s: State) { s.jobs.push(.Save { memory: s.memory.text() }) }
 
 /// The keyboard goes to the text in front, or to nothing: then its letters are commands.
@@ -1080,1583 +478,26 @@ fn State.type_into(mut s: State, mut c: ui.Cmds<Msg>) {
     c.focus(if id == TERM_TAB { term_id() } else if says { say_id(id) } else { code_id(id) })
 }
 
-fn State.open_settings(mut s: State, p: SettingsPage) {
-    s.settings = .Some(p)
-    s.settings_page = p
-    s.finder = .None
-    s.seek_fonts = p is .Fonts && s.fonts_app.is_empty()
-}
-fn State.set_look(mut s: State, move l: codeblood.look.Look) {
-    let old = s.look.clone()
-    s.look = move l
-    s.dress = s.dress || old.app_font != s.look.app_font || old.code_font != s.look.code_font || old.code_size != s.look.code_size
-    s.jobs.push(.SaveLook(s.look.text()))
-    if old.row() != s.look.row() { s.stretch(s.look.row() / old.row()) }
-    s.arrange()
-    if old.smart != s.look.smart { for i in 0..s.views.len() { s.choose(i) } }
-}
-
-/// How far a page is rolled is counted in points. With higher or lower rows the same line stays at the top.
-priv fn State.stretch(mut s: State, by: f32) {
-    for v in mut s.views { v.top *= by }
-    for v in mut s.shelf { v.top *= by }
-    for d in mut s.desks { for v in mut d.views { v.top *= by } }
-    // Of a review these remember the same.
-    for g in mut s.back { if g.path.is_empty() && g.line > 0 { g.line = ((g.line - 1).to_f32() * by).to_u64() + 1 } }
-    for g in mut s.ahead { if g.path.is_empty() && g.line > 0 { g.line = ((g.line - 1).to_f32() * by).to_u64() + 1 } }
-}
-
-// Tabs and panes
-
-pub fn View.is_dirty(v: View) -> bool { if v.text is .Some(t) { t.changed() } else { false } }
-
-/// Whether the one can take the tab of the other. What is said about a pull request and its code are two sides of one page.
-/// What a tab is about, when it has more than one side: the changes of a worktree, or a pull request with what is said about it.
-priv fn Goal.page(g: Goal) -> str {
-    if g.topic() is .Some(n) { return codeblood.repo.pull_ref(n) }
-    if !g.path.is_empty() { return "" }
-    match g.base { .Ref { name, .. } => name.clone(), .Commit(_) => "", _ => "changes" }
-}
-/// Whether `to` comes in the tab of this one: as another side of it, or as the next of its kind after one that doesn't stay.
-priv fn State.gives_way(s: State, v: View, to: Goal) -> bool {
-    let page = v.goal.page()
-    !page.is_empty() && page == to.page() || !s.stays(v) && v.goal.kind() == to.kind()
-}
-/// Goes to a place. Its tab comes to the front if there is one. If not, it takes the tab in this pane that gives way to it, or
-/// gets one of its own.
-fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood.github.Pull>) {
-    if goal.root.is_empty() { return }
-    // A file by itself is the one on the disk, which can be written in.
-    if !goal.path.is_empty() && goal.base is .Staged | .Unstaged { goal.base = .Branch }
-    s.turn_to(goal.root)
-    for i in 0..s.views.len() { if s.views[i].goal.same(goal) && !s.has_tab(s.views[i].id) {
-        s.shelve((try s.views.remove(i)).ok() ?? return)
-        break
-    } }
-    for i in 0..s.views.len() { if s.views[i].goal.same(goal) {
-        s.front(s.views[i].id)
-        if keep { s.views[i].pinned = true }
-        s.go_in(i, goal)
-        return
-    } }
-    let v = s.off_shelf(goal) ?? View { id: s.next, goal: goal.clone(), pull: pull.clone() }
-    s.next += 1
-    v.pinned = keep
-    v.goal.line = goal.line
-    v.goal.col = goal.col
-    v.laid = .None
-    let id = v.id
-    let fresh = v.list.is_empty()
-    let pane = s.layout.focused()
-    let taken: Option<u64> = .None
-    for t in pane.tabs { if s.view_at(t) is .Some(i) { if s.gives_way(s.views[i], goal) && !s.views[i].is_dirty() && !s.replies_in(t) { taken = .Some(t) } } }
-    // Another side of a tab that was kept is kept too.
-    if taken is .Some(t) { if s.view_at(t) is .Some(i) { v.pinned = v.pinned || s.views[i].pinned } }
-    s.views.push(move v)
-    let at = if taken is .Some(t) { for k in 0..pane.tabs.len() { if pane.tabs[k] == t { break k } } else { pane.tabs.len() } } else { pane.at + 1 }
-    s.layout.put(id, pane.id, if pane.tabs == [TERM_TAB] { .Left } else { .Middle }, at)
-    if taken is .Some(t) { s.close_view(t) }
-    s.arrange()
-    let i = s.view_at(id) ?? return
-    if goal.topic() is .Some(n) { s.see_topic(n) }
-    let old = s.catch_up(i)
-    if fresh || old { s.load(i) } else {
-        s.go_in(i, goal)
-        s.refresh(i)
-    }
-}
-fn State.has_tab(s: State, id: u64) -> bool { s.layout.pane_of(id).is_some() }
-/// Brings the review that the side bar lists to the front.
-priv fn State.show_review(mut s: State) -> Option<u64> {
-    let i = s.review_here() ?? return .None
-    if s.has_tab(s.views[i].id) { s.front(s.views[i].id) } else { s.visit(Goal { line: 0, ..s.views[i].goal.clone() }, false, .None) }
-    s.review_here()
-}
-/// What the worktree in front has changed is read for the side bar, whether it has a tab or not.
-fn State.list_changes(mut s: State) {
-    if s.project.is_empty() || !s.shows_pending() { return }
-    // What can be committed and taken back stands there too, and colours the names of files. One that is at work in another worktree is waited for.
-    if !(if s.sending is .Some(x) { x.root == s.project || !x.busy.is_empty() || x.waits > 0 } else { false }) {
-        s.panel_for(s.project)
-        s.ask_standing()
-    }
-    if !s.lists_changes() || s.review_here().is_some() { return }
-    if s.here() is .Some(i) { if s.views[i].goal.base is .Ref { .. } { return } }
-    let goal = Goal { root: s.project.clone() }
-    let v = s.off_shelf(goal) ?? View { id: s.next, goal }
-    s.next += 1
-    v.laid = .None
-    s.views.push(move v)
-    s.wake(s.views.len() - 1)
-}
-/// The sign at the left tells the same number whatever is read beside it.
-priv fn State.count_changed(mut s: State) {
-    let i = s.review_of(.Branch) ?? return
-    let .Some(r) = s.views[i].review else { return }
-    s.changed = r.files.len()
-    s.changed_sign = r.sign
-    if s.changed_in != s.project { s.changed_in = s.project.clone() }
-}
-/// Reads what the branch has changed for that number, when its review isn't there to be read again.
-fn State.ask_changed(mut s: State) {
-    if s.project.is_empty() { return }
-    if s.review_of(.Branch) is .Some(i) { s.refresh(i) } else { s.jobs.push(.Read { root: s.project.clone(), base: .Branch, known: if s.changed_in == s.project { s.changed_sign } else { 0 }, pull: 0 }) }
-}
-fn State.lists_changes(s: State) -> bool { s.side_shown && s.side is .Changes }
-/// Whether the side bar tells what isn't committed.
-priv fn State.shows_pending(s: State) -> bool { s.side_shown && (s.side is .Changes | .Files) }
-/// Gives the code of a pull request what was heard about it while it had no tab. Whether there are newer commits than it shows.
-priv fn State.catch_up(mut s: State, i: u64) -> bool {
-    if !s.views[i].goal.path.is_empty() { return false }
-    let t = s.topic(s.views[i].number() ?? return false) ?? return false
-    let p = t.pull ?? return false
-    s.views[i].pull = .Some(p.clone())
-    if s.views[i].review is .Some(r) { !r.tip.is_empty() && !p.head.is_empty() && r.tip != p.head } else { false }
-}
-/// An answer to somebody is being written in this tab. It would go with it.
-priv fn State.replies_in(s: State, id: u64) -> bool { if s.draft is .Some(d) { d.view == id && d.to.is_some() } else { false } }
-/// Puts all that is open away with the worktree it is of, and takes out what was open in another one.
-fn State.turn_to(mut s: State, root: str) {
-    if root == s.project { return }
-    s.label_tabs()
-    let before = std.mem.replace(mut s.project, root.clone())
-    if !before.is_empty() {
-        let left = Desk { root: before.clone(), home: s.home(before), layout: std.mem.replace(mut s.layout, codeblood.panes.Layout.new()), views: std.mem.replace(mut s.views, []), folders: std.mem.replace(mut s.folders, std.Set.new()), side_top: s.side_top, term: s.term }
-        s.desks.push(move left)
-    }
-    s.side_top = 0.0
-    s.naming = .None
-    s.term = false
-    s.term_held = false
-    s.term_back = false
-    s.term_in = []
-    s.hover = .None
-    s.rest = .None
-    s.tip = .None
-    s.sweep = .None
-    s.hold = .None
-    s.refs = .None
-    s.seek = .None
-    s.verdicts = false
-    s.shut_panel()
-    s.typed = .None
-    for k in 0..s.desks.len() { if s.desks[k].root == root {
-        let d = (try s.desks.remove(k)).ok() ?? break
-        s.side_top = d.side_top
-        s.term = d.term
-        s.layout = d.layout
-        s.folders = d.folders
-        s.views = d.views
-        break
-    } }
-    // Notes and marks may have changed while they were away.
-    for i in 0..s.views.len() { s.views[i].laid = .None }
-    s.lay_names()
-    s.arrange()
-    for i in 0..s.views.len() {
-        // Answers that came meanwhile found nobody.
-        s.views[i].loading = false
-        if s.views[i].goal.path.is_empty() || s.layout.panes().any({ p => p.shown() == .Some(s.views[i].id) }) { s.wake(i) }
-    }
-    s.moved(before)
-    // What the palette lists is of the worktree that was left.
-    if std.mem.replace(mut s.finder, .None) is .Some(f) {
-        if f.kind is .Heads { s.ask_heads() }
-        s.open_finder(f.kind, f.text)
-    }
-}
-/// Reads what a tab shows, unless it is known and can't be another now.
-priv fn State.wake(mut s: State, i: u64) { if s.views[i].list.is_empty() && s.views[i].review.is_none() { if !s.views[i].loading { s.load(i) } } else { s.refresh(i) } }
-/// The worktree of a repository that one was in last.
-pub fn State.last_in(s: State, home: str) -> str {
-    if s.home(s.project) == home { return s.project.clone() }
-    let out = home.clone()
-    for d in s.desks { if d.home == home { out = d.root.clone() } }
-    out
-}
-priv fn State.off_shelf(mut s: State, g: Goal) -> Option<View> {
-    for i in 0..s.shelf.len() { if s.shelf[i].goal.same(g) {
-        let v = (try s.shelf.remove(i)).ok() ?? return .None
-        // The toolkit knows by the number how far a conversation was rolled.
-        if v.goal.topic().is_none() { v.id = s.next }
-        return .Some(move v)
-    } }
-    .None
-}
-priv fn State.shelve(mut s: State, move v: View) {
-    s.shelf.push(move v)
-    if s.shelf.len() > SHELF_MOST { let _ = (try s.shelf.remove(0)).ok() }
-}
-fn State.close_view(mut s: State, id: u64) {
-    let i = s.view_at(id) ?? return
-    // A note is kept as it stands, also one on its way to GitHub: it may not arrive. An answer goes with the conversation that it was to.
-    // An answer on its way stays until GitHub has said how it went.
-    let (mine, note, sent) = if s.draft is .Some(d) { (d.view == id, d.to.is_none() && (d.busy || d.text.changed()), d.to.is_some() && d.busy) } else { (false, false, false) }
-    if mine && note { s.keep_note() }
-    let v = (try s.views.remove(i)).ok() ?? return
-    s.layout.close(id)
-    s.untip()
-    // The answer to what it asked for doesn't find it any more.
-    v.loading = false
-    if v.is_dirty() { v.text = .None }
-    v.torn = false
-    if v.goal.path.is_empty() && !v.list.is_empty() || v.goal.topic().is_some() && !v.paper.is_empty() {
-        s.shelve(v)
-    }
-    if mine && !sent { s.draft = .None }
-    s.arrange()
-    if s.here() is .Some(k) { s.wake(k) }
-}
-/// What the pointer rested on is no longer under it, and nobody may tell that it left.
-fn State.untip(mut s: State) {
-    s.rest = .None
-    s.tip = .None
-}
-fn State.front(mut s: State, id: u64) {
-    let was = s.layout.focus
-    s.untip()
-    s.layout.show(id)
-    if id == TERM_TAB { s.term_held = true }
-    s.settle(was)
-    s.arrange()
-    if !s.term_seen() { s.term_held = false }
-    if s.view_at(id) is .Some(i) { if s.views[i].goal.topic() is .Some(n) { s.see_topic(n) } }
-    // Of a worktree that was come back to only the tabs in sight are read at first.
-    if s.view_at(id) is .Some(i) { if s.views[i].list.is_empty() && s.views[i].review.is_none() && !s.views[i].loading { s.load(i) } }
-    if was != s.layout.focus && !(s.side is .Graph | .Hub) { s.side_top = std.f32.min(s.side_top, s.side_most()) }
-    s.unfold_here()
-}
-/// The same again beside it.
-priv fn State.split_view(mut s: State, side: codeblood.panes.Side) {
-    let i = s.here() ?? return
-    let v = s.views[i].clone()
-    if v.is_dirty() {
-        // There would be two that know different things.
-        s.say("Save it first to have it twice")
-        return
-    }
-    v.id = s.next
-    s.next += 1
-    v.pinned = true
-    s.views[i].pinned = true
-    let id = v.id
-    s.views.push(move v)
-    s.layout.put(id, s.layout.focus, side)
-    s.arrange()
-    s.say("What you open now comes up in the new pane")
-}
-
-/// Another worktree is in front: the side bar is about that one now.
-priv fn State.moved(mut s: State, before: str) {
-    let root = s.root()
-    if root.is_empty() { return }
-    let listed = s.trees.any({ t => t.root == root })
-    s.came = if listed { [x.clone() for x in s.came if x != root] } else { [] }
-    if !listed {
-        s.trees = []
-        s.pulls = .None
-        s.issues = .None
-        s.shut_pulls = .None
-        s.shut_issues = .None
-        s.runs = .None
-        s.hunt = Hunt {}
-        s.branches = []
-        s.branches_in = []
-        s.hub = Hub {}
+fn State.resize(mut s: State, w: f32, h: f32, focused: bool) {
+    if focused && !s.focused {
         s.look_around()
-        // How many wait for a review is told in the side bar, also before the page is opened.
-        if s.hub_here() { s.ask_hub() } else { s.jobs.push(.Pulls { root: root.clone(), after: "" }) }
+        s.stirred = true
     }
-    s.commits_busy = false
-    if !listed && !before.is_empty() || s.names_of != root || s.commits_of != root { s.fill_side() }
-    s.check(root, false)
+    s.focused = focused
+    if w != s.w || h != s.h {
+        s.w = w
+        s.h = h
+        s.arrange()
+    }
 }
-fn State.fill_side(mut s: State) {
-    let root = s.root()
-    if root.is_empty() { return }
-    match s.side {
-        .Hub => s.ask_hub()
-        .Commits => if s.commits_of != root || s.commits_for != s.sift.trim() { s.ask_commits(false) }
-        .Files => {
-            if s.names_of != root { s.jobs.push(.Names { root }) }
-            // It may have changed while another list stood there.
-            s.ask_standing()
+fn State.stir(mut s: State, x: codeblood.stir.Stir) {
+    match x {
+        // It may have changed before that.
+        .Watched(root) => {
+            s.watched = root.clone()
+            s.stirred = true
         }
-        .Branches => for i in s.trees_shown() { s.jobs.push(.Count(s.trees[i].clone())) }
-        .Changes | .Problems | .Graph => {}
+        .Moved(root) => if root == s.watched { s.stirred = true }
+        .Blind => s.watched = ""
     }
-}
-
-/// How wide a tab is with all of its name in sight: about as wide as its letters, for nothing is drawn yet.
-priv fn State.tab_wish(s: State, id: u64) -> f32 {
-    let w: f32 = 0.0
-    for c in s.tab_title(id).chars() { w += match c { 'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | ' ' | '.' | ',' | ':' | ';' | '\'' | '|' | '(' | ')' | '/' | '-' => 4.6, 'm' | 'w' | 'M' | 'W' | '…' => 11.4, _ => if c >= 'A' && c <= 'Z' { 8.8 } else { 7.6 } } }
-    let dirty = if s.view_at(id) is .Some(i) { s.views[i].is_dirty() } else { false }
-    std.f32.ceil(s.z(std.f32.clamp(w, 30.0, TAB_MOST) + 60.0 + (if dirty { 16.0 } else { 0.0 })))
-}
-const TAB_MOST: f32 = 250.0
-/// The tabs of a pane that are shown: from which one, and how wide each is. Long ones give way first. When they can't all be read,
-/// those around the one in front are shown, and the others are in a list beside them.
-pub fn State.tabs_in(s: State, p: codeblood.panes.Pane, room: f32) -> (u64, Vec<f32>) {
-    let all = [s.tab_wish(id) for id in p.tabs]
-    let most = s.z(TAB_MOST + 100.0)
-    let least = s.z(132.0)
-    while most > least {
-        let sum: f32 = 0.0
-        for w in all { sum += std.f32.min(w, most) }
-        if sum <= room - s.z(44.0) { return (0, [std.f32.min(w, most) for w in all]) }
-        most -= 2.0
-    }
-    let inner = std.f32.max(room - s.z(84.0), s.z(44.0))
-    for k in 0..all.len() { all[k] = std.f32.min(std.f32.min(all[k], least), inner) }
-    let sum: f32 = 0.0
-    for w in all { sum += w }
-    if sum <= room - s.z(44.0) || all.is_empty() { return (0, all) }
-    let from = std.num.min(p.at, all.len() - 1)
-    let end = from + 1
-    sum = all[from]
-    while from > 0 && sum + all[from - 1] <= inner {
-        from -= 1
-        sum += all[from]
-    }
-    while end < all.len() && sum + all[end] <= inner {
-        sum += all[end]
-        end += 1
-    }
-    (from, [all[k] for k in from..end])
-}
-
-/// Where a tab would land if it was let go now: the pane, its side, before which of its tabs, and what to light up.
-pub fn State.landing(s: State, h: Hold) -> Option<(u64, codeblood.panes.Side, u64, codeblood.panes.Rect)> {
-    for (p, r) in s.layout.areas(s.stage()) { if h.x >= r.x && h.x < r.x + r.w && h.y >= r.y && h.y < r.y + s.tabs_h() {
-        let (x, room) = s.tab_row(r)
-        let (from, all) = s.tabs_in(p, room)
-        let (at, left): (u64, f32) = (0, x)
-        while at < all.len() && h.x > left + all[at] * 0.5 {
-            left += all[at]
-            at += 1
-        }
-        let k = from + at
-        return .Some((p.id, .Middle, k, codeblood.panes.Rect { x: left - 1.0, y: r.y, w: 2.0, h: s.tabs_h() }))
-    } }
-    let (pane, side, r) = s.layout.drop_at(s.stage(), h.x, h.y) ?? return .None
-    .Some((pane, side, 0xffff_ffff, r))
-}
-
-/// What the pointer or a key began in a tab ends when the tab isn't in front any more. The button is let go of over another one
-/// then, and nobody tells.
-priv fn State.let_go(mut s: State) {
-    if s.sweep is .Some((id, _)) { if id != 0 && !s.in_sight(id) { s.sweep = .None } }
-    if s.hover is .Some((id, _)) { if !s.in_sight(id) { s.hover = .None } }
-    if s.hold is .Some(h) { if s.layout.pane_of(h.view).is_none() { s.hold = .None } }
-    if s.verdicts && !(if s.here() is .Some(i) { s.views[i].id == s.verdicts_in } else { false }) { s.verdicts = false }
-}
-
-/// Tells every view that can be seen where it is. Its page is made anew only when that takes another one: this runs at every step of an
-/// edge that is pulled.
-fn State.arrange(mut s: State) {
-    s.settle(0)
-    s.let_go()
-    for (p, r) in s.layout.areas(s.stage()) {
-        let i = s.view_at(p.shown() ?? continue) ?? continue
-        let above = s.tabs_h() + (if s.views[i].has_bar() { s.bar_h() } else { 0.0 }) + (if s.views[i].w == r.w { s.about_h(s.views[i]) } else { s.about_h(View { w: r.w, ..s.views[i].clone() }) })
-        s.views[i].x = r.x
-        s.views[i].y = r.y + above
-        s.views[i].w = r.w
-        s.views[i].h = std.f32.max(r.h - above, 40.0)
-        if s.views[i].laid != .Some(s.gauge(i)) { s.lay(i) }
-        s.look_for(i, false)
-    }
-    if s.hub_here() { s.hub_hold() }
-}
-priv fn State.lay_all(mut s: State) { for i in 0..s.views.len() { s.lay(i) } }
-fn State.lay_place(mut s: State, place: str) { for i in 0..s.views.len() { if s.place(s.views[i].goal) == place { s.lay(i) } } }
-
-// Reading
-
-/// Asks for what a new view shows.
-fn State.load(mut s: State, i: u64) {
-    let g = s.views[i].goal.clone()
-    s.views[i].loading = true
-    // Who wrote it, what it is called, and all that was said.
-    if s.views[i].number() is .Some(n) { if g.path.is_empty() || g.topic().is_some() { s.ask_topic(n) } }
-    if g.topic() is .Some(n) {
-        // What is known is there at once, and what is new comes after it.
-        if s.topic(n) is .Some(t) {
-            s.views[i].loading = false
-            s.views[i].paper = paper_of(t, s.views[i].turned)
-            s.look_for(i, true)
-        }
-        return
-    }
-    if g.run() is .Some(id) {
-        s.ask_run(id)
-        if s.run_page(id) is .Some(p) {
-            s.views[i].loading = false
-            s.views[i].paper = paper_of_run(p, s.views[i].turned)
-        }
-        return
-    }
-    if g.is_chart() {
-        s.views[i].loading = false
-        s.ask_chart(g)
-        return
-    }
-    if g.is_picture() {
-        s.views[i].loading = false
-        s.views[i].list = [codeblood.patch.whole(g.path, .None)]
-        s.look_for(i, true)
-        return
-    }
-    if !g.path.is_empty() {
-        s.ask_text(g)
-        return
-    }
-    if g.base is .Branch { s.ask_link(g.root) }
-    let pull = if g.base is .Ref { name, .. } { codeblood.repo.pull_number(name) ?? 0 } else { 0 }
-    s.jobs.push(.Read { root: g.root, base: g.base, known: 0, pull })
-}
-/// What a button at the side of the mouse does: 1 is the one for back, 2 the one for forward. A question is answered first, as with
-/// the keys.
-pub fn State.side_button(s: State, n: u64) -> Option<Msg> {
-    if s.ask.is_some() { return .None }
-    match n { 1 => .Some(.Back), 2 => .Some(.Ahead), _ => .None }
-}
-/// The arrow under the pointer is none to press any longer, so nothing will tell that the pointer leaves it.
-priv fn State.leave_arrow(mut s: State) {
-    s.hint = .None
-    s.arrow_until = s.clock + DOUBLE_NS
-}
-fn State.ask_text(mut s: State, g: Goal) {
-    s.asked += 1
-    s.jobs.push(.Text { root: g.root.clone(), at: g.at(), path: g.path.clone(), asked: s.asked })
-}
-/// Asks again, unless it can't have changed.
-fn State.refresh(mut s: State, i: u64) {
-    let g = s.views[i].goal.clone()
-    if g.is_here() && g.is_chart() { s.ask_chart(g) }
-    if !g.is_here() || s.views[i].loading || g.is_talk() { return }
-    if !g.path.is_empty() { s.look_for(i, true) }
-    if g.is_picture() { return }
-    if g.path.is_empty() {
-        let known = if s.views[i].review is .Some(r) { r.sign } else { 0 }
-        s.views[i].loading = true
-        s.jobs.push(.Read { root: g.root, base: g.base, known, pull: 0 })
-    } else { s.ask_text(g) }
-}
-
-/// What was counted before stands until it is counted again. In a repository with many worktrees that is done for a few at a
-/// time: the one that is open, those that are seen, and in turn some of the others.
-priv fn State.take_trees(mut s: State, all: Vec<codeblood.repo.Worktree>) {
-    let old = std.mem.replace(mut s.trees, [])
-    for t in all {
-        if !old.is_empty() && t.root != s.project && !old.any({ o => o.root == t.root }) { s.came.push(t.root.clone()) }
-        let now = t.clone()
-        for o in old { if o.root == t.root { now = with_counts(t, o) } }
-        s.trees.push(now)
-    }
-    let next: Vec<u64> = []
-    for i in 0..s.trees.len() { if s.trees[i].root == s.project { next.push(i) } }
-    for i in s.trees_shown() { if s.shows_trees() && !next.contains(i) { next.push(i) } }
-    for _ in 0..std.num.min(s.trees.len(), 2) {
-        s.tree_turn = (s.tree_turn + 1) % s.trees.len()
-        if !next.contains(s.tree_turn) { next.push(s.tree_turn) }
-    }
-    for i in next { s.jobs.push(.Count(s.trees[i].clone())) }
-}
-/// `t` with what was counted in `o`.
-priv fn with_counts(t: codeblood.repo.Worktree, o: codeblood.repo.Worktree) -> codeblood.repo.Worktree { codeblood.repo.Worktree { files: o.files, loose: o.loose, added: o.added, gone: o.gone, clashes: o.clashes, counted: o.counted, ..t.clone() } }
-
-/// The window is in front again, or was opened.
-fn State.look_around(mut s: State) {
-    let root = s.root()
-    if root.is_empty() { return }
-    s.jobs.push(.Trees { root: root.clone(), main: s.home(root) })
-}
-
-/// So many beats after it was asked last Git is asked again, whatever happened.
-const ASK_BEATS: u64 = 10
-priv fn State.beat(mut s: State) {
-    s.beats += 1
-    let size = codeblood.own.Size { w: s.w, h: s.h }
-    if size == s.size_seen { if s.new_size() is .Some(x) {
-        s.size = .Some(x)
-        s.jobs.push(.SaveSize(x.text()))
-    } }
-    s.size_seen = size
-    // Every five minutes. The page looks for itself.
-    if s.beats % 150 == 0 && !s.root().is_empty() && !s.hub_here() && (if s.pulls is .Some(p) { p.off.is_empty() } else { false }) { s.jobs.push(.Pulls { root: s.root(), after: "" }) }
-    // It may stand beside the terminal that an agent writes in, so it goes on then, only not as often.
-    if !s.focused && s.beats % 3 != 0 { return }
-    let shown = [p.shown() ?? 0 for (p, _) in s.layout.areas(s.stage())]
-    if s.lists_changes() { if s.review_here() is .Some(i) { if !shown.contains(s.views[i].id) { shown.push(s.views[i].id) } } }
-    // As long as nothing changes Git has nothing new to say. It is asked now and then even so: a change can be missed.
-    let still = s.watched == s.project && !s.stirred && s.asked_for == shown && s.beats < s.asked_at + ASK_BEATS
-    let busy = false
-    let asked: Vec<Goal> = []
-    for id in shown {
-        let i = s.view_at(id) ?? continue
-        if s.views[i].goal.is_chart() && still { continue }
-        if s.views[i].goal.path.is_empty() {
-            if still { continue }
-            // What it is reading now may be from before the change.
-            busy = busy || s.views[i].loading
-        }
-        // Two panes with the same are asked for once.
-        if asked.any({ g => g.same(s.views[i].goal) }) { continue }
-        asked.push(s.views[i].goal.clone())
-        s.refresh(i)
-    }
-    if !still {
-        if s.shows_pending() { s.ask_standing() }
-        // The number at the left is of the whole branch, whatever is shown.
-        if !asked.any({ g => g.same(Goal { root: s.project.clone() }) }) {
-            if s.review_of(.Branch) is .Some(i) { busy = busy || s.views[i].loading }
-            s.ask_changed()
-        }
-        s.stirred = busy
-        s.asked_at = s.beats
-        s.asked_for = move shown
-    }
-    // Some shells don't tell when they are ready.
-    s.write_command(s.beats > s.writes_at + 3)
-    if s.beats % 10 == 0 { s.look_around() }
-    s.listen()
-    s.look_for_update()
-    s.label_tabs()
-    let desk = s.desk_text()
-    if desk != s.desk {
-        s.desk = desk.clone()
-        s.jobs.push(.SaveDesk(desk))
-    }
-}
-/// How large the window is, when that is something else than what is kept.
-pub fn State.new_size(s: State) -> Option<codeblood.own.Size> {
-    let old = s.size ?? return .None
-    let now = codeblood.own.Size { w: s.w, h: s.h }
-    if s.full || now == old { .None } else { .Some(now) }
-}
-
-/// The files that the reviews of a worktree know as changed.
-fn State.changed_in(s: State, root: str) -> Vec<str> {
-    let out: Vec<str> = []
-    for v in s.views { if v.goal.root == root && v.goal.at().is_empty() { if v.review is .Some(r) { for f in r.files { if !(f.status is .Deleted) && !out.contains(f.path) { out.push(f.path.clone()) } } } } }
-    out
-}
-
-/// Has the project's tools look at a worktree, once for each state of it. `again`: also when they did.
-fn State.check(mut s: State, root: str, again: bool) {
-    if !s.runs_tools(root) { return }
-    let sign: u64 = 0
-    // The parts of the panel for commits are nothing new.
-    for v in s.views { if v.goal.root == root && v.goal.base is .Branch | .Uncommitted { if v.review is .Some(r) { sign = r.sign } } }
-    if sign == 0 { return }
-    let rest: Vec<str> = []
-    let known = s.checked.find_index({ c => c.root == root })
-    if known is .Some(k) {
-        // When it comes back it is looked again, if there is something new.
-        if s.checked[k].busy || (s.checked[k].sign == sign && !again) { return }
-        s.checked[k].busy = true
-        s.checked[k].sign = sign
-        if !again { if s.checked[k].report is .Some(r) { rest = r.slow.clone() } }
-    } else { s.checked.push(Checked { root: root.clone(), sign, busy: true }) }
-    s.jobs.push(.Check { root: root.clone(), paths: s.changed_in(root), sign, rest, asked: again })
-}
-
-priv fn State.heard(mut s: State, move n: News) {
-    if !s.wants(n) { return }
-    match move n {
-        .Read(r) => {
-            if r.base is .Branch && r.root == s.project {
-                s.changed = r.files.len()
-                s.changed_sign = r.sign
-                s.changed_in = r.root.clone()
-            }
-            let known = s.views.any({ v => v.goal.root == r.root && v.goal.base == r.base && (if v.review is .Some(old) { old.problem == r.problem } else { false }) })
-            for i in 0..s.views.len() { if s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root && s.views[i].goal.base == r.base {
-                s.views[i].loading = false
-                s.take(i, r.clone())
-                s.look_for(i, true)
-                s.show_fresh(i)
-                s.ask_since(i)
-            } }
-            // Files by themselves are others now as well, as far as they are in sight.
-            for i in 0..s.views.len() { if !s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root { s.refresh(i) } }
-            if r.about.is_some() { s.arrange() }
-            if !known && !r.problem.is_empty() && !r.files.is_empty() { s.say(r.problem) }
-            if r.root == s.root() { s.check(r.root, false) }
-            s.ask_shifts(r.root)
-        }
-        .Same { root, base } => for i in 0..s.views.len() { if s.views[i].goal.root == root && s.views[i].goal.base == base && s.views[i].goal.path.is_empty() {
-            s.views[i].loading = false
-            s.views[i].want = .None
-            s.show_fresh(i)
-        } }
-        .Trees { root, all } => if !all.is_empty() {
-            for t in all { if s.homes.get_cloned(t.root) != .Some(all[0].root.clone()) {
-                s.homes.insert(t.root.clone(), all[0].root.clone())
-                // Marks and notes of its commits are kept under the main one.
-                for i in 0..s.views.len() { if s.views[i].goal.root == t.root { s.choose(i) } }
-            } }
-            // What was open in a worktree that is gone goes with it, unless something isn't saved.
-            let home = all[0].root.clone()
-            for k in 0..s.desks.len() { if all.any({ t => t.root == s.desks[k].root }) { s.desks[k].home = home.clone() } }
-            s.desks.retain({ d => d.home != home || all.any({ t => t.root == d.root }) || d.views.any({ v => v.is_dirty() }) })
-            if root != s.root() { return }
-            s.take_trees(all)
-            if s.memory.was_in(s.home(root)) { s.save() }
-        }
-        .Counted(t) => {
-            for i in 0..s.trees.len() { if s.trees[i].root == t.root { s.trees[i] = with_counts(s.trees[i], t) } }
-            // The rest of a repository that was just opened, one after another.
-            for x in s.trees { if !x.counted {
-                s.jobs.push(.Count(x.clone()))
-                break
-            } }
-        }
-        .Commits { root: _, words, page, all } => s.take_commits(words, page, all)
-        .Names { root, all } => {
-            let first = s.names_of != root
-            s.names = all
-            s.names_of = root
-            s.lay_names()
-            // Later the reader may have closed them.
-            if first { s.unfold_here() }
-            let open: Option<str> = if s.finder is .Some(f) { if f.kind is .All { .Some(f.text.clone()) } else { .None } } else { .None }
-            if open is .Some(text) { s.open_finder(.All, text) }
-        }
-        .Branches { root, all, problem } => {
-            s.done("Fetching")
-            // Another repository may be in front since.
-            if !s.is_kin(root) { return }
-            s.branches = all
-            s.sift_branches()
-            // The hub asks by itself, and says on its page that there is no server.
-            if !problem.is_empty() && !(problem == codeblood.repo.NO_SERVER && s.hub_here()) { s.fault(problem) }
-        }
-        .Pulls { root: _, after, page, closed } => s.take_pulls(after, page, closed)
-        .Issues { root: _, after, page, closed } => s.take_issues(after, page, closed)
-        .Runs { root: _, page, all } => s.take_runs(page, all)
-        .Run { root: _, page } => s.take_run(page)
-        .Hunt { root: _, words, pulls, issues } => s.hunted(words, pulls, issues)
-        .Topic { root: _, topic } => s.take_topic(topic)
-        .Link { root, number } => s.take_link(root, number)
-        .Shifts { root, head, all } => s.take_shifts(root, head, all)
-        .Posted { root, what, problem, topic } => s.posted(what, problem, if s.is_kin(root) { topic } else { .None })
-        .Text { root, at, path, asked, text, exact, gone, large } => {
-            s.show_ref(root, at, path, text)
-            for i in 0..s.views.len() { if s.views[i].goal.path == path && s.views[i].goal.root == root && s.views[i].goal.at() == at {
-                s.views[i].loading = false
-                if asked > s.views[i].wrote {
-                    s.take_text(i, text, exact, gone)
-                    if large && s.views[i].list.len() == 1 { s.views[i].list[0].large = true }
-                }
-            } }
-        }
-        .Picture { place, got } => s.take_picture(place, got)
-        .Chart { root, base, graph } => s.take_chart(root, base, graph)
-        .Fill { view, path, hunk, print, text } => {
-            let i = s.view_at(view) ?? return
-            let t = text ?? {
-                s.fault("The file can't be read")
-                return
-            }
-            s.reveal(i, path, hunk, print, t)
-        }
-        .Places { view, word, all, go, served, lacks } => {
-            if !std.mem.replace(mut s.looking, false) { return }
-            s.done(LOOKING)
-            // Somebody who went to another tab meanwhile isn't taken away from it.
-            let from = s.view_at(view) ?? return
-            if s.here() != .Some(from) { return }
-            if all.is_empty() {
-                s.say("${word.name} isn't found in this project")
-                return
-            }
-            let made: Vec<codeblood.find.Place> = [p.clone() for p in all if p.makes]
-            if go && made.len() == 1 && (made[0].path != word.path || made[0].line != word.line) {
-                let i = s.here() ?? return
-                s.keep_spot()
-                s.visit(Goal { path: made[0].path.clone(), line: made[0].line, col: col_of(made[0], word.name), shown: false, ..s.views[i].goal.clone() }, false, s.views[i].pull.clone())
-                return
-            }
-            // Asked where it is made at that very place, one wants to know who uses it.
-            if go && served {
-                s.ask_places(false)
-                return
-            }
-            s.show_refs(from, word, all, served, lacks)
-        }
-        .About { word, words } => if s.tip is .Some(t) { if t.word == word && !words.is_empty() { s.tip = .Some(Tip { words: if t.words.is_empty() { words } else { "${t.words}\n\n$words" }, ..t.clone() }) } else if t.word == word && t.words.is_empty() { s.tip = .None } }
-        .Grep { root: _, text, all } => if std.mem.replace(mut s.finder, .None) is .Some(f) {
-            let now = f.text.clone()
-            s.finder = .Some(Finder { asked: .None, found: all, found_for: text, ..f })
-            s.open_finder((if s.finder is .Some(g) { g.kind } else { FinderKind.All }), now)
-        }
-        .Heads { root, all, loose } => s.take_heads(root, all, loose)
-        .Dropped { root, problem } => s.dropped(root, problem)
-        .Switched { root, name, from, how } => s.switched(root, name, from, how)
-        .Hushed { root, name, from } => s.jobs.push(.Switch { root, name, from })
-        .Since { place, all } => for i in 0..s.views.len() { if s.place(s.views[i].goal) == place && s.views[i].goal.path.is_empty() && !s.views[i].goal.is_part() {
-            s.views[i].news = all.clone()
-            if s.views[i].since { s.choose(i) }
-        } }
-        .Standing { root, turns, now } => if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(if x.root == root && x.turns == turns { Sending { now: .Some(now), ..x } } else { x }) }
-        .Staged { root, now, problem } => {
-            s.staged(root, now, problem)
-            s.tell_problem()
-        }
-        .Undone { root, path, all, problem } => s.undone(root, path, all, problem)
-        .Solved { root, path, all, problem } => s.solved(root, path, all, problem)
-        .Made { root, path, folder, ignored, problem } => s.made(root, Fresh { path, folder, ignored }, problem)
-        .Renamed { root, from, to, problem } => s.renamed(root, (from, to), problem)
-        .Trashed { root, path, problem } => s.trashed(root, path, problem)
-        .PutBack { root, id, problem } => s.is_back(root, id, problem)
-        .Sent { root, committed, pushed, problem } => s.sent(root, committed, pushed, problem)
-        .Updated { done, words } => s.installed(done, words)
-        .Latest { all, problem, asked } => s.heard_latest(all, problem, asked)
-        .PulledIn { root, problem } => s.pulled_in(root, problem)
-        .Submitted { place, sent, problem } => {
-            s.done(SENDING)
-            if !problem.is_empty() {
-                s.fault("The review was not sent. $problem")
-                return
-            }
-            s.remark = codeblood.edit.Text.new("")
-            s.memory.clear_sent(place, sent)
-            s.save()
-            s.lay_place(place)
-            s.say("The review is on GitHub")
-        }
-        .Written { view, print, problem } => {
-            let asked = s.asked
-            if s.view_at(view) is .Some(i) {
-                s.views[i].written(print, problem.is_empty(), asked)
-                if problem.is_empty() {
-                    for k in 0..s.views.len() { if k != i { s.refresh(k) } }
-                    s.ask_standing()
-                    if s.review_of(.Branch).is_none() { s.ask_changed() }
-                }
-            } else { for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() { if s.desks[d].views[i].id == view { s.desks[d].views[i].written(print, problem.is_empty(), asked) } } } }
-            if !problem.is_empty() { s.fault(problem) }
-            s.saved(problem.is_empty())
-        }
-        .Checked { root, sign: _, report } => {
-            for k in 0..s.checked.len() { if s.checked[k].root == root {
-                s.checked[k].busy = false
-                s.checked[k].report = .Some(report.clone())
-            } }
-            for i in 0..s.views.len() { if s.views[i].goal.root == root && !s.views[i].list.is_empty() { s.lay(i) } }
-            s.check(root, false)
-        }
-        .Fixed(problem) => {
-            s.done("Fixing")
-            if problem.is_empty() { s.say("Fixed what could be fixed") } else { s.fault(problem) }
-            if s.review_here() is .Some(i) { s.refresh(i) }
-        }
-        .Entered { goal, problem } => if goal is .Some(g) {
-            s.keep_spot()
-            s.visit(g, false, .None)
-        } else { s.fault(problem) }
-    }
-}
-
-/// `print`: of what is on the disk now.
-priv fn View.written(mut v: View, print: u64, done: bool, asked: u64) {
-    v.disk = print
-    if !done { return }
-    v.torn = false
-    v.wrote = asked
-    if std.mem.replace(mut v.text, .None) is .Some(t) {
-        // Somebody who types on while it is written has more than the disk.
-        t.is_saved(print_of(t.text()) == print)
-        v.text = .Some(move t)
-    }
-}
-
-/// A newer reading takes the place of the one on the page. The reader stays at the same line.
-priv fn State.take(mut s: State, i: u64, move r: codeblood.repo.Review) {
-    // What was filled in between the hunks stays, in files that are as they were.
-    if s.views[i].review is .Some(old) {
-        for k in 0..r.files.len() { for f in old.files { if f.path == r.files[k].path && f.print == r.files[k].print && f.lines.len() > r.files[k].lines.len() { r.files[k] = f.clone() } } }
-    }
-    let first = s.views[i].review.is_none()
-    // The lines of what is staged may be others than those on the disk, where the notes are.
-    if !(r.base is .Staged) && s.memory.follow(s.place(s.views[i].goal), r.files) { s.save() }
-    if std.mem.replace(mut s.draft, .None) is .Some(d) {
-        let note = d.note.clone()
-        if d.view == s.views[i].id { let _ = note.follow(r.files) }
-        s.draft = .Some(Draft { note, ..d })
-    }
-    s.views[i].review = .Some(move r)
-    s.choose(i)
-    if first { s.go_in(i, s.views[i].goal.clone()) }
-    if std.mem.replace(mut s.views[i].want, .None) is .Some(a) { s.to_line(i, a) }
-}
-/// To a line of a review, now or as soon as it is there.
-fn State.to_line(mut s: State, i: u64, a: codeblood.page.Anchor) {
-    if s.views[i].review.is_none() {
-        s.views[i].want = .Some(a.clone())
-        return
-    }
-    // Among the unread ones it may be left out, or only what is new in its file is there.
-    if s.views[i].since && !s.views[i].list.any({ f => f.path == a.path && f.lines.any({ l => codeblood.page.place_of(l) == (a.old, a.line) }) }) {
-        s.views[i].since = false
-        s.choose(i)
-    }
-    for f in s.views[i].list { if f.path == a.path && s.is_shut(s.views[i], f) { turn(mut s.views[i].turned, a.path) } }
-    s.lay(i)
-    if s.views[i].page.find(s.views[i].list, a) is .Some(row) { s.show_row(i, row) }
-}
-priv fn State.take_text(mut s: State, i: u64, text: Option<str>, exact: bool, gone: bool) {
-    let print = if text is .Some(t) { print_of(t) } else { 0 }
-    let first = s.views[i].list.is_empty()
-    if !first && print == s.views[i].disk && gone == s.views[i].gone { return }
-    if s.views[i].is_dirty() {
-        // What was written here is worth more than what came. Saving asks once more.
-        s.views[i].torn = true
-        return
-    }
-    let g = s.views[i].goal.clone()
-    s.views[i].disk = print
-    s.views[i].gone = gone
-    s.views[i].list = if gone { [] } else { [codeblood.patch.whole(g.path, text)] }
-    if g.shown {
-        s.views[i].paper = codeblood.paper.read(text ?? "", codeblood.picture.From { root: g.root.clone(), at: g.at(), dir: codeblood.patch.dir_of(g.path) })
-        s.look_for(i, false)
-    }
-    if !exact && first { s.say("This file isn't UTF-8, so it can only be read here") }
-    if text is .Some(t) { if exact && g.at().is_empty() && !g.shown {
-        let new = codeblood.edit.Text.of(t, codeblood.edit.tongue_of(g.path))
-        if s.views[i].text is .Some(old) { let _ = new.do(.To { place: old.caret, keep: false }) }
-        s.views[i].text = .Some(new)
-    } } else { s.views[i].text = .None }
-    s.lay(i)
-    if first { s.go_in(i, g) }
-}
-pub fn print_of(text: str) -> u64 { std.hash.xxh64(std.bytes.of_str(text), 1) }
-
-priv fn State.ask_since(mut s: State, i: u64) {
-    let paths: Vec<str> = []
-    let g = s.views[i].goal.clone()
-    if g.is_part() { return }
-    let place = s.place(g)
-    if s.views[i].review is .Some(r) { for f in r.files { if s.memory.reading(place, f) is .ChangedSince { paths.push(f.path.clone()) } } }
-    if paths.is_empty() { s.views[i].news = [] } else { s.jobs.push(.Since { place, root: g.root.clone(), at: g.at(), paths }) }
-}
-
-// The page
-
-/// Chooses which files are on the page, and in what order.
-fn State.choose(mut s: State, i: u64) {
-    if !s.views[i].goal.path.is_empty() { return }
-    let anchor = s.anchor_of(i)
-    let list: Vec<codeblood.patch.FileDiff> = []
-    let groups: Vec<codeblood.order.Group> = []
-    if s.views[i].review is .Some(r) {
-        if s.views[i].since { list = s.unread_in(i, r) }
-        if s.look.smart {
-            // These are few. The order of all was found when they were read, since that takes long.
-            let some = std.mem.replace(mut list, [])
-            for (k, g) in if s.views[i].since { codeblood.order.reading(some) } else { r.order.clone() } {
-                list.push(if s.views[i].since { some[k].clone() } else { r.files[k].clone() })
-                groups.push(g)
-            }
-        } else if !s.views[i].since { list = r.files.clone() }
-    }
-    s.views[i].list = list
-    s.views[i].groups = groups
-    s.hover = .None
-    s.lay_at(i, anchor)
-}
-/// Whether a file on the page shows only what is new since it was read. That is compared with what Git doesn't know, so no part of it can be staged or undone.
-pub fn State.only_new(s: State, v: View, file: u64) -> bool { v.since && !v.list[file].clashes && s.memory.reading(s.place(v.goal), v.list[file]) is .ChangedSince && v.news.any({ f => f.path == v.list[file].path }) }
-/// Whether the review in front shows only what is new in this file, while an undo takes all of it.
-pub fn State.half_shown(s: State, path: str) -> bool {
-    let i = s.review_here() ?? return false
-    for k in 0..s.views[i].list.len() { if s.views[i].list[k].path == path { return s.only_new(s.views[i], k) } }
-    false
-}
-/// What isn't read yet, and of a file that was read before only what is new in it.
-priv fn State.unread_in(s: State, i: u64, r: codeblood.repo.Review) -> Vec<codeblood.patch.FileDiff> {
-    let place = s.place(s.views[i].goal)
-    let out: Vec<codeblood.patch.FileDiff> = []
-    for f in r.files {
-        match s.memory.reading(place, f) {
-            .Unread => out.push(f.clone())
-            .Read => {}
-            .ChangedSince => {
-                // A side is chosen in all of a conflict, so then all of the file is there.
-                let new = f.clone()
-                for x in s.views[i].news { if x.path == f.path && !f.clashes {
-                    new = x.clone()
-                    // It is still the whole diff that is marked as read.
-                    new.print = f.print
-                } }
-                out.push(new)
-            }
-        }
-    }
-    out
-}
-
-priv fn State.anchor_of(s: State, i: u64) -> Option<codeblood.page.Anchor> { s.views[i].page.anchor(s.views[i].list, (s.views[i].top / s.row()).to_u64()) }
-/// Lays the page anew, for another width or other notes.
-fn State.lay(mut s: State, i: u64) { s.lay_at(i, s.anchor_of(i)) }
-priv fn State.gauge(s: State, i: u64) -> Gauge {
-    let v = s.views[i]
-    Gauge { split: s.is_split(v), cols: s.columns(v).cols, row: s.row(), draft: s.draft_rows(v), inline: s.look.inline && !v.is_dirty() }
-}
-priv fn State.lay_at(mut s: State, i: u64, anchor: Option<codeblood.page.Anchor>) {
-    let row = s.row()
-    let into = s.views[i].top - std.f32.floor(s.views[i].top / row) * row
-    let g = s.gauge(i)
-    let shut = [s.is_shut(s.views[i], f) for f in s.views[i].list]
-    let notes = if s.views[i].goal.path.is_empty() { s.memory.notes(s.place(s.views[i].goal)) } else { [] }
-    if s.draft is .Some(d) { if d.view == s.views[i].id && d.to.is_none() { for k in 0..notes.len() { if notes[k].path == d.note.path && notes[k].line == d.note.line && notes[k].old == d.note.old { notes[k].words = "" } } } }
-    s.views[i].page = codeblood.page.build(s.views[i].list, shut, notes, codeblood.page.Shape { split: g.split, cols: g.cols }, s.threads_in(s.views[i]), s.views[i].turned.items_view().to_vec(), [s.picture_rows(s.views[i], f) for f in s.views[i].list], [s.remarks(s.views[i], f.path) for f in s.views[i].list])
-    if g.draft > 0 { if s.draft is .Some(d) { if s.under_line(s.views[i], d) is .Some(at) {
-        let page = std.mem.replace(mut s.views[i].page, codeblood.page.Page {})
-        page.free(at + 1, g.draft, 1)
-        s.views[i].page = move page
-    } } }
-    s.views[i].laid = .Some(g)
-    s.count_hits(i)
-    if anchor is .Some(a) { if s.views[i].page.find(s.views[i].list, a) is .Some(n) { s.views[i].top = n.to_f32() * row + into } }
-    s.scroll_to(i, s.views[i].top)
-}
-
-fn State.scroll_to(mut s: State, i: u64, y: f32) {
-    s.untip()
-    s.views[i].top = std.f32.clamp(y, 0.0, s.top_most(s.views[i]))
-    s.look_for(i, false)
-    if s.hover is .Some((id, _)) { if id == s.views[i].id { s.hover = s.row_under(i) } }
-}
-/// The row that the pointer is on.
-priv fn State.row_under(s: State, i: u64) -> Option<(u64, u64)> {
-    let row = s.row_at(i, s.hover_y)
-    if row < s.views[i].page.rows.len() { .Some((s.views[i].id, row)) } else { .None }
-}
-fn State.slide(mut s: State, i: u64, file: u64, dx: f32) {
-    if file >= s.views[i].list.len() { return }
-    s.untip()
-    let to = std.f32.clamp(s.left(s.views[i], file) + dx, 0.0, s.left_most(s.views[i], file))
-    let path = s.views[i].list[file].path.clone()
-    if to > 0.0 { s.views[i].lefts.insert(path, to) } else { let _ = s.views[i].lefts.remove(path) }
-}
-/// Rolls a file sideways no more than is needed to have bytes `a` to `z` of a line in sight, and back to its start when they fit there.
-fn State.slide_to(mut s: State, i: u64, file: u64, line: u64, a: u64, z: u64) {
-    let text = s.views[i].list[file].lines[line].text
-    let (from, to) = (codeblood.patch.between_cols(text, 0, a).to_f32() * s.cell, codeblood.patch.between_cols(text, 0, z).to_f32() * s.cell)
-    let (left, room, air) = (s.left(s.views[i], file), s.columns(s.views[i]).room, AIR * s.cell)
-    let want = if from >= left && to <= left + room { left } else if to + air <= room { 0.0 } else if from < left + air || to - from + air > room { from - air } else { to + air - room }
-    s.slide(i, file, want - left)
-}
-/// To the part of the page that a place on the strip at the right stands for.
-priv fn State.scroll_to_part(mut s: State, i: u64, y: f32) { s.scroll_to(i, s.strip_to(s.views[i], y)) }
-priv fn State.show_row(mut s: State, i: u64, row: u64) { s.scroll_to(i, (row - std.num.min(row, ABOVE)).to_f32() * s.row()) }
-fn State.row_at(s: State, i: u64, y: f32) -> u64 { std.f32.max((s.views[i].top + y) / s.row(), 0.0).to_u64() }
-/// The file whose header stands at the top of the pane.
-pub fn State.file_at_top(s: State, i: u64) -> u64 { s.views[i].page.file_at((s.views[i].top / s.row()).to_u64()) }
-/// How far down the header of a file is.
-priv fn State.head_y(s: State, i: u64, f: u64) -> f32 { s.views[i].page.heads[f].to_f32() * s.row() }
-/// The header of a file that was closed or opened stays where it can be seen.
-priv fn State.hold_head(mut s: State, i: u64, f: u64) {
-    if f >= s.views[i].page.heads.len() { return }
-    let y = s.head_y(i, f)
-    if y < s.views[i].top { s.scroll_to(i, y) }
-}
-/// To the line that a goal names, when it names one.
-priv fn State.go_in(mut s: State, i: u64, g: Goal) {
-    if g.is_chart() { return }
-    if g.line == 0 || s.views[i].list.is_empty() { return }
-    if !g.path.is_empty() {
-        if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
-            let line = std.num.min(g.line, t.lines.len()) - 1
-            let _ = t.do(.To { place: codeblood.edit.Place { line, at: unit_to_byte(t.lines[line], std.num.max(g.col, 1) - 1) }, keep: false })
-            s.views[i].text = .Some(move t)
-        }
-        if s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path: g.path.clone(), old: false, line: g.line, into: 0 }) is .Some(row) {
-            // What is in sight already stays where it is.
-            let y = row.to_f32() * s.row()
-            if y < s.views[i].top + s.row() * 3.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
-            let l = s.views[i].page.rows[row].a
-            if l < s.views[i].list[0].lines.len() {
-                let at = unit_to_byte(s.views[i].list[0].lines[l].text, std.num.max(g.col, 1) - 1)
-                s.slide_to(i, 0, l, at, at)
-            }
-        }
-        return
-    }
-    // A review remembers where in which file: `col` is the row there.
-    s.scroll_to(i, (g.line - 1).to_f32())
-}
-
-/// Columns of other programs count UTF-16 units.
-pub fn unit_to_byte(l: str, unit: u64) -> u64 {
-    let (n, i) = (0u64, 0u64)
-    while i < l.len() && n < unit {
-        let c = l.byte(i)
-        n += if c >= 0xf0 { 2 } else { 1 }
-        i += if c >= 0xf0 { 4 } else if c >= 0xe0 { 3 } else if c >= 0xc0 { 2 } else { 1 }
-    }
-    std.num.min(i, l.len())
-}
-pub fn byte_to_unit(l: str, at: u64) -> u64 {
-    let (n, i) = (0u64, 0u64)
-    while i < l.len() && i < at {
-        let c = l.byte(i)
-        n += if c >= 0xf0 { 2 } else { 1 }
-        i += if c >= 0xf0 { 4 } else if c >= 0xe0 { 3 } else if c >= 0xc0 { 2 } else { 1 }
-    }
-    n
-}
-
-/// The file and the line that the keys are about: under the pointer, or else at the caret or the top.
-priv fn State.place_here(s: State) -> Option<(Goal, u64)> {
-    let i = s.here() ?? return .None
-    let v = s.views[i]
-    if v.list.is_empty() { return .None }
-    if v.text is .Some(t) { return .Some((v.goal.clone(), t.caret.line + 1)) }
-    let row = (v.top / s.row()).to_u64() + ABOVE
-    if s.hover is .Some((id, r)) { if id == v.id { row = r } }
-    let f = v.page.file_at(row)
-    let line = if v.page.anchor(v.list, row) is .Some(a) { std.num.max(a.line, 1) } else { 1 }
-    .Some((Goal { path: v.list[f].path.clone(), ..v.goal.clone() }, line))
-}
-
-/// `print`: of the file as it was when somebody asked. Another one has other hunks.
-priv fn State.reveal(mut s: State, i: u64, path: str, hunk: u64, print: u64, text: str) {
-    let k = s.views[i].list.find_index({ f => f.path == path && f.print == print }) ?? return
-    let anchor = s.anchor_of(i)
-    // What is kept has to show them too, for the next time that the files are chosen.
-    let new = s.only_new(s.views[i], k)
-    if new { for f in mut s.views[i].news { if f.path == path { f.reveal(hunk, text) } } } else if std.mem.replace(mut s.views[i].review, .None) is .Some(r) {
-        for f in mut r.files { if f.path == path { f.reveal(hunk, text) } }
-        s.views[i].review = .Some(move r)
-    }
-    s.views[i].list[k].reveal(hunk, text)
-    s.hover = .None
-    s.lay_at(i, anchor)
-}
-
-/// Marks a file as read, or takes the mark away.
-priv fn State.mark(mut s: State, i: u64, f: u64) {
-    if !s.views[i].goal.path.is_empty() || s.views[i].goal.is_part() || f >= s.views[i].list.len() { return }
-    let g = s.views[i].goal.clone()
-    let place = s.place(g)
-    let x = s.views[i].list[f].clone()
-    let yes = !(s.memory.reading(place, x) is .Read)
-    s.memory.set_read(place, x, yes)
-    let _ = s.views[i].turned.remove(x.path)
-    s.save()
-    if yes { s.jobs.push(.Keep { place: place.clone(), root: g.root.clone(), base: g.base.clone(), path: x.path.clone(), was: if x.status is .Renamed(from) { from.clone() } else { "" }, print: x.print }) }
-    s.lay_place(place)
-    s.hold_head(i, f)
-}
-priv fn State.to_unread(mut s: State, i: u64, from: u64) {
-    let n = s.views[i].list.len()
-    let place = s.place(s.views[i].goal)
-    for k in 1..=n {
-        let f = (from + k) % n
-        if !(s.memory.reading(place, s.views[i].list[f]) is .Read) {
-            s.scroll_to(i, s.head_y(i, f))
-            return
-        }
-    }
-    s.say("That was all of it")
-}
-
-// Following the code
-
-/// Where the reader is now, to come back to.
-fn State.spot(s: State) -> Option<Goal> {
-    let i = s.here() ?? return .None
-    let v = s.views[i]
-    let line = if v.goal.path.is_empty() { v.top.to_u64() + 1 } else if v.text is .Some(t) { t.caret.line + 1 } else if v.page.anchor(v.list, (v.top / s.row()).to_u64() + ABOVE) is .Some(a) { a.line } else { 1 }
-    .Some(Goal { line, col: 0, ..v.goal.clone() })
-}
-fn State.keep_spot(mut s: State) {
-    let now = s.spot() ?? return
-    if s.back.len() > 0 && s.back[s.back.len() - 1] == now { return }
-    s.back.push(now)
-    if s.back.len() > 100 { let _ = (try s.back.remove(0)).ok() }
-    s.ahead = []
-}
-priv fn State.ask_places(mut s: State, go: bool) {
-    let i = s.here() ?? return
-    let w = s.word_here(i) ?? {
-        s.say("There is no name there. Click on one in the code first")
-        return
-    }
-    let g = s.views[i].goal.clone()
-    s.done(LOOKING)
-    s.begin("$LOOKING ${w.name}")
-    s.looking = true
-    s.jobs.push(.Places { view: s.views[i].id, root: g.root.clone(), at: g.at(), word: w, go, changed: s.changed_in(g.root), served: g.at().is_empty() && s.runs_tools(g.root) })
-}
-/// The name at the caret, or the one that was pressed.
-priv fn State.word_here(s: State, i: u64) -> Option<Word> {
-    if s.views[i].text is .Some(t) {
-        let l = t.lines[t.caret.line]
-        let at = if codeblood.find.name_at(l, t.caret.at).is_none() && t.caret.at > 0 { t.caret.at - 1 } else { t.caret.at }
-        let (a, z) = codeblood.find.name_at(l, at) ?? return .None
-        // `const` is no name of anything.
-        if t.caret.line < s.views[i].list[0].lines.len() { for r in s.views[i].list[0].lines[t.caret.line].runs { if r.end.to_u64() > a { if r.tone is .Keyword { return .None } else { break } } } }
-        return .Some(Word { name: l[a..z].clone(), path: s.views[i].goal.path.clone(), line: t.caret.line + 1, col: byte_to_unit(l, a) + 1 })
-    }
-    s.views[i].word.clone()
-}
-
-/// What stands at a place in the pane: the line of its file, whether the pointer is before the code, and the byte in it.
-@derive(Copy)
-priv struct Under { priv row: u64, priv file: u64, priv line: u64, priv margin: bool, priv right: bool, priv at: u64 }
-priv fn State.under(s: State, i: u64, x: f32, y: f32) -> Option<Under> {
-    let row = s.row_at(i, y)
-    if row >= s.views[i].page.rows.len() { return .None }
-    let r = s.views[i].page.rows[row]
-    if !(r.kind is .Line) { return .None }
-    let k = s.columns(s.views[i])
-    let right = k.half > 0.0 && x >= k.half
-    let l = if right { r.b } else { r.a }
-    if l == codeblood.patch.NONE { if k.half > 0.0 { return .None } else { l = r.b } }
-    if l == codeblood.patch.NONE { return .None }
-    let from = if right { k.half + k.code } else { k.code }
-    let col = std.f32.max(std.f32.round((std.f32.max(x - from, 0.0) + s.left(s.views[i], r.file)) / s.cell), 0.0).to_u64()
-    let line = s.views[i].list[r.file].lines[l]
-    .Some(Under { row, file: r.file, line: l, margin: x < from - 4.0, right, at: codeblood.patch.byte_at(line.text, col) })
-}
-/// The name under the pointer, and with `col` 0 when it is in a line that is gone.
-priv fn State.word_at(s: State, i: u64, x: f32, y: f32) -> Option<Word> {
-    let u = s.under(i, x - s.cell * 0.5, y) ?? return .None
-    if u.margin { return .None }
-    let f = s.views[i].list[u.file]
-    let line = f.lines[u.line]
-    let (a, z) = codeblood.find.name_at(line.text, u.at) ?? return .None
-    // `const` is no name of anything.
-    for r in line.runs { if r.end.to_u64() > a { if r.tone is .Keyword { return .None } else { break } } }
-    .Some(Word { name: line.text[a..z].clone(), path: f.path.clone(), line: line.new, old: line.old, col: if line.kind is .Gone { 0 } else { byte_to_unit(line.text, a) + 1 } })
-}
-/// The place in the text of a file. Beside its lines it is the nearest one.
-priv fn State.place_at(s: State, i: u64, x: f32, y: f32) -> Option<codeblood.edit.Place> {
-    let k = s.columns(s.views[i])
-    if s.under(i, std.f32.max(x, k.code), y) is .Some(u) {
-        // A line that is gone has no number in the text.
-        let n = s.views[i].list[0].lines[u.line].new
-        return if n == 0 { .None } else { .Some(codeblood.edit.Place { line: n - 1, at: u.at }) }
-    }
-    let t = s.views[i].text.clone() ?? return .None
-    .Some(if y < s.row() * 2.0 { codeblood.edit.Place {} } else { codeblood.edit.Place { line: t.lines.len() - 1, at: t.lines[t.lines.len() - 1].len() } })
-}
-
-/// The rows of a file on the page: the first, and the one after the last.
-priv fn span_of(p: codeblood.page.Page, file: u64) -> (u64, u64) { (p.heads[file], if file + 1 < p.heads.len() { p.heads[file + 1] } else { p.rows.len() }) }
-/// The highest and the lowest place that something is pulled to. At the lowest the last line is at the lower edge. In a review it is
-/// the file that it began in, since what is chosen ends there.
-priv fn State.pull_room(s: State, i: u64) -> (f32, f32) {
-    let v = s.views[i]
-    let (a, z) = (0u64, v.page.rows.len() + 1)
-    if v.text.is_none() { if s.picked is .Some(p) { if p.view == v.id && p.file < v.page.heads.len() {
-        let (b, e) = span_of(v.page, p.file)
-        a = b
-        if p.file + 1 < v.page.heads.len() { z = e }
-    } } }
-    (std.f32.min(a.to_f32() * s.row(), v.top), std.f32.min(std.f32.max(z.to_f32() * s.row() - v.h, v.top), s.top_most(v)))
-}
-/// Whether the pointer is over the code, where something can be let go: not over the name of the file or the map.
-priv fn State.on_code(s: State, i: u64, x: f32, y: f32) -> bool {
-    let v = s.views[i]
-    x >= 0.0 && x < v.w && y >= (if v.page.heads.is_empty() { 0.0 } else { s.row() * 2.0 }) && y < v.h && !s.on_map(v, x)
-}
-/// How far the pointer is over the edge of the code, to the right and down, as long as there is more to roll to.
-priv fn State.beyond(s: State, i: u64, x: f32, y: f32) -> (f32, f32) {
-    let v = s.views[i]
-    // The name of the file lies over the upper lines.
-    let over = if v.page.heads.is_empty() { 0.0 } else { s.row() * 2.0 }
-    let (least, most) = s.pull_room(i)
-    let dy = if y < over && v.top > least { y - over } else if y > v.h - RIM && v.top < most { y - v.h + RIM } else { 0.0 }
-    if v.text.is_none() { return (0.0, dy) }
-    let (code, left) = (s.columns(v).code, s.left(v, 0))
-    let end = v.w - RIM
-    (if x < code && left > 0.0 { x - code } else if x > end && left < s.left_most(v, 0) { x - end } else { 0.0 }, dy)
-}
-/// How fast that is, in points each second: as in VS Code, the faster the further out. `one`: a line or a letter, and `room`: what is in
-/// sight.
-fn pace(far: f32, one: f32, room: f32) -> f32 {
-    let (n, all) = (std.f32.abs(far) / one, room / one)
-    let fast = if n <= 1.5 { std.f32.max(30.0, all * (1.0 + n)) } else if n <= 3.0 { std.f32.max(60.0, all * (2.0 + n)) } else { std.f32.max(200.0, all * (7.0 + n)) }
-    (if far < 0.0 { -fast } else { fast }) * one
-}
-
-/// Pulls the box to the pointer, also where the lines are shorter.
-priv fn State.frame_to(mut s: State, i: u64, x: f32, y: f32) {
-    let (from, p) = (s.frame ?? return, s.place_at(i, x, y) ?? return)
-    let col = std.f32.round((std.f32.max(x - s.columns(s.views[i]).code, 0.0) + s.left(s.views[i], 0)) / s.cell).to_u64()
-    s.write(i, .Block { from, to: (p.line, col) })
-}
-priv fn State.unhand(mut s: State) {
-    s.sweep = .None
-    s.pulled = .None
-    s.frame = .None
-    s.carry = .None
-}
-/// Whether the keyboard writes in the file in front.
-fn State.in_code(s: State) -> bool { !s.verdicts && !s.send_held && !s.drafting() && !s.talks() && (if s.here() is .Some(i) { s.views[i].text.is_some() } else { false }) }
-priv fn State.copy_code(mut s: State) { if s.pad() is .Some(t) {
-    let all = t.copied()
-    s.copied = clip_text(all)
-    s.clip = .Some((all, t.copies_line()))
-} }
-priv fn clip_text(all: Vec<str>) -> str { std.text.join(all, "\n") }
-
-/// The word at a place, or its line.
-priv fn State.unit_at(s: State, i: u64, u: Under, line: bool) -> (codeblood.edit.Place, codeblood.edit.Place) {
-    let text = s.views[i].list[u.file].lines[u.line].text
-    let (a, z) = if line { (0u64, text.len()) } else { codeblood.edit.word_in(text, u.at) }
-    (codeblood.edit.Place { line: u.line, at: a }, codeblood.edit.Place { line: u.line, at: z })
-}
-/// Chooses code that can only be read, as far as the pointer. It stays in the file, and on the side, where it began.
-/// The line in a row of the page that something was chosen on the side of; none where no code is.
-priv fn line_of(r: codeblood.page.Row, p: Picked, split: bool) -> Option<u64> {
-    if !(r.kind is .Line) { return .None }
-    let l = if p.right { r.b } else { r.a }
-    if l == codeblood.patch.NONE && !split { l = r.b }
-    if l == codeblood.patch.NONE { .None } else { .Some(l) }
-}
-/// Where what is chosen ends when the pointer is on a row without code, or beyond the file: at the code next to it, on the side that
-/// it was pulled from.
-priv fn State.end_near(s: State, i: u64, p: Picked, row: u64) -> Option<codeblood.edit.Place> {
-    let (first, end) = span_of(s.views[i].page, p.file)
-    let split = s.columns(s.views[i]).half > 0.0
-    let rows = s.views[i].page.rows
-    let begun = for n in first..end { if line_of(rows[n], p, split) == .Some(p.from.line) { break n } } else { first }
-    if row > begun {
-        for k in 0..std.num.min(row + 1, end) - begun { if line_of(rows[std.num.min(row, end - 1) - k], p, split) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: s.views[i].list[p.file].lines[l].text.len() }) } }
-    } else { for n in std.num.max(row, first)..begun + 1 { if line_of(rows[n], p, split) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: 0 }) } } }
-    .None
-}
-priv fn State.pick_to(mut s: State, i: u64, x: f32, y: f32) {
-    let p = s.picked.clone() ?? return
-    if p.view != s.views[i].id || p.file >= s.views[i].list.len() { return }
-    let k = s.columns(s.views[i])
-    let (first, end) = span_of(s.views[i].page, p.file)
-    let row = s.row_at(i, y)
-    if row < first || row >= end || line_of(s.views[i].page.rows[row], p, k.half > 0.0).is_none() {
-        let to = s.end_near(i, p, row) ?? return
-        let (from, to) = if p.grip is .Some(g) { codeblood.edit.stretch((g.0, g.1), (to, to), to) } else { (p.from, to) }
-        s.picked = .Some(Picked { from, to, ..p })
-        return
-    }
-    let from = if p.right { k.half + k.code } else { k.code }
-    let least = std.f32.max(x, from)
-    let u = s.under(i, if k.half > 0.0 && !p.right { std.f32.min(least, k.half - 1.0) } else { least }, y) ?? return
-    if u.file != p.file { return }
-    let to = codeblood.edit.Place { line: u.line, at: u.at }
-    if p.grip is .Some((a, z, lines)) {
-        let (from, end) = codeblood.edit.stretch((a, z), s.unit_at(i, u, lines), to)
-        s.picked = .Some(Picked { from, to: end, ..p })
-    } else { s.picked = .Some(Picked { to, ..p }) }
-}
-
-priv fn State.press(mut s: State, x: f32, y: f32, clicks: u32, follow: bool, keep: bool, mut c: ui.Cmds<Msg>) {
-    let i = s.here() ?? return
-    let row = s.row_at(i, y)
-    let v = s.views[i].id
-    let strip = x > s.views[i].w - RULER - 2.0 && s.views[i].page.rows.len().to_f32() * s.row() > s.views[i].h
-    let map = !strip && s.on_map(s.views[i], x)
-    s.sweep = .Some((v, strip || map))
-    s.map_hold = .None
-    if map {
-        s.press_map(i, y)
-        return
-    }
-    if strip {
-        s.scroll_to_part(i, y)
-        return
-    }
-    s.picked = .None
-    let writes = s.views[i].text.is_some()
-    if row < s.views[i].page.rows.len() {
-        let r = s.views[i].page.rows[row]
-        if r.kind is .Fold {
-            let g = s.views[i].goal.clone()
-            s.jobs.push(.Fill { view: v, root: g.root.clone(), at: g.at(), path: s.views[i].list[r.file].path.clone(), hunk: r.a, print: s.views[i].list[r.file].print })
-            return
-        }
-        if r.kind is .Said {
-            s.press_said(i, r.a)
-            return
-        }
-    }
-    let word = s.word_at(i, x, y)
-    s.views[i].word = word.clone()
-    if writes {
-        let p = s.place_at(i, x, y) ?? return
-        // At the number of a line it is the line that is pressed.
-        let margin = if s.under(i, x, y) is .Some(u) { u.margin } else { false }
-        if !margin && clicks == 1 && !keep && !follow { if s.views[i].text is .Some(t) { if !t.is_many() && t.caret != t.mark && t.holds(p) {
-            s.carry = .Some(Carry { from: p })
-            s.type_into(mut c)
-            return
-        } } }
-        s.write(i, if margin && !keep { .Line(p) } else { clicked(p, clicks, keep) })
-        if follow && word.is_some() { s.ask_places(true) }
-        s.type_into(mut c)
-        return
-    }
-    if follow && word.is_some() {
-        s.ask_places(true)
-        return
-    }
-    if s.under(i, x, y) is .Some(u) {
-        if !u.margin {
-            let at = codeblood.edit.Place { line: u.line, at: u.at }
-            let (from, to) = if clicks >= 2 { s.unit_at(i, u, clicks >= 3) } else { (at, at) }
-            s.picked = .Some(Picked { view: v, file: u.file, print: s.views[i].list[u.file].print, right: u.right, from, to, grip: if clicks >= 2 { .Some((from, to, clicks >= 3)) } else { .None } })
-        }
-        if u.margin && s.views[i].goal.path.is_empty() { s.begin_note(i, u.row, u.right, mut c) }
-    }
-}
-
-/// For the name and the line at a place in the pane. In a file the caret goes there, unless something is chosen.
-priv fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
-    if s.on_map(s.views[i], x) {
-        s.menu = .Some(Menu { x: s.views[i].x + x, y: s.views[i].y + y, all: [Item { label: "Hide the minimap", sign: .Some(.Map), msg: .SetLook(codeblood.look.Look { map: false, ..s.look.clone() }) }] })
-        return
-    }
-    let u = s.under(i, x, y) ?? return
-    let v = s.views[i].id
-    let f = s.views[i].list[u.file]
-    let (path, l) = (f.path.clone(), f.lines[u.line].clone())
-    let g = Goal { path: path.clone(), ..s.views[i].goal.clone() }
-    let (_, line) = codeblood.page.place_of(l)
-    let (own, gone) = (!s.views[i].goal.path.is_empty(), l.kind is .Gone)
-    // What is chosen stays so when it is pressed on, and else the caret goes there.
-    if s.views[i].text is .Some(t) { if s.place_at(i, x, y) is .Some(p) { if !t.holds(p) { s.write(i, .To { place: p, keep: false }) } } }
-    let chosen = if s.views[i].text is .Some(t) { !t.chosen().is_empty() } else { false }
-    let word = s.word_at(i, x, y)
-    s.views[i].word = word.clone()
-    let same = s.same_as(s.views[i]).text
-    // Two clicks choose a name, and it is one all the same.
-    let named = if word is .Some(w) { !chosen || w.name == same } else { false }
-    let all: Vec<Item> = []
-    let picked = s.picked_in(s.views[i]).is_some()
-    if chosen || picked { all.push(Item { label: "Copy", right: key("C"), group: "copy", msg: .Copy }) }
-    if chosen {
-        all.push(Item { label: "Cut", right: key("X"), group: "cut", msg: .Cut })
-    }
-    if s.views[i].text.is_some() { all.push(Item { label: "Paste", right: key("V"), group: "paste", msg: .Paste }) }
-    if s.views[i].text.is_some() && !same.is_empty() && !s.drafting() {
-        all.push(Item { label: "Select all occurrences", right: key("⇧L"), group: "every", msg: .Type(.Every) })
-        all.push(Item { label: "Select next occurrence", right: key("D"), group: "next", msg: .Type(.Next) })
-    }
-    if s.in_code() {
-        let n = if s.views[i].text is .Some(t) { t.count_rows() } else { 1 }
-        let what = if n > 1 { "$n lines" } else { "the line" }
-        all.push(Item { label: "Comment or uncomment", right: key("/"), group: "comment", msg: .Comment })
-        all.push(Item { label: "Duplicate $what", right: if std.os.macos() { "⌥⇧↓" } else { "Alt ⇧↓" }, group: "twice", msg: .Type(.Twice(true)) })
-        all.push(Item { label: "Delete $what", right: key("⇧K"), group: "drop", msg: .Type(.Drop) })
-    }
-    if named {
-        all.push(Item { label: "Go to definition", right: "F12", group: "define", msg: .Define })
-        all.push(Item { label: "Find all references", right: "⇧F12", group: "refer", msg: .Refer })
-    }
-    if !own {
-        all.push(Item { label: "Write a note here", right: "C", group: "note", msg: .NoteAt { view: v, row: u.row, right: u.right } })
-        if !gone { all.push(Item { label: "Open the file here", group: "open", msg: .Open { path: path.clone(), line, col: byte_to_unit(l.text, u.at) + 1 } }) }
-    }
-    all.push(Item { label: "Copy path and line", right: if own { "" } else { "Y" }, group: "path", msg: .CopyText("$path:$line") })
-    if g.is_here() && !gone { all.push(Item { label: "Open in VS Code", right: if own { "" } else { "V" }, group: "open", msg: .Browse(elsewhere(g, line)) }) }
-    s.menu = .Some(Menu { x: s.views[i].x + x, y: s.views[i].y + y, all })
-}
-
-/// What the tools found wrong in the line of a name.
-priv fn State.wrong_at(s: State, g: Goal, w: Word) -> str {
-    let out: Vec<str> = []
-    if w.line > 0 { for p in s.problems(g, w.path) { if p.line == w.line && !(p.grave is .Form) { out.append_move(broken("${p.words}  (${p.by})", 84)) } } }
-    std.text.join(out, "\n")
-}
-
-priv fn State.over(mut s: State, view: u64, x: f32, y: f32) {
-    let i = s.view_at(view) ?? return
-    s.hover_y = y
-    s.hover = s.row_under(i)
-    let g = s.views[i].goal
-    let word: Option<Word> = if g.at().is_empty() && s.runs_tools(g.root) && !g.shown { s.word_at(i, x, y) } else { .None }
-    let w = word ?? {
-        s.rest = .None
-        s.tip = .None
-        return
-    }
-    if s.tip is .Some(t) { if t.word == w { return } }
-    s.tip = .None
-    if s.rest is .Some(r) { if r.word == w { return } }
-    if w.col == 0 || !codeblood.talk.knows(w.path) && s.wrong_at(s.views[i].goal, w).is_empty() { return }
-    s.rest = .Some(Rest { view, word: w, x: s.views[i].x + x, y: s.views[i].y + (std.f32.floor((s.views[i].top + y) / s.row()) * s.row() - s.views[i].top), due: s.clock + REST_NS })
-}
-
-// Writing
-
-/// Two clicks choose the word, three the line.
-priv fn clicked(place: codeblood.edit.Place, clicks: u32, keep: bool) -> codeblood.edit.Step { if clicks >= 4 { .All } else if clicks == 2 && !keep { .Word(place) } else if clicks >= 3 { .Line(place) } else { .To { place, keep } } }
-fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
-    let t = std.mem.replace(mut s.views[i].text, .None) ?? return
-    s.tip = .None
-    t.how = codeblood.edit.How { cased: s.match_.capitals, words: s.match_.whole }
-    // What the pointer does is in sight already, and to choose all places shows none of them more than the others.
-    let far = !(step is .To { .. } | .Word(_) | .Line(_) | .All | .Also(_) | .Every | .Pull(_) | .Last(_, _) | .Block { .. })
-    let next = step is .Next
-    if step is .Page { down, keep, .. } {
-        let rows = std.num.max((s.views[i].h / s.row()).to_u64(), 4) - 3
-        step = .Page { down, rows, keep }
-        s.scroll_to(i, std.f32.max(s.views[i].top + (if down { rows.to_f32() } else { -rows.to_f32() }) * s.row(), 0.0))
-    }
-    let other = t.do(move step)
-    let changed = t.changed()
-    let all: Vec<codeblood.edit.Place> = [t.newest()]
-    if !next { all = [c.at for c in t.carets()] }
-    if other {
-        if s.views[i].list.len() == 1 { s.views[i].list[0].rewrite(t.lines) }
-        s.views[i].word = .None
-    }
-    s.views[i].text = .Some(move t)
-    // The name that the caret came to is lit, as when it is pressed.
-    if !other { s.views[i].word = s.word_here(i) }
-    if changed { s.views[i].pinned = true } else { s.views[i].torn = false }
-    if other { s.lay_at(i, .None) }
-    if far { s.see_all(i, all, next) }
-}
-/// Rolls to where they all are in sight, and not at all when there is no room for that. `mid`: what was out of sight comes to the middle.
-priv fn State.see_all(mut s: State, i: u64, all: Vec<codeblood.edit.Place>, mid: bool) {
-    let (first, last) = (all[0], all[0])
-    for p in all {
-        if p.line < first.line { first = p }
-        if p.line > last.line { last = p }
-    }
-    if first.line == last.line { first = all[0] } else {
-        let (a, _) = s.caret_spot(i, first) ?? return
-        let (z, _) = s.caret_spot(i, last) ?? return
-        if (z - a + 6).to_f32() * s.row() > s.views[i].h { return }
-        s.see_caret(i, last)
-    }
-    if mid { if s.caret_spot(i, first) is .Some((row, _)) {
-        let y = row.to_f32() * s.row() - s.views[i].top
-        if y < s.row() * 2.0 || y + s.row() > s.views[i].h { s.scroll_to(i, std.f32.max(row.to_f32() * s.row() - s.views[i].h * 0.5, 0.0)) }
-    } }
-    s.see_caret(i, first)
-}
-/// Rolls no more than is needed to have the caret in sight.
-priv fn State.see_caret(mut s: State, i: u64, p: codeblood.edit.Place) {
-    let (row, _) = s.caret_spot(i, p) ?? return
-    let y = row.to_f32() * s.row()
-    // The header of the file covers two rows.
-    let above = y - s.row() * 3.0
-    if above < s.views[i].top { s.scroll_to(i, std.f32.max(above, 0.0)) } else if y + s.row() * 2.0 > s.views[i].top + s.views[i].h { s.scroll_to(i, y + s.row() * 2.0 - s.views[i].h) }
-    if p.line < s.views[i].list[0].lines.len() { s.slide_to(i, 0, p.line, p.at, p.at) }
-}
-/// The row and the column that a place of the text is drawn at.
-pub fn State.caret_spot(s: State, i: u64, p: codeblood.edit.Place) -> Option<(u64, u64)> {
-    let v = s.views[i]
-    if v.list.is_empty() || p.line >= v.list[0].lines.len() { return if v.list.is_empty() { .None } else { .Some((v.page.rows.len(), 0)) } }
-    let row = v.page.find(v.list, codeblood.page.Anchor { path: v.goal.path.clone(), old: false, line: p.line + 1, into: 0 }) ?? return .None
-    .Some((row, codeblood.patch.between_cols(v.list[0].lines[p.line].text, 0, p.at)))
-}
-
-priv fn State.begin_note(mut s: State, i: u64, row: u64, right: bool, mut c: ui.Cmds<Msg>) {
-    if !s.views[i].goal.path.is_empty() || row >= s.views[i].page.rows.len() { return }
-    let r = s.views[i].page.rows[row]
-    if !(r.kind is .Line) { return }
-    let l = if (right && r.b != codeblood.patch.NONE) || r.a == codeblood.patch.NONE { r.b } else { r.a }
-    let line = s.views[i].list[r.file].lines[l].clone()
-    let (old, no) = codeblood.page.place_of(line)
-    if !s.done_drafting() { return }
-    s.write_note(i, codeblood.memory.Note { path: s.views[i].list[r.file].path.clone(), line: no, old, code: line.text.clone(), words: "" }, mut c)
-}
-/// Opens the box for a note, with what the line has already.
-priv fn State.write_note(mut s: State, i: u64, move note: codeblood.memory.Note, mut c: ui.Cmds<Msg>) {
-    let (no, old) = (note.line, note.old)
-    let d = Draft { view: s.views[i].id, note, new: true, text: codeblood.edit.Text.new("") }
-    for n in s.memory.notes(s.place(s.views[i].goal)) { if n.path == d.note.path && n.line == no && n.old == old {
-        d.note = n.clone()
-        d.text = codeblood.edit.Text.new(n.words)
-        let _ = d.text.do(.Go { way: .Bottom, keep: false })
-        d.new = false
-    } }
-    if s.left_at(d) is .Some(text) { d.text = text }
-    s.draft = .Some(d)
-    c.focus(draft_id())
-}
-
-pub fn State.pull_here(s: State) -> Option<codeblood.github.Pull> { if s.review_here() is .Some(i) { s.views[i].pull.clone() } else { .None } }
-
-// From one time to the next
-
-@derive(std.Json)
-priv struct Kept {
-    priv id: u64
-    priv goal: Goal
-    priv pinned: bool
-    /// What stood on the tab. Earlier versions didn't keep it.
-    @std.Json(default: true, omit_empty)
-    priv title: str
-    @std.Json(default: true, omit_empty)
-    priv kind: Option<TalkKind>
-}
-@derive(std.Json)
-priv struct KeptDesk { priv root: str, priv home: str, priv layout: codeblood.panes.Layout, priv views: Vec<Kept>, priv open: Vec<str> }
-@derive(std.Json)
-priv struct KeptDesks { priv project: str, priv desks: Vec<KeptDesk>, priv next: u64, priv side: bool }
-
-/// Of more worktrees than this the tabs are forgotten.
-const DESKS_MOST: u64 = 60
-
-/// The tabs, the panes and the places in them, of every worktree.
-pub fn State.desk_text(s: State) -> str {
-    if s.project.is_empty() { return "" }
-    let all: Vec<KeptDesk> = []
-    for k in (s.desks.len() - std.num.min(s.desks.len(), DESKS_MOST))..s.desks.len() {
-        let d = s.desks[k]
-        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout, { v => v.label.clone() }), open: d.folders.items_view().to_vec() })
-    }
-    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout, { v => s.label_of(v) }), open: s.folders.items_view().to_vec() })
-    std.json.encode(KeptDesks { project: s.project.clone(), desks: all, next: s.next, side: s.side_shown })
-}
-/// At the next start no shell is there.
-priv fn without(l: codeblood.panes.Layout) -> codeblood.panes.Layout {
-    let out = l.clone()
-    out.close(TERM_TAB)
-    out
-}
-/// `label`: what stands on a tab.
-priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout, label: (View) -> Label) -> Vec<Kept> {
-    let out: Vec<Kept> = []
-    for v in all {
-        if tabs.pane_of(v.id).is_none() { continue }
-        let line = if v.goal.path.is_empty() { v.top.to_u64() + 1 } else if v.text is .Some(t) { t.caret.line + 1 } else { 0 }
-        let l = label(v)
-        // One that was never looked at is where it was.
-        out.push(Kept { title: l.title.clone(), kind: l.kind, id: v.id, goal: if v.list.is_empty() { v.goal.clone() } else { Goal { line, ..v.goal.clone() } }, pinned: v.pinned })
-    }
-    out
-}
-/// Whether there was something to come back to.
-pub fn State.come_back(mut s: State, text: str) -> bool {
-    let all = (try std.json.decode<KeptDesks>(text)).ok() ?? return false
-    if all.project.is_empty() { return false }
-    for d in all.desks {
-        if !d.layout.is_sound() { continue }
-        let folders: std.Set<str> = std.Set.new()
-        for f in d.open { let _ = folders.insert(f.clone()) }
-        s.homes.insert(d.root.clone(), d.home.clone())
-        // The list of pull requests was a tab once, which went by "#".
-        let layout = d.layout.clone()
-        for k in d.views { if k.goal.path == "#" { layout.close(k.id) } }
-        s.desks.push(Desk { root: d.root.clone(), home: d.home.clone(), layout, folders, views: [View { id: k.id, goal: k.goal.clone(), pinned: k.pinned, label: Label { title: k.title.clone(), kind: k.kind } } for k in d.views if k.goal.path != "#"] })
-    }
-    s.next = all.next
-    s.side_shown = all.side
-    s.desk = text.clone()
-    s.turn_to(all.project)
-    s.fill_side()
-    true
 }

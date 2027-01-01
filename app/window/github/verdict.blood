@@ -1,0 +1,32 @@
+/// What one says of a pull request as a whole, and how it is sent.
+namespace codeblood
+
+fn State.turn_verdicts(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.verdicts { s.verdicts = false } else if s.here() is .Some(i) {
+        // From what is said about it to the code: that is what one has an opinion of.
+        if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { if t.pull is .Some(p) { s.visit(Goal { path: "", shown: false, line: 0, ..s.views[i].goal.clone() }, false, .Some(p.clone())) } } }
+        let now = s.review_here() ?? return
+        if s.views[now].number().is_none() { return }
+        if s.verdicts_in != s.views[now].id { s.remark = codeblood.edit.Text.new("") }
+        s.verdicts_in = s.views[now].id
+        s.verdicts = true
+    }
+    s.type_into(mut c)
+}
+fn State.submit(mut s: State, v: codeblood.github.Verdict) {
+    let i = s.review_here() ?? return
+    if s.views[i].pull is .Some(p) { if s.views[i].review is .Some(r) {
+        // Pressed twice it would be there twice.
+        if s.busy.contains(SENDING) || !(v is .Approve) && s.remark.text().trim().is_empty() && s.memory.notes(s.place(s.views[i].goal)).is_empty() { return }
+        if r.tip != p.head {
+            s.verdicts = false
+            s.say("There are newer commits than the ones you have read. They are fetched now")
+            s.load(i)
+            return
+        }
+        let place = s.place(s.views[i].goal)
+        s.verdicts = false
+        s.begin(SENDING)
+        s.jobs.push(.Submit { root: s.views[i].goal.root.clone(), place, pull: p.clone(), tip: r.tip.clone(), verdict: v, notes: s.memory.notes(place), words: s.remark.text().trim(), files: r.files.clone() })
+    } }
+}

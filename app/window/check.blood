@@ -1,0 +1,45 @@
+/// What the tools of a project find in it, and what they can put right.
+namespace codeblood
+
+/// The files that the reviews of a worktree know as changed.
+fn State.changed_in(s: State, root: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in s.views { if v.goal.root == root && v.goal.at().is_empty() { if v.review is .Some(r) { for f in r.files { if !(f.status is .Deleted) && !out.contains(f.path) { out.push(f.path.clone()) } } } } }
+    out
+}
+/// Has the project's tools look at a worktree, once for each state of it. `again`: also when they did.
+fn State.check(mut s: State, root: str, again: bool) {
+    if !s.runs_tools(root) { return }
+    let sign: u64 = 0
+    // The parts of the panel for commits are nothing new.
+    for v in s.views { if v.goal.root == root && v.goal.base is .Branch | .Uncommitted { if v.review is .Some(r) { sign = r.sign } } }
+    if sign == 0 { return }
+    let rest: Vec<str> = []
+    let known = s.checked.find_index({ c => c.root == root })
+    if known is .Some(k) {
+        // When it comes back it is looked again, if there is something new.
+        if s.checked[k].busy || (s.checked[k].sign == sign && !again) { return }
+        s.checked[k].busy = true
+        s.checked[k].sign = sign
+        if !again { if s.checked[k].report is .Some(r) { rest = r.slow.clone() } }
+    } else { s.checked.push(Checked { root: root.clone(), sign, busy: true }) }
+    s.jobs.push(.Check { root: root.clone(), paths: s.changed_in(root), sign, rest, asked: again })
+}
+
+fn State.fix(mut s: State) {
+    let root = s.root()
+    if s.switching == root { return }
+    if !s.memory.trusts(root) {
+        s.say("Trust this branch first, in the list of problems")
+        return
+    }
+    s.begin("Fixing")
+    s.jobs.push(.Fix { root, paths: s.changed_in(root) })
+}
+fn State.trust(mut s: State) {
+    let root = s.root()
+    s.memory.set_trust(root, true)
+    s.memory.set_theirs(s.home(root), s.branch(root), false)
+    s.save()
+    s.check(root, true)
+}

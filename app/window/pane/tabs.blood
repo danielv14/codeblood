@@ -1,0 +1,280 @@
+/// Tabs and panes: what opens where, what gives way, and where a tab lands.
+namespace codeblood
+
+pub fn View.is_dirty(v: View) -> bool { if v.text is .Some(t) { t.changed() } else { false } }
+/// Whether the one can take the tab of the other. What is said about a pull request and its code are two sides of one page.
+/// What a tab is about, when it has more than one side: the changes of a worktree, or a pull request with what is said about it.
+priv fn Goal.page(g: Goal) -> str {
+    if g.topic() is .Some(n) { return codeblood.repo.pull_ref(n) }
+    if !g.path.is_empty() { return "" }
+    match g.base { .Ref { name, .. } => name.clone(), .Commit(_) => "", _ => "changes" }
+}
+/// Whether `to` comes in the tab of this one: as another side of it, or as the next of its kind after one that doesn't stay.
+priv fn State.gives_way(s: State, v: View, to: Goal) -> bool {
+    let page = v.goal.page()
+    !page.is_empty() && page == to.page() || !s.stays(v) && v.goal.kind() == to.kind()
+}
+/// Goes to a place. Its tab comes to the front if there is one. If not, it takes the tab in this pane that gives way to it, or
+/// gets one of its own.
+fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood.github.Pull>) {
+    if goal.root.is_empty() { return }
+    // A file by itself is the one on the disk, which can be written in.
+    if !goal.path.is_empty() && goal.base is .Staged | .Unstaged { goal.base = .Branch }
+    s.turn_to(goal.root)
+    for i in 0..s.views.len() { if s.views[i].goal.same(goal) && !s.has_tab(s.views[i].id) {
+        s.shelve((try s.views.remove(i)).ok() ?? return)
+        break
+    } }
+    for i in 0..s.views.len() { if s.views[i].goal.same(goal) {
+        s.front(s.views[i].id)
+        if keep { s.views[i].pinned = true }
+        s.go_in(i, goal)
+        return
+    } }
+    let v = s.off_shelf(goal) ?? View { id: s.next, goal: goal.clone(), pull: pull.clone() }
+    s.next += 1
+    v.pinned = keep
+    v.goal.line = goal.line
+    v.goal.col = goal.col
+    v.laid = .None
+    let id = v.id
+    let fresh = v.list.is_empty()
+    let pane = s.layout.focused()
+    let taken: Option<u64> = .None
+    for t in pane.tabs { if s.view_at(t) is .Some(i) { if s.gives_way(s.views[i], goal) && !s.views[i].is_dirty() && !s.replies_in(t) { taken = .Some(t) } } }
+    // Another side of a tab that was kept is kept too.
+    if taken is .Some(t) { if s.view_at(t) is .Some(i) { v.pinned = v.pinned || s.views[i].pinned } }
+    s.views.push(move v)
+    let at = if taken is .Some(t) { for k in 0..pane.tabs.len() { if pane.tabs[k] == t { break k } } else { pane.tabs.len() } } else { pane.at + 1 }
+    s.layout.put(id, pane.id, if pane.tabs == [TERM_TAB] { .Left } else { .Middle }, at)
+    if taken is .Some(t) { s.close_view(t) }
+    s.arrange()
+    let i = s.view_at(id) ?? return
+    if goal.topic() is .Some(n) { s.see_topic(n) }
+    let old = s.catch_up(i)
+    if fresh || old { s.load(i) } else {
+        s.go_in(i, goal)
+        s.refresh(i)
+    }
+}
+fn State.has_tab(s: State, id: u64) -> bool { s.layout.pane_of(id).is_some() }
+/// An answer to somebody is being written in this tab. It would go with it.
+priv fn State.replies_in(s: State, id: u64) -> bool { if s.draft is .Some(d) { d.view == id && d.to.is_some() } else { false } }
+fn State.close_view(mut s: State, id: u64) {
+    let i = s.view_at(id) ?? return
+    // A note is kept as it stands, also one on its way to GitHub: it may not arrive. An answer goes with the conversation that it was to.
+    // An answer on its way stays until GitHub has said how it went.
+    let (mine, note, sent) = if s.draft is .Some(d) { (d.view == id, d.to.is_none() && (d.busy || d.text.changed()), d.to.is_some() && d.busy) } else { (false, false, false) }
+    if mine && note { s.keep_note() }
+    let v = (try s.views.remove(i)).ok() ?? return
+    s.layout.close(id)
+    s.untip()
+    // The answer to what it asked for doesn't find it any more.
+    v.loading = false
+    if v.is_dirty() { v.text = .None }
+    v.torn = false
+    if v.goal.path.is_empty() && !v.list.is_empty() || v.goal.topic().is_some() && !v.paper.is_empty() {
+        s.shelve(v)
+    }
+    if mine && !sent { s.draft = .None }
+    s.arrange()
+    if s.here() is .Some(k) { s.wake(k) }
+}
+/// What the pointer rested on is no longer under it, and nobody may tell that it left.
+fn State.untip(mut s: State) {
+    s.rest = .None
+    s.tip = .None
+}
+fn State.front(mut s: State, id: u64) {
+    let was = s.layout.focus
+    s.untip()
+    s.layout.show(id)
+    if id == TERM_TAB { s.term_held = true }
+    s.settle(was)
+    s.arrange()
+    if !s.term_seen() { s.term_held = false }
+    if s.view_at(id) is .Some(i) { if s.views[i].goal.topic() is .Some(n) { s.see_topic(n) } }
+    // Of a worktree that was come back to only the tabs in sight are read at first.
+    if s.view_at(id) is .Some(i) { if s.views[i].list.is_empty() && s.views[i].review.is_none() && !s.views[i].loading { s.load(i) } }
+    if was != s.layout.focus && !(s.side is .Graph | .Hub) { s.side_top = std.f32.min(s.side_top, s.side_most()) }
+    s.unfold_here()
+}
+/// The same again beside it.
+fn State.split_view(mut s: State, side: codeblood.panes.Side) {
+    let i = s.here() ?? return
+    let v = s.views[i].clone()
+    if v.is_dirty() {
+        // There would be two that know different things.
+        s.say("Save it first to have it twice")
+        return
+    }
+    v.id = s.next
+    s.next += 1
+    v.pinned = true
+    s.views[i].pinned = true
+    let id = v.id
+    s.views.push(move v)
+    s.layout.put(id, s.layout.focus, side)
+    s.arrange()
+    s.say("What you open now comes up in the new pane")
+}
+/// Another worktree is in front: the side bar is about that one now.
+fn State.moved(mut s: State, before: str) {
+    let root = s.root()
+    if root.is_empty() { return }
+    let listed = s.trees.any({ t => t.root == root })
+    s.came = if listed { [x.clone() for x in s.came if x != root] } else { [] }
+    if !listed {
+        s.trees = []
+        s.pulls = .None
+        s.issues = .None
+        s.shut_pulls = .None
+        s.shut_issues = .None
+        s.runs = .None
+        s.hunt = Hunt {}
+        s.branches = []
+        s.branches_in = []
+        s.hub = Hub {}
+        s.look_around()
+        // How many wait for a review is told in the side bar, also before the page is opened.
+        if s.hub_here() { s.ask_hub() } else { s.jobs.push(.Pulls { root: root.clone(), after: "" }) }
+    }
+    s.commits_busy = false
+    if !listed && !before.is_empty() || s.names_of != root || s.commits_of != root { s.fill_side() }
+    s.check(root, false)
+}
+/// How wide a tab is with all of its name in sight: about as wide as its letters, for nothing is drawn yet.
+priv fn State.tab_wish(s: State, id: u64) -> f32 {
+    let w: f32 = 0.0
+    for c in s.tab_title(id).chars() { w += match c { 'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | ' ' | '.' | ',' | ':' | ';' | '\'' | '|' | '(' | ')' | '/' | '-' => 4.6, 'm' | 'w' | 'M' | 'W' | '…' => 11.4, _ => if c >= 'A' && c <= 'Z' { 8.8 } else { 7.6 } } }
+    let dirty = if s.view_at(id) is .Some(i) { s.views[i].is_dirty() } else { false }
+    std.f32.ceil(s.z(std.f32.clamp(w, 30.0, TAB_MOST) + 60.0 + (if dirty { 16.0 } else { 0.0 })))
+}
+const TAB_MOST: f32 = 250.0
+/// The tabs of a pane that are shown: from which one, and how wide each is. Long ones give way first. When they can't all be read,
+/// those around the one in front are shown, and the others are in a list beside them.
+pub fn State.tabs_in(s: State, p: codeblood.panes.Pane, room: f32) -> (u64, Vec<f32>) {
+    let all = [s.tab_wish(id) for id in p.tabs]
+    let most = s.z(TAB_MOST + 100.0)
+    let least = s.z(132.0)
+    while most > least {
+        let sum: f32 = 0.0
+        for w in all { sum += std.f32.min(w, most) }
+        if sum <= room - s.z(44.0) { return (0, [std.f32.min(w, most) for w in all]) }
+        most -= 2.0
+    }
+    let inner = std.f32.max(room - s.z(84.0), s.z(44.0))
+    for k in 0..all.len() { all[k] = std.f32.min(std.f32.min(all[k], least), inner) }
+    let sum: f32 = 0.0
+    for w in all { sum += w }
+    if sum <= room - s.z(44.0) || all.is_empty() { return (0, all) }
+    let from = std.num.min(p.at, all.len() - 1)
+    let end = from + 1
+    sum = all[from]
+    while from > 0 && sum + all[from - 1] <= inner {
+        from -= 1
+        sum += all[from]
+    }
+    while end < all.len() && sum + all[end] <= inner {
+        sum += all[end]
+        end += 1
+    }
+    (from, [all[k] for k in from..end])
+}
+/// Where a tab would land if it was let go now: the pane, its side, before which of its tabs, and what to light up.
+pub fn State.landing(s: State, h: Hold) -> Option<(u64, codeblood.panes.Side, u64, codeblood.panes.Rect)> {
+    for (p, r) in s.layout.areas(s.stage()) { if h.x >= r.x && h.x < r.x + r.w && h.y >= r.y && h.y < r.y + s.tabs_h() {
+        let (x, room) = s.tab_row(r)
+        let (from, all) = s.tabs_in(p, room)
+        let (at, left): (u64, f32) = (0, x)
+        while at < all.len() && h.x > left + all[at] * 0.5 {
+            left += all[at]
+            at += 1
+        }
+        let k = from + at
+        return .Some((p.id, .Middle, k, codeblood.panes.Rect { x: left - 1.0, y: r.y, w: 2.0, h: s.tabs_h() }))
+    } }
+    let (pane, side, r) = s.layout.drop_at(s.stage(), h.x, h.y) ?? return .None
+    .Some((pane, side, 0xffff_ffff, r))
+}
+/// What the pointer or a key began in a tab ends when the tab isn't in front any more. The button is let go of over another one
+/// then, and nobody tells.
+priv fn State.let_go(mut s: State) {
+    if s.sweep is .Some((id, _)) { if id != 0 && !s.in_sight(id) { s.sweep = .None } }
+    if s.hover is .Some((id, _)) { if !s.in_sight(id) { s.hover = .None } }
+    if s.hold is .Some(h) { if s.layout.pane_of(h.view).is_none() { s.hold = .None } }
+    if s.verdicts && !(if s.here() is .Some(i) { s.views[i].id == s.verdicts_in } else { false }) { s.verdicts = false }
+}
+/// Tells every view that can be seen where it is. Its page is made anew only when that takes another one: this runs at every step of an
+/// edge that is pulled.
+fn State.arrange(mut s: State) {
+    s.settle(0)
+    s.let_go()
+    for (p, r) in s.layout.areas(s.stage()) {
+        let i = s.view_at(p.shown() ?? continue) ?? continue
+        let above = s.tabs_h() + (if s.views[i].has_bar() { s.bar_h() } else { 0.0 }) + (if s.views[i].w == r.w { s.about_h(s.views[i]) } else { s.about_h(View { w: r.w, ..s.views[i].clone() }) })
+        s.views[i].x = r.x
+        s.views[i].y = r.y + above
+        s.views[i].w = r.w
+        s.views[i].h = std.f32.max(r.h - above, 40.0)
+        if s.views[i].laid != .Some(s.gauge(i)) { s.lay(i) }
+        s.look_for(i, false)
+    }
+    if s.hub_here() { s.hub_hold() }
+}
+fn State.lay_all(mut s: State) { for i in 0..s.views.len() { s.lay(i) } }
+fn State.lay_place(mut s: State, place: str) { for i in 0..s.views.len() { if s.place(s.views[i].goal) == place { s.lay(i) } } }
+
+fn State.to_tab(mut s: State, id: u64, mut c: ui.Cmds<Msg>) {
+    s.front(id)
+    s.term_held = false
+    s.type_into(mut c)
+}
+fn State.shut_tab(mut s: State, id: u64, mut c: ui.Cmds<Msg>) {
+    if id == TERM_TAB {
+        s.term_hide(mut c)
+        return
+    }
+    s.close_tab(id)
+}
+fn State.next_tab(mut s: State, ahead: bool, mut c: ui.Cmds<Msg>) {
+    let p = s.layout.focused()
+    let n = p.tabs.len()
+    if n > 1 { s.front(p.tabs[(p.at + (if ahead { 1 } else { n - 1 })) % n]) }
+    s.type_into(mut c)
+}
+fn State.next_pane(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.term_held { if s.layout.pane_of(TERM_TAB) is .Some(p) { s.layout.focus = p.id } }
+    s.layout.next_pane()
+    s.term_held = false
+    if s.layout.focused().shown() is .Some(id) { s.front(id) }
+    s.type_into(mut c)
+}
+fn State.grab_tab(mut s: State, view: u64, x: f32, y: f32, mut c: ui.Cmds<Msg>) {
+    s.term_held = false
+    s.front(view)
+    s.hold = .Some(Hold { view, x0: x, y0: y, x, y, on: false })
+    s.type_into(mut c)
+}
+fn State.drop_tab(mut s: State) {
+    let h = s.hold ?? return
+    s.hold = .None
+    if !h.on { return }
+    if s.landing(h) is .Some((pane, side, before, _)) {
+        let alone = !(side is .Middle) && s.layout.pane_of(h.view) is .Some(p) && p.id == pane && p.tabs.len() == 1
+        if alone {
+            if h.view == TERM_TAB { return }
+            // The only tab of its pane can't leave it: it is there twice, as with the split button.
+            s.split_view(side)
+            return
+        }
+        let was = s.layout.focus
+        s.layout.put(h.view, pane, side, before)
+        if h.view == TERM_TAB {
+            s.term_keep(true)
+            s.settle(was)
+        }
+        if s.view_at(h.view) is .Some(i) { s.views[i].pinned = true }
+        s.arrange()
+    }
+}

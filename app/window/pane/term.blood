@@ -120,3 +120,18 @@ test "a path from the terminal is one of the worktree" {
     assert within("../x.ts", "/w/a").is_none()
     assert within("src/../../x.ts", "/w/a").is_none()
 }
+
+fn State.grow_term(mut s: State, y: f32) {
+    s.term_tall = false
+    s.term_h = s.h - y
+    s.term_h = s.term_room().h
+    s.arrange()
+}
+fn State.term_keys(mut s: State, move k: ui.terminal.PaneInput, mut c: ui.Cmds<Msg>) {
+    if k is .PointerDown { .. } && !s.term_held {
+        s.term_held = true
+        c.focus(term_id())
+    }
+    if k is .Key(e) { s.answered(e) }
+    s.term_in.push(.Keys(k))
+}

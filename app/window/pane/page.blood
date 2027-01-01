@@ -1,0 +1,261 @@
+/// The page of a view: which files and rows it has, how far it is rolled, and what was read of it.
+namespace codeblood
+
+/// Rows between the top of the pane and a place that was gone to, so that what is before it can be seen.
+pub const ABOVE: u64 = 4
+/// To a line of a review, now or as soon as it is there.
+fn State.to_line(mut s: State, i: u64, a: codeblood.page.Anchor) {
+    if s.views[i].review.is_none() {
+        s.views[i].want = .Some(a.clone())
+        return
+    }
+    // Among the unread ones it may be left out, or only what is new in its file is there.
+    if s.views[i].since && !s.views[i].list.any({ f => f.path == a.path && f.lines.any({ l => codeblood.page.place_of(l) == (a.old, a.line) }) }) {
+        s.views[i].since = false
+        s.choose(i)
+    }
+    for f in s.views[i].list { if f.path == a.path && s.is_shut(s.views[i], f) { turn(mut s.views[i].turned, a.path) } }
+    s.lay(i)
+    if s.views[i].page.find(s.views[i].list, a) is .Some(row) { s.show_row(i, row) }
+}
+/// Chooses which files are on the page, and in what order.
+fn State.choose(mut s: State, i: u64) {
+    if !s.views[i].goal.path.is_empty() { return }
+    let anchor = s.anchor_of(i)
+    let list: Vec<codeblood.patch.FileDiff> = []
+    let groups: Vec<codeblood.order.Group> = []
+    if s.views[i].review is .Some(r) {
+        if s.views[i].since { list = s.unread_in(i, r) }
+        if s.look.smart {
+            // These are few. The order of all was found when they were read, since that takes long.
+            let some = std.mem.replace(mut list, [])
+            for (k, g) in if s.views[i].since { codeblood.order.reading(some) } else { r.order.clone() } {
+                list.push(if s.views[i].since { some[k].clone() } else { r.files[k].clone() })
+                groups.push(g)
+            }
+        } else if !s.views[i].since { list = r.files.clone() }
+    }
+    s.views[i].list = list
+    s.views[i].groups = groups
+    s.hover = .None
+    s.lay_at(i, anchor)
+}
+/// Whether a file on the page shows only what is new since it was read. That is compared with what Git doesn't know, so no part of it can be staged or undone.
+pub fn State.only_new(s: State, v: View, file: u64) -> bool { v.since && !v.list[file].clashes && s.memory.reading(s.place(v.goal), v.list[file]) is .ChangedSince && v.news.any({ f => f.path == v.list[file].path }) }
+/// Whether the review in front shows only what is new in this file, while an undo takes all of it.
+pub fn State.half_shown(s: State, path: str) -> bool {
+    let i = s.review_here() ?? return false
+    for k in 0..s.views[i].list.len() { if s.views[i].list[k].path == path { return s.only_new(s.views[i], k) } }
+    false
+}
+/// What isn't read yet, and of a file that was read before only what is new in it.
+priv fn State.unread_in(s: State, i: u64, r: codeblood.repo.Review) -> Vec<codeblood.patch.FileDiff> {
+    let place = s.place(s.views[i].goal)
+    let out: Vec<codeblood.patch.FileDiff> = []
+    for f in r.files {
+        match s.memory.reading(place, f) {
+            .Unread => out.push(f.clone())
+            .Read => {}
+            .ChangedSince => {
+                // A side is chosen in all of a conflict, so then all of the file is there.
+                let new = f.clone()
+                for x in s.views[i].news { if x.path == f.path && !f.clashes {
+                    new = x.clone()
+                    // It is still the whole diff that is marked as read.
+                    new.print = f.print
+                } }
+                out.push(new)
+            }
+        }
+    }
+    out
+}
+priv fn State.anchor_of(s: State, i: u64) -> Option<codeblood.page.Anchor> { s.views[i].page.anchor(s.views[i].list, (s.views[i].top / s.row()).to_u64()) }
+/// Lays the page anew, for another width or other notes.
+fn State.lay(mut s: State, i: u64) { s.lay_at(i, s.anchor_of(i)) }
+fn State.gauge(s: State, i: u64) -> Gauge {
+    let v = s.views[i]
+    Gauge { split: s.is_split(v), cols: s.columns(v).cols, row: s.row(), draft: s.draft_rows(v), inline: s.look.inline && !v.is_dirty() }
+}
+fn State.lay_at(mut s: State, i: u64, anchor: Option<codeblood.page.Anchor>) {
+    let row = s.row()
+    let into = s.views[i].top - std.f32.floor(s.views[i].top / row) * row
+    let g = s.gauge(i)
+    let shut = [s.is_shut(s.views[i], f) for f in s.views[i].list]
+    let notes = if s.views[i].goal.path.is_empty() { s.memory.notes(s.place(s.views[i].goal)) } else { [] }
+    if s.draft is .Some(d) { if d.view == s.views[i].id && d.to.is_none() { for k in 0..notes.len() { if notes[k].path == d.note.path && notes[k].line == d.note.line && notes[k].old == d.note.old { notes[k].words = "" } } } }
+    s.views[i].page = codeblood.page.build(s.views[i].list, shut, notes, codeblood.page.Shape { split: g.split, cols: g.cols }, s.threads_in(s.views[i]), s.views[i].turned.items_view().to_vec(), [s.picture_rows(s.views[i], f) for f in s.views[i].list], [s.remarks(s.views[i], f.path) for f in s.views[i].list])
+    if g.draft > 0 { if s.draft is .Some(d) { if s.under_line(s.views[i], d) is .Some(at) {
+        let page = std.mem.replace(mut s.views[i].page, codeblood.page.Page {})
+        page.free(at + 1, g.draft, 1)
+        s.views[i].page = move page
+    } } }
+    s.views[i].laid = .Some(g)
+    s.count_hits(i)
+    if anchor is .Some(a) { if s.views[i].page.find(s.views[i].list, a) is .Some(n) { s.views[i].top = n.to_f32() * row + into } }
+    s.scroll_to(i, s.views[i].top)
+}
+fn State.scroll_to(mut s: State, i: u64, y: f32) {
+    s.untip()
+    s.views[i].top = std.f32.clamp(y, 0.0, s.top_most(s.views[i]))
+    s.look_for(i, false)
+    if s.hover is .Some((id, _)) { if id == s.views[i].id { s.hover = s.row_under(i) } }
+}
+/// The row that the pointer is on.
+fn State.row_under(s: State, i: u64) -> Option<(u64, u64)> {
+    let row = s.row_at(i, s.hover_y)
+    if row < s.views[i].page.rows.len() { .Some((s.views[i].id, row)) } else { .None }
+}
+fn State.slide(mut s: State, i: u64, file: u64, dx: f32) {
+    if file >= s.views[i].list.len() { return }
+    s.untip()
+    let to = std.f32.clamp(s.left(s.views[i], file) + dx, 0.0, s.left_most(s.views[i], file))
+    let path = s.views[i].list[file].path.clone()
+    if to > 0.0 { s.views[i].lefts.insert(path, to) } else { let _ = s.views[i].lefts.remove(path) }
+}
+/// Rolls a file sideways no more than is needed to have bytes `a` to `z` of a line in sight, and back to its start when they fit there.
+fn State.slide_to(mut s: State, i: u64, file: u64, line: u64, a: u64, z: u64) {
+    let text = s.views[i].list[file].lines[line].text
+    let (from, to) = (codeblood.patch.between_cols(text, 0, a).to_f32() * s.cell, codeblood.patch.between_cols(text, 0, z).to_f32() * s.cell)
+    let (left, room, air) = (s.left(s.views[i], file), s.columns(s.views[i]).room, AIR * s.cell)
+    let want = if from >= left && to <= left + room { left } else if to + air <= room { 0.0 } else if from < left + air || to - from + air > room { from - air } else { to + air - room }
+    s.slide(i, file, want - left)
+}
+/// To the part of the page that a place on the strip at the right stands for.
+fn State.scroll_to_part(mut s: State, i: u64, y: f32) { s.scroll_to(i, s.strip_to(s.views[i], y)) }
+fn State.show_row(mut s: State, i: u64, row: u64) { s.scroll_to(i, (row - std.num.min(row, ABOVE)).to_f32() * s.row()) }
+fn State.row_at(s: State, i: u64, y: f32) -> u64 { std.f32.max((s.views[i].top + y) / s.row(), 0.0).to_u64() }
+/// The file whose header stands at the top of the pane.
+pub fn State.file_at_top(s: State, i: u64) -> u64 { s.views[i].page.file_at((s.views[i].top / s.row()).to_u64()) }
+/// How far down the header of a file is.
+fn State.head_y(s: State, i: u64, f: u64) -> f32 { s.views[i].page.heads[f].to_f32() * s.row() }
+/// The header of a file that was closed or opened stays where it can be seen.
+fn State.hold_head(mut s: State, i: u64, f: u64) {
+    if f >= s.views[i].page.heads.len() { return }
+    let y = s.head_y(i, f)
+    if y < s.views[i].top { s.scroll_to(i, y) }
+}
+/// To the line that a goal names, when it names one.
+fn State.go_in(mut s: State, i: u64, g: Goal) {
+    if g.is_chart() { return }
+    if g.line == 0 || s.views[i].list.is_empty() { return }
+    if !g.path.is_empty() {
+        if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
+            let line = std.num.min(g.line, t.lines.len()) - 1
+            let _ = t.do(.To { place: codeblood.edit.Place { line, at: unit_to_byte(t.lines[line], std.num.max(g.col, 1) - 1) }, keep: false })
+            s.views[i].text = .Some(move t)
+        }
+        if s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path: g.path.clone(), old: false, line: g.line, into: 0 }) is .Some(row) {
+            // What is in sight already stays where it is.
+            let y = row.to_f32() * s.row()
+            if y < s.views[i].top + s.row() * 3.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
+            let l = s.views[i].page.rows[row].a
+            if l < s.views[i].list[0].lines.len() {
+                let at = unit_to_byte(s.views[i].list[0].lines[l].text, std.num.max(g.col, 1) - 1)
+                s.slide_to(i, 0, l, at, at)
+            }
+        }
+        return
+    }
+    // A review remembers where in which file: `col` is the row there.
+    s.scroll_to(i, (g.line - 1).to_f32())
+}
+/// `print`: of the file as it was when somebody asked. Another one has other hunks.
+fn State.reveal(mut s: State, i: u64, path: str, hunk: u64, print: u64, text: str) {
+    let k = s.views[i].list.find_index({ f => f.path == path && f.print == print }) ?? return
+    let anchor = s.anchor_of(i)
+    // What is kept has to show them too, for the next time that the files are chosen.
+    let new = s.only_new(s.views[i], k)
+    if new { for f in mut s.views[i].news { if f.path == path { f.reveal(hunk, text) } } } else if std.mem.replace(mut s.views[i].review, .None) is .Some(r) {
+        for f in mut r.files { if f.path == path { f.reveal(hunk, text) } }
+        s.views[i].review = .Some(move r)
+    }
+    s.views[i].list[k].reveal(hunk, text)
+    s.hover = .None
+    s.lay_at(i, anchor)
+}
+/// Marks a file as read, or takes the mark away.
+fn State.mark(mut s: State, i: u64, f: u64) {
+    if !s.views[i].goal.path.is_empty() || s.views[i].goal.is_part() || f >= s.views[i].list.len() { return }
+    let g = s.views[i].goal.clone()
+    let place = s.place(g)
+    let x = s.views[i].list[f].clone()
+    let yes = !(s.memory.reading(place, x) is .Read)
+    s.memory.set_read(place, x, yes)
+    let _ = s.views[i].turned.remove(x.path)
+    s.save()
+    if yes { s.jobs.push(.Keep { place: place.clone(), root: g.root.clone(), base: g.base.clone(), path: x.path.clone(), was: if x.status is .Renamed(from) { from.clone() } else { "" }, print: x.print }) }
+    s.lay_place(place)
+    s.hold_head(i, f)
+}
+fn State.to_unread(mut s: State, i: u64, from: u64) {
+    let n = s.views[i].list.len()
+    let place = s.place(s.views[i].goal)
+    for k in 1..=n {
+        let f = (from + k) % n
+        if !(s.memory.reading(place, s.views[i].list[f]) is .Read) {
+            s.scroll_to(i, s.head_y(i, f))
+            return
+        }
+    }
+    s.say("That was all of it")
+}
+/// The rows of a file on the page: the first, and the one after the last.
+priv fn span_of(p: codeblood.page.Page, file: u64) -> (u64, u64) { (p.heads[file], if file + 1 < p.heads.len() { p.heads[file + 1] } else { p.rows.len() }) }
+/// The highest and the lowest place that something is pulled to. At the lowest the last line is at the lower edge. In a review it is
+/// the file that it began in, since what is chosen ends there.
+fn State.pull_room(s: State, i: u64) -> (f32, f32) {
+    let v = s.views[i]
+    let (a, z) = (0u64, v.page.rows.len() + 1)
+    if v.text.is_none() { if s.picked is .Some(p) { if p.view == v.id && p.file < v.page.heads.len() {
+        let (b, e) = span_of(v.page, p.file)
+        a = b
+        if p.file + 1 < v.page.heads.len() { z = e }
+    } } }
+    (std.f32.min(a.to_f32() * s.row(), v.top), std.f32.min(std.f32.max(z.to_f32() * s.row() - v.h, v.top), s.top_most(v)))
+}
+
+fn State.turn_since(mut s: State) {
+    let i = s.review_here() ?? return
+    if s.views[i].goal.is_part() { return }
+    s.views[i].since = !s.views[i].since
+    s.views[i].top = 0.0
+    s.choose(i)
+}
+fn State.roll_page(mut s: State, view: u64, dy: f32) {
+    if s.view_at(view) is .Some(i) {
+        if s.views[i].goal.topic().is_none() { s.scroll_to(i, s.views[i].top + dy) } else {
+            // Only the window knows how far it is rolled.
+            s.talk_roll = .Some((view, dy + (if s.talk_roll is .Some((v, had)) { if v == view { had } else { 0.0 } } else { 0.0 })))
+        }
+    }
+}
+fn State.next_change(mut s: State, down: bool) {
+    let i = s.here() ?? return
+    let here = (s.views[i].top / s.row()).to_u64() + ABOVE
+    if s.views[i].page.next_change(s.views[i].list, here, down) is .Some(row) { s.show_row(i, row) } else if !down { s.scroll_to(i, 0.0) }
+}
+fn State.next_file(mut s: State, down: bool) {
+    let i = s.here() ?? return
+    let f = s.file_at_top(i)
+    let n = s.views[i].page.heads.len()
+    if f >= n || (down && f + 1 == n) { return }
+    // Back goes to the top of this file first.
+    let to = if down { f + 1 } else if s.views[i].top > s.head_y(i, f) || f == 0 { f } else { f - 1 }
+    s.scroll_to(i, s.head_y(i, to))
+}
+fn State.fold_file(mut s: State, view: u64, file: u64) {
+    let i = s.view_at(view) ?? return
+    if !s.views[i].goal.path.is_empty() || file >= s.views[i].list.len() { return }
+    let path = s.views[i].list[file].path.clone()
+    turn(mut s.views[i].turned, path)
+    s.lay(i)
+    s.hold_head(i, file)
+}
+fn State.read_on(mut s: State) {
+    let i = s.here() ?? return
+    if !s.views[i].goal.path.is_empty() || s.views[i].goal.is_part() || s.views[i].list.is_empty() { return }
+    let f = s.file_at_top(i)
+    if !(s.memory.reading(s.place(s.views[i].goal), s.views[i].list[f]) is .Read) { s.mark(i, f) }
+    s.to_unread(i, f)
+}

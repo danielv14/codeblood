@@ -1,0 +1,52 @@
+/// Notes in the code: writing one, and what is done with those that are there.
+namespace codeblood
+
+fn State.begin_note(mut s: State, i: u64, row: u64, right: bool, mut c: ui.Cmds<Msg>) {
+    if !s.views[i].goal.path.is_empty() || row >= s.views[i].page.rows.len() { return }
+    let r = s.views[i].page.rows[row]
+    if !(r.kind is .Line) { return }
+    let l = if (right && r.b != codeblood.patch.NONE) || r.a == codeblood.patch.NONE { r.b } else { r.a }
+    let line = s.views[i].list[r.file].lines[l].clone()
+    let (old, no) = codeblood.page.place_of(line)
+    if !s.done_drafting() { return }
+    s.write_note(i, codeblood.memory.Note { path: s.views[i].list[r.file].path.clone(), line: no, old, code: line.text.clone(), words: "" }, mut c)
+}
+/// Opens the box for a note, with what the line has already.
+fn State.write_note(mut s: State, i: u64, move note: codeblood.memory.Note, mut c: ui.Cmds<Msg>) {
+    let (no, old) = (note.line, note.old)
+    let d = Draft { view: s.views[i].id, note, new: true, text: codeblood.edit.Text.new("") }
+    for n in s.memory.notes(s.place(s.views[i].goal)) { if n.path == d.note.path && n.line == no && n.old == old {
+        d.note = n.clone()
+        d.text = codeblood.edit.Text.new(n.words)
+        let _ = d.text.do(.Go { way: .Bottom, keep: false })
+        d.new = false
+    } }
+    if s.left_at(d) is .Some(text) { d.text = text }
+    s.draft = .Some(d)
+    c.focus(draft_id())
+}
+
+fn State.ask_note_drop(mut s: State, view: u64, note: u64) {
+    if s.view_at(view) is .Some(i) {
+        let place = s.place(s.views[i].goal)
+        let all = s.memory.notes(place)
+        if note < all.len() { s.put(Ask { name: "Delete this note?", more: all[note].words.split("\n")[0].clone(), yes: "Delete", what: .Note { place, note: all[note].clone() } }) }
+    }
+}
+fn State.copy_notes(mut s: State) {
+    let i = s.review_here() ?? return
+    let place = s.place(s.views[i].goal)
+    let n = s.memory.notes(place).len()
+    if n == 0 {
+        s.say("No notes yet. Click a line number to write one")
+        return
+    }
+    s.copied = s.memory.as_message(place, s.title(s.views[i]))
+    s.say("${count(n, "note")} copied. Paste them into Claude")
+}
+fn State.ask_notes_drop(mut s: State) {
+    let i = s.review_here() ?? return
+    let place = s.place(s.views[i].goal)
+    let n = s.memory.notes(place).len()
+    if n == 0 { s.say("There are no notes here") } else { s.put(Ask { name: if n == 1 { "Delete the note here?" } else { "Delete all $n notes here?" }, more: "They can't be brought back.", yes: "Delete", what: .Notes(place) }) }
+}

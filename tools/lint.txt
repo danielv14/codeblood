@@ -15,5 +15,6 @@ system/term/term_tests.blood lint[sleep_in_test] (codeblood.term.a shell starts 
 system/tools/tools.blood lint[silent_try_discard] (codeblood.tools.hand)
 window/github/topic.blood lint[clone_in_loop] (codeblood.State.take_topic)
 window/over/menus.blood lint[shadowed_param] (codeblood.State.things_to_do)
+window/pane/pointer.blood lint[bool_param_flag] (codeblood.State.press)
 window/side/send.blood lint[bool_param_flag] (codeblood.State.sent)
 window/work.blood lint[shadowed_param] (codeblood.work)

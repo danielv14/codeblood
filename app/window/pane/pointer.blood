@@ -1,0 +1,390 @@
+/// The pointer in the code: what is under it, what is chosen with it, and what it does where it rests.
+namespace codeblood
+
+/// How long the pointer rests on a name before it is asked about.
+const REST_NS: u64 = 450_000_000
+/// How often the code rolls when something is pulled over its edge.
+const ROLL_NS: u64 = 16_000_000
+/// So near the edge counts as beyond it, since there is nothing under it when the window fills the screen.
+const RIM: f32 = 4.0
+/// How soon a second press counts as a double one.
+const DOUBLE_NS: u64 = 700_000_000
+/// The name at the caret, or the one that was pressed.
+fn State.word_here(s: State, i: u64) -> Option<Word> {
+    if s.views[i].text is .Some(t) {
+        let l = t.lines[t.caret.line]
+        let at = if codeblood.find.name_at(l, t.caret.at).is_none() && t.caret.at > 0 { t.caret.at - 1 } else { t.caret.at }
+        let (a, z) = codeblood.find.name_at(l, at) ?? return .None
+        // `const` is no name of anything.
+        if t.caret.line < s.views[i].list[0].lines.len() { for r in s.views[i].list[0].lines[t.caret.line].runs { if r.end.to_u64() > a { if r.tone is .Keyword { return .None } else { break } } } }
+        return .Some(Word { name: l[a..z].clone(), path: s.views[i].goal.path.clone(), line: t.caret.line + 1, col: byte_to_unit(l, a) + 1 })
+    }
+    s.views[i].word.clone()
+}
+/// What stands at a place in the pane: the line of its file, whether the pointer is before the code, and the byte in it.
+@derive(Copy)
+priv struct Under { priv row: u64, priv file: u64, priv line: u64, priv margin: bool, priv right: bool, priv at: u64 }
+priv fn State.under(s: State, i: u64, x: f32, y: f32) -> Option<Under> {
+    let row = s.row_at(i, y)
+    if row >= s.views[i].page.rows.len() { return .None }
+    let r = s.views[i].page.rows[row]
+    if !(r.kind is .Line) { return .None }
+    let k = s.columns(s.views[i])
+    let right = k.half > 0.0 && x >= k.half
+    let l = if right { r.b } else { r.a }
+    if l == codeblood.patch.NONE { if k.half > 0.0 { return .None } else { l = r.b } }
+    if l == codeblood.patch.NONE { return .None }
+    let from = if right { k.half + k.code } else { k.code }
+    let col = std.f32.max(std.f32.round((std.f32.max(x - from, 0.0) + s.left(s.views[i], r.file)) / s.cell), 0.0).to_u64()
+    let line = s.views[i].list[r.file].lines[l]
+    .Some(Under { row, file: r.file, line: l, margin: x < from - 4.0, right, at: codeblood.patch.byte_at(line.text, col) })
+}
+/// The name under the pointer, and with `col` 0 when it is in a line that is gone.
+priv fn State.word_at(s: State, i: u64, x: f32, y: f32) -> Option<Word> {
+    let u = s.under(i, x - s.cell * 0.5, y) ?? return .None
+    if u.margin { return .None }
+    let f = s.views[i].list[u.file]
+    let line = f.lines[u.line]
+    let (a, z) = codeblood.find.name_at(line.text, u.at) ?? return .None
+    // `const` is no name of anything.
+    for r in line.runs { if r.end.to_u64() > a { if r.tone is .Keyword { return .None } else { break } } }
+    .Some(Word { name: line.text[a..z].clone(), path: f.path.clone(), line: line.new, old: line.old, col: if line.kind is .Gone { 0 } else { byte_to_unit(line.text, a) + 1 } })
+}
+/// The place in the text of a file. Beside its lines it is the nearest one.
+fn State.place_at(s: State, i: u64, x: f32, y: f32) -> Option<codeblood.edit.Place> {
+    let k = s.columns(s.views[i])
+    if s.under(i, std.f32.max(x, k.code), y) is .Some(u) {
+        // A line that is gone has no number in the text.
+        let n = s.views[i].list[0].lines[u.line].new
+        return if n == 0 { .None } else { .Some(codeblood.edit.Place { line: n - 1, at: u.at }) }
+    }
+    let t = s.views[i].text.clone() ?? return .None
+    .Some(if y < s.row() * 2.0 { codeblood.edit.Place {} } else { codeblood.edit.Place { line: t.lines.len() - 1, at: t.lines[t.lines.len() - 1].len() } })
+}
+/// Whether the pointer is over the code, where something can be let go: not over the name of the file or the map.
+fn State.on_code(s: State, i: u64, x: f32, y: f32) -> bool {
+    let v = s.views[i]
+    x >= 0.0 && x < v.w && y >= (if v.page.heads.is_empty() { 0.0 } else { s.row() * 2.0 }) && y < v.h && !s.on_map(v, x)
+}
+/// How far the pointer is over the edge of the code, to the right and down, as long as there is more to roll to.
+fn State.beyond(s: State, i: u64, x: f32, y: f32) -> (f32, f32) {
+    let v = s.views[i]
+    // The name of the file lies over the upper lines.
+    let over = if v.page.heads.is_empty() { 0.0 } else { s.row() * 2.0 }
+    let (least, most) = s.pull_room(i)
+    let dy = if y < over && v.top > least { y - over } else if y > v.h - RIM && v.top < most { y - v.h + RIM } else { 0.0 }
+    if v.text.is_none() { return (0.0, dy) }
+    let (code, left) = (s.columns(v).code, s.left(v, 0))
+    let end = v.w - RIM
+    (if x < code && left > 0.0 { x - code } else if x > end && left < s.left_most(v, 0) { x - end } else { 0.0 }, dy)
+}
+/// How fast that is, in points each second: as in VS Code, the faster the further out. `one`: a line or a letter, and `room`: what is in
+/// sight.
+fn pace(far: f32, one: f32, room: f32) -> f32 {
+    let (n, all) = (std.f32.abs(far) / one, room / one)
+    let fast = if n <= 1.5 { std.f32.max(30.0, all * (1.0 + n)) } else if n <= 3.0 { std.f32.max(60.0, all * (2.0 + n)) } else { std.f32.max(200.0, all * (7.0 + n)) }
+    (if far < 0.0 { -fast } else { fast }) * one
+}
+/// Pulls the box to the pointer, also where the lines are shorter.
+fn State.frame_to(mut s: State, i: u64, x: f32, y: f32) {
+    let (from, p) = (s.frame ?? return, s.place_at(i, x, y) ?? return)
+    let col = std.f32.round((std.f32.max(x - s.columns(s.views[i]).code, 0.0) + s.left(s.views[i], 0)) / s.cell).to_u64()
+    s.write(i, .Block { from, to: (p.line, col) })
+}
+fn State.unhand(mut s: State) {
+    s.sweep = .None
+    s.pulled = .None
+    s.frame = .None
+    s.carry = .None
+}
+/// The word at a place, or its line.
+priv fn State.unit_at(s: State, i: u64, u: Under, line: bool) -> (codeblood.edit.Place, codeblood.edit.Place) {
+    let text = s.views[i].list[u.file].lines[u.line].text
+    let (a, z) = if line { (0u64, text.len()) } else { codeblood.edit.word_in(text, u.at) }
+    (codeblood.edit.Place { line: u.line, at: a }, codeblood.edit.Place { line: u.line, at: z })
+}
+/// Chooses code that can only be read, as far as the pointer. It stays in the file, and on the side, where it began.
+/// The line in a row of the page that something was chosen on the side of; none where no code is.
+priv fn line_of(r: codeblood.page.Row, p: Picked, split: bool) -> Option<u64> {
+    if !(r.kind is .Line) { return .None }
+    let l = if p.right { r.b } else { r.a }
+    if l == codeblood.patch.NONE && !split { l = r.b }
+    if l == codeblood.patch.NONE { .None } else { .Some(l) }
+}
+/// Where what is chosen ends when the pointer is on a row without code, or beyond the file: at the code next to it, on the side that
+/// it was pulled from.
+priv fn State.end_near(s: State, i: u64, p: Picked, row: u64) -> Option<codeblood.edit.Place> {
+    let (first, end) = span_of(s.views[i].page, p.file)
+    let split = s.columns(s.views[i]).half > 0.0
+    let rows = s.views[i].page.rows
+    let begun = for n in first..end { if line_of(rows[n], p, split) == .Some(p.from.line) { break n } } else { first }
+    if row > begun {
+        for k in 0..std.num.min(row + 1, end) - begun { if line_of(rows[std.num.min(row, end - 1) - k], p, split) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: s.views[i].list[p.file].lines[l].text.len() }) } }
+    } else { for n in std.num.max(row, first)..begun + 1 { if line_of(rows[n], p, split) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: 0 }) } } }
+    .None
+}
+fn State.pick_to(mut s: State, i: u64, x: f32, y: f32) {
+    let p = s.picked.clone() ?? return
+    if p.view != s.views[i].id || p.file >= s.views[i].list.len() { return }
+    let k = s.columns(s.views[i])
+    let (first, end) = span_of(s.views[i].page, p.file)
+    let row = s.row_at(i, y)
+    if row < first || row >= end || line_of(s.views[i].page.rows[row], p, k.half > 0.0).is_none() {
+        let to = s.end_near(i, p, row) ?? return
+        let (from, to) = if p.grip is .Some(g) { codeblood.edit.stretch((g.0, g.1), (to, to), to) } else { (p.from, to) }
+        s.picked = .Some(Picked { from, to, ..p })
+        return
+    }
+    let from = if p.right { k.half + k.code } else { k.code }
+    let least = std.f32.max(x, from)
+    let u = s.under(i, if k.half > 0.0 && !p.right { std.f32.min(least, k.half - 1.0) } else { least }, y) ?? return
+    if u.file != p.file { return }
+    let to = codeblood.edit.Place { line: u.line, at: u.at }
+    if p.grip is .Some((a, z, lines)) {
+        let (from, end) = codeblood.edit.stretch((a, z), s.unit_at(i, u, lines), to)
+        s.picked = .Some(Picked { from, to: end, ..p })
+    } else { s.picked = .Some(Picked { to, ..p }) }
+}
+fn State.press(mut s: State, view: u64, x: f32, y: f32, clicks: u32, follow: bool, keep: bool, mut c: ui.Cmds<Msg>) {
+    s.tip = .None
+    s.rest = .None
+    s.front(view)
+    s.term_held = false
+    let i = s.here() ?? return
+    let row = s.row_at(i, y)
+    let v = s.views[i].id
+    let strip = x > s.views[i].w - RULER - 2.0 && s.views[i].page.rows.len().to_f32() * s.row() > s.views[i].h
+    let map = !strip && s.on_map(s.views[i], x)
+    s.sweep = .Some((v, strip || map))
+    s.map_hold = .None
+    if map {
+        s.press_map(i, y)
+        return
+    }
+    if strip {
+        s.scroll_to_part(i, y)
+        return
+    }
+    s.picked = .None
+    let writes = s.views[i].text.is_some()
+    if row < s.views[i].page.rows.len() {
+        let r = s.views[i].page.rows[row]
+        if r.kind is .Fold {
+            let g = s.views[i].goal.clone()
+            s.jobs.push(.Fill { view: v, root: g.root.clone(), at: g.at(), path: s.views[i].list[r.file].path.clone(), hunk: r.a, print: s.views[i].list[r.file].print })
+            return
+        }
+        if r.kind is .Said {
+            s.press_said(i, r.a)
+            return
+        }
+    }
+    let word = s.word_at(i, x, y)
+    s.views[i].word = word.clone()
+    if writes {
+        let p = s.place_at(i, x, y) ?? return
+        // At the number of a line it is the line that is pressed.
+        let margin = if s.under(i, x, y) is .Some(u) { u.margin } else { false }
+        if !margin && clicks == 1 && !keep && !follow { if s.views[i].text is .Some(t) { if !t.is_many() && t.caret != t.mark && t.holds(p) {
+            s.carry = .Some(Carry { from: p })
+            s.type_into(mut c)
+            return
+        } } }
+        s.write(i, if margin && !keep { .Line(p) } else { clicked(p, clicks, keep) })
+        if follow && word.is_some() { s.ask_places(true) }
+        s.type_into(mut c)
+        return
+    }
+    if follow && word.is_some() {
+        s.ask_places(true)
+        return
+    }
+    if s.under(i, x, y) is .Some(u) {
+        if !u.margin {
+            let at = codeblood.edit.Place { line: u.line, at: u.at }
+            let (from, to) = if clicks >= 2 { s.unit_at(i, u, clicks >= 3) } else { (at, at) }
+            s.picked = .Some(Picked { view: v, file: u.file, print: s.views[i].list[u.file].print, right: u.right, from, to, grip: if clicks >= 2 { .Some((from, to, clicks >= 3)) } else { .None } })
+        }
+        if u.margin && s.views[i].goal.path.is_empty() { s.begin_note(i, u.row, u.right, mut c) }
+    }
+}
+/// For the name and the line at a place in the pane. In a file the caret goes there, unless something is chosen.
+fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
+    if s.on_map(s.views[i], x) {
+        s.menu = .Some(Menu { x: s.views[i].x + x, y: s.views[i].y + y, all: [Item { label: "Hide the minimap", sign: .Some(.Map), msg: .SetLook(codeblood.look.Look { map: false, ..s.look.clone() }) }] })
+        return
+    }
+    let u = s.under(i, x, y) ?? return
+    let v = s.views[i].id
+    let f = s.views[i].list[u.file]
+    let (path, l) = (f.path.clone(), f.lines[u.line].clone())
+    let g = Goal { path: path.clone(), ..s.views[i].goal.clone() }
+    let (_, line) = codeblood.page.place_of(l)
+    let (own, gone) = (!s.views[i].goal.path.is_empty(), l.kind is .Gone)
+    // What is chosen stays so when it is pressed on, and else the caret goes there.
+    if s.views[i].text is .Some(t) { if s.place_at(i, x, y) is .Some(p) { if !t.holds(p) { s.write(i, .To { place: p, keep: false }) } } }
+    let chosen = if s.views[i].text is .Some(t) { !t.chosen().is_empty() } else { false }
+    let word = s.word_at(i, x, y)
+    s.views[i].word = word.clone()
+    let same = s.same_as(s.views[i]).text
+    // Two clicks choose a name, and it is one all the same.
+    let named = if word is .Some(w) { !chosen || w.name == same } else { false }
+    let all: Vec<Item> = []
+    let picked = s.picked_in(s.views[i]).is_some()
+    if chosen || picked { all.push(Item { label: "Copy", right: key("C"), group: "copy", msg: .Copy }) }
+    if chosen {
+        all.push(Item { label: "Cut", right: key("X"), group: "cut", msg: .Cut })
+    }
+    if s.views[i].text.is_some() { all.push(Item { label: "Paste", right: key("V"), group: "paste", msg: .Paste }) }
+    if s.views[i].text.is_some() && !same.is_empty() && !s.drafting() {
+        all.push(Item { label: "Select all occurrences", right: key("⇧L"), group: "every", msg: .Type(.Every) })
+        all.push(Item { label: "Select next occurrence", right: key("D"), group: "next", msg: .Type(.Next) })
+    }
+    if s.in_code() {
+        let n = if s.views[i].text is .Some(t) { t.count_rows() } else { 1 }
+        let what = if n > 1 { "$n lines" } else { "the line" }
+        all.push(Item { label: "Comment or uncomment", right: key("/"), group: "comment", msg: .Comment })
+        all.push(Item { label: "Duplicate $what", right: if std.os.macos() { "⌥⇧↓" } else { "Alt ⇧↓" }, group: "twice", msg: .Type(.Twice(true)) })
+        all.push(Item { label: "Delete $what", right: key("⇧K"), group: "drop", msg: .Type(.Drop) })
+    }
+    if named {
+        all.push(Item { label: "Go to definition", right: "F12", group: "define", msg: .Define })
+        all.push(Item { label: "Find all references", right: "⇧F12", group: "refer", msg: .Refer })
+    }
+    if !own {
+        all.push(Item { label: "Write a note here", right: "C", group: "note", msg: .NoteAt { view: v, row: u.row, right: u.right } })
+        if !gone { all.push(Item { label: "Open the file here", group: "open", msg: .Open { path: path.clone(), line, col: byte_to_unit(l.text, u.at) + 1 } }) }
+    }
+    all.push(Item { label: "Copy path and line", right: if own { "" } else { "Y" }, group: "path", msg: .CopyText("$path:$line") })
+    if g.is_here() && !gone { all.push(Item { label: "Open in VS Code", right: if own { "" } else { "V" }, group: "open", msg: .Browse(elsewhere(g, line)) }) }
+    s.menu = .Some(Menu { x: s.views[i].x + x, y: s.views[i].y + y, all })
+}
+/// What the tools found wrong in the line of a name.
+fn State.wrong_at(s: State, g: Goal, w: Word) -> str {
+    let out: Vec<str> = []
+    if w.line > 0 { for p in s.problems(g, w.path) { if p.line == w.line && !(p.grave is .Form) { out.append_move(broken("${p.words}  (${p.by})", 84)) } } }
+    std.text.join(out, "\n")
+}
+fn State.over(mut s: State, view: u64, x: f32, y: f32) {
+    let i = s.view_at(view) ?? return
+    s.hover_y = y
+    s.hover = s.row_under(i)
+    let g = s.views[i].goal
+    let word: Option<Word> = if g.at().is_empty() && s.runs_tools(g.root) && !g.shown { s.word_at(i, x, y) } else { .None }
+    let w = word ?? {
+        s.rest = .None
+        s.tip = .None
+        return
+    }
+    if s.tip is .Some(t) { if t.word == w { return } }
+    s.tip = .None
+    if s.rest is .Some(r) { if r.word == w { return } }
+    if w.col == 0 || !codeblood.talk.knows(w.path) && s.wrong_at(s.views[i].goal, w).is_empty() { return }
+    s.rest = .Some(Rest { view, word: w, x: s.views[i].x + x, y: s.views[i].y + (std.f32.floor((s.views[i].top + y) / s.row()) * s.row() - s.views[i].top), due: s.clock + REST_NS })
+}
+
+fn State.plant(mut s: State, view: u64, x: f32, y: f32, clicks: u32, mut c: ui.Cmds<Msg>) {
+    s.untip()
+    s.front(view)
+    s.term_held = false
+    s.send_held = false
+    let i = s.here() ?? return
+    if s.place_at(i, x, y) is .Some(p) {
+        let had = if s.views[i].text is .Some(t) { t.carets().len() } else { 0 }
+        s.write(i, if clicks >= 2 { .Last(p, clicks >= 3) } else { .Also(p) })
+        // One that came is pulled on. One that went is not.
+        s.sweep = if clicks >= 2 || (if s.views[i].text is .Some(t) { t.carets().len() > had } else { false }) { .Some((view, false)) } else { .None }
+    }
+    s.type_into(mut c)
+}
+fn State.begin_frame(mut s: State, view: u64, x: f32, y: f32, mut c: ui.Cmds<Msg>) {
+    s.untip()
+    s.front(view)
+    s.term_held = false
+    s.send_held = false
+    let i = s.here() ?? return
+    if s.views[i].text is .Some(t) {
+        // From the caret that is there, as the other ways to choose with Shift.
+        s.frame = .Some((t.mark.line, codeblood.patch.width(t.lines[t.mark.line][0..t.mark.at].clone())))
+        s.sweep = .Some((view, false))
+        s.frame_to(i, x, y)
+    }
+    s.type_into(mut c)
+}
+fn State.sweep_to(mut s: State, view: u64, x: f32, y: f32) {
+    if s.view_at(view) is .Some(i) {
+        if s.sweep is .Some((_, true)) {
+            if s.map_hold.is_some() { s.pull_map(i, y) } else { s.scroll_to_part(i, y) }
+            return
+        }
+        s.hover_y = y
+        s.hover = s.row_under(i)
+        let (dx, dy) = s.beyond(i, x, y)
+        if dx == 0.0 && dy == 0.0 { s.pulled = .None } else {
+            let (last, due) = if s.pulled is .Some(p) { (p.last, p.due) } else { (s.clock, s.clock) }
+            s.pulled = .Some(Pulled { view, x, y, last, due })
+        }
+        if s.carry is .Some(was) {
+            let to: Option<codeblood.edit.Place> = if s.on_code(i, x, y) { s.place_at(i, x, y) } else { .None }
+            if to != .Some(was.from) || was.gone { s.carry = .Some(Carry { to, gone: true, ..was }) }
+            return
+        }
+        // What rolls in is chosen as it comes, and no more than can be seen.
+        let near = if dy < 0.0 { y - dy } else if dy > 0.0 { s.views[i].h - 1.0 } else { y }
+        if s.frame.is_some() { s.frame_to(i, x, near) } else if s.views[i].text.is_some() { if s.place_at(i, x, near) is .Some(p) { s.write(i, .Pull(p)) } } else { s.pick_to(i, x, near) }
+    }
+}
+fn State.roll_on(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.pulled is .Some(p) {
+        let .Some(i) = s.view_at(p.view) else {
+            s.pulled = .None
+            return
+        }
+        if s.sweep.is_none() {
+            s.pulled = .None
+            return
+        }
+        let (dx, dy) = s.beyond(i, p.x, p.y)
+        // A window that was busy doesn't leap.
+        let past = std.num.min(s.clock - std.num.min(p.last, s.clock), ROLL_NS * 4).to_f32() / 1_000_000_000.0
+        if dy != 0.0 { s.scroll_to(i, std.f32.clamp(s.views[i].top + pace(dy, s.row(), s.views[i].h) * past, s.pull_room(i).0, s.pull_room(i).1)) }
+        if dx != 0.0 { s.slide(i, 0, pace(dx, s.cell, s.columns(s.views[i]).room) * 0.5 * past) }
+        s.pulled = .Some(Pulled { last: s.clock, due: s.clock + ROLL_NS, ..p })
+        heed(mut s, .Sweep { view: p.view, x: p.x, y: p.y }, mut c)
+    }
+}
+fn State.let_pulled(mut s: State, copy: bool) {
+    let held = s.carry
+    let view = if s.sweep is .Some((v, _)) { v } else { 0 }
+    s.unhand()
+    if held is .Some(was) { if s.view_at(view) is .Some(i) { if s.views[i].text is .Some(t) {
+        // Let go outside the code, nothing comes of it.
+        if was.gone && was.to.is_none() { return }
+        // Let go where it was pressed, it was only a press.
+        let p = was.to ?? was.from
+        let (a, z) = t.span()
+        if !was.gone || p != a && p != z && t.holds(p) { s.write(i, .To { place: p, keep: false }) } else {
+            s.write(i, .Carry { to: p, copy })
+        }
+    } } }
+}
+fn State.menu_at(mut s: State, view: u64, x: f32, y: f32, mut c: ui.Cmds<Msg>) {
+    s.untip()
+    s.front(view)
+    s.term_held = false
+    s.send_held = false
+    s.type_into(mut c)
+    if s.view_at(view) is .Some(i) { s.open_menu(i, x, y) }
+}
+fn State.point_at(mut s: State, move words: str, move keys: str, at: ui.Rect, x: f32, y: f32) {
+    // A row hears of the pointer also while it is on a button in it, and the button is what it is about.
+    if s.hint is .Some(h) { if h.at.w * h.at.h < at.w * at.h && x >= h.at.x && x < h.at.x + h.at.w && y >= h.at.y && y < h.at.y + h.at.h { return } }
+    s.hint = .Some(Hint { words, keys, at, due: s.clock + REST_NS })
+}
+fn State.rest_done(mut s: State) {
+    if std.mem.replace(mut s.rest, .None) is .Some(r) {
+        let i = s.view_at(r.view) ?? return
+        s.tip = .Some(Tip { view: r.view, word: r.word.clone(), x: r.x, y: r.y, words: s.wrong_at(s.views[i].goal, r.word) })
+        s.jobs.push(.About { root: s.views[i].goal.root.clone(), word: r.word.clone(), changed: s.changed_in(s.views[i].goal.root) })
+    }
+}

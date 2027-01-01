@@ -1,0 +1,30 @@
+/// What the bar at the bottom says, and what is being worked on.
+namespace codeblood
+
+/// Something is on its way that Git or GitHub would only get half of.
+fn State.at_work(s: State) -> bool { s.posting || s.busy.contains(SENDING) || (if s.sending is .Some(x) { !x.busy.is_empty() } else { false }) }
+pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+/// What the bar says while a review is on its way.
+const SENDING: str = "Sending the review"
+const LOOKING: str = "Looking for"
+/// Several things can be worked on at once. The end of one says nothing of the others.
+fn State.begin(mut s: State, words: str) { if !s.busy.contains(words) { s.busy.push(words.clone()) } }
+/// `start`: how the words of it begin.
+fn State.done(mut s: State, start: str) { if s.busy.find_index({ x => x.starts_with(start) }) is .Some(k) { let _ = (try s.busy.remove(k)).ok() } }
+/// The toast goes away by itself.
+fn State.say(mut s: State, words: str) {
+    // It has one line. Git goes on for several.
+    s.toast = words.trim().split("\n")[0].clone()
+    s.toast_bad = false
+    s.gives_back = 0
+    s.toast_due = s.clock + 3_500_000_000
+}
+/// Something went wrong. It stays until it is closed, or something else is said.
+fn State.fault(mut s: State, words: str) {
+    s.say(words)
+    s.toast_bad = !s.toast.is_empty()
+}
+fn State.hush(mut s: State) {
+    s.toast = ""
+    s.toast_bad = false
+}

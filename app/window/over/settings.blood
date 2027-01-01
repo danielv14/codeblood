@@ -1,0 +1,36 @@
+/// The settings, and what changes with them.
+namespace codeblood
+
+fn State.open_settings(mut s: State, p: SettingsPage) {
+    s.settings = .Some(p)
+    s.settings_page = p
+    s.finder = .None
+    s.seek_fonts = p is .Fonts && s.fonts_app.is_empty()
+}
+fn State.set_look(mut s: State, move l: codeblood.look.Look) {
+    let old = s.look.clone()
+    s.look = move l
+    s.dress = s.dress || old.app_font != s.look.app_font || old.code_font != s.look.code_font || old.code_size != s.look.code_size
+    s.jobs.push(.SaveLook(s.look.text()))
+    if old.row() != s.look.row() { s.stretch(s.look.row() / old.row()) }
+    s.arrange()
+    if old.smart != s.look.smart { for i in 0..s.views.len() { s.choose(i) } }
+}
+/// How far a page is rolled is counted in points. With higher or lower rows the same line stays at the top.
+fn State.stretch(mut s: State, by: f32) {
+    for v in mut s.views { v.top *= by }
+    for v in mut s.shelf { v.top *= by }
+    for d in mut s.desks { for v in mut d.views { v.top *= by } }
+    // Of a review these remember the same.
+    for g in mut s.back { if g.path.is_empty() && g.line > 0 { g.line = ((g.line - 1).to_f32() * by).to_u64() + 1 } }
+    for g in mut s.ahead { if g.path.is_empty() && g.line > 0 { g.line = ((g.line - 1).to_f32() * by).to_u64() + 1 } }
+}
+
+fn State.turn_settings(mut s: State, mut c: ui.Cmds<Msg>) {
+    s.finder = .None
+    let page = s.settings_page
+    if s.settings.is_some() {
+        s.settings = .None
+        s.type_into(mut c)
+    } else { s.open_settings(page) }
+}

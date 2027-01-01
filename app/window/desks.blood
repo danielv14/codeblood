@@ -1,0 +1,194 @@
+/// The worktrees: each has its tabs, which are put away when another one comes in front, and are there again the next time.
+namespace codeblood
+
+const SHELF_MOST: u64 = 10
+/// Puts all that is open away with the worktree it is of, and takes out what was open in another one.
+fn State.turn_to(mut s: State, root: str) {
+    if root == s.project { return }
+    s.label_tabs()
+    let before = std.mem.replace(mut s.project, root.clone())
+    if !before.is_empty() {
+        let left = Desk { root: before.clone(), home: s.home(before), layout: std.mem.replace(mut s.layout, codeblood.panes.Layout.new()), views: std.mem.replace(mut s.views, []), folders: std.mem.replace(mut s.folders, std.Set.new()), side_top: s.side_top, term: s.term }
+        s.desks.push(move left)
+    }
+    s.side_top = 0.0
+    s.naming = .None
+    s.term = false
+    s.term_held = false
+    s.term_back = false
+    s.term_in = []
+    s.hover = .None
+    s.rest = .None
+    s.tip = .None
+    s.sweep = .None
+    s.hold = .None
+    s.refs = .None
+    s.seek = .None
+    s.verdicts = false
+    s.shut_panel()
+    s.typed = .None
+    for k in 0..s.desks.len() { if s.desks[k].root == root {
+        let d = (try s.desks.remove(k)).ok() ?? break
+        s.side_top = d.side_top
+        s.term = d.term
+        s.layout = d.layout
+        s.folders = d.folders
+        s.views = d.views
+        break
+    } }
+    // Notes and marks may have changed while they were away.
+    for i in 0..s.views.len() { s.views[i].laid = .None }
+    s.lay_names()
+    s.arrange()
+    for i in 0..s.views.len() {
+        // Answers that came meanwhile found nobody.
+        s.views[i].loading = false
+        if s.views[i].goal.path.is_empty() || s.layout.panes().any({ p => p.shown() == .Some(s.views[i].id) }) { s.wake(i) }
+    }
+    s.moved(before)
+    // What the palette lists is of the worktree that was left.
+    if std.mem.replace(mut s.finder, .None) is .Some(f) {
+        if f.kind is .Heads { s.ask_heads() }
+        s.open_finder(f.kind, f.text)
+    }
+}
+/// Reads what a tab shows, unless it is known and can't be another now.
+fn State.wake(mut s: State, i: u64) { if s.views[i].list.is_empty() && s.views[i].review.is_none() { if !s.views[i].loading { s.load(i) } } else { s.refresh(i) } }
+/// The worktree of a repository that one was in last.
+pub fn State.last_in(s: State, home: str) -> str {
+    if s.home(s.project) == home { return s.project.clone() }
+    let out = home.clone()
+    for d in s.desks { if d.home == home { out = d.root.clone() } }
+    out
+}
+fn State.off_shelf(mut s: State, g: Goal) -> Option<View> {
+    for i in 0..s.shelf.len() { if s.shelf[i].goal.same(g) {
+        let v = (try s.shelf.remove(i)).ok() ?? return .None
+        // The toolkit knows by the number how far a conversation was rolled.
+        if v.goal.topic().is_none() { v.id = s.next }
+        return .Some(move v)
+    } }
+    .None
+}
+fn State.shelve(mut s: State, move v: View) {
+    s.shelf.push(move v)
+    if s.shelf.len() > SHELF_MOST { let _ = (try s.shelf.remove(0)).ok() }
+}
+/// What was counted before stands until it is counted again. In a repository with many worktrees that is done for a few at a
+/// time: the one that is open, those that are seen, and in turn some of the others.
+fn State.take_trees(mut s: State, all: Vec<codeblood.repo.Worktree>) {
+    let old = std.mem.replace(mut s.trees, [])
+    for t in all {
+        if !old.is_empty() && t.root != s.project && !old.any({ o => o.root == t.root }) { s.came.push(t.root.clone()) }
+        let now = t.clone()
+        for o in old { if o.root == t.root { now = with_counts(t, o) } }
+        s.trees.push(now)
+    }
+    let next: Vec<u64> = []
+    for i in 0..s.trees.len() { if s.trees[i].root == s.project { next.push(i) } }
+    for i in s.trees_shown() { if s.shows_trees() && !next.contains(i) { next.push(i) } }
+    for _ in 0..std.num.min(s.trees.len(), 2) {
+        s.tree_turn = (s.tree_turn + 1) % s.trees.len()
+        if !next.contains(s.tree_turn) { next.push(s.tree_turn) }
+    }
+    for i in next { s.jobs.push(.Count(s.trees[i].clone())) }
+}
+/// `t` with what was counted in `o`.
+priv fn with_counts(t: codeblood.repo.Worktree, o: codeblood.repo.Worktree) -> codeblood.repo.Worktree { codeblood.repo.Worktree { files: o.files, loose: o.loose, added: o.added, gone: o.gone, clashes: o.clashes, counted: o.counted, ..t.clone() } }
+@derive(std.Json)
+priv struct Kept {
+    priv id: u64
+    priv goal: Goal
+    priv pinned: bool
+    /// What stood on the tab. Earlier versions didn't keep it.
+    @std.Json(default: true, omit_empty)
+    priv title: str
+    @std.Json(default: true, omit_empty)
+    priv kind: Option<TalkKind>
+}
+@derive(std.Json)
+priv struct KeptDesk { priv root: str, priv home: str, priv layout: codeblood.panes.Layout, priv views: Vec<Kept>, priv open: Vec<str> }
+@derive(std.Json)
+priv struct KeptDesks { priv project: str, priv desks: Vec<KeptDesk>, priv next: u64, priv side: bool }
+/// Of more worktrees than this the tabs are forgotten.
+const DESKS_MOST: u64 = 60
+/// The tabs, the panes and the places in them, of every worktree.
+pub fn State.desk_text(s: State) -> str {
+    if s.project.is_empty() { return "" }
+    let all: Vec<KeptDesk> = []
+    for k in (s.desks.len() - std.num.min(s.desks.len(), DESKS_MOST))..s.desks.len() {
+        let d = s.desks[k]
+        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout, { v => v.label.clone() }), open: d.folders.items_view().to_vec() })
+    }
+    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout, { v => s.label_of(v) }), open: s.folders.items_view().to_vec() })
+    std.json.encode(KeptDesks { project: s.project.clone(), desks: all, next: s.next, side: s.side_shown })
+}
+/// At the next start no shell is there.
+priv fn without(l: codeblood.panes.Layout) -> codeblood.panes.Layout {
+    let out = l.clone()
+    out.close(TERM_TAB)
+    out
+}
+/// `label`: what stands on a tab.
+priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout, label: (View) -> Label) -> Vec<Kept> {
+    let out: Vec<Kept> = []
+    for v in all {
+        if tabs.pane_of(v.id).is_none() { continue }
+        let line = if v.goal.path.is_empty() { v.top.to_u64() + 1 } else if v.text is .Some(t) { t.caret.line + 1 } else { 0 }
+        let l = label(v)
+        // One that was never looked at is where it was.
+        out.push(Kept { title: l.title.clone(), kind: l.kind, id: v.id, goal: if v.list.is_empty() { v.goal.clone() } else { Goal { line, ..v.goal.clone() } }, pinned: v.pinned })
+    }
+    out
+}
+/// Whether there was something to come back to.
+pub fn State.come_back(mut s: State, text: str) -> bool {
+    let all = (try std.json.decode<KeptDesks>(text)).ok() ?? return false
+    if all.project.is_empty() { return false }
+    for d in all.desks {
+        if !d.layout.is_sound() { continue }
+        let folders: std.Set<str> = std.Set.new()
+        for f in d.open { let _ = folders.insert(f.clone()) }
+        s.homes.insert(d.root.clone(), d.home.clone())
+        // The list of pull requests was a tab once, which went by "#".
+        let layout = d.layout.clone()
+        for k in d.views { if k.goal.path == "#" { layout.close(k.id) } }
+        s.desks.push(Desk { root: d.root.clone(), home: d.home.clone(), layout, folders, views: [View { id: k.id, goal: k.goal.clone(), pinned: k.pinned, label: Label { title: k.title.clone(), kind: k.kind } } for k in d.views if k.goal.path != "#"] })
+    }
+    s.next = all.next
+    s.side_shown = all.side
+    s.desk = text.clone()
+    s.turn_to(all.project)
+    s.fill_side()
+    true
+}
+
+fn State.to_project(mut s: State, move root: str, mut c: ui.Cmds<Msg>) {
+    s.keep_spot()
+    // It is done there: one goes to see what it did.
+    let done = s.claude_in(root) is .Some(.Done)
+    if done {
+        s.seen_claude(root)
+        s.fresh = root.clone()
+    }
+    // The one that is open: from a pull request or a file back to what it has changed itself.
+    if done || root == s.project {
+        // What it has changed is listed beside them already.
+        let reads = !done && s.review_of(.Branch) is .Some(k) && !s.has_tab(s.views[k].id) && s.here() is .Some(i) && !s.views[i].goal.is_remote() && s.page_side().is_none() && s.changes_of().is_empty()
+        s.keep_side()
+        s.turn_to(root)
+        s.side = .Changes
+        s.side_top = 0.0
+        if !reads { s.visit(Goal { root }, false, .None) }
+        if done { if s.review_here() is .Some(i) { s.refresh(i) } }
+    } else {
+        s.turn_to(root)
+        // One chose it to see what is in it.
+        if s.side is .Branches {
+            s.side = .Changes
+            s.side_top = 0.0
+        }
+        if s.here().is_none() { s.visit(Goal { root }, false, .None) }
+    }
+    s.type_into(mut c)
+}

@@ -330,3 +330,11 @@ fn State.more_hub(mut s: State) {
         s.jobs.push(.Issues { root: s.root(), after: page.next, closed })
     }
 }
+
+fn State.fetch(mut s: State) {
+    s.begin("Fetching")
+    s.jobs.push(.Branches { root: s.root(), fetch: true })
+    s.ask_lists()
+    for n in s.topics_open() { s.ask_topic(n) }
+    for i in 0..s.views.len() { if s.views[i].goal.run() is .Some(id) { s.ask_run(id) } }
+}

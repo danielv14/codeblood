@@ -1,0 +1,325 @@
+/// What comes back from the work that was asked for, and what a view asks for.
+namespace codeblood
+
+/// Asks for what a new view shows.
+fn State.load(mut s: State, i: u64) {
+    let g = s.views[i].goal.clone()
+    s.views[i].loading = true
+    // Who wrote it, what it is called, and all that was said.
+    if s.views[i].number() is .Some(n) { if g.path.is_empty() || g.topic().is_some() { s.ask_topic(n) } }
+    if g.topic() is .Some(n) {
+        // What is known is there at once, and what is new comes after it.
+        if s.topic(n) is .Some(t) {
+            s.views[i].loading = false
+            s.views[i].paper = paper_of(t, s.views[i].turned)
+            s.look_for(i, true)
+        }
+        return
+    }
+    if g.run() is .Some(id) {
+        s.ask_run(id)
+        if s.run_page(id) is .Some(p) {
+            s.views[i].loading = false
+            s.views[i].paper = paper_of_run(p, s.views[i].turned)
+        }
+        return
+    }
+    if g.is_chart() {
+        s.views[i].loading = false
+        s.ask_chart(g)
+        return
+    }
+    if g.is_picture() {
+        s.views[i].loading = false
+        s.views[i].list = [codeblood.patch.whole(g.path, .None)]
+        s.look_for(i, true)
+        return
+    }
+    if !g.path.is_empty() {
+        s.ask_text(g)
+        return
+    }
+    if g.base is .Branch { s.ask_link(g.root) }
+    let pull = if g.base is .Ref { name, .. } { codeblood.repo.pull_number(name) ?? 0 } else { 0 }
+    s.jobs.push(.Read { root: g.root, base: g.base, known: 0, pull })
+}
+fn State.ask_text(mut s: State, g: Goal) {
+    s.asked += 1
+    s.jobs.push(.Text { root: g.root.clone(), at: g.at(), path: g.path.clone(), asked: s.asked })
+}
+/// Asks again, unless it can't have changed.
+fn State.refresh(mut s: State, i: u64) {
+    let g = s.views[i].goal.clone()
+    if g.is_here() && g.is_chart() { s.ask_chart(g) }
+    if !g.is_here() || s.views[i].loading || g.is_talk() { return }
+    if !g.path.is_empty() { s.look_for(i, true) }
+    if g.is_picture() { return }
+    if g.path.is_empty() {
+        let known = if s.views[i].review is .Some(r) { r.sign } else { 0 }
+        s.views[i].loading = true
+        s.jobs.push(.Read { root: g.root, base: g.base, known, pull: 0 })
+    } else { s.ask_text(g) }
+}
+fn State.heard(mut s: State, move n: News) {
+    if !s.wants(n) { return }
+    match move n {
+        .Read(r) => {
+            if r.base is .Branch && r.root == s.project {
+                s.changed = r.files.len()
+                s.changed_sign = r.sign
+                s.changed_in = r.root.clone()
+            }
+            let known = s.views.any({ v => v.goal.root == r.root && v.goal.base == r.base && (if v.review is .Some(old) { old.problem == r.problem } else { false }) })
+            for i in 0..s.views.len() { if s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root && s.views[i].goal.base == r.base {
+                s.views[i].loading = false
+                s.take(i, r.clone())
+                s.look_for(i, true)
+                s.show_fresh(i)
+                s.ask_since(i)
+            } }
+            // Files by themselves are others now as well, as far as they are in sight.
+            for i in 0..s.views.len() { if !s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root { s.refresh(i) } }
+            if r.about.is_some() { s.arrange() }
+            if !known && !r.problem.is_empty() && !r.files.is_empty() { s.say(r.problem) }
+            if r.root == s.root() { s.check(r.root, false) }
+            s.ask_shifts(r.root)
+        }
+        .Same { root, base } => for i in 0..s.views.len() { if s.views[i].goal.root == root && s.views[i].goal.base == base && s.views[i].goal.path.is_empty() {
+            s.views[i].loading = false
+            s.views[i].want = .None
+            s.show_fresh(i)
+        } }
+        .Trees { root, all } => if !all.is_empty() {
+            for t in all { if s.homes.get_cloned(t.root) != .Some(all[0].root.clone()) {
+                s.homes.insert(t.root.clone(), all[0].root.clone())
+                // Marks and notes of its commits are kept under the main one.
+                for i in 0..s.views.len() { if s.views[i].goal.root == t.root { s.choose(i) } }
+            } }
+            // What was open in a worktree that is gone goes with it, unless something isn't saved.
+            let home = all[0].root.clone()
+            for k in 0..s.desks.len() { if all.any({ t => t.root == s.desks[k].root }) { s.desks[k].home = home.clone() } }
+            s.desks.retain({ d => d.home != home || all.any({ t => t.root == d.root }) || d.views.any({ v => v.is_dirty() }) })
+            if root != s.root() { return }
+            s.take_trees(all)
+            if s.memory.was_in(s.home(root)) { s.save() }
+        }
+        .Counted(t) => {
+            for i in 0..s.trees.len() { if s.trees[i].root == t.root { s.trees[i] = with_counts(s.trees[i], t) } }
+            // The rest of a repository that was just opened, one after another.
+            for x in s.trees { if !x.counted {
+                s.jobs.push(.Count(x.clone()))
+                break
+            } }
+        }
+        .Commits { root: _, words, page, all } => s.take_commits(words, page, all)
+        .Names { root, all } => {
+            let first = s.names_of != root
+            s.names = all
+            s.names_of = root
+            s.lay_names()
+            // Later the reader may have closed them.
+            if first { s.unfold_here() }
+            let open: Option<str> = if s.finder is .Some(f) { if f.kind is .All { .Some(f.text.clone()) } else { .None } } else { .None }
+            if open is .Some(text) { s.open_finder(.All, text) }
+        }
+        .Branches { root, all, problem } => {
+            s.done("Fetching")
+            // Another repository may be in front since.
+            if !s.is_kin(root) { return }
+            s.branches = all
+            s.sift_branches()
+            // The hub asks by itself, and says on its page that there is no server.
+            if !problem.is_empty() && !(problem == codeblood.repo.NO_SERVER && s.hub_here()) { s.fault(problem) }
+        }
+        .Pulls { root: _, after, page, closed } => s.take_pulls(after, page, closed)
+        .Issues { root: _, after, page, closed } => s.take_issues(after, page, closed)
+        .Runs { root: _, page, all } => s.take_runs(page, all)
+        .Run { root: _, page } => s.take_run(page)
+        .Hunt { root: _, words, pulls, issues } => s.hunted(words, pulls, issues)
+        .Topic { root: _, topic } => s.take_topic(topic)
+        .Link { root, number } => s.take_link(root, number)
+        .Shifts { root, head, all } => s.take_shifts(root, head, all)
+        .Posted { root, what, problem, topic } => s.posted(what, problem, if s.is_kin(root) { topic } else { .None })
+        .Text { root, at, path, asked, text, exact, gone, large } => {
+            s.show_ref(root, at, path, text)
+            for i in 0..s.views.len() { if s.views[i].goal.path == path && s.views[i].goal.root == root && s.views[i].goal.at() == at {
+                s.views[i].loading = false
+                if asked > s.views[i].wrote {
+                    s.take_text(i, text, exact, gone)
+                    if large && s.views[i].list.len() == 1 { s.views[i].list[0].large = true }
+                }
+            } }
+        }
+        .Picture { place, got } => s.take_picture(place, got)
+        .Chart { root, base, graph } => s.take_chart(root, base, graph)
+        .Fill { view, path, hunk, print, text } => {
+            let i = s.view_at(view) ?? return
+            let t = text ?? {
+                s.fault("The file can't be read")
+                return
+            }
+            s.reveal(i, path, hunk, print, t)
+        }
+        .Places { view, word, all, go, served, lacks } => {
+            if !std.mem.replace(mut s.looking, false) { return }
+            s.done(LOOKING)
+            // Somebody who went to another tab meanwhile isn't taken away from it.
+            let from = s.view_at(view) ?? return
+            if s.here() != .Some(from) { return }
+            if all.is_empty() {
+                s.say("${word.name} isn't found in this project")
+                return
+            }
+            let made: Vec<codeblood.find.Place> = [p.clone() for p in all if p.makes]
+            if go && made.len() == 1 && (made[0].path != word.path || made[0].line != word.line) {
+                let i = s.here() ?? return
+                s.keep_spot()
+                s.visit(Goal { path: made[0].path.clone(), line: made[0].line, col: col_of(made[0], word.name), shown: false, ..s.views[i].goal.clone() }, false, s.views[i].pull.clone())
+                return
+            }
+            // Asked where it is made at that very place, one wants to know who uses it.
+            if go && served {
+                s.ask_places(false)
+                return
+            }
+            s.show_refs(from, word, all, served, lacks)
+        }
+        .About { word, words } => if s.tip is .Some(t) { if t.word == word && !words.is_empty() { s.tip = .Some(Tip { words: if t.words.is_empty() { words } else { "${t.words}\n\n$words" }, ..t.clone() }) } else if t.word == word && t.words.is_empty() { s.tip = .None } }
+        .Grep { root: _, text, all } => if std.mem.replace(mut s.finder, .None) is .Some(f) {
+            let now = f.text.clone()
+            s.finder = .Some(Finder { asked: .None, found: all, found_for: text, ..f })
+            s.open_finder((if s.finder is .Some(g) { g.kind } else { FinderKind.All }), now)
+        }
+        .Heads { root, all, loose } => s.take_heads(root, all, loose)
+        .Dropped { root, problem } => s.dropped(root, problem)
+        .Switched { root, name, from, how } => s.switched(root, name, from, how)
+        .Hushed { root, name, from } => s.jobs.push(.Switch { root, name, from })
+        .Since { place, all } => for i in 0..s.views.len() { if s.place(s.views[i].goal) == place && s.views[i].goal.path.is_empty() && !s.views[i].goal.is_part() {
+            s.views[i].news = all.clone()
+            if s.views[i].since { s.choose(i) }
+        } }
+        .Standing { root, turns, now } => if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(if x.root == root && x.turns == turns { Sending { now: .Some(now), ..x } } else { x }) }
+        .Staged { root, now, problem } => {
+            s.staged(root, now, problem)
+            s.tell_problem()
+        }
+        .Undone { root, path, all, problem } => s.undone(root, path, all, problem)
+        .Solved { root, path, all, problem } => s.solved(root, path, all, problem)
+        .Made { root, path, folder, ignored, problem } => s.made(root, Fresh { path, folder, ignored }, problem)
+        .Renamed { root, from, to, problem } => s.renamed(root, (from, to), problem)
+        .Trashed { root, path, problem } => s.trashed(root, path, problem)
+        .PutBack { root, id, problem } => s.is_back(root, id, problem)
+        .Sent { root, committed, pushed, problem } => s.sent(root, committed, pushed, problem)
+        .Updated { done, words } => s.installed(done, words)
+        .Latest { all, problem, asked } => s.heard_latest(all, problem, asked)
+        .PulledIn { root, problem } => s.pulled_in(root, problem)
+        .Submitted { place, sent, problem } => {
+            s.done(SENDING)
+            if !problem.is_empty() {
+                s.fault("The review was not sent. $problem")
+                return
+            }
+            s.remark = codeblood.edit.Text.new("")
+            s.memory.clear_sent(place, sent)
+            s.save()
+            s.lay_place(place)
+            s.say("The review is on GitHub")
+        }
+        .Written { view, print, problem } => {
+            let asked = s.asked
+            if s.view_at(view) is .Some(i) {
+                s.views[i].written(print, problem.is_empty(), asked)
+                if problem.is_empty() {
+                    for k in 0..s.views.len() { if k != i { s.refresh(k) } }
+                    s.ask_standing()
+                    if s.review_of(.Branch).is_none() { s.ask_changed() }
+                }
+            } else { for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() { if s.desks[d].views[i].id == view { s.desks[d].views[i].written(print, problem.is_empty(), asked) } } } }
+            if !problem.is_empty() { s.fault(problem) }
+            s.saved(problem.is_empty())
+        }
+        .Checked { root, sign: _, report } => {
+            for k in 0..s.checked.len() { if s.checked[k].root == root {
+                s.checked[k].busy = false
+                s.checked[k].report = .Some(report.clone())
+            } }
+            for i in 0..s.views.len() { if s.views[i].goal.root == root && !s.views[i].list.is_empty() { s.lay(i) } }
+            s.check(root, false)
+        }
+        .Fixed(problem) => {
+            s.done("Fixing")
+            if problem.is_empty() { s.say("Fixed what could be fixed") } else { s.fault(problem) }
+            if s.review_here() is .Some(i) { s.refresh(i) }
+        }
+        .Entered { goal, problem } => if goal is .Some(g) {
+            s.keep_spot()
+            s.visit(g, false, .None)
+        } else { s.fault(problem) }
+    }
+}
+/// `print`: of what is on the disk now.
+priv fn View.written(mut v: View, print: u64, done: bool, asked: u64) {
+    v.disk = print
+    if !done { return }
+    v.torn = false
+    v.wrote = asked
+    if std.mem.replace(mut v.text, .None) is .Some(t) {
+        // Somebody who types on while it is written has more than the disk.
+        t.is_saved(print_of(t.text()) == print)
+        v.text = .Some(move t)
+    }
+}
+/// A newer reading takes the place of the one on the page. The reader stays at the same line.
+fn State.take(mut s: State, i: u64, move r: codeblood.repo.Review) {
+    // What was filled in between the hunks stays, in files that are as they were.
+    if s.views[i].review is .Some(old) {
+        for k in 0..r.files.len() { for f in old.files { if f.path == r.files[k].path && f.print == r.files[k].print && f.lines.len() > r.files[k].lines.len() { r.files[k] = f.clone() } } }
+    }
+    let first = s.views[i].review.is_none()
+    // The lines of what is staged may be others than those on the disk, where the notes are.
+    if !(r.base is .Staged) && s.memory.follow(s.place(s.views[i].goal), r.files) { s.save() }
+    if std.mem.replace(mut s.draft, .None) is .Some(d) {
+        let note = d.note.clone()
+        if d.view == s.views[i].id { let _ = note.follow(r.files) }
+        s.draft = .Some(Draft { note, ..d })
+    }
+    s.views[i].review = .Some(move r)
+    s.choose(i)
+    if first { s.go_in(i, s.views[i].goal.clone()) }
+    if std.mem.replace(mut s.views[i].want, .None) is .Some(a) { s.to_line(i, a) }
+}
+priv fn State.take_text(mut s: State, i: u64, text: Option<str>, exact: bool, gone: bool) {
+    let print = if text is .Some(t) { print_of(t) } else { 0 }
+    let first = s.views[i].list.is_empty()
+    if !first && print == s.views[i].disk && gone == s.views[i].gone { return }
+    if s.views[i].is_dirty() {
+        // What was written here is worth more than what came. Saving asks once more.
+        s.views[i].torn = true
+        return
+    }
+    let g = s.views[i].goal.clone()
+    s.views[i].disk = print
+    s.views[i].gone = gone
+    s.views[i].list = if gone { [] } else { [codeblood.patch.whole(g.path, text)] }
+    if g.shown {
+        s.views[i].paper = codeblood.paper.read(text ?? "", codeblood.picture.From { root: g.root.clone(), at: g.at(), dir: codeblood.patch.dir_of(g.path) })
+        s.look_for(i, false)
+    }
+    if !exact && first { s.say("This file isn't UTF-8, so it can only be read here") }
+    if text is .Some(t) { if exact && g.at().is_empty() && !g.shown {
+        let new = codeblood.edit.Text.of(t, codeblood.edit.tongue_of(g.path))
+        if s.views[i].text is .Some(old) { let _ = new.do(.To { place: old.caret, keep: false }) }
+        s.views[i].text = .Some(new)
+    } } else { s.views[i].text = .None }
+    s.lay(i)
+    if first { s.go_in(i, g) }
+}
+pub fn print_of(text: str) -> u64 { std.hash.xxh64(std.bytes.of_str(text), 1) }
+priv fn State.ask_since(mut s: State, i: u64) {
+    let paths: Vec<str> = []
+    let g = s.views[i].goal.clone()
+    if g.is_part() { return }
+    let place = s.place(g)
+    if s.views[i].review is .Some(r) { for f in r.files { if s.memory.reading(place, f) is .ChangedSince { paths.push(f.path.clone()) } } }
+    if paths.is_empty() { s.views[i].news = [] } else { s.jobs.push(.Since { place, root: g.root.clone(), at: g.at(), paths }) }
+}

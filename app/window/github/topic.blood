@@ -629,3 +629,23 @@ pub fn codeblood.github.Topic.tests(t: codeblood.github.Topic) -> (str, codebloo
     if t.checks.any({ c => c.went is .Running }) { return ("Checks are running", .Running) }
     if t.checks.is_empty() { ("", .Nothing) } else { ("Checks passed", .Well) }
 }
+pub fn State.pull_here(s: State) -> Option<codeblood.github.Pull> { if s.review_here() is .Some(i) { s.views[i].pull.clone() } else { .None } }
+
+fn State.answer_in(mut s: State, view: u64, move thread: str, mut c: ui.Cmds<Msg>) {
+    if s.view_at(view) is .Some(i) {
+        s.views[i].answers = thread
+        s.front(view)
+        s.term_held = false
+        s.say_back = true
+        s.type_into(mut c)
+    }
+}
+fn State.copy_topic(mut s: State) {
+    if s.here() is .Some(i) { if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) {
+        s.copied = told_run(p)
+        s.say("Copied. Paste it into Claude")
+    } } else if s.topic(s.views[i].number() ?? return) is .Some(t) {
+        s.copied = told(t)
+        s.say("#${t.number} copied. Paste it into Claude")
+    } }
+}

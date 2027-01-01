@@ -145,3 +145,16 @@ priv fn State.to_hit(mut s: State, i: u64, k: u64) {
     s.slide_to(i, h.file, h.line, h.at, h.at + long)
     if y < s.views[i].top + s.row() * 4.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
 }
+
+fn State.seek_how(mut s: State, how: Match) {
+    s.match_ = how
+    if std.mem.replace(mut s.seek, .None) is .Some(x) {
+        let text = x.text.clone()
+        s.seek = .Some(Seek { how, ..x })
+        s.seek_for(text)
+    }
+    if s.finder is .Some(f) {
+        let (kind, text) = (f.kind, f.text.clone())
+        s.open_finder(kind, text)
+    }
+}

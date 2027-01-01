@@ -51,3 +51,11 @@ fn State.installed(mut s: State, done: bool, words: str) {
     let o = std.mem.replace(mut s.offer, .None) ?? return
     s.offer = .Some(Offer { step: if done { .Ready } else { .Found }, problem: if done { "" } else { words.clone() }, shown: true, ..o })
 }
+
+fn State.ask_update(mut s: State) {
+    s.open_settings(.Updates)
+    if !(s.lookup is .Busy) {
+        s.lookup = .Busy
+        s.jobs.push(.Latest { asked: true })
+    }
+}

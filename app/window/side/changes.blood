@@ -1,0 +1,65 @@
+/// What the worktree in front has changed, as the side bar lists and counts it.
+namespace codeblood
+
+/// Brings the review that the side bar lists to the front.
+fn State.show_review(mut s: State) -> Option<u64> {
+    let i = s.review_here() ?? return .None
+    if s.has_tab(s.views[i].id) { s.front(s.views[i].id) } else { s.visit(Goal { line: 0, ..s.views[i].goal.clone() }, false, .None) }
+    s.review_here()
+}
+/// What the worktree in front has changed is read for the side bar, whether it has a tab or not.
+fn State.list_changes(mut s: State) {
+    if s.project.is_empty() || !s.shows_pending() { return }
+    // What can be committed and taken back stands there too, and colours the names of files. One that is at work in another worktree is waited for.
+    if !(if s.sending is .Some(x) { x.root == s.project || !x.busy.is_empty() || x.waits > 0 } else { false }) {
+        s.panel_for(s.project)
+        s.ask_standing()
+    }
+    if !s.lists_changes() || s.review_here().is_some() { return }
+    if s.here() is .Some(i) { if s.views[i].goal.base is .Ref { .. } { return } }
+    let goal = Goal { root: s.project.clone() }
+    let v = s.off_shelf(goal) ?? View { id: s.next, goal }
+    s.next += 1
+    v.laid = .None
+    s.views.push(move v)
+    s.wake(s.views.len() - 1)
+}
+/// The sign at the left tells the same number whatever is read beside it.
+fn State.count_changed(mut s: State) {
+    let i = s.review_of(.Branch) ?? return
+    let .Some(r) = s.views[i].review else { return }
+    s.changed = r.files.len()
+    s.changed_sign = r.sign
+    if s.changed_in != s.project { s.changed_in = s.project.clone() }
+}
+/// Reads what the branch has changed for that number, when its review isn't there to be read again.
+fn State.ask_changed(mut s: State) {
+    if s.project.is_empty() { return }
+    if s.review_of(.Branch) is .Some(i) { s.refresh(i) } else { s.jobs.push(.Read { root: s.project.clone(), base: .Branch, known: if s.changed_in == s.project { s.changed_sign } else { 0 }, pull: 0 }) }
+}
+fn State.lists_changes(s: State) -> bool { s.side_shown && s.side is .Changes }
+/// Whether the side bar tells what isn't committed.
+fn State.shows_pending(s: State) -> bool { s.side_shown && (s.side is .Changes | .Files) }
+/// Gives the code of a pull request what was heard about it while it had no tab. Whether there are newer commits than it shows.
+fn State.catch_up(mut s: State, i: u64) -> bool {
+    if !s.views[i].goal.path.is_empty() { return false }
+    let t = s.topic(s.views[i].number() ?? return false) ?? return false
+    let p = t.pull ?? return false
+    s.views[i].pull = .Some(p.clone())
+    if s.views[i].review is .Some(r) { !r.tip.is_empty() && !p.head.is_empty() && r.tip != p.head } else { false }
+}
+fn State.fill_side(mut s: State) {
+    let root = s.root()
+    if root.is_empty() { return }
+    match s.side {
+        .Hub => s.ask_hub()
+        .Commits => if s.commits_of != root || s.commits_for != s.sift.trim() { s.ask_commits(false) }
+        .Files => {
+            if s.names_of != root { s.jobs.push(.Names { root }) }
+            // It may have changed while another list stood there.
+            s.ask_standing()
+        }
+        .Branches => for i in s.trees_shown() { s.jobs.push(.Count(s.trees[i].clone())) }
+        .Changes | .Problems | .Graph => {}
+    }
+}

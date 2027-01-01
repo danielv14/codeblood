@@ -1,0 +1,71 @@
+/// What is looked after by itself, every other second and when something changed on the disk.
+namespace codeblood
+
+/// The window is in front again, or was opened.
+fn State.look_around(mut s: State) {
+    let root = s.root()
+    if root.is_empty() { return }
+    s.jobs.push(.Trees { root: root.clone(), main: s.home(root) })
+}
+/// So many beats after it was asked last Git is asked again, whatever happened.
+const ASK_BEATS: u64 = 10
+fn State.beat(mut s: State) {
+    s.beats += 1
+    let size = codeblood.own.Size { w: s.w, h: s.h }
+    if size == s.size_seen { if s.new_size() is .Some(x) {
+        s.size = .Some(x)
+        s.jobs.push(.SaveSize(x.text()))
+    } }
+    s.size_seen = size
+    // Every five minutes. The page looks for itself.
+    if s.beats % 150 == 0 && !s.root().is_empty() && !s.hub_here() && (if s.pulls is .Some(p) { p.off.is_empty() } else { false }) { s.jobs.push(.Pulls { root: s.root(), after: "" }) }
+    // It may stand beside the terminal that an agent writes in, so it goes on then, only not as often.
+    if !s.focused && s.beats % 3 != 0 { return }
+    let shown = [p.shown() ?? 0 for (p, _) in s.layout.areas(s.stage())]
+    if s.lists_changes() { if s.review_here() is .Some(i) { if !shown.contains(s.views[i].id) { shown.push(s.views[i].id) } } }
+    // As long as nothing changes Git has nothing new to say. It is asked now and then even so: a change can be missed.
+    let still = s.watched == s.project && !s.stirred && s.asked_for == shown && s.beats < s.asked_at + ASK_BEATS
+    let busy = false
+    let asked: Vec<Goal> = []
+    for id in shown {
+        let i = s.view_at(id) ?? continue
+        if s.views[i].goal.is_chart() && still { continue }
+        if s.views[i].goal.path.is_empty() {
+            if still { continue }
+            // What it is reading now may be from before the change.
+            busy = busy || s.views[i].loading
+        }
+        // Two panes with the same are asked for once.
+        if asked.any({ g => g.same(s.views[i].goal) }) { continue }
+        asked.push(s.views[i].goal.clone())
+        s.refresh(i)
+    }
+    if !still {
+        if s.shows_pending() { s.ask_standing() }
+        // The number at the left is of the whole branch, whatever is shown.
+        if !asked.any({ g => g.same(Goal { root: s.project.clone() }) }) {
+            if s.review_of(.Branch) is .Some(i) { busy = busy || s.views[i].loading }
+            s.ask_changed()
+        }
+        s.stirred = busy
+        s.asked_at = s.beats
+        s.asked_for = move shown
+    }
+    // Some shells don't tell when they are ready.
+    s.write_command(s.beats > s.writes_at + 3)
+    if s.beats % 10 == 0 { s.look_around() }
+    s.listen()
+    s.look_for_update()
+    s.label_tabs()
+    let desk = s.desk_text()
+    if desk != s.desk {
+        s.desk = desk.clone()
+        s.jobs.push(.SaveDesk(desk))
+    }
+}
+/// How large the window is, when that is something else than what is kept.
+pub fn State.new_size(s: State) -> Option<codeblood.own.Size> {
+    let old = s.size ?? return .None
+    let now = codeblood.own.Size { w: s.w, h: s.h }
+    if s.full || now == old { .None } else { .Some(now) }
+}

@@ -463,3 +463,25 @@ fn State.close_folders(mut s: State) {
     s.lay_names()
     s.side_top = 0.0
 }
+
+fn State.stage_one(mut s: State, path: str, on: bool, mut c: ui.Cmds<Msg>) {
+    s.stage_files(path, on)
+    s.tell_problem()
+    // One goes on with a message that is begun.
+    if s.writes() && (if s.sending is .Some(x) { !x.text.text().trim().is_empty() } else { false }) {
+        s.send_held = true
+        c.focus(send_id())
+    } else { s.type_into(mut c) }
+}
+fn State.bring_back(mut s: State, id: u64, mut c: ui.Cmds<Msg>) {
+    if s.regrets.find({ r => r.id == id }) is .Some(r) { s.jobs.push(.PutBack { root: r.root.clone(), id, all: r.all.clone() }) }
+    s.hush()
+    s.type_into(mut c)
+}
+fn State.send_now(mut s: State, what: Errand, mut c: ui.Cmds<Msg>) {
+    s.send(what)
+    s.tell_problem()
+    // What was wrong with it is mended there.
+    if s.writes() && (if s.sending is .Some(x) { !x.problem.is_empty() } else { false }) { s.send_held = true }
+    s.type_into(mut c)
+}

@@ -408,3 +408,57 @@ pub fn State.trees_shown(s: State) -> Vec<u64> {
     out.sort()
     out
 }
+
+fn State.grow_side(mut s: State, x: f32) {
+    let side = std.num.clamp((std.f32.max(x - s.rail_w(), 0.0) / s.look.scale()).to_u64(), codeblood.look.SIDE_LEAST, codeblood.look.SIDE_MOST)
+    if side != s.look.side {
+        s.look.side = side
+        s.jobs.push(.SaveLook(s.look.text()))
+        s.arrange()
+    }
+}
+fn State.show_side(mut s: State, t: Tab, mut c: ui.Cmds<Msg>) {
+    // Beside a page that isn't about them one wants to go to them.
+    if t is .Changes && s.page_side().is_some() && !s.project.is_empty() {
+        s.side_shown = true
+        on(mut s, .Project(s.project.clone()), mut c)
+        return
+    }
+    s.keep_side()
+    if s.side != t {
+        s.side = t
+        s.sift_for("")
+    }
+    if !(t is .Graph | .Hub) { s.side_top = 0.0 }
+    s.unfold_here()
+    if s.sifts() { c.focus(sift_id()) } else if t is .Hub { c.focus(hub_id()) } else { s.type_into(mut c) }
+    if !s.side_shown {
+        s.side_shown = true
+        s.arrange()
+    }
+    s.fill_side()
+}
+fn State.see_pull(mut s: State, n: u64, mut c: ui.Cmds<Msg>) {
+    for p in s.branch_pulls() { if p.number == n {
+        s.keep_side()
+        s.keep_spot()
+        s.side = .Changes
+        s.side_top = 0.0
+        s.visit(Goal { root: s.root(), base: .Ref { name: codeblood.repo.pull_ref(n), onto: "origin/${p.onto}" } }, false, .None)
+        s.type_into(mut c)
+        return
+    } }
+}
+fn State.turn_side(mut s: State, mut c: ui.Cmds<Msg>) {
+    s.keep_side()
+    // The button that did it may be gone with the panel, and then nothing tells that the pointer left it.
+    s.hint = .None
+    s.side_shown = !s.side_shown
+    s.arrange()
+    s.type_into(mut c)
+}
+fn State.new_file(mut s: State, dir: str, folder: bool, mut c: ui.Cmds<Msg>) {
+    if !(s.side is .Files) || !s.side_shown { heed(mut s, .Side(.Files), mut c) }
+    s.begin_naming(dir, folder)
+    s.type_into(mut c)
+}

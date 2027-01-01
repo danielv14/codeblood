@@ -284,3 +284,69 @@ priv fn State.changes_with(s: State, text: str) -> Vec<Item> {
     } } }
     out
 }
+
+fn State.show_finder(mut s: State, k: FinderKind, mut c: ui.Cmds<Msg>) {
+    s.verdicts = false
+    s.settings = .None
+    // What is typed goes along between the lists that Tab goes through.
+    let kept = if s.finder is .Some(f) { if k.is_turned() && f.kind.is_turned() { f.text.clone() } else { "" } } else { "" }
+    let text = if !kept.is_empty() { kept.clone() } else if k is .Project { if s.here() is .Some(i) { if s.views[i].text is .Some(t) { t.chosen() } else { "" } } else { "" } } else { "" }
+    if text.contains("\n") { text = "" }
+    // From one list to another nobody else had the keyboard in between.
+    if s.finder.is_none() {
+        s.term_back = s.term_held
+        s.send_back = s.send_held
+        s.say_back = s.says_in(s.here_id())
+        s.finder_at = .None
+    }
+    if k is .Heads { s.ask_heads() }
+    s.whole = if text.is_empty() || !kept.is_empty() { ui.Id.none() } else { finder_id() }
+    s.open_finder(k, text)
+    c.focus(finder_id())
+}
+fn State.finder_for(mut s: State, text: str, mut c: ui.Cmds<Msg>) {
+    s.finder_at = .None
+    s.open_finder(.Project, text)
+    c.focus(finder_id())
+}
+fn State.finder_over(mut s: State, at: u64, from: u64, x: f32, y: f32) {
+    let was = std.mem.replace(mut s.finder_at, .Some((x, y)))
+    if was.is_none() || was == .Some((x, y)) { return }
+    if std.mem.replace(mut s.finder, .None) is .Some(f) { s.finder = .Some(Finder { at: std.num.min(at, std.num.max(f.all.len(), 1) - 1), from, held: true, ..f }) }
+}
+fn State.finder_text(mut s: State, t: str, mut c: ui.Cmds<Msg>) {
+    if s.finder is .Some(f) {
+        let kind = f.kind
+        // By the cross the keyboard would be left at a button that is gone.
+        if t.is_empty() { c.focus(finder_id()) }
+        s.open_finder(kind, t)
+    }
+}
+fn State.finder_turn(mut s: State, ahead: bool, mut c: ui.Cmds<Msg>) {
+    if s.finder is .Some(f) {
+        let (kind, text) = (f.kind, f.text.clone())
+        let k: u64 = 0
+        while k + 1 < KINDS.len() && KINDS[k] != kind { k += 1 }
+        s.open_finder(KINDS[(k + (if ahead { 1 } else { KINDS.len() - 1 })) % KINDS.len()], text)
+        c.focus(finder_id())
+    }
+}
+fn State.finder_move(mut s: State, d: i64) {
+    if std.mem.replace(mut s.finder, .None) is .Some(f) {
+        let n = std.num.max(f.all.len(), 1).to_i64()
+        let at = (((f.at.to_i64() + d) % n + n) % n).to_u64()
+        s.finder = .Some(Finder { at, from: std.num.min(f.from, at), held: false, ..f })
+    }
+}
+fn State.finder_take(mut s: State, k: Option<u64>, mut c: ui.Cmds<Msg>) {
+    if std.mem.replace(mut s.finder, .None) is .Some(f) {
+        let at = k ?? f.at
+        if at >= f.all.len() { return }
+        // What was chosen decides who has the keyboard.
+        s.term_back = false
+        s.send_back = false
+        s.say_back = false
+        on(mut s, f.all[at].msg.clone(), mut c)
+        if s.finder.is_none() { s.type_into(mut c) }
+    }
+}

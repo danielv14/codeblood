@@ -181,3 +181,14 @@ fn State.drop_draft(mut s: State) {
         s.say(if reply { "Your reply isn't sent. Press Reply again to go on with it" } else { "Your note isn't kept. Its words come back when you open the line again" })
     }
 }
+
+fn State.close_top(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.carry.is_some() { s.unhand() } else if s.ask.is_some() { s.ask = .None } else if s.verdicts { s.verdicts = false } else if s.hold.is_some() { s.hold = .None } else if s.finder.is_some() { s.finder = .None } else if s.settings.is_some() { s.settings = .None } else if s.refs_open() { s.shut_refs() } else if s.send_held { s.end_send() } else if s.drafting() { s.drop_draft() } else if s.tip.is_some() { s.tip = .None } else if s.looking {
+        s.looking = false
+        s.done(LOOKING)
+    } else if s.seeks() { s.seek = .None } else if s.has_chosen() {
+        let i = s.here() ?? return
+        s.write(i, .One)
+    } else if s.lent_side() { s.end_send() } else if s.chart_leave() {} else if s.here() is .Some(i) { s.views[i].word = .None }
+    s.type_into(mut c)
+}

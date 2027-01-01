@@ -1,0 +1,131 @@
+/// Writing in a file, and what is copied out of it and put in.
+namespace codeblood
+
+/// Columns of other programs count UTF-16 units.
+pub fn unit_to_byte(l: str, unit: u64) -> u64 {
+    let (n, i) = (0u64, 0u64)
+    while i < l.len() && n < unit {
+        let c = l.byte(i)
+        n += if c >= 0xf0 { 2 } else { 1 }
+        i += if c >= 0xf0 { 4 } else if c >= 0xe0 { 3 } else if c >= 0xc0 { 2 } else { 1 }
+    }
+    std.num.min(i, l.len())
+}
+pub fn byte_to_unit(l: str, at: u64) -> u64 {
+    let (n, i) = (0u64, 0u64)
+    while i < l.len() && i < at {
+        let c = l.byte(i)
+        n += if c >= 0xf0 { 2 } else { 1 }
+        i += if c >= 0xf0 { 4 } else if c >= 0xe0 { 3 } else if c >= 0xc0 { 2 } else { 1 }
+    }
+    n
+}
+/// Whether the keyboard writes in the file in front.
+fn State.in_code(s: State) -> bool { !s.verdicts && !s.send_held && !s.drafting() && !s.talks() && (if s.here() is .Some(i) { s.views[i].text.is_some() } else { false }) }
+fn State.copy_code(mut s: State) { if s.pad() is .Some(t) {
+    let all = t.copied()
+    s.copied = clip_text(all)
+    s.clip = .Some((all, t.copies_line()))
+} }
+priv fn clip_text(all: Vec<str>) -> str { std.text.join(all, "\n") }
+/// Two clicks choose the word, three the line.
+priv fn clicked(place: codeblood.edit.Place, clicks: u32, keep: bool) -> codeblood.edit.Step { if clicks >= 4 { .All } else if clicks == 2 && !keep { .Word(place) } else if clicks >= 3 { .Line(place) } else { .To { place, keep } } }
+fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
+    let t = std.mem.replace(mut s.views[i].text, .None) ?? return
+    s.tip = .None
+    t.how = codeblood.edit.How { cased: s.match_.capitals, words: s.match_.whole }
+    // What the pointer does is in sight already, and to choose all places shows none of them more than the others.
+    let far = !(step is .To { .. } | .Word(_) | .Line(_) | .All | .Also(_) | .Every | .Pull(_) | .Last(_, _) | .Block { .. })
+    let next = step is .Next
+    if step is .Page { down, keep, .. } {
+        let rows = std.num.max((s.views[i].h / s.row()).to_u64(), 4) - 3
+        step = .Page { down, rows, keep }
+        s.scroll_to(i, std.f32.max(s.views[i].top + (if down { rows.to_f32() } else { -rows.to_f32() }) * s.row(), 0.0))
+    }
+    let other = t.do(move step)
+    let changed = t.changed()
+    let all: Vec<codeblood.edit.Place> = [t.newest()]
+    if !next { all = [c.at for c in t.carets()] }
+    if other {
+        if s.views[i].list.len() == 1 { s.views[i].list[0].rewrite(t.lines) }
+        s.views[i].word = .None
+    }
+    s.views[i].text = .Some(move t)
+    // The name that the caret came to is lit, as when it is pressed.
+    if !other { s.views[i].word = s.word_here(i) }
+    if changed { s.views[i].pinned = true } else { s.views[i].torn = false }
+    if other { s.lay_at(i, .None) }
+    if far { s.see_all(i, all, next) }
+}
+/// Rolls to where they all are in sight, and not at all when there is no room for that. `mid`: what was out of sight comes to the middle.
+priv fn State.see_all(mut s: State, i: u64, all: Vec<codeblood.edit.Place>, mid: bool) {
+    let (first, last) = (all[0], all[0])
+    for p in all {
+        if p.line < first.line { first = p }
+        if p.line > last.line { last = p }
+    }
+    if first.line == last.line { first = all[0] } else {
+        let (a, _) = s.caret_spot(i, first) ?? return
+        let (z, _) = s.caret_spot(i, last) ?? return
+        if (z - a + 6).to_f32() * s.row() > s.views[i].h { return }
+        s.see_caret(i, last)
+    }
+    if mid { if s.caret_spot(i, first) is .Some((row, _)) {
+        let y = row.to_f32() * s.row() - s.views[i].top
+        if y < s.row() * 2.0 || y + s.row() > s.views[i].h { s.scroll_to(i, std.f32.max(row.to_f32() * s.row() - s.views[i].h * 0.5, 0.0)) }
+    } }
+    s.see_caret(i, first)
+}
+/// Rolls no more than is needed to have the caret in sight.
+priv fn State.see_caret(mut s: State, i: u64, p: codeblood.edit.Place) {
+    let (row, _) = s.caret_spot(i, p) ?? return
+    let y = row.to_f32() * s.row()
+    // The header of the file covers two rows.
+    let above = y - s.row() * 3.0
+    if above < s.views[i].top { s.scroll_to(i, std.f32.max(above, 0.0)) } else if y + s.row() * 2.0 > s.views[i].top + s.views[i].h { s.scroll_to(i, y + s.row() * 2.0 - s.views[i].h) }
+    if p.line < s.views[i].list[0].lines.len() { s.slide_to(i, 0, p.line, p.at, p.at) }
+}
+/// The row and the column that a place of the text is drawn at.
+pub fn State.caret_spot(s: State, i: u64, p: codeblood.edit.Place) -> Option<(u64, u64)> {
+    let v = s.views[i]
+    if v.list.is_empty() || p.line >= v.list[0].lines.len() { return if v.list.is_empty() { .None } else { .Some((v.page.rows.len(), 0)) } }
+    let row = v.page.find(v.list, codeblood.page.Anchor { path: v.goal.path.clone(), old: false, line: p.line + 1, into: 0 }) ?? return .None
+    .Some((row, codeblood.patch.between_cols(v.list[0].lines[p.line].text, 0, p.at)))
+}
+
+fn State.cut(mut s: State) {
+    if s.in_code() {
+        s.copy_code()
+        s.write_on(.Cut)
+    } else if s.pad() is .Some(t) { if !t.chosen().is_empty() {
+        s.copied = t.chosen()
+        s.write_on(.Put(""))
+    } }
+}
+fn State.pasted(mut s: State, move x: str) {
+    if s.term_held { if !x.is_empty() { s.term_in.push(.Keys(.Paste(x))) } } else if !x.is_empty() {
+        // What was copied here goes back caret by caret, and a line over the line.
+        let each: Vec<str> = [x.clone()]
+        let line = false
+        if s.clip is .Some(k) { if x == clip_text(k.0) {
+            each = k.0.clone()
+            line = k.1
+        } }
+        s.write_on(if !s.in_code() || each.len() == 1 && !line { .Put(x) } else if line { .PutRows(x) } else { .PutEach(each) })
+    }
+}
+fn State.pad_at(mut s: State, view: u64, place: codeblood.edit.Place, clicks: u32, keep: bool, mut c: ui.Cmds<Msg>) {
+    // The message of the panel for commits is in no pane, and neither is the summary of a review.
+    if view == REVIEW_PAD { if !s.verdicts { return } } else if view == 0 { s.send_held = true } else if !s.drafting() {
+        s.front(view)
+        s.say_back = true
+    }
+    s.sweep = .Some((0, false))
+    s.write_on(clicked(place, clicks, keep))
+    s.type_into(mut c)
+}
+fn State.comment_out(mut s: State) {
+    if s.send_held { return }
+    let i = s.here() ?? return
+    s.write(i, .Comment)
+}
