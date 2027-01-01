@@ -1,5 +1,5 @@
 // Moves the pointer over a row of the side bar as a hand does, and looks whether all of the row lights up, wherever on it the pointer
-// is, and whether no box comes up over the rows under it. Codeblood has to be open, with a repository that has many files.
+// is, and whether no box comes up over the rows under it. Codeblood has to be open, with its own repository.
 import AppKit
 import CoreGraphics
 
@@ -48,12 +48,12 @@ func light(_ b: NSBitmapImageRep, _ x: CGFloat, _ y: CGFloat) -> CGFloat {
     return (c.redComponent + c.greenComponent + c.blueComponent) * 85
 }
 
-// The list of files, and a row far down in it. At `side` its row has no letters.
+// The list of files, and the fourth of its ten rows, with others under it. At `side` the row has no letters.
 // What is open over the window goes first.
 key(53)
 key(18, .maskCommand)
 usleep(1_500_000)
-let (y, side): (CGFloat, CGFloat) = (window().height * 0.6, 310)
+let (y, side): (CGFloat, CGFloat) = (171, 310)
 point(700, y)
 usleep(700_000)
 let before = picture()
