@@ -98,7 +98,7 @@ blood build -o codeblood codeblood.main && ./codeblood .
 
 GitHub builds and releases a new version when `RELEASE.md` on main gets one. Ask Claude for it, or press *Run workflow* for [Release](https://github.com/danielv14/codeblood/actions/workflows/release.yml).
 
-It runs on Linux as well. `codeblood --shots WIDTH HEIGHT STEP...` saves pictures of the app without a window; the steps are in `app/shots.blood`.
+It runs on Linux as well, where `tools/linux.sh` fetches what it needs. `tools/shots.sh STEP...` saves pictures of the app without a window, over a made-up project; the steps are in `app/shots.blood`. `tools/check.sh` runs all the tests and checks.
 
 The app is in `app`, its web site in `site`, and what builds and releases the app in `tools`. In `app`:
 

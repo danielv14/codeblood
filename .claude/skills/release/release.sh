@@ -98,7 +98,8 @@ publish() {
         run=$(gh api "$REPO/actions/workflows/release.yml/runs?head_sha=$sha" --jq '.workflow_runs[0] | "\(.conclusion) \(.html_url)"' 2>/dev/null || true)
         case "$run" in "null "*|"success "*|"") ;; *) stop "NOT RELEASED: $run" ;; esac
     done
-    stop "NOT RELEASED after nine minutes: ${run:-the workflow has not started}"
+    [ -n "$run" ] || stop "NOT RELEASED: the workflow has not started after nine minutes."
+    say "STILL WAITING after nine minutes, most likely for a Mac. Look again later, and don't publish again: ${run#null }"
 }
 
 case "${1:-}" in

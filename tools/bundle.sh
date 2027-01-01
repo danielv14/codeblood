@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds Codeblood.app into a folder: tools/bundle.sh DIR [VERSION]. GitHub does this for a release, and tools/install.sh for the code you have.
+# tools/bundle.sh --parts only looks, on any computer, that all it puts in the app is where it takes it from.
 set -euo pipefail
 
 NAME=Codeblood
@@ -11,6 +12,13 @@ stop() { printf '%s\n' "$*" >&2; exit 1; }
 
 out=${1:?"Say which folder Codeblood.app is to be put in."}
 here=$(cd "$(dirname "$0")/.." && pwd -P)
+
+if [ "$out" = --parts ]; then
+    for x in tools/get.sh tools/clang.sh app/package.blood app/main.blood app/licenses app/assets/icon.iconset/icon_512x512@2x.png app/assets/fonts/{nerd-symbols,geist-regular,geist-mono-regular}.ttf; do
+        [ -e "$here/$x" ] || stop "tools/bundle.sh takes $x, which isn't there."
+    done
+    exit
+fi
 
 [ "$(uname -s)" = Darwin ] || stop "This builds a Mac app. On Linux, in app: blood build --release -o codeblood codeblood.main"
 [ "$(uname -m)" = arm64 ] || stop "Blood needs a Mac with Apple Silicon."

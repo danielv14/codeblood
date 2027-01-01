@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+import sys,json,datetime as D
+a=sys.argv[1:]; q=' '.join(a)
+now=D.datetime.utcnow()
+def t(h): return (now-D.timedelta(hours=h)).strftime('%Y-%m-%dT%H:%M:%SZ')
+def val(k):
+    for x in a:
+        if x.startswith(k+'='): return x[len(k)+1:]
+    return ''
+L=lambda u:{'login':u}
+def pr(n,title,who,branch,h,add,gone,st='SUCCESS',draft=False,want=False,dec=None,state='OPEN',talk=0):
+    return {'__typename':'PullRequest','number':n,'title':title,'isDraft':draft,'pullState':state,'state':state,'url':f'https://github.com/acme/shop-api/pull/{n}','updatedAt':t(h),'headRefName':branch,'baseRefName':'main','headRefOid':'17eebeddf2bc974c915f2c7a63a44962c2ba86a9','isCrossRepository':False,'additions':add,'deletions':gone,'reviewDecision':dec,'viewerDidAuthor':who=='sam','author':L(who),'reviewRequests':{'nodes':[{'requestedReviewer':L('sam')}] if want else []},'comments':{'totalCount':talk},'commits':{'nodes':[{'commit':{'statusCheckRollup':{'state':st} if st else None}}]}}
+def iss(n,title,who,h,labels,mine=False,state='OPEN',talk=0):
+    return {'__typename':'Issue','number':n,'title':title,'state':state,'url':f'https://github.com/acme/shop-api/issues/{n}','updatedAt':t(h),'viewerDidAuthor':who=='sam','author':L(who),'assignees':{'nodes':[L('sam')] if mine else []},'labels':{'nodes':[{'name':l} for l in labels]},'comments':{'totalCount':talk}}
+P=[pr(42,'Split order totals from payments','alex','split-totals',2,184,61,want=True,talk=3),pr(41,'Rate limit the login by address and by account so that neither can be tried for ever','robin','rate-limit',5,92,8,'FAILURE',dec='CHANGES_REQUESTED',talk=7),pr(39,'Move receipts to a job','sam','receipts',26,310,122,'PENDING',dec='APPROVED'),pr(37,'Try a new cache','kim','cache',90,40,2,None,draft=True)]
+PC=[pr(36,'Validate addresses','alex','addr',120,22,4,state='MERGED'),pr(30,'Drop the old exporter','kim','exp',900,0,420,state='CLOSED')]
+I=[iss(40,'Receipts are sent twice when a payment is retried','alex',3,['bug','payments'],True,talk=4),iss(38,'Document the webhook signatures','kim',50,['docs']),iss(33,'Products without a price crash the list on the start page for people who are not signed in','robin',200,['bug'],talk=12)]
+IC=[iss(21,'Wrong currency on refunds','kim',700,['bug'],state='CLOSED')]
+pg={'hasNextPage':False,'endCursor':None}
+def out(d): print(json.dumps({'data':{'viewer':L('sam'),**d}})); sys.exit()
+closed='CLOSED' in val('query')
+if 'issueOrPullRequest' in q:
+    n=int(val('number')); x=next((dict(x) for x in P+PC+I+IC if x['number']==n),None)
+    if not x: out({'repository':{'issueOrPullRequest':None}})
+    c=lambda w,b,h,i=0:{'databaseId':i,'author':L(w),'body':b,'createdAt':t(h)}
+    x.update(body='Order totals were counted in two places, and they did not agree on discounts.\n\n## What changes\n\n- `totals.ts` is the **only** place that counts\n- Payments asks it instead\n\n```ts\nexport function total(lines: Line[]): number {\n  return lines.reduce((sum, l) => sum + l.price * l.count, 0)\n}\n```\n\nSee [the notes](https://example.com).',createdAt=t(30),viewerCanUpdate=True,mergeable='MERGEABLE',said={'nodes':[c('robin','Nice. Does this also cover refunds?',20),c('alex','Yes, they go through the same function.',19),c('sam','Then I will have a look today.',4)]},reviews={'nodes':[{'author':L('robin'),'body':'Looks good, one question on a line.','state':'CHANGES_REQUESTED','submittedAt':t(18)}]})
+    x['comments']={'totalCount':3}
+    x['reviewThreads']={'nodes':[{'id':'T1','isResolved':False,'isOutdated':False,'path':'src/services/invoices/totals.ts','line':5,'originalLine':5,'diffSide':'RIGHT','comments':{'nodes':[c('robin','Should this round before the sum or after it?',18,7),c('alex','After. I will write a test for it.',17,8)]}}]}
+    x['checks']={'nodes':[{'commit':{'statusCheckRollup':{'contexts':{'nodes':[{'__typename':'CheckRun','name':m,'conclusion':r,'status':'COMPLETED','detailsUrl':'https://github.com/acme/shop-api/actions/runs/900/job/2'} for m,r in (('test','SUCCESS'),('lint','FAILURE'),('build','SUCCESS'))]}}}}]}
+    out({'repository':{'issueOrPullRequest':x}})
+def run(i,n,name,title,who,br,h,mins,c,s='completed',pull=None):
+    return {'id':i,'number':n,'name':name,'title':title,'who':who,'branch':br,'event':'pull_request' if pull else 'push','url':f'https://github.com/acme/shop-api/actions/runs/{i}','status':s,'conclusion':c,'from':t(h),'to':t(h-mins/60),'pull':pull}
+R=[run(901,214,'Test','Split order totals from payments','alex','split-totals',.05,0,None,'in_progress',42),run(900,213,'Test','Rate limit the login by address and by account so that neither can be tried for ever','robin','rate-limit',5,3,'failure',pull=41),run(899,58,'Deploy','Move receipts to a job','sam','main',26,6,'success'),run(898,212,'Test','Move receipts to a job','sam','receipts',27,3,'success',pull=39),run(897,211,'Test','Try a new cache','kim','cache',90,1,'cancelled',pull=37)]
+if 'actions/runs?' in q: print(json.dumps({'all':R})); sys.exit()
+if 'actions/runs/' in q:
+    i=int(q.split('actions/runs/')[1].split('/')[0].split(' ')[0]); r=next(x for x in R if x['id']==i)
+    if '/jobs' not in q: print(json.dumps(r)); sys.exit()
+    bad=r['conclusion']=='failure'; on=r['status']=='in_progress'
+    st=lambda n,c,s='completed':{'name':n,'status':s,'conclusion':c,'from':r['from'],'to':r['to']}
+    jobs=[{'id':1,'name':'lint','url':r['url'],'status':'completed','conclusion':'success','from':r['from'],'to':r['to'],'steps':[st('Set up job','success'),st('npm run lint','success')]},
+     {'id':2,'name':'test','url':r['url'],'status':r['status'],'conclusion':r['conclusion'],'from':r['from'],'to':r['to'],'steps':[st('Set up job','success'),st('npm ci','success'),st('npm test',None if on else r['conclusion'],r['status'])]}]
+    print(json.dumps({'total':2,'all':jobs})); sys.exit()
+if 'actions/jobs/' in q:
+    z='2026-12-30T12:00:02.1000000Z '
+    print('\n'.join(z+l for l in ['##[group]Run npm test','npm test','##[endgroup]','ok 1 - a right password signs in','not ok 2 - the sixth try within a minute is refused','  expected 429, got 200','  at test/login.test.ts:48','##[error]Process completed with exit code 1.'])); sys.exit()
+if 'pullRequests(' in q: out({'repository':{'pullRequests':{'totalCount':len(PC if closed else P),'pageInfo':pg,'nodes':PC if closed else P}},'search':{'nodes':[] if closed else P[:1]}})
+if 'issues(' in q: out({'repository':{'issues':{'totalCount':len(IC if closed else I),'pageInfo':pg,'nodes':IC if closed else I}}})
+if 'search(' in q: out({'open':{'nodes':P[:1]+I[:1]},'closed':{'nodes':PC[:1]}})
+if '/pulls' in q and 'GET' in q: print('[]'); sys.exit()
+print('{}')

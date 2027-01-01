@@ -552,11 +552,11 @@ priv fn dress(mut w: ui.Window, l: codeblood.look.Look) needs { ui.WindowHost, s
 }
 /// Whether a font of this computer was wanted and found.
 priv fn own(mut w: ui.Window, face: u8, family: str, weight: u8) -> bool needs { ui.WindowHost } { family != codeblood.look.OWN && w.font(face, family, weight) }
-/// Beside the program, in a Mac app among its resources, or in the project folder.
+/// Beside the program, in a Mac app among its resources, or for one that was built elsewhere in `app`, where it then has to be started.
 priv fn fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
     let me = codeblood.patch.dir_of(std.sys.Process.self_path() ?? "")
     for x in ["$me/assets/fonts", "$me/../Resources/fonts"] { if std.sys.Fs.exists(x) ?? false { return x.clone() } }
-    "fonts"
+    "assets/fonts"
 }
 
 pub fn main() -> u8 {

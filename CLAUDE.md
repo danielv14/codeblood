@@ -2,11 +2,25 @@
 
 Everything here is written in Blood, a young language that you don't know from your training.
 
-**Read the skill `blood` (`.claude/skills/blood/SKILL.md`) before any work in this repo**, also before a review or a question about the code. Before you write Blood, read its `references/language.md` and `references/traps.md` too. `blood guide <topic>` has more, such as `ui` and `testing`.
+**Read the skill `blood` (`.claude/skills/blood/SKILL.md`) before any work in this repo**, also before a review or a question about the code. Before you write Blood, read its `references/language.md` and `references/traps.md` too, whatever the skill says of reading them later. Read them with the Read tool, one at a time and to the end: a shell cuts them off at 30,000 characters. `blood guide <topic>` has more, such as `ui` and `testing`.
+
+On Linux, `tools/linux.sh` puts Blood and all it needs in place, in half a minute.
 
 ## Done
 
-In `app`: `blood test` and `blood check` pass, and `blood lint` says nothing new.
+`tools/check.sh` passes. It is all that GitHub runs, and takes a minute and a half. While you work, run `blood test FOLDER` in `app`, which takes seconds.
+
+What is drawn or pressed is also looked at, with `tools/shots.sh`, in the smallest window (`SIZE=640x520`) and with large letters (`size=18,18`) too. Its steps send messages straight to the window, so what the pointer does needs a test with `r.turn(...)` as well, and not with `r.tell(...)`.
+
+## What Blood refuses most often here
+
+- `view_escapes`, and "must be owned": `.clone()` where the value is kept. Of a chain such as `a.split(" ")[0]`, give the first part a name first.
+- "expected `std.Vec<T>`, found `[T; 1]`": `let xs: Vec<T> = [...]`.
+- "unsupported closure": one that is kept or returned captures nothing. Make it a `fn`, or hand it straight to a call.
+- `duplicate_definition`: all of `window`, `draw`, `main.blood` and `shots.blood` is one namespace, where `priv` names clash between files too. Search for the name first.
+- `linear_not_consumed` for a `TempDir` in a test: close it on every way out.
+- A `$` in a string is written `$$`.
+- `blood check` doesn't look at tests, so only `blood test` says whether they compile.
 
 ## Where things are
 
@@ -26,7 +40,7 @@ A pull request needs no version. When asked for one, use the skill `release` (`.
 
 GitHub's Mac only builds the app for a release. Don't put tests there, of the installation, the update, the pointer or anything else: they failed on the tests and not on the app, and each failure is a mail. The released version is tried by hand on a Mac. What is wrong there is looked into on that Mac, in a remote session, once its owner has agreed.
 
-`test.yml` on Linux has to be green on main before a release, and `release.sh` refuses otherwise. A failed release isn't started again to see whether it helps: find out why first.
+`test.yml` on Linux has to be green on main before a release, and `release.sh` refuses otherwise. Nothing that changes `.github/workflows` goes to main while a release is built, since GitHub then refuses to publish it. A failed release isn't started again to see whether it helps: find out why first.
 
 ## This repository is public
 
@@ -34,7 +48,9 @@ So is every commit, pull request, picture and log, for good. Nothing from a priv
 
 ## Merging
 
-GitHub writes the private address of the account in every commit that it merges, so never merge with its button or its API. When the checks of a pull request are green, make it one commit by Claude (`noreply@anthropic.com`) on top of main, and push that to the branch and then to main: `git push origin HEAD:main`. GitHub marks the pull request as merged by itself. Look at `git log -1 --format='%ae %ce'` first.
+GitHub writes the private address of the account in every commit that it merges, so never merge with its button or its API. `tools/land.sh FILE` does it instead, with the message of the commit in FILE: one commit by Claude on top of main, pushed to the branch, and to main when its checks are green. GitHub marks the pull request as merged by itself. Run it once before you open the pull request and once after, and land as soon as it is green, since others build on main.
+
+Main often moves while you work. Merge it into your branch before you begin on something large and before `tools/check.sh`.
 
 ## The skill `blood`
 

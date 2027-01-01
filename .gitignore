@@ -3,3 +3,5 @@
 *.png
 !/app/assets/**/*.png
 !/site/public/*.png
+*.orig
+*.rej

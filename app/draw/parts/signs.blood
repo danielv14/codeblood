@@ -2,8 +2,85 @@
 /// their lines come from Scarlet (MIT, see licenses).
 namespace codeblood
 
+// One on each line and in order, so that two branches with a new sign each can be merged.
 @derive(Copy, Eq, Hash)
-pub enum Sign { Close, Check, Branch, Right, Down, Up, Search, SplitRight, SplitDown, Gear, Letters, Fetch, File, Dot, Command, FoldAll, Plus, Minus, Pull, Undo, Alert, Changes, Commits, Folder, Filled, Cloud, Terminal, Bar, Beside, Box, Boxed, Full, Half, Before, After, Copy, Out, Talk, More, Came, Went, Edited, Moved, Warning, Issue, Draft, Merged, Shut, Picture, Window, Under, Clock, Apart, Erase, Tall, Spin(u8), Revise, Pen, Bin, Again, Agree, Same, Map, Slashes, Below, Twice, Link, Sift, Scissors, Paint, Graph, FilePlus, FolderPlus, Runs, Glyph(u32) }
+pub enum Sign {
+    After
+    Again
+    Agree
+    Alert
+    Apart
+    Bar
+    Before
+    Below
+    Beside
+    Bin
+    Box
+    Boxed
+    Branch
+    Came
+    Changes
+    Check
+    Clock
+    Close
+    Cloud
+    Command
+    Commits
+    Copy
+    Dot
+    Down
+    Draft
+    Edited
+    Erase
+    Fetch
+    File
+    FilePlus
+    Filled
+    FoldAll
+    Folder
+    FolderPlus
+    Full
+    Gear
+    Glyph(u32)
+    Graph
+    Half
+    Issue
+    Letters
+    Link
+    Map
+    Merged
+    Minus
+    More
+    Moved
+    Out
+    Paint
+    Pen
+    Picture
+    Plus
+    Pull
+    Revise
+    Right
+    Runs
+    Same
+    Scissors
+    Search
+    Shut
+    Sift
+    Slashes
+    Spin(u8)
+    SplitDown
+    SplitRight
+    Talk
+    Tall
+    Terminal
+    Twice
+    Under
+    Undo
+    Up
+    Warning
+    Went
+    Window
+}
 
 /// GitHub's own mark, for the way there. A pull request has `Pull`.
 pub const OCTOCAT: Sign = .Glyph(0xf408)
