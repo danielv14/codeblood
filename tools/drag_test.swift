@@ -108,7 +108,7 @@ for (name, press, back) in [("the button for back", { side(3) }, true), ("the bu
     if !right { wrong = true }
 }
 // The tab is taken by its uppermost points. The field comes last, since it opens the palette.
-for (name, x, y, goes) in [("the empty bar", w - 50, 19, true), ("a tab", 350, 43, false), ("the field", w / 2, 19, false)] as [(String, CGFloat, CGFloat, Bool)] {
+for (name, x, y, goes) in [("the empty bar", w - 50, 19, true), ("a tab", 390, 43, false), ("the field", w / 2, 19, false)] as [(String, CGFloat, CGFloat, Bool)] {
     let far = drag(x, y)
     let right = (far > 20) == goes
     print("\(right ? "ok" : "WRONG"): \(name), the window went \(Int(far)) points")

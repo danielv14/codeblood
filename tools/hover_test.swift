@@ -53,19 +53,19 @@ func light(_ b: NSBitmapImageRep, _ x: CGFloat, _ y: CGFloat) -> CGFloat {
 key(53)
 key(18, .maskCommand)
 usleep(1_500_000)
-let (y, side): (CGFloat, CGFloat) = (window().height * 0.6, 338)
+let (y, side): (CGFloat, CGFloat) = (window().height * 0.6, 310)
 point(700, y)
 usleep(700_000)
 let before = picture()
 var wrong = false
-for x in stride(from: CGFloat(100), through: 345, by: 35) {
+for x in stride(from: CGFloat(75), through: 320, by: 35) {
     point(x, y)
     // Longer than a box waits before it comes up.
     usleep(900_000)
     let now = picture()
     let more = light(now, side, y) - light(before, side, y)
     var box = false
-    for down in stride(from: CGFloat(30), through: 60, by: 3) { for at in stride(from: CGFloat(100), through: 345, by: 3) { if abs(light(now, at, y + down) - light(before, at, y + down)) > 4 { box = true } } }
+    for down in stride(from: CGFloat(30), through: 60, by: 3) { for at in stride(from: CGFloat(75), through: 320, by: 3) { if abs(light(now, at, y + down) - light(before, at, y + down)) > 4 { box = true } } }
     let right = more > 5 && !box
     print("\(right ? "ok" : "WRONG"): at \(Int(x)) the row is \(Int(more)) lighter\(box ? ", and there is a box under it" : "")")
     if !right { wrong = true }

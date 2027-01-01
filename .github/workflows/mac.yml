@@ -77,7 +77,6 @@ jobs:
           [[ "$running" = *'"Codeblood"'* ]]
           screencapture -x "$RUNNER_TEMP/codeblood-screen.png"
       - name: Point at a row of the side bar
-        if: ${{ !inputs.version }}
         run: |
           /Applications/Codeblood.app/Contents/MacOS/codeblood --ask .
           sleep 4
@@ -85,7 +84,6 @@ jobs:
           screencapture -x "$RUNNER_TEMP/codeblood-pointed.png"
           exit $wrong
       - name: Press the buttons at the side of the mouse, drag a tab, the field and the bar, and press ⌘W
-        if: ${{ !inputs.version }}
         run: |
           /Applications/Codeblood.app/Contents/MacOS/codeblood --ask .
           sleep 4
