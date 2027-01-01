@@ -1,0 +1,222 @@
+namespace codeblood
+
+test "new files go to the trash, and each of several can be put back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo one > one.ts && echo two > two.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        assert r.s.is_loose_new("one.ts") && !r.s.is_loose_new("README.md")
+        // What the trash of the computer does.
+        for path in ["one.ts", "two.ts"] {
+            let was = std.bytes.of_str(on_disk("$top/fix", path))
+            sh(top, "mv fix/$path $path")
+            r.tell(.Heard(.Undone { root: "$top/fix", path: path.clone(), all: [codeblood.repo.Undone { path: path.clone(), was: .Some(was), now: .None, mode: 0o644 }], problem: "" }))
+            assert r.s.toast == "$path is in the Trash" && r.s.back_told() == "Put it back"
+        }
+        r.tell(.PutBack(r.s.gives_back))
+        r.settle()
+        assert on_disk("$top/fix", "two.ts") == "two\n" && r.s.toast == "two.ts is there again" && r.s.back_told() == "Put one.ts back too"
+        // Somebody has made another one meanwhile. What was in the first isn't lost by that.
+        sh("$top/fix", "echo other > one.ts")
+        r.tell(.PutBack(r.s.gives_back))
+        r.settle()
+        assert r.s.toast_bad && on_disk("$top/fix", "one.ts") == "other\n" && r.s.regrets.len() == 1
+        sh("$top/fix", "rm one.ts")
+        r.tell(.PutBack(r.s.regrets[0].id))
+        r.settle()
+        assert on_disk("$top/fix", "one.ts") == "one\n" && r.s.regrets.is_empty() && r.s.back_told().is_empty()
+        t.close()?
+    }
+}
+test "folders of the files open and close, and each worktree has its own" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.files() == ["README.md"]
+        r.tell(.Folder("+src"))
+        assert r.files() == ["src/a.ts", "src/b.ts", "src/c.ts", "src/n.ts", "README.md"]
+        r.open("$top/main", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.files() == ["README.md"]
+        r.open("$top/fix", [])
+        r.settle()
+        assert r.files().contains("src/n.ts")
+        r.tell(.CloseFolders)
+        assert r.files() == ["README.md"]
+        t.close()?
+    }
+}
+test "the list of files hears what isn't committed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.s.pending_in("src/n.ts") is .New && r.s.pending_in("README.md") is .Nothing
+        t.close()?
+    }
+}
+test "a file and a folder are made where the other button was pressed, and nothing is written over" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo '*.log' > .gitignore")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "+src", open: false } })
+        assert in_menu(r.s) == ["Open folder", "New file", "New folder", "Rename", "Move to Trash", "Copy path", "Open in VS Code"]
+        // The closed folder opens, and the name is written first in it.
+        r.tell(.MenuTake(1))
+        r.settle()
+        assert r.s.side_list()[0] is .Folder { .. } && r.s.side_list()[1] is .Naming { depth: 1, folder: false }
+        // In the window the message does this itself.
+        r.turn(.Focus { id: naming_id() })
+        r.type_("a.ts")
+        r.hit(.Enter)
+        assert r.misnamed() == "src/a.ts is already there" && r.s.toast.is_empty() && on_disk("$top/fix", "src/a.ts").contains("lane")
+        // It stands under the field, until another name is written.
+        r.show()
+        assert r.rows_stand() == r.s.side_list().len()
+        r.tell(.Naming("deep/new.ts"))
+        assert r.misnamed() == ""
+        r.hit(.Enter)
+        assert r.s.naming.is_none() && r.front().goal.path == "src/deep/new.ts" && r.files().contains("src/deep/new.ts")
+        assert !codeblood.repo.is_missing("$top/fix", "src/deep/new.ts")
+        // One goes on in it at once.
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.type_("x")
+        assert r.front().is_dirty()
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/deep/new.ts") == "x"
+
+        // Below the last row it is the project itself, and an empty folder stays in the list.
+        let below = r.s.h - 20.0
+        assert r.s.thing_at(r.s.rail_w() + 60.0, below) == .Some(.Root)
+        r.tell(.MenuAt { x: r.s.rail_w() + 60.0, y: below })
+        assert in_menu(r.s) == ["New file", "New folder"]
+        r.tell(.MenuTake(1))
+        r.show()
+        r.turn(.Focus { id: naming_id() })
+        r.type_("docs/drafts")
+        r.hit(.Enter)
+        assert r.s.side_list()[0] is .Folder { path: "+docs/drafts", .. }
+        r.open("$top/main", [])
+        r.open("$top/fix", [])
+        r.settle()
+        assert r.s.side_list().any({ x => x is .Folder { path: "+docs/drafts", .. } })
+        // In the palette there are only files.
+        r.cmd('p')
+        r.type_("drafts")
+        assert if r.s.finder is .Some(f) { !f.all.any({ x => x.group == "Files" }) } else { false }
+        r.hit(.Escape)
+
+        // Escape makes nothing, and a name can't lead out of the project.
+        r.tell(.NewFile { dir: "", folder: false })
+        r.settle()
+        r.turn(.Focus { id: naming_id() })
+        r.type_("../out.ts")
+        r.hit(.Enter)
+        assert r.misnamed() == ".. can't be a name" && codeblood.repo.is_missing(top, "out.ts")
+        r.hit(.Escape)
+        assert r.s.naming.is_none()
+        r.type_("j")
+        assert !r.s.side_list().any({ x => x is .Naming { .. } })
+        r.tell(.NewFile { dir: "", folder: false })
+        r.settle()
+        r.turn(.Focus { id: naming_id() })
+        r.type_("a.log")
+        r.hit(.Enter)
+        assert r.s.toast.contains("Git ignores it") && r.front().goal.path == "a.log" && !r.files().contains("a.log")
+        t.close()?
+    }
+}
+test "a renamed file keeps its tab and what isn't saved, and one in the trash is gone from both" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        r.open("$top/fix", ["src/a.ts"])
+        r.type_("x")
+        r.tell(.Rename("src/a.ts"))
+        r.show()
+        assert r.s.side_list().any({ x => x is .Naming { depth: 1, folder: false } }) && !r.files().contains("src/a.ts")
+        r.tell(.Naming("b.ts"))
+        r.tell(.NamingDone)
+        r.settle()
+        assert r.misnamed() == "src/b.ts is already there" && on_disk("$top/fix", "src/b.ts").contains("+ 1")
+        r.tell(.Naming("lib/z.ts"))
+        r.tell(.NamingDone)
+        r.settle()
+        assert r.s.naming.is_none() && r.front().goal.path == "src/lib/z.ts" && r.front().is_dirty() && r.files().contains("src/lib/z.ts") && !r.files().contains("src/a.ts")
+        // It is saved under its new name, and the old one doesn't come back.
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/lib/z.ts").starts_with("x") && codeblood.repo.is_missing("$top/fix", "src/a.ts")
+        // With its folder, which stays open.
+        r.tell(.Rename("src"))
+        r.tell(.Naming("code"))
+        r.tell(.NamingDone)
+        r.settle()
+        assert r.front().goal.path == "code/lib/z.ts" && r.files().contains("code/lib/z.ts") && r.files().contains("code/b.ts")
+        assert codeblood.repo.rename("$top/fix", "code", "code/in") == "A folder can't be put in itself"
+        assert codeblood.repo.rename("$top/fix", "code/b.ts", "code/B.ts") == "" && codeblood.repo.rename("$top/fix", "code/B.ts", "../b.ts") != ""
+
+        r.tell(.Trash("code"))
+        assert if r.s.ask is .Some(a) { a.name == "Move code to the Trash?" && a.more.starts_with("4 files in it go along") } else { false }
+        r.tell(.Answer(.No))
+        assert r.s.jobs.is_empty()
+        r.tell(.Trash("code"))
+        r.tell(.Answer(.Yes))
+        // What the trash of the computer does.
+        assert r.s.jobs.len() == 1 && r.s.jobs[0] is .Trash { path: "code", .. }
+        r.s.jobs = []
+        sh(top, "mv fix/code gone")
+        r.tell(.Heard(.Trashed { root: "$top/fix", path: "code", problem: "" }))
+        r.settle()
+        assert r.files() == ["README.md"] && !r.s.views.any({ v => v.goal.path.starts_with("code/") })
+        t.close()?
+    }
+}
+test "a file opens from the side bar also when no tab is open, and one that is gone says so" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.cmd('w')
+        assert r.s.here().is_none()
+        r.tell(.Open { path: "src/c.ts", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.path == "src/c.ts" && r.front().text.is_some()
+
+        r.tell(.Open { path: "src/nowhere.ts", line: 0, col: 0 })
+        r.settle()
+        assert r.front().gone && r.front().list.is_empty()
+        // It may come back.
+        sh("$top/fix", "echo 'lane;' > src/nowhere.ts")
+        r.tell(.Again(r.front().id))
+        r.settle()
+        assert !r.front().gone && r.front().text.is_some()
+        std.r#test.TempDir.close(move t)?
+    }
+}

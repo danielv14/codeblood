@@ -1,0 +1,236 @@
+/// How a step changes the text at all carets at once, and how it goes back.
+namespace codeblood.edit
+
+/// `from`: where it stood when nothing of the same change was done yet.
+@derive(Eq)
+struct Part { from: Place, old: str, new: str }
+/// What goes back at once: one step at all carets after the other, each with its parts from the first to the last.
+struct Change { steps: Vec<Vec<Part>>, before: Vec<Caret>, after: Vec<Caret> }
+/// What the caret does when its change is done.
+@derive(Copy)
+enum Then {
+    /// It stands behind the last text that was put in.
+    Behind
+    /// What is chosen lies between these bytes of it.
+    Within(u64, u64)
+    /// It stays at the letters that it was at, or so many columns further.
+    Stays(u64)
+    /// The same, but it never stays before what is put in right there.
+    Moves
+    /// It stands where the text was, so many bytes in.
+    Column(u64)
+}
+/// What one caret does to the text.
+struct Deed {
+    edits: Vec<(Place, Place, str)>
+    then: Then = .Behind
+    /// The caret that `Stays` means, when it isn't the one that is there.
+    of: Option<Caret> = .None
+    /// The space that is put in goes away again when nothing is written after it.
+    airy: bool = false
+    /// The beginning of what is chosen doesn't go further in.
+    pin: bool = false
+    /// How many lines further down the beginning and the end come to stand, at the edge.
+    top: u64 = 0
+    low: u64 = 0
+}
+/// What kind of step came last. It tells what goes back together.
+@derive(Copy, Eq)
+enum Kind { Other, Left, Right, Letter, Space, Spaces }
+fn Kind.types(k: Kind) -> bool { k is .Letter | .Space | .Spaces }
+/// Whether the way back ends between two that are typed.
+fn Kind.ends(was: Kind, k: Kind) -> bool {
+    if was.types() && !k.types() { return true }
+    !(was is .Space || was == k || was is .Spaces && k is .Space)
+}
+/// A bracket or a quote that came by itself. `a` and `z` are around it and its partner.
+@derive(Copy)
+struct Closed { a: Place, at: Place, z: Place }
+/// Whether a step goes back together with the one before it, and with one after it of the same kind.
+@derive(Copy)
+struct Ties { before: bool = false, after: bool = false }
+/// What takes a place along when a part of the text is another one. `stays`: it stays before what is put in right there.
+priv fn moved(p: Place, a: Place, z: Place, new: str, stays: bool) -> Place {
+    if p.before(a) || p == a && (a != z || stays) { return p }
+    let end = end_of(a, new)
+    if z.before(p) || p == z && a == z { return if p.line == z.line { Place { line: end.line, at: end.at + p.at - z.at } } else { Place { line: p.line - z.line + end.line, at: p.at } } }
+    // In what goes away. As far as something else comes there it stays in its column.
+    if p == z && !(a.line == z.line && end.line == a.line && z.before(end) && stays) { return end }
+    if a.line == p.line && end.line == a.line && p.before(end) { p } else { end }
+}
+/// Takes `old`, which stands at `from`, out and puts `new` there.
+priv fn Text.swap(mut t: Text, from: Place, old: str, new: str) {
+    let z = end_of(from, old)
+    for x in mut t.closed { for c in mut x { c = Closed { a: moved(c.a, from, z, new, false), at: moved(c.at, from, z, new, false), z: moved(c.z, from, z, new, true) } } }
+    let gone = old.split("\n")
+    let last = from.line + gone.len() - 1
+    let rows = "${t.lines[from.line][0..from.at]}$new".split("\n")
+    rows[rows.len() - 1].push(t.lines[last][z.at..].clone())
+    if gone.len() == 1 && rows.len() == 1 {
+        t.lines[from.line] = rows[0].clone()
+        return
+    }
+    let out: Vec<str> = []
+    let k: u64 = 0
+    for l in move std.mem.replace(mut t.lines, []) {
+        if k == from.line { out.append_move(std.mem.replace(mut rows, [])) }
+        if k < from.line || k > last { out.push(move l) }
+        k += 1
+    }
+    t.lines = out
+}
+priv fn end_of(from: Place, text: str) -> Place {
+    let rows = text.split("\n")
+    let last = rows[rows.len() - 1].len()
+    if rows.len() == 1 { Place { line: from.line, at: from.at + last } } else { Place { line: from.line + rows.len() - 1, at: last } }
+}
+/// Does what each caret wants as one step. `first` and `after`: nothing before it, or nothing after it, goes back with it.
+/// Answers whether there was anything to do.
+fn Text.run(mut t: Text, deeds: Vec<Deed>, kind: Kind, ties: Ties = Ties {}) -> bool {
+    if !ties.before { t.going = false }
+    let before = t.carets()
+    let lost = lost_of(deeds)
+    let some: Vec<(Place, Place, str)> = []
+    // For each of the carets which of them is the last of its own.
+    let own: Vec<Option<u64>> = [.None for _ in deeds]
+    for k in 0..deeds.len() { if !lost.contains(k) { for (a, z, new) in deeds[k].edits { if a != z || !new.is_empty() {
+        own[k] = .Some(some.len())
+        some.push((a, z, new.clone()))
+    } } } }
+    if some.is_empty() {
+        if !ties.after { t.going = false }
+        return false
+    }
+    for line in t.trimmed(some, before) { some.push((Place { line, at: 0 }, Place { line, at: t.lines[line].len() }, "")) }
+    let order: Vec<u64> = [k for k in 0..some.len()]
+    order.sort_by { a, b => match in_order(some[a].0, some[b].0) { .Equal => match in_order(some[a].1, some[b].1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+    let all = [some[k].clone() for k in order]
+    let parts = [Part { from: x.0, old: t.between(x.0, x.1), new: x.2.clone() } for x in all]
+    // Where the new text of each begins and ends, when all are done.
+    let ends: Vec<(Place, Place)> = [(Place {}, Place {}) for _ in order]
+    let (was, now) = (Place {}, Place {})
+    for k in order {
+        let (b, e, new) = some[k].clone()
+        let from = if b.line == was.line { Place { line: now.line, at: now.at + b.at - was.at } } else { Place { line: now.line + b.line - was.line, at: b.at } }
+        was = e
+        now = end_of(from, new)
+        ends[k] = (from, now)
+    }
+
+    let (out, airy): (Vec<Caret>, Vec<(u64, u64, str)>) = ([], [])
+    for k in 0..deeds.len() { if !lost.contains(k) {
+        let n = own[k]
+        out.push(t.comes_to(deeds[k], if k < before.len() { before[k] } else { before[0] }, if n is .Some(x) { .Some(ends[x]) } else { .None }, all))
+        if n is .Some(x) { if deeds[k].airy && some[x].0 == some[x].1 { airy.push((ends[x].0.line, ends[x].1.line, t.lines[some[x].0.line].clone())) } }
+    } }
+    for k in 0..parts.len() {
+        let p = parts[parts.len() - 1 - k]
+        t.swap(p.from, p.old, p.new)
+    }
+    t.airy = []
+    for (a, z, old) in airy { for line in a..=z { if (line > a || is_blank(old) && t.lines[line] != old) && !t.lines[line].is_empty() && is_blank(t.lines[line]) { t.airy.push(line) } } }
+
+    // Without its future, the saved state may be one of those that are gone.
+    if !t.undone.is_empty() { if t.saved is .Some(n) { if n > t.done.len() { t.saved = .None } } }
+    t.undone = []
+    let n = t.done.len()
+    if t.going && n > 0 { t.done[n - 1].steps.push(parts) } else { t.done.push(Change { steps: [parts], before, after: [] }) }
+    t.grip = .None
+    t.exact = false
+    t.placed = false
+    t.narrow = []
+    t.set([Caret { at: t.held(c.at), mark: t.held(c.mark) } for c in out])
+    t.keep_after()
+    t.last = kind
+    t.going = ties.after
+    true
+}
+priv fn Text.keep_after(mut t: Text) {
+    let n = t.done.len() - 1
+    t.done[n].after = t.carets()
+}
+/// `own`: where the last of its own new texts is.
+priv fn Text.comes_to(t: Text, d: Deed, c: Caret, own: Option<(Place, Place)>, all: Vec<(Place, Place, str)>) -> Caret {
+    if d.then is .Column(n) { if own is .Some((a, _)) { return only(Place { line: a.line, at: n }) } }
+    if d.then is .Stays(_) | .Moves || own.is_none() {
+        let more = if d.then is .Stays(n) { n } else { 0 }
+        let who = d.of ?? c
+        let (a, z) = who.span()
+        // Alone it stays behind what is before it at the end of a line, and else with the letter after it.
+        let open = who.is_open()
+        let (from, to) = (a, z)
+        for k in 0..all.len() {
+            let (b, e, new) = all[all.len() - 1 - k].clone()
+            let end = a.at == t.lines[a.line].len() && !(d.then is .Moves)
+            from = moved(from, b, e, new, !open && end)
+            to = moved(to, b, e, new, open || end)
+        }
+        if to.before(from) { to = from }
+        if d.pin && from.at > a.at { from.at = a.at }
+        from.at += more
+        to.at += more
+        if d.top > 0 { from = Place { line: from.line + d.top, at: 0 } }
+        if d.low > 0 { to = Place { line: to.line + d.low, at: 0 } }
+        return if who.at.before(who.mark) { Caret { at: from, mark: to } } else { Caret { at: to, mark: from } }
+    }
+    let (from, end) = own ?? (c.at, c.at)
+    if d.then is .Within(b, e) {
+        let new = d.edits[d.edits.len() - 1].2
+        return Caret { at: end_of(from, new[0..e].clone()), mark: end_of(from, new[0..b].clone()) }
+    }
+    only(end)
+}
+/// Two that want the same part of the text can't both have it. The one that came first does.
+priv fn lost_of(deeds: Vec<Deed>) -> std.Set<u64> {
+    let all: Vec<(Place, Place, u64)> = []
+    for k in 0..deeds.len() { for (a, z, new) in deeds[k].edits { if a != z || !new.is_empty() { all.push((a, z, k)) } } }
+    all.sort_by { a, b => match in_order(a.1, b.1) { .Equal => in_order(a.0, b.0), o => o } }
+    let lost: std.Set<u64> = std.Set.new()
+    let i = all.len()
+    // The one after, which hasn't lost.
+    let next: Option<(Place, Place, u64)> = .None
+    while i > 0 {
+        i -= 1
+        let now = all[i]
+        if lost.contains(now.2) { continue }
+        if next is .Some(x) { if x.0.before(now.1) && x.2 != now.2 {
+            let _ = lost.insert(std.num.max(x.2, now.2))
+            if x.2 < now.2 { continue }
+        } }
+        next = .Some(now)
+    }
+    lost
+}
+/// The lines that got their space by themselves and lose it again, since something else is written now.
+priv fn Text.trimmed(t: Text, all: Vec<(Place, Place, str)>, carets: Vec<Caret>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if t.airy.is_empty() || !carets.all({ c => all.any({ x => x.0.line <= c.span().1.line && c.span().0.line <= x.1.line }) }) { return out }
+    for line in t.airy {
+        if line >= t.lines.len() || t.lines[line].is_empty() || !is_blank(t.lines[line]) { continue }
+        let end = t.lines[line].len()
+        if all.all({ x => line < x.0.line || line > x.1.line || x.0 == x.1 && (x.0.at == end && x.2.starts_with("\n") || x.0.at == 0 && x.2.ends_with("\n")) }) { out.push(line) }
+    }
+    out
+}
+/// Takes the last change back, or does it again.
+fn Text.turn(mut t: Text, back: bool) -> bool {
+    let last: Option<Change> = if back { try t.done.pop() } else { try t.undone.pop() }
+    let c = last ?? return false
+    for n in 0..c.steps.len() {
+        let parts = if back { c.steps[c.steps.len() - 1 - n].clone() } else { c.steps[n].clone() }
+        if back { for p in parts { t.swap(p.from, p.new, p.old) } } else { for k in 0..parts.len() {
+            let p = parts[parts.len() - 1 - k]
+            t.swap(p.from, p.old, p.new)
+        } }
+    }
+    t.going = false
+    t.last = .Other
+    t.airy = []
+    t.grip = .None
+    t.exact = false
+    t.placed = false
+    t.narrow = []
+    t.set(if back { c.before.clone() } else { c.after.clone() })
+    if back { t.undone.push(move c) } else { t.done.push(move c) }
+    true
+}

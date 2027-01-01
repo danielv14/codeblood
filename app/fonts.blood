@@ -1,0 +1,24 @@
+/// The letters of the window: which fonts they are written with.
+namespace codeblood
+
+/// Ten letters, to see how wide one is.
+priv const TEN: str = "0000000000"
+/// All that `State.letters` has, and the size they are measured at.
+priv const LETTERS: str = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+priv const LETTERS_AT: f32 = 13.0
+priv fn dress(mut w: ui.Window, l: codeblood.look.Look) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let dir = fonts_dir()
+    if !w.font(ICONS, "$dir/nerd-symbols.ttf", 0) { std.sys.Stdio.eprintln("font not loaded: nerd-symbols") }
+    for (face, weight, file) in [(REGULAR, 0u8, "geist-regular"), (MEDIUM, 1, "geist-medium"), (HALF, 2, "geist-half"), (MONO, 0, "geist-mono-regular"), (ITALIC, 0, "geist-italic"), (MEDIUM_ITALIC, 1, "geist-medium-italic")] {
+        if if face == MONO { own(mut w, face, l.code_font, weight) } else { face != ITALIC && face != MEDIUM_ITALIC && own(mut w, face, l.app_font, weight) } { continue }
+        if !w.font(face, "$dir/$file.ttf", weight) { std.sys.Stdio.eprintln("font not loaded: $file") }
+    }
+}
+/// Whether a font of this computer was wanted and found.
+priv fn own(mut w: ui.Window, face: u8, family: str, weight: u8) -> bool needs { ui.WindowHost } { family != codeblood.look.OWN && w.font(face, family, weight) }
+/// Beside the program, in a Mac app among its resources, or for one that was built elsewhere in `app`, where it then has to be started.
+priv fn fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
+    let me = codeblood.patch.dir_of(std.sys.Process.self_path() ?? "")
+    for x in ["$me/assets/fonts", "$me/../Resources/fonts"] { if std.sys.Fs.exists(x) ?? false { return x.clone() } }
+    "assets/fonts"
+}

@@ -1,0 +1,194 @@
+/// How the ways of the graph find past the groups between their ends, and keep apart from each other.
+namespace codeblood
+
+/// Takes those that pass a row through the nearest opening in it, so that none goes behind a folder that it has nothing to do with.
+/// `ends`: all that stands there, and `left` and `right`: how far the room for lines goes.
+priv fn lead_by(mut all: Vec<Way>, s: State, ends: Vec<End>, left: f32, right: f32) {
+    // Those that stand beside each other, as where they begin and end.
+    let bands: Vec<(f32, f32)> = []
+    for t in ends { if bands.is_empty() || bands[bands.len() - 1].0 != t.y { bands.push((t.y, t.y + t.h)) } else {
+        let last = bands.len() - 1
+        bands[last] = (t.y, std.f32.max(bands[last].1, t.y + t.h))
+    } }
+    let part = 1000.0 / std.f32.max(right - left, 1.0)
+    let taken: Vec<(f32, f32, u64, bool, u64)> = []
+    // Where lines go far aside: over which row, from where and to where.
+    let slants: Vec<(f32, f32, f32)> = []
+    for y in mut all {
+        if y.beside() {
+            // Under all that stand in its row, since some are higher than its two.
+            for r in bands { if y.from.y >= r.0 && y.from.y < r.1 { y.foot = r.1 } }
+            continue
+        }
+        let (x0, x1, up) = ((y.from.low + y.from.high) * 0.5, (y.to.low + y.to.high) * 0.5, y.up())
+        let (a, b) = if up { (y.to.y, y.from.y) } else { (y.from.y, y.to.y) }
+        for r in bands { if r.0 == a { y.foot = r.1 } }
+        let through = [r for r in bands if r.0 > a && r.0 < b]
+        if through.is_empty() { continue }
+        // Row by row the cheapest way to each opening, and then back along the one that came out cheapest: one that goes straight on past several rows
+        // is easier to follow than one that turns at each.
+        let steps: Vec<Vec<Step>> = [[Step { x: x0 }]]
+        for q in 0..through.len() {
+            let r = through[if up { through.len() - 1 - q } else { q }]
+            let over = if !up { r.0 } else if q == 0 { b } else { through[through.len() - q].0 }
+            let row = [t for t in ends if t.y == r.0]
+            let mates = [u.1 for u in taken if u.0 == r.0 && u.2 == y.to.group && u.3 == up && u.4 == y.like]
+            let here: Vec<Step> = []
+            for g in 0..row.len() + 1 {
+                let (from, to) = (if g == 0 { left } else { row[g - 1].x + row[g - 1].w }, if g == row.len() { right } else { row[g].x })
+                let (low, high) = (from + s.z(4.0), to - s.z(4.0))
+                if high < low { continue }
+                // One that goes far is easier to follow round all that it has nothing to do with.
+                let inner = if through.len() > 2 && g > 0 && g < row.len() { INNER_COST } else { 0.0 }
+                // Those of a kind to the same folder become one line on the way there. Others stand beside each other, as far as there is room.
+                let spots: Vec<(f32, f32)> = []
+                for m in mates { if m >= low && m <= high && !spots.contains((m, 0.0)) { spots.push((m, 0.0)) } }
+                for want in [std.f32.clamp(x1, low, high), std.f32.clamp(x0, low, high)] { spots.push(beside_those(taken, r.0, want, low, high)) }
+                for k in 0..steps[q].len() {
+                    let on = beside_those(taken, r.0, std.f32.clamp(steps[q][k].x, low, high), low, high)
+                    if !spots.contains(on) { spots.push(on) }
+                }
+                let best = Step { x: 0.0, cost: 1.0e9 }
+                let second = Step { x: 0.0, cost: 1.0e9 }
+                for (x, extra) in spots {
+                    let now = Step { x, cost: 1.0e9 }
+                    for k in 0..steps[q].len() {
+                        let cost = steps[q][k].cost + turn_cost((x - steps[q][k].x) * part) + slant_cost(slants, over, steps[q][k].x, x, part) + extra + inner
+                        if cost < now.cost { now = Step { x, cost, from: k } }
+                    }
+                    if now.cost + (x - x1).abs() * part < best.cost + (best.x - x1).abs() * part {
+                        second = best
+                        best = now
+                    } else if now.cost < second.cost { second = now }
+                }
+                here.push(best)
+                if second.cost < 1.0e9 { here.push(second) }
+            }
+            steps.push(here)
+        }
+        let last = steps.len() - 1
+        let end = if up { through[0].0 } else { b }
+        let (k, least) = (0u64, 1.0e9f32)
+        for i in 0..steps[last].len() {
+            let cost = steps[last][i].cost + turn_cost((steps[last][i].x - x1) * part) + slant_cost(slants, end, steps[last][i].x, x1, part)
+            if cost < least {
+                least = cost
+                k = i
+            }
+        }
+        let back: Vec<f32> = []
+        for q in 0..last {
+            if steps[last - q].is_empty() { break }
+            back.push(steps[last - q][k].x)
+            k = steps[last - q][k].from
+        }
+        let before = x0
+        for q in 0..back.len() {
+            let r = through[if up { through.len() - 1 - q } else { q }]
+            let x = std.f32.round(back[back.len() - 1 - q])
+            taken.push((r.0, x, y.to.group, up, y.like))
+            slants.push((if !up { r.0 } else if q == 0 { b } else { through[through.len() - q].0 }, before, x))
+            before = x
+            y.turns.push(if up { (x, r.1, r.0) } else { (x, r.0, r.1) })
+        }
+        slants.push((end, before, x1))
+    }
+}
+/// A place where a line can go through a row, what the way there costs, and which of the places in the row before it came by.
+@derive(Copy)
+priv struct Step { x: f32, cost: f32 = 0.0, from: u64 = 0 }
+/// What it costs to go so far aside. That it turns at all counts the most.
+priv fn turn_cost(by: f32) -> f32 { if by.abs() < 2.0 { 0.0 } else { 40.0 + by.abs() } }
+/// What it costs more to go far aside where another does so already, since the two would lie nearly on each other.
+priv fn slant_cost(slants: Vec<(f32, f32, f32)>, over: f32, from: f32, to: f32, part: f32) -> f32 {
+    let (low, high, most) = (std.f32.min(from, to), std.f32.max(from, to), 0.0f32)
+    for x in slants { if x.0 == over { most = std.f32.max(most, std.f32.min(high, std.f32.max(x.1, x.2)) - std.f32.max(low, std.f32.min(x.1, x.2))) } }
+    if most > SLANT { most * part * 0.3 } else { 0.0 }
+}
+const SLANT: f32 = 80.0
+/// So far a line goes out of its way in each row to be one with another.
+const JOIN_WORTH: f32 = 25.0
+/// So far one that passes many rows goes out of its way in each to be outside of them.
+const INNER_COST: f32 = 260.0
+/// And so far not to lie on one that leads elsewhere, where an opening is full.
+const FULL_COST: f32 = 700.0
+/// The nearest place in an opening where no other line is, and what it costs to stand there.
+priv fn beside_those(taken: Vec<(f32, f32, u64, bool, u64)>, row: f32, want: f32, low: f32, high: f32) -> (f32, f32) {
+    let at = want
+    for k in 1..17u64 {
+        if !taken.any({ u => u.0 == row && (u.1 - at).abs() < WAY_AIR - 1.0 }) { return (at, JOIN_WORTH) }
+        let next = want + (if k % 2 == 0 { -1.0f32 } else { 1.0 }) * ((k + 1) / 2).to_f32() * WAY_AIR
+        if next >= low && next <= high { at = next }
+    }
+    (at, FULL_COST)
+}
+/// Lines that meet the same side of a folder are spread along it, in the order of where they come from, so that few cross and none hides another.
+priv fn spread(mut all: Vec<Way>) {
+    // Both ends of each: the side of a folder that it meets, its foot or its head, and where it comes from there.
+    let side: Vec<u64> = []
+    let far: Vec<f32> = []
+    for y in all {
+        side.push(y.from.group * 2 + (if y.up() { 1 } else { 0 }))
+        far.push(if y.turns.is_empty() { (y.to.low + y.to.high) * 0.5 } else { y.turns[0].0 })
+        side.push(y.to.group * 2 + (if y.up() || y.beside() { 0 } else { 1 }))
+        far.push(if y.turns.is_empty() { (y.from.low + y.from.high) * 0.5 } else { y.turns[y.turns.len() - 1].0 })
+    }
+    for i in 0..side.len() {
+        if all[i / 2].added { continue }
+        let (before, mine) = (0u64, 0u64)
+        for j in 0..side.len() { if side[j] == side[i] && !all[j / 2].added {
+            // Those that became one on the way stay so to the end.
+            let known = false
+            for q in 0..j { if side[q] == side[j] && are_one(all, far, q, j) { known = true } }
+            if known { continue }
+            mine += 1
+            // Two between the same folders, one down and one up, must not change places on the way.
+            if far[j] < far[i] || far[j] == far[i] && j / 2 < i / 2 && !are_one(all, far, i, j) { before += 1 }
+        } }
+        let t = if i % 2 == 0 { all[i / 2].from } else { all[i / 2].to }
+        let x = t.low + (t.high - t.low) * (before.to_f32() + 1.0) / (mine.to_f32() + 1.0)
+        if i % 2 == 0 { all[i / 2].x0 = x } else { all[i / 2].x1 = x }
+    }
+    // Those that are only there for now take what room is left between them, as near to where they come from as they can.
+    for i in 0..side.len() {
+        if !all[i / 2].added { continue }
+        let used: Vec<f32> = []
+        let same: Option<f32> = .None
+        for j in 0..side.len() { if side[j] == side[i] && j != i && (!all[j / 2].added || j < i) {
+            let x = if j % 2 == 0 { all[j / 2].x0 } else { all[j / 2].x1 }
+            used.push(x)
+            if are_one(all, far, i, j) { same = .Some(x) }
+        } }
+        let t = if i % 2 == 0 { all[i / 2].from } else { all[i / 2].to }
+        let (low, high) = (t.low + std.f32.min(14.0, (t.high - t.low) * 0.2), t.high - std.f32.min(14.0, (t.high - t.low) * 0.2))
+        let want = std.f32.clamp(far[i], low, high)
+        let at = want
+        for k in 1..41u64 {
+            if !used.any({ x => (x - at).abs() < 12.0 }) { break }
+            let next = want + (if k % 2 == 0 { -1.0f32 } else { 1.0 }) * ((k + 1) / 2).to_f32() * 6.0
+            if next >= low && next <= high { at = next }
+        }
+        if same is .Some(x) { at = x }
+        if i % 2 == 0 { all[i / 2].x0 = at } else { all[i / 2].x1 = at }
+    }
+    // What is straight but for a little is made straight.
+    let at = [(y.x0, y.x1) for y in all]
+    for i in 0..all.len() { if all[i].turns.is_empty() && !all[i].beside() {
+        let y = all[i].clone()
+        let (a, b) = (std.f32.max(y.from.low, y.to.low) + 12.0, std.f32.min(y.from.high, y.to.high) - 12.0)
+        if (y.x0 - y.x1).abs() >= 24.0 { continue }
+        // As far as it doesn't come to lie on another.
+        for x in [y.x0, y.x1, (y.x0 + y.x1) * 0.5] {
+            if x <= a || x >= b { continue }
+            let free = true
+            for j in 0..side.len() { if j / 2 != i && (side[j] == side[i * 2] || side[j] == side[i * 2 + 1]) { if ((if j % 2 == 0 { at[j / 2].0 } else { at[j / 2].1 }) - x).abs() < 12.0 { free = false } } }
+            if !free { continue }
+            at[i] = (x, x)
+            all[i].x0 = x
+            all[i].x1 = x
+            break
+        }
+    } }
+}
+/// Whether two lines to the same folder have gone the last of the way together. `i` and `j`: their ends, as `spread` has them.
+priv fn are_one(all: Vec<Way>, far: Vec<f32>, i: u64, j: u64) -> bool { i % 2 == 1 && j % 2 == 1 && far[i] == far[j] && all[i / 2].like == all[j / 2].like && !all[i / 2].turns.is_empty() && !all[j / 2].turns.is_empty() }

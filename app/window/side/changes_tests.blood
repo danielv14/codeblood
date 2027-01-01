@@ -1,0 +1,260 @@
+namespace codeblood
+
+test "what is changed is listed without a tab of its own" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/main", ["README.md"])
+        assert r.listed() == ["No changes"]
+        let tabs = r.s.layout.focused().tabs
+        r.type_("x")
+        r.tell(.Write)
+        r.settle()
+        assert r.listed() == ["README.md"] && r.s.layout.focused().tabs == tabs
+        // So is what somebody else writes.
+        sh("$top/main", "echo 1 > new.ts")
+        r.tell(.Beat)
+        r.settle()
+        assert r.listed() == ["new.ts", "README.md"]
+        // The worktree that one is in already opens nothing more.
+        r.tell(.Project("$top/main"))
+        r.settle()
+        assert r.s.layout.focused().tabs == tabs && r.front().goal.path == "README.md"
+        // A file of the list does, at its place, and without that tab the list is there as before.
+        r.tell(.ToFile("README.md"))
+        r.settle()
+        assert r.front().goal == Goal { root: "$top/main" } && r.front().list[r.s.file_at_top(r.s.here() ?? 0)].path == "README.md"
+        r.tell(.CloseTab(r.front().id))
+        r.settle()
+        assert r.listed() == ["new.ts", "README.md"] && r.s.layout.focused().tabs == tabs
+        r.tell(.CloseTab(tabs[0]))
+        r.settle()
+        assert r.s.here().is_none() && r.listed() == ["new.ts", "README.md"]
+        // It isn't there as a tab the next time.
+        let next = rig("$top/own")
+        assert next.s.come_back(r.s.desk_text()) && next.s.here().is_none()
+        t.close()?
+    }
+}
+test "over the list stands what can be committed, and a change is taken back and put there again" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["README.md"])
+        // Two files are in a commit, and one isn't in Git.
+        assert r.s.work_told() == "1 file to commit" && r.s.parts_of("src/n.ts") == (false, true) && r.s.parts_of("src/a.ts") == (false, false)
+        r.type_("x")
+        r.tell(.Undo("README.md"))
+        assert r.s.toast == "README.md is not saved"
+        r.tell(.Write)
+        r.settle()
+        assert r.s.work_told() == "2 files to commit"
+        r.tell(.Undo("README.md"))
+        r.settle()
+        assert on_disk("$top/fix", "README.md") == "# Title\n\nWords.\n" && r.s.back_told() == "Put it back" && r.s.work_told() == "1 file to commit"
+        assert (if r.front().text is .Some(x) { x.lines[0] == "# Title" } else { false })
+        r.tell(.PutBack(r.s.gives_back))
+        r.settle()
+        assert on_disk("$top/fix", "README.md") == "x# Title\n\nWords.\n" && r.s.back_told().is_empty() && r.s.regrets.is_empty()
+
+        // One line of the review, also when it is committed.
+        r.tell(.ToFile("src/a.ts"))
+        r.settle()
+        let v = r.front()
+        let f = v.list.find_index({ f => f.path == "src/a.ts" }) ?? 9
+        let l = v.list[f].lines.find_index({ l => l.kind is .Gone }) ?? 9
+        r.tell(.UndoBlock { view: v.id, file: f, line: l })
+        r.settle()
+        assert on_disk("$top/fix", "src/a.ts").contains("other = 2") && !r.names().contains("src/a.ts")
+        // From the list it is staged, and nothing is written yet.
+        r.click(r.s.side_list().find_index({ x => if x is .Changed { name, .. } { name == "n.ts" } else { false } }) ?? 99, "turn")
+        assert r.s.parts_of("src/n.ts") == (true, false) && r.s.writes() && !r.s.send_held
+        // The message doesn't change the list under it.
+        let all = r.files()
+        r.tell(.Sending)
+        r.settle()
+        assert r.s.send_held && r.files() == all
+        // With nothing to commit it is gone.
+        r.hit(.Escape)
+        sh("$top/fix", "git add . && git -c user.name=t -c user.email=t@t commit -qm all")
+        r.tell(.Beat)
+        r.settle()
+        assert !r.s.writes() && r.s.side is .Changes
+        t.close()?
+    }
+}
+test "git is asked again when something changed, when another view comes in sight, and now and then" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        // Nobody tells of changes yet.
+        assert r.asks() && r.asks()
+        r.tell(.Stir(.Watched("$top/fix")))
+        assert r.asks() && !r.asks()
+        r.tell(.Stir(.Moved("$top/fix")))
+        assert r.asks() && !r.asks()
+        // One that is being read as it changes is read once more.
+        let i = r.s.here() ?? 9
+        r.tell(.Stir(.Moved("$top/fix")))
+        r.s.views[i].loading = true
+        assert !r.asks()
+        r.s.views[i].loading = false
+        assert r.asks() && !r.asks()
+        r.tell(.Resized { w: r.s.w, h: r.s.h, focused: false })
+        r.tell(.Resized { w: r.s.w, h: r.s.h, focused: true })
+        r.settle()
+        assert r.asks()
+        let n: u64 = 1
+        while !r.asks() { n += 1 }
+        assert n == ASK_BEATS
+        r.s.asked_for = []
+        assert r.asks() && !r.asks()
+        r.tell(.Stir(.Blind))
+        assert r.asks() && r.asks()
+        t.close()?
+    }
+}
+test "the number at the left follows the disk while only what isn't committed is shown" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/main", "git config user.name t && git config user.email t@t && echo more >> README.md")
+        let r = rig("$top/own")
+        r.open("$top/main", [])
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Uncommitted }, keep: false })
+        r.settle()
+        assert r.s.review_of(.Branch).is_none() && r.s.changed == 1
+        r.tell(.Undo("README.md"))
+        r.settle()
+        assert r.s.changed == 0 && r.names().is_empty() && !r.s.writes()
+        r.tell(.PutBack(r.s.gives_back))
+        r.settle()
+        assert r.s.changed == 1
+        r.tell(.Stage { path: "", on: true })
+        r.settle()
+        assert r.s.changed == 1 && r.s.writes()
+        // Somebody else writes there, and the panel may be away.
+        r.cmd('b')
+        sh("$top/main", "echo n > n.ts")
+        r.s.stirred = true
+        r.tell(.Beat)
+        r.settle()
+        assert r.s.changed == 2
+        r.cmd('b')
+        sh("$top/main", "git add . && git commit -qm all")
+        r.s.stirred = true
+        r.tell(.Beat)
+        r.settle()
+        assert r.s.changed == 0 && r.names().is_empty()
+        sh("$top/main", "echo x > x.ts")
+        r.s.stirred = true
+        r.tell(.Beat)
+        r.settle()
+        assert r.s.changed == 1
+        r.tell(.Sending)
+        r.settle()
+        r.turn(.Focus { id: send_id() })
+        r.type_("x")
+        r.tell(.Send(.Commit))
+        r.settle()
+        assert r.s.changed == 0
+        t.close()?
+    }
+}
+test "the panel tells whose changes it shows, and the number at the left is that of the branch" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let all = r.s.changed
+        assert all == r.names().len() && all > 0 && r.s.changes_of().is_empty()
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Commit("HEAD") }, keep: true })
+        r.settle()
+        assert r.s.changes_of() == "in HEAD" && r.s.changed == all
+        // The sign at the left goes back to them, and the panel stays.
+        r.tell(.Project(r.s.project.clone()))
+        r.settle()
+        assert r.s.side_shown && r.s.changes_of().is_empty() && r.s.lists_changes()
+        t.close()?
+    }
+}
+test "what is staged is told as a part of all that can be committed" {
+    let p: fn(str) -> codeblood.repo.Pending = { path => codeblood.repo.Pending { path: path.clone(), sign: "M" } }
+    let x = Sending { root: "/r", text: codeblood.edit.Text.new("") }
+    assert x.open() == 0
+    x.now = .Some(codeblood.repo.Standing { branch: "b", staged: [p("a")], loose: [p("a"), p("b"), p("c")] })
+    assert x.open() == 3 && x.takes() == (["a"], false)
+}
+test "what isn't committed is new or changed, and so is the folder that has it" {
+    let p: fn(str, str) -> codeblood.repo.Pending = { path, sign => codeblood.repo.Pending { path: path.clone(), sign: sign.clone() } }
+    let now = codeblood.repo.Standing { branch: "b", staged: [p("a/new", "A"), p("b/old", "M")], loose: [p("a/new", "M"), p("a/in/loose", "A"), p("b/new", "A"), p("c/gone", "D")] }
+    let s = State { project: "/w", sending: .Some(Sending { root: "/w", now: .Some(now) }) }
+    assert [s.pending_in(x) for x in ["a/new", "a/in/loose", "b/old", "b/committed"]] == [.New, .New, .Changed, .Nothing]
+    assert [s.pending_in(x, true) for x in ["a", "a/in", "b", "c", "d", "a/i"]] == [.New, .New, .Changed, .Changed, .Nothing, .Nothing]
+    s.project = "/other"
+    assert s.pending_in("a/new") is .Nothing
+}
+test "of what is left unread all can be done, and a search finds what is read too" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Changes))
+        r.settle()
+        let i = r.s.here() ?? 99
+        let (read, left) = (r.names()[0].clone(), r.names()[1].clone())
+        r.tell(.Read { view: r.front().id, file: 0 })
+        r.tell(.ToggleSince)
+        r.settle()
+        assert !r.names().contains(read) && r.names()[0] == left
+        let lines = r.front().list[0].lines.len()
+        assert [n for n in 0..lines].any({ n => r.s.block_at(i, 0, n).is_some() })
+        // Both files have the letter. The place in the one that is read brings all of them back.
+        r.tell(.Finder(.Changes))
+        r.tell(.FinderText("e"))
+        let k = r.list().all.find_index({ x => x.group == read }) ?? 99
+        assert r.list().all.any({ x => x.group == left })
+        r.tell(.FinderTake(.Some(k)))
+        assert !r.front().since && r.names().contains(read)
+        std.r#test.TempDir.close(move t)?
+    }
+}
+test "where only what is new is shown, an undo says that it takes all of the file" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo '// one' >> src/c.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        for n in 0..r.names().len() { if r.names()[n] == "src/c.ts" { r.tell(.Read { view: r.front().id, file: n }) } }
+        r.settle()
+        assert r.s.progress(r.front()).0 == 1 && r.s.has_read(r.front())
+        sh("$top/fix", "echo '// two' >> src/c.ts")
+        let _ = r.asks()
+        r.settle()
+        // None is read as it stands, and still there is something new to ask for.
+        assert r.s.progress(r.front()).0 == 0 && r.s.has_read(r.front()) && !r.s.half_shown("src/c.ts")
+        r.tell(.ToggleSince)
+        r.settle()
+        assert r.s.half_shown("src/c.ts") && !r.s.half_shown("src/a.ts")
+        let k = r.front().list.find_index({ f => f.path == "src/c.ts" }) ?? 99
+        assert r.front().list[k].added == 1 && !([n for n in 0..r.front().list[k].lines.len()].any({ n => r.s.block_at(r.s.here() ?? 0, k, n).is_some() }))
+        r.tell(.Undo("src/c.ts"))
+        r.settle()
+        assert r.s.toast.contains("Undid all changes in c.ts, also those you have read") && !on_disk("$top/fix", "src/c.ts").contains("one")
+        std.r#test.TempDir.close(move t)?
+    }
+}

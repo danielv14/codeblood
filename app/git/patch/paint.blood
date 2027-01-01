@@ -1,0 +1,161 @@
+/// What drawing needs of a diff: its colours, what differs within a line, and the sides of a conflict.
+namespace codeblood.patch
+
+/// Finds the sides of a merge in lines that Git has marked, and tells them apart from the mark for it in a text about Git: there
+/// all three marks follow on each other.
+priv fn find_clashes(mut f: FileDiff) {
+    f.clashes = false
+    let n = f.lines.len()
+    let i: u64 = 0
+    while i < n {
+        if f.lines[i].clash != .No { f.lines[i].clash = .No }
+        if !f.lines[i].text.starts_with("<<<<<<< ") {
+            i += 1
+            continue
+        }
+        let mid = i + 1
+        while mid < n && f.lines[mid].text != "=======" && !f.lines[mid].text.starts_with("<<<<<<< ") { mid += 1 }
+        let end = mid + 1
+        while end < n && !f.lines[end].text.starts_with(">>>>>>> ") && !f.lines[end].text.starts_with("<<<<<<< ") { end += 1 }
+        if end >= n || f.lines[mid].text != "=======" || !f.lines[end].text.starts_with(">>>>>>> ") {
+            i += 1
+            continue
+        }
+        // With `diff3` the lines that both began from stand between the two.
+        let base = false
+        for k in i..end + 1 {
+            if k > i && k < mid && f.lines[k].text.starts_with("||||||| ") { base = true }
+            f.lines[k].clash = if k == i || k == mid || k == end || base && k < mid { .Mark } else if k < mid { .Ours } else { .Theirs }
+        }
+        f.clashes = true
+        i = end + 1
+    }
+}
+priv fn finish(mut f: FileDiff) {
+    colour(mut f)
+    find_clashes(mut f)
+    pair(mut f)
+}
+priv fn language(path: str) -> str {
+    let name = name_of(path)
+    if name == "Dockerfile" || name == "Makefile" || name.starts_with(".env") { return "sh" }
+    let n = std.text.rfind(name, ".") ?? return "generic"
+    let end = name[n + 1..].clone()
+    match end {
+        "txt" | "log" | "csv" | "svg" => ""
+        "md" | "mdx" | "markdown" => codeblood.tint.MARKDOWN.clone()
+        "css" | "scss" | "less" | "php" | "go" | "java" | "rb" | "lua" | "html" | "vue" | "conf" | "ini" | "xml" | "cs" | "dart" => "generic"
+        _ => end.clone()
+    }
+}
+/// The old and the new side are each read on their own, so that a comment opened on one doesn't colour the other.
+priv fn colour(mut f: FileDiff) {
+    let lang = language(f.path)
+    let own = f.hunks.len() == 1 && f.lines.len() > 0 && !f.tail && f.lines.all({ l => l.kind is .Same })
+    f.states = []
+    let spans: Vec<syntax.Span> = []
+    for h in 0..f.hunks.len() {
+        let top = f.hunks[h].hidden == 0 && h == 0
+        let (was, now) = (codeblood.tint.start(lang, top), codeblood.tint.start(lang, top))
+        for i in f.hunks[h].from..f.hunks[h].to {
+            f.colour_line(i, mut was, mut now, mut spans)
+            if own { f.states.push(now.clone()) }
+        }
+    }
+}
+/// Whether a part of it begins further down in the file, so that it may begin in the middle of something.
+pub fn FileDiff.begins_late(f: FileDiff) -> bool { f.hunks.any({ h => h.hidden > 0 }) && !language(f.path).is_empty() }
+/// Colours it anew with `text`, the new file. What the diff leaves out is the same in both files, so this one text is enough.
+pub fn FileDiff.settle(mut f: FileDiff, text: str) {
+    // Most files have nothing that goes on over several lines.
+    if !["/*", "`", "\"\"\"", "'''", "<!--", "<<", "~~~"].any({ x => text.contains(x) }) && !text.starts_with("---") { return }
+    let all = lines_of(text)
+    let lang = language(f.path)
+    let (was, now) = (codeblood.tint.start(lang, true), codeblood.tint.start(lang, true))
+    let next: u64 = 1
+    let spans: Vec<syntax.Span> = []
+    for h in f.hunks {
+        let same = was == now
+        for n in next..next + h.hidden {
+            if n > all.len() { return }
+            if !same { was.line(all[n - 1], mut spans) }
+            now.line(all[n - 1], mut spans)
+        }
+        if same { was = now.clone() }
+        next += h.hidden
+        for i in h.from..h.to {
+            f.colour_line(i, mut was, mut now, mut spans)
+            if f.lines[i].new > 0 { next = f.lines[i].new + 1 }
+        }
+    }
+}
+priv fn FileDiff.colour_line(mut f: FileDiff, i: u64, mut was: codeblood.tint.Tint, mut now: codeblood.tint.Tint, mut spans: Vec<syntax.Span>) {
+    let t = f.lines[i].text.clone()
+    match f.lines[i].kind {
+        .Gone => was.line(t, mut spans)
+        .Added => now.line(t, mut spans)
+        .Same => {
+            let one = was == now
+            if !one { was.line(t, mut spans) }
+            now.line(t, mut spans)
+            if one { was = now.clone() }
+        }
+    }
+    f.lines[i].runs = runs_of(spans)
+}
+priv fn runs_of(spans: Vec<syntax.Span>) -> Vec<Run> {
+    let runs: Vec<Run> = []
+    for s in spans {
+        let last = runs.len()
+        if last > 0 && (runs[last - 1].tone == s.tone || s.tone is .Space) { runs[last - 1].end = s.end.to_u32() } else { runs.push(Run { end: s.end.to_u32(), tone: s.tone }) }
+    }
+    runs
+}
+/// Within a change, the first removed line belongs to the first added one, and so on.
+priv fn pair(mut f: FileDiff) {
+    for l in 0..f.lines.len() { f.lines[l].mate = NONE }
+    for h in 0..f.hunks.len() {
+        let (i, end) = (f.hunks[h].from, f.hunks[h].to)
+        while i < end {
+            if !(f.lines[i].kind is .Gone) {
+                i += 1
+                continue
+            }
+            let a = i
+            while i < end && f.lines[i].kind is .Gone { i += 1 }
+            let b = i
+            while i < end && f.lines[i].kind is .Added { i += 1 }
+            for k in 0..std.num.min(b - a, i - b) {
+                let (x, y) = (f.lines[a + k].text.clone(), f.lines[b + k].text.clone())
+                let (from, x_to, y_to) = differs(x, y)
+                f.lines[a + k].mate = b + k
+                f.lines[b + k].mate = a + k
+                f.lines[a + k].from = from
+                f.lines[a + k].to = x_to
+                f.lines[b + k].from = from
+                f.lines[b + k].to = y_to
+            }
+        }
+    }
+}
+/// Where two lines begin to differ, and where that ends in each, in whole words. Nothing when they have too little in common
+/// for it to help.
+priv fn differs(a: str, b: str) -> (u64, u64, u64) {
+    let least = std.num.min(a.len(), b.len())
+    let from: u64 = 0
+    while from < least && a.byte(from) == b.byte(from) { from += 1 }
+    let back: u64 = 0
+    while back < least - from && a.byte(a.len() - 1 - back) == b.byte(b.len() - 1 - back) { back += 1 }
+    // Out to the edges of the words.
+    while from > 0 && (is_word(a, from - 1) && (is_word(a, from) || is_word(b, from)) || !a.is_char_boundary(from)) { from -= 1 }
+    while back > 0 && (is_word(a, a.len() - back) && (ends_word(a, a.len() - back) || ends_word(b, b.len() - back)) || !a.is_char_boundary(a.len() - back)) { back -= 1 }
+    let same = std.text.trim(a[0..from]).len() + std.text.trim(a[a.len() - back..]).len()
+    if same * 4 < std.num.max(std.text.trim(a).len(), std.text.trim(b).len()) { return (0, 0, 0) }
+    (from, a.len() - back, b.len() - back)
+}
+priv fn ends_word(s: str, end: u64) -> bool { end > 0 && is_word(s, end - 1) }
+priv fn is_word(s: str, i: u64) -> bool {
+    if i >= s.len() { return false }
+    let c = s.byte(i)
+    c >= 128 || c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}

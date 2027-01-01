@@ -1,0 +1,114 @@
+/// Blood has no imports, so a file is linked to another by the names that are made there.
+namespace codeblood.graph
+
+/// Who makes what. `spaces` and `homes`: the namespace of each file, by its path and by its place. `all`: by the whole name. `ways`: methods by the last part of theirs, as far as only one file makes one.
+struct Names { spaces: Map<str, str>, homes: Map<u64, str>, all: Map<str, u64>, ways: Map<str, u64> }
+const MAKERS: [str; 8] = ["fn ", "struct ", "enum ", "const ", "service ", "layer ", "trait ", "test "]
+priv fn names_made(rows: Vec<Row>, known: Map<str, u64>) -> Names {
+    let out = Names { spaces: Map.new(), homes: Map.new(), all: Map.new(), ways: Map.new() }
+    for r in rows {
+        if !r.path.ends_with(".blood") { continue }
+        let i = known.lookup(r.path) ?? continue
+        if r.code.starts_with("namespace ") {
+            if !out.spaces.contains(r.path) {
+                out.spaces.insert(r.path.clone(), r.code[10..].trim())
+                out.homes.insert(i, r.code[10..].trim())
+            }
+            continue
+        }
+        let rest = r.code.clone()
+        for x in ["pub ", "priv ", "shareable ", "extern ", "linear "] { if rest.starts_with(x) { rest = rest[x.len()..].clone() } }
+        for x in MAKERS { if x != "test " && rest.starts_with(x) {
+            let (_, z) = codeblood.find.name_at(rest, x.len()) ?? break
+            let name = rest[x.len()..z].clone()
+            // A method, as `State.row`.
+            if z + 1 < rest.len() && rest.byte(z) == '.' { if codeblood.find.name_at(rest, z + 1) is .Some((a, e)) {
+                let way = rest[a..e].clone()
+                let was = out.ways.lookup(way)
+                out.ways.insert(way, if was.is_none() || was == .Some(i) { i } else { NONE })
+                break
+            } }
+            out.all.insert("${out.spaces.lookup(r.path) ?? ""}.$name", i)
+            break
+        } }
+    }
+    out
+}
+/// A line without what it says in quotes, except for the code that stands in `${}` there.
+fn unquoted(code: str) -> str {
+    let (out, from): (str, u64) = ("", 0)
+    // How many braces are open in each `${}` that one is in.
+    let (said, deep): (bool, Vec<u64>) = (false, [])
+    let i: u64 = 0
+    while i < code.len() {
+        let c = code.byte(i)
+        if said {
+            if c == '\\' { i += 1 } else if c == '"' {
+                said = false
+                from = i + 1
+            } else if c == '$' && i + 1 < code.len() && code.byte(i + 1) == '{' {
+                deep.push(0)
+                said = false
+                i += 1
+                from = i
+            }
+        } else if c == '"' {
+            out.push(code[from..i])
+            out.push(" ")
+            said = true
+        } else if !deep.is_empty() && c == '{' { deep[deep.len() - 1] += 1 } else if !deep.is_empty() && c == '}' { if deep[deep.len() - 1] > 0 { deep[deep.len() - 1] -= 1 } else {
+            out.push(code[from..i])
+            deep.truncate(deep.len() - 1)
+            said = true
+        } }
+        i += 1
+    }
+    if !said { out.push(code[std.num.min(from, code.len())..]) }
+    out
+}
+/// The file that makes a method, when the one that calls it speaks of its namespace.
+priv fn Names.way(n: Names, r: Row, name: str, kin: std.Set<str>) -> Option<u64> {
+    let f = n.ways.lookup(name) ?? return .None
+    let space = n.homes.lookup(f) ?? return .None
+    if kin.contains("${r.path} $space") || n.spaces.lookup(r.path) == .Some(space.clone()) { .Some(f) } else { .None }
+}
+fn Names.told(n: Names, r: Row, kin: std.Set<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let code = unquoted(r.code.trim())
+    if code.starts_with("//") || code.starts_with("namespace ") { return out }
+    let space = n.spaces.lookup(r.path) ?? return out
+    let i: u64 = 0
+    while i < code.len() {
+        // The rest is a remark.
+        if code.byte(i) == '/' && i + 1 < code.len() && code.byte(i + 1) == '/' { break }
+        let (a, z) = codeblood.find.name_at(code, i) ?? {
+            i += 1
+            continue
+        }
+        i = z
+        let first = code[a..z].clone()
+        let calls = z < code.len() && code.byte(z) == '('
+        if a > 0 && code.byte(a - 1) == '.' {
+            if calls { if n.way(r, first, kin) is .Some(f) { out.push(f) } }
+            continue
+        }
+        // A name alone may be one of a few letters that stands for something here. One that is called, or begins large, doesn't.
+        if calls || first.byte(0) >= 'A' && first.byte(0) <= 'Z' { if n.all.lookup("$space.$first") is .Some(f) { out.push(f) } }
+        // `codeblood.find.places`: as many parts as lead to one.
+        let (whole, last, hit) = (first, "", NONE)
+        while i + 1 < code.len() && code.byte(i) == '.' {
+            let (b, e) = codeblood.find.name_at(code, i + 1) ?? break
+            whole = "$whole.${code[b..e]}"
+            last = code[b..e].clone()
+            i = e
+            if n.all.lookup(whole) is .Some(f) {
+                // A namespace may be called as something in the one above it, so the longest counts.
+                hit = f
+            }
+        }
+        if hit != NONE { out.push(hit) }
+        // `s.roll()`: a method.
+        if hit == NONE && !last.is_empty() && i < code.len() && code.byte(i) == '(' { if n.way(r, last, kin) is .Some(f) { out.push(f) } }
+    }
+    out
+}

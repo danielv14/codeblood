@@ -1,0 +1,237 @@
+/// Which row each group of a level stands in, and in which order, so that few links cross.
+namespace codeblood.graph
+
+/// The layers of some that stand in the folder `at`, by their places in `paths`, how far down each counts as, whether the reader has set them, and which row is of what all use.
+priv fn layered(w: Vec<u64>, paths: Vec<str>, at: str, orders: Vec<Order>) -> (Vec<Vec<u64>>, Vec<u64>, bool, Option<u64>) {
+    let n = paths.len()
+    let order = if n > PARTS_MOST { [k for k in 0..n] } else { ranked(w, n) }
+    let out = rows(w, order)
+    if orders.find_index({ o => o.at == at }) is .Some(k) {
+        let own: Vec<Vec<u64>> = [[paths.find_index({ x => x == p }) ?? 0 for p in r if paths.contains(p)] for r in orders[k].rows]
+        // What most use, and what has no links, stand by themselves as long as the reader doesn't put them in a layer.
+        let common = if n <= PARTS_MOST { [i for i in used_by_all(w, n) if !own.any({ x => x.contains(i) })] } else { [] }
+        let lone = [i for i in 0..n if !own.any({ x => x.contains(i) }) && ![j for j in 0..n].any({ j => w[i * n + j] + w[j * n + i] > 0 })]
+        // What came since stands right under what uses it, or else where it was guessed.
+        for r in 0..out.len() { for i in out[r] { if !own.any({ x => x.contains(i) }) && !common.contains(i) && !lone.contains(i) {
+            let to: Option<u64> = .None
+            for q in 0..own.len() { if own[q].any({ a => w[a * n + i] > 0 }) { to = .Some(q + 1) } }
+            let to = to ?? r
+            if to >= own.len() { own.push([i]) } else { own[to].push(i) }
+        } } }
+        own = [r.clone() for r in own if !r.is_empty()]
+        let shared: Option<u64> = if common.is_empty() { .None } else { .Some(own.len()) }
+        if !common.is_empty() { own.push(common) }
+        if !lone.is_empty() { own.push(lone) }
+        // They stand in the order that is told, so that none but the one that was put elsewhere changes its place.
+        let high: Vec<u64> = Vec.filled(n, 0)
+        for r in 0..own.len() { for i in own[r] { high[i] = r } }
+        // In one layer they may use each other.
+        return (own, high, true, shared)
+    }
+    let common = if n <= PARTS_MOST { used_by_all(w, n) } else { [] }
+    let shared: Option<u64> = .None
+    if !common.is_empty() {
+        out = [[i for i in r if !common.contains(i)] for r in out]
+        out = [r.clone() for r in out if !r.is_empty()]
+        let last = out.len() - 1
+        let apart = out[last].all({ i => ![j for j in 0..n].any({ j => w[i * n + j] + w[j * n + i] > 0 }) })
+        shared = .Some(if apart { last } else { last + 1 })
+        out.push(move common)
+        if apart { out.swap(last, last + 1) }
+    }
+    if n <= PARTS_MOST {
+        uncross(w, n, mut out)
+        // As they will stand when the reader has set the layers.
+        if shared is .Some(r) { out[r].sort() }
+    }
+    let high = heights(out, order)
+    (out, high, false, shared)
+}
+/// Those that most of the others use while they use next to nothing but each other. One that slipped in the wrong way doesn't make them a layer.
+priv fn used_by_all(w: Vec<u64>, n: u64) -> Vec<u64> {
+    let live = [i for i in 0..n if [j for j in 0..n].any({ j => w[i * n + j] + w[j * n + i] > 0 })]
+    let out: Vec<u64> = []
+    // One that uses only another such may come after it.
+    for _ in 0..3 { for i in live {
+        if out.contains(i) { continue }
+        let (uses, used): (u64, u64) = (0, 0)
+        for j in live { if !out.contains(j) {
+            uses += w[i * n + j]
+            used += w[j * n + i]
+        } }
+        if uses * 10 > used { continue }
+        let (users, others) = (live.count({ j => w[j * n + i] > 0 && !out.contains(j) }), live.count({ j => j != i && !out.contains(j) }))
+        if users >= COMMON_LEAST && users * 2 >= others { out.push(i) }
+    } }
+    // And what nobody uses but those.
+    for i in live { if !out.contains(i) {
+        let users = [j for j in live if j != i && w[j * n + i] > 0]
+        if !users.is_empty() && users.all({ j => out.contains(j) }) && live.all({ j => j == i || w[i * n + j] == 0 || out.contains(j) }) { out.push(i) }
+    } }
+    if out.len() + 2 > live.len() { [] } else { out }
+}
+const COMMON_LEAST: u64 = 3
+/// The layers after one went into the one at `row`, or to a new one before that.
+pub fn placed(rows: Vec<Vec<str>>, path: str, row: u64, new: bool) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for r in 0..rows.len() {
+        if r == row && new { out.push([path.clone()]) }
+        let rest = [x.clone() for x in rows[r] if x != path]
+        if r == row && !new { rest.push(path.clone()) }
+        if !rest.is_empty() { out.push(rest) }
+    }
+    if row >= rows.len() { out.push([path.clone()]) }
+    out
+}
+/// How far down each stands, by its row and then by its place in the order.
+priv fn heights(rows: Vec<Vec<u64>>, order: Vec<u64>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(order.len(), 0)
+    for k in 0..order.len() { out[order[k]] = k }
+    for r in 0..rows.len() { for g in rows[r] { out[g] += r * order.len() } }
+    out
+}
+/// The groups in an order where as few links as possible lead back. `w`: how many lead from each to each.
+fn ranked(w: Vec<u64>, n: u64) -> Vec<u64> {
+    let left = [k for k in 0..n]
+    let order: Vec<u64> = []
+    while !left.is_empty() {
+        let (best, high) = (0u64, -2.0f64)
+        for i in 0..left.len() {
+            let (out, into) = (0u64, 0u64)
+            for o in left {
+                out += if o == left[i] { 0 } else { w[left[i] * n + o] }
+                into += if o == left[i] { 0 } else { w[o * n + left[i]] }
+            }
+            // What has to do with none of them can stand anywhere, and does so at the end.
+            let score = if out + into == 0 { -1.5 } else { (out.to_f64() - into.to_f64()) / (out + into).to_f64() }
+            if score > high {
+                best = i
+                high = score
+            }
+        }
+        order.push(left[best])
+        left = [left[i] for i in 0..left.len() if i != best]
+    }
+    // Each is tried at every other place, until none does better there.
+    for _ in 0..8 {
+        let moved = false
+        for i in 0..n {
+            let x = order[i]
+            let (gain, best, to): (i64, i64, u64) = (0, 0, i)
+            for j in i + 1..n {
+                gain += w[order[j] * n + x].to_i64() - w[x * n + order[j]].to_i64()
+                if gain > best {
+                    best = gain
+                    to = j + 1
+                }
+            }
+            gain = 0
+            for k in 0..i {
+                let j = i - 1 - k
+                gain += w[x * n + order[j]].to_i64() - w[order[j] * n + x].to_i64()
+                if gain > best {
+                    best = gain
+                    to = j
+                }
+            }
+            if to == i { continue }
+            let next: Vec<u64> = []
+            for j in 0..n {
+                if j == to { next.push(x) }
+                if order[j] != x { next.push(order[j]) }
+            }
+            if to == n { next.push(x) }
+            order = next
+            moved = true
+        }
+        if !moved { break }
+    }
+    order
+}
+/// Each stands under all that use it. A few links that are next to nothing for both don't push one further down.
+fn rows(w: Vec<u64>, order: Vec<u64>) -> Vec<Vec<u64>> {
+    let n = order.len()
+    let (out_, into): (Vec<u64>, Vec<u64>) = (Vec.filled(n, 0), Vec.filled(n, 0))
+    for a in 0..n { for b in 0..n {
+        out_[a] += w[a * n + b]
+        into[b] += w[a * n + b]
+    } }
+    let deep: Vec<u64> = Vec.filled(n, 0)
+    let out: Vec<Vec<u64>> = []
+    let alone: Vec<u64> = []
+    for k in 0..n {
+        let b = order[k]
+        if out_[b] + into[b] == 0 {
+            alone.push(b)
+            continue
+        }
+        for i in 0..k {
+            let a = order[i]
+            let x = w[a * n + b]
+            if x > 0 && (x * 20 >= out_[a] || x * 20 >= into[b]) { deep[b] = std.num.max(deep[b], deep[a] + 1) }
+        }
+        while out.len() <= deep[b] { out.push([]) }
+        out[deep[b]].push(b)
+    }
+    // Those in a row stand as what they have to do with above them, so that fewer lines cross.
+    let spot: Vec<f64> = Vec.filled(n, 0.5)
+    for r in 0..out.len() {
+        let wish: Vec<f64> = Vec.filled(n, 0.5)
+        for b in out[r] {
+            let (sum, all) = (0.0f64, 0.0f64)
+            for q in 0..r { for a in out[q] {
+                sum += spot[a] * w[a * n + b].to_f64()
+                all += w[a * n + b].to_f64()
+            } }
+            if all > 0.0 { wish[b] = sum / all }
+        }
+        out[r].sort_by { a, b => if wish[a] < wish[b] { .Less } else if wish[a] > wish[b] { .Greater } else { std.Ord.cmp(a, b) } }
+        for i in 0..out[r].len() { spot[out[r][i]] = (i.to_f64() + 0.5) / out[r].len().to_f64() }
+    }
+    if !alone.is_empty() { out.push(move alone) }
+    out
+}
+/// Moves those in a row past each other, as long as fewer lines cross.
+priv fn uncross(w: Vec<u64>, n: u64, mut out: Vec<Vec<u64>>) {
+    let deep: Vec<u64> = Vec.filled(n, 0)
+    for r in 0..out.len() { for b in out[r] { deep[b] = r } }
+    // Only the ways that are drawn: not past others that lead there too, one row at a time.
+    let ends: Vec<(u64, u64)> = []
+    for a in 0..n { for b in 0..n {
+        if w[a * n + b] == 0 || deep[a] >= deep[b] { continue }
+        if [k for k in 0..n].any({ k => w[a * n + k] > 0 && w[k * n + b] > 0 && deep[k] > deep[a] && deep[k] < deep[b] }) { continue }
+        ends.push((a, b))
+    } }
+    if ends.len() > ENDS_MOST { return }
+    let least = crossed(ends, deep, out, n)
+    for _ in 0..4 {
+        let before = least
+        for r in 0..out.len() { for i in 0..out[r].len() { for j in i + 1..out[r].len() {
+            out[r].swap(i, j)
+            let now = crossed(ends, deep, out, n)
+            if now < least { least = now } else { out[r].swap(i, j) }
+        } } }
+        if least == before { break }
+    }
+}
+const ENDS_MOST: u64 = 90
+/// How many of the ways cross, if each went straight, and a little for how far they lead aside.
+priv fn crossed(ends: Vec<(u64, u64)>, deep: Vec<u64>, out: Vec<Vec<u64>>, n: u64) -> f32 {
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    for row in out { for i in 0..row.len() { x[row[i]] = i.to_f32() - (row.len().to_f32() - 1.0) * 0.5 } }
+    let sum: f32 = 0.0
+    for i in 0..ends.len() {
+        let (a, b) = ends[i]
+        sum += (x[a] - x[b]).abs() * 0.05
+        for j in i + 1..ends.len() {
+            let (c, d) = ends[j]
+            let (top, low) = (std.num.max(deep[a], deep[c]), std.num.min(deep[b], deep[d]))
+            if top >= low { continue }
+            let (p, q) = (on_way(x, deep, a, b, top) - on_way(x, deep, c, d, top), on_way(x, deep, a, b, low) - on_way(x, deep, c, d, low))
+            if p * q < 0.0 { sum += 1.0 }
+        }
+    }
+    sum
+}
+/// Where a straight way is in a row that it passes.
+priv fn on_way(x: Vec<f32>, deep: Vec<u64>, a: u64, b: u64, row: u64) -> f32 { x[a] + (x[b] - x[a]) * (row - deep[a]).to_f32() / (deep[b] - deep[a]).to_f32() }

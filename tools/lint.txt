@@ -1,4 +1,5 @@
 code/checks/checks.blood lint[swappable_str_params] (codeblood.checks.Report.run)
+code/edit/carets.blood lint[bool_param_flag] (codeblood.edit.Text.upright)
 code/find/find.blood lint[bool_param_flag] (codeblood.find.lines_with)
 code/find/find.blood lint[swappable_str_params] (codeblood.find.places)
 code/talk/talk.blood lint[clone_in_loop] (codeblood.talk.program_for)

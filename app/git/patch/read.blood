@@ -1,0 +1,172 @@
+/// Reading what `git diff` writes.
+namespace codeblood.patch
+
+/// Reads the output of `git diff` with prefixes `a/` and `b/`.
+pub fn parse(out: str) -> Vec<FileDiff> {
+    let files: Vec<FileDiff> = []
+    let rows = out.split("\n")
+    // What follows the last line break is no line. With it the last file would get another `print` when one came after it.
+    if rows[rows.len() - 1].is_empty() { rows.truncate(rows.len() - 1) }
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].starts_with("diff --cc ") || rows[i].starts_with("diff --combined ") {
+            let from = i
+            let row = rows[i]
+            i += 1
+            while i < rows.len() && !rows[i].starts_with("diff --") { i += 1 }
+            files.push(FileDiff { path: unquote(row[(if row.starts_with("diff --cc ") { 10 } else { 16 })..].clone()), status: .Modified, conflict: true, print: print_of(rows, from, i) })
+            continue
+        }
+        if !rows[i].starts_with("diff --git ") {
+            i += 1
+            continue
+        }
+        let start = i
+        let f = FileDiff { path: path_in_header(rows[i]), status: .Modified, tail: true }
+        i += 1
+        while i < rows.len() && !rows[i].starts_with("diff --") {
+            let r = rows[i]
+            if r.starts_with("@@ ") {
+                i = read_hunk(mut f, rows, i)
+                continue
+            }
+            if r.starts_with("new file") { f.status = .Added } else if r.starts_with("deleted file") { f.status = .Deleted }
+            if r.starts_with("rename from ") { f.status = .Renamed(unquote(r[12..].clone())) }
+            if r.starts_with("rename to ") { f.path = unquote(r[10..].clone()) }
+            if r.starts_with("Binary files ") { f.binary = true }
+            if r.starts_with("+++ ") || r.starts_with("--- ") {
+                let p = unquote(before_tab(r[4..].clone()))
+                if p != "/dev/null" && p.len() > 2 { f.path = p[2..].clone() }
+            }
+            i += 1
+        }
+        f.print = print_of(rows, start, i)
+        // Three lines follow a change, unless the file ends before that.
+        if !(f.status is .Modified) && !(f.status is .Renamed(_)) || !f.lines.is_empty() && same_at_end(f) < 3 { f.tail = false }
+        finish(mut f)
+        files.push(move f)
+    }
+    files
+}
+priv fn read_hunk(mut f: FileDiff, rows: Vec<str>, at: u64) -> u64 {
+    let (old, old_n, new, new_n, about) = hunk_header(rows[at])
+    let (o, n) = (old, new)
+    let (o_end, n_end) = (old + old_n, new + new_n)
+    let (_, before) = if f.hunks.is_empty() { (1u64, 1u64) } else { after_hunk(f, f.hunks.len() - 1) }
+    let h = Hunk { from: f.lines.len(), to: 0, hidden: 0, about }
+    // An empty side is numbered by the line before it.
+    let first = if new_n == 0 { new + 1 } else { new }
+    if first > before && !(f.status is .Deleted) { h.hidden = first - before }
+    let i = at + 1
+    while i < rows.len() && (o < o_end || n < n_end || rows[i].starts_with("\\")) {
+        let r = rows[i]
+        i += 1
+        if r.starts_with("\\") { continue }
+        let words = if r.is_empty() { "" } else { r[1..].clone() }
+        if r.starts_with("+") {
+            f.lines.push(line_of(.Added, 0, n, words))
+            f.added += 1
+            n += 1
+        } else if r.starts_with("-") {
+            f.lines.push(line_of(.Gone, o, 0, words))
+            f.gone += 1
+            o += 1
+        } else {
+            f.lines.push(line_of(.Same, o, n, words))
+            o += 1
+            n += 1
+        }
+    }
+    h.to = f.lines.len()
+    f.hunks.push(h)
+    i
+}
+/// The numbers in the old and the new file of the line that follows hunk `at`.
+priv fn after_hunk(f: FileDiff, at: u64) -> (u64, u64) {
+    let (old, new) = (0u64, 0u64)
+    for i in f.hunks[at].from..f.hunks[at].to {
+        old = std.num.max(old, f.lines[i].old)
+        new = std.num.max(new, f.lines[i].new)
+    }
+    if new == 0 { new = f.hunks[at].hidden + (if at > 0 { after_hunk(f, at - 1).1 - 1 } else { 0 }) }
+    if old == 0 { old = f.hunks[at].hidden + (if at > 0 { after_hunk(f, at - 1).0 - 1 } else { 0 }) }
+    (old + 1, new + 1)
+}
+/// "@@ -12,7 +12,9 @@ fn main()" as its four numbers and its words.
+priv fn hunk_header(row: str) -> (u64, u64, u64, u64, str) {
+    let end = row.find_from(" @@", 3) ?? row.len()
+    let sides = row[3..end].clone().split(" ")
+    let (a, an) = span_in(if sides.len() > 0 { sides[0] } else { "" })
+    let (b, bn) = span_in(if sides.len() > 1 { sides[1] } else { "" })
+    let about = if end + 3 < row.len() { row[end + 3..].clone().trim() } else { "" }
+    // Git gives no more than 80 letters of it.
+    if about.len() >= 78 { about.push("…") }
+    (a, an, b, bn, about)
+}
+priv fn span_in(s: str) -> (u64, u64) {
+    if s.len() < 2 { return (0, 0) }
+    let parts = s[1..].clone().split(",")
+    (std.num.parse_u64(parts[0]) ?? 0, if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 0 } else { 1 })
+}
+/// "diff --git a/x b/x": both halves are the same but for a rename, which has lines of its own.
+priv fn path_in_header(row: str) -> str {
+    let rest = row[11..].clone()
+    let half = rest.floor_char_boundary(rest.len() / 2)
+    if half < 3 { return rest }
+    if rest.starts_with("\"") {
+        let name = unquote(rest[0..half].clone())
+        return if name.starts_with("a/") { name[2..].clone() } else { name }
+    }
+    rest[2..half].clone()
+}
+priv fn before_tab(s: str) -> str {
+    let n = s.find("\t") ?? return s.clone()
+    s[0..n].clone()
+}
+/// Git puts names with quotes, tabs or backslashes in them between quotes.
+priv fn unquote(s: str) -> str {
+    if s.len() < 2 || !s.starts_with("\"") || !s.ends_with("\"") { return s.clone() }
+    let out = ""
+    let parts = s[1..s.len() - 1].clone().split("\\")
+    out.push(parts[0])
+    let i: u64 = 1
+    while i < parts.len() {
+        let p = parts[i]
+        if p.is_empty() {
+            // Two of them stand for one, and what follows is meant as it is.
+            out.push("\\")
+            if i + 1 < parts.len() { out.push(parts[i + 1]) }
+            i += 2
+            continue
+        }
+        if p.starts_with("t") { out.push("\t") } else if p.starts_with("n") { out.push("\n") } else if p.starts_with("\"") { out.push("\"") }
+        out.push(p[1..].clone())
+        i += 1
+    }
+    out
+}
+priv fn lines_of(text: str) -> Vec<str> {
+    if text.is_empty() { return [] }
+    let all = text.split("\n")
+    if text.ends_with("\n") { let _ = all.pop() ?? "" }
+    all
+}
+priv fn line_of(kind: Kind, old: u64, new: u64, raw: str) -> Line {
+    let t = if raw.ends_with("\r") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    let cols = width(t)
+    if cols > COLS_MOST {
+        t = "${t[0..byte_at(t, COLS_MOST)]} …"
+        cols = COLS_MOST + 2
+    }
+    Line { kind, old, new, text: t, cols }
+}
+priv fn print_of(rows: Vec<str>, from: u64, to: u64) -> u64 {
+    let h = std.hash.Xxh64.new(0)
+    for i in from..to {
+        // It names the blobs, and an unchanged diff can have a new one.
+        if rows[i].starts_with("index ") { continue }
+        h.update(std.bytes.of_str(rows[i]))
+        h.update(std.bytes.of_str("\n"))
+    }
+    h.finish()
+}

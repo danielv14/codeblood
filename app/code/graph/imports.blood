@@ -1,0 +1,389 @@
+/// From what an import says to the file that it means.
+namespace codeblood.graph
+
+/// `dir` and what comes after it, with "." and ".." done away with. None when it leads out of the repository.
+pub fn joined(dir: str, more: str) -> Option<str> {
+    let out: Vec<str> = if dir.is_empty() { [] } else { dir.split("/") }
+    for p in more.split("/") {
+        if p.is_empty() || p == "." { continue }
+        if p == ".." { if out.is_empty() { return .None } else { out.truncate(out.len() - 1) } } else { out.push(p.clone()) }
+    }
+    .Some(std.text.join(out, "/"))
+}
+/// A folder and all that it lies in, the nearest first and "" last.
+priv fn above(dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = dir.clone()
+    while !at.is_empty() {
+        out.push(at.clone())
+        at = codeblood.patch.dir_of(at)
+    }
+    out.push("")
+    out
+}
+priv fn in_dir(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
+priv fn script_file(at: str, known: Map<str, u64>) -> Option<u64> {
+    if known.lookup(at) is .Some(i) { return .Some(i) }
+    // What is imported may be called as it is after it was built.
+    for (built, source) in [(".js", ".ts"), (".js", ".tsx"), (".jsx", ".tsx"), (".mjs", ".mts"), (".cjs", ".cts")] { if at.ends_with(built) { if known.lookup("${at[..at.len() - built.len()]}$source") is .Some(i) { return .Some(i) } } }
+    for e in [".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".vue", ".svelte"] { if known.lookup("$at$e") is .Some(i) { return .Some(i) } }
+    for e in ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs"] { if known.lookup(in_dir(at, e)) is .Some(i) { return .Some(i) } }
+    .None
+}
+/// Whether a path ends as a file that can be imported for its code, and not as a picture or a style.
+priv fn script_end(path: str) -> bool { [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"].any({ e => path.ends_with(e) }) }
+/// A package of the repository itself. `ways`: which file it gives for what is asked of it, as its package.json says, with "" for the package alone.
+struct Pack { dir: str, ways: Vec<(str, str)> = [] }
+/// By name.
+priv fn packages(rows: Vec<Row>) -> Map<str, Pack> {
+    let out: Map<str, Pack> = Map.new()
+    let (at, name, pack, part): (str, str, Pack, str) = ("", "", Pack { dir: "" }, "")
+    for r in rows {
+        if codeblood.patch.name_of(r.path) != "package.json" { continue }
+        if r.path != at {
+            if !name.is_empty() && !out.contains(name) { out.insert(name.clone(), pack) }
+            at = r.path.clone()
+            name = ""
+            part = ""
+            pack = Pack { dir: codeblood.patch.dir_of(r.path) }
+        }
+        // `"key": "value"`, or `"key": {`, as often as it stands on the line.
+        let p = r.code.split("\"")
+        for k in 0..p.len() {
+            if k % 2 == 0 || k + 1 >= p.len() || !p[k + 1].trim().starts_with(":") { continue }
+            let (key, rest) = (p[k].clone(), p[k + 1].trim())
+            let value = if rest == ":" && k + 2 < p.len() { p[k + 2].clone() } else { "" }
+            if key == "name" {
+                if name.is_empty() { name = value }
+                continue
+            }
+            if key.starts_with(".") { part = if key.starts_with("./") { key[2..].clone() } else { "" } }
+            // What stands under one of `imports` is not for others.
+            if key.starts_with("#") { part = key.clone() }
+            if value.is_empty() || !key.starts_with(".") && !["main", "module", "source", "import", "require", "default"].any({ x => x == key }) { continue }
+            pack.ways.push((if key is "main" | "module" | "source" { "" } else { part.clone() }, value))
+        }
+    }
+    if !name.is_empty() && !out.contains(name) { out.insert(name.clone(), pack) }
+    out
+}
+/// The files right in each `src`, by that folder and their name in small letters without its end.
+priv fn stems_of(known: Map<str, u64>) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for path in known.keys_view() {
+        let dir = codeblood.patch.dir_of(path)
+        if codeblood.patch.name_of(dir) != "src" || !script_end(path) { continue }
+        let name = codeblood.patch.name_of(path)
+        let end = std.text.rfind(name, ".") ?? continue
+        let low = std.text.ascii_lower_str(name[..end].clone())
+        out.insert("$dir/$low", known.lookup(path) ?? continue)
+    }
+    out
+}
+/// What the `*` of a pattern stands for in `what`, and "" when they are the same without one.
+priv fn starred(pattern: str, what: str) -> Option<str> {
+    let cut = pattern.find("*") ?? return if pattern == what { .Some("") } else { .None }
+    let end = pattern[cut + 1..].clone()
+    if what.len() < cut + end.len() || !what.starts_with(pattern[..cut]) || !what.ends_with(end) { return .None }
+    .Some(what[cut..what.len() - end.len()].clone())
+}
+/// The file at a path in `dir`, or the one that it is built from.
+priv fn source_file(at: str, dir: str, known: Map<str, u64>, stems: Map<str, u64>) -> Option<u64> {
+    if script_file(at, known) is .Some(i) { return .Some(i) }
+    // What is built isn't there. It is made from a file in `src` with the same path, or the same name.
+    for built in above(at) {
+        if built.len() <= dir.len() { break }
+        let name = codeblood.patch.name_of(built)
+        if !["build", "dist", "lib", "out"].any({ x => x == name }) { continue }
+        let src = in_dir(codeblood.patch.dir_of(built), "src")
+        let own = if at.ends_with(".d.ts") { "${at[built.len()..at.len() - 5]}.js" } else { at[built.len()..].clone() }
+        if script_file(joined(src, own) ?? continue, known) is .Some(i) { return .Some(i) }
+        let low = std.text.ascii_lower_str(codeblood.patch.name_of(at))
+        for end in [std.text.rfind(low, ".") ?? low.len(), low.find(".") ?? low.len()] { if stems.lookup("$src/${low[..end]}") is .Some(i) { return .Some(i) } }
+    }
+    .None
+}
+priv fn Pack.leads(x: Pack, inner: str, known: Map<str, u64>, stems: Map<str, u64>) -> Option<u64> {
+    for more in ["src", ""] { if script_file(joined(x.dir, in_dir(more, inner)) ?? continue, known) is .Some(i) { return .Some(i) } }
+    for (part, file) in x.ways {
+        // `"./addons/*": "./examples/*"`
+        let to = file.replace("*", starred(part, inner) ?? continue)
+        if source_file(joined(x.dir, to) ?? continue, x.dir, known, stems) is .Some(i) { return .Some(i) }
+    }
+    .None
+}
+/// What a tsconfig.json says of imports. `paths`: the files that a pattern can stand for, from `base`, or from `dir` when there is none.
+struct Config { dir: str, base: Option<str> = .None, paths: Option<Vec<(str, Vec<str>)>> = .None, extends: Vec<str> = [], parts: Vec<str> = [] }
+/// The short names that imports can have, by the folder whose files may use them: those of tsconfig.json, and `imports` in package.json.
+/// `others`: the packages that come from elsewhere, as the files package.json tell.
+struct Shorts { configs: Map<str, Config>, packs: Map<str, Pack>, others: std.Set<str> }
+priv fn shorts_of(rows: Vec<Row>) -> Shorts {
+    let lines: Map<str, Vec<str>> = Map.new()
+    for r in rows { if is_told(r.path) { lines.push_entry(r.path.clone(), r.code.clone()) } }
+    let out = Shorts { configs: Map.new(), packs: Map.new(), others: std.Set.new() }
+    let all: Map<str, Config> = Map.new()
+    for path in lines.keys_view() {
+        let (name, dir, text) = (codeblood.patch.name_of(path), codeblood.patch.dir_of(path), std.text.join(lines.get_view(path) ?? continue, "\n"))
+        if name != "package.json" {
+            all.insert(path.clone(), config_of(dir, text))
+            continue
+        }
+        let pack = Pack { dir: dir.clone() }
+        if text.contains("\"imports\"") || text.contains("ependencies\"") { if (try std.json.Value.parse(text)).ok() is .Some(v) {
+            if v.get_view("imports") is .Some(x) { if x is .Object { keys, values } { for k in 0..keys.len() { own_files(keys[k], values[k], mut pack.ways) } } }
+            for kind in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] { if v.get_view(kind) is .Some(x) { if x is .Object { keys, .. } { for k in 0..keys.len() {
+                // `@types/a__b` has the types of `@a/b`.
+                let name = if keys[k].starts_with("@types/") { keys[k][7..].clone() } else { keys[k].clone() }
+                let _ = out.others.insert(if name != keys[k] && name.contains("__") { "@${name.replace("__", "/")}" } else { name })
+            } } } }
+        } }
+        out.packs.insert(dir, pack)
+    }
+    for name in ["tsconfig.json", "jsconfig.json", "tsconfig.base.json"] { for path in all.keys_view() {
+        let dir = codeblood.patch.dir_of(path)
+        if codeblood.patch.name_of(path) != name || out.configs.contains(dir) { continue }
+        let seen: std.Set<str> = std.Set.new()
+        out.configs.insert(dir, settled(path, all, mut seen))
+    } }
+    out
+}
+/// The files of the package that a value in `imports` names, whatever they are for.
+priv fn own_files(part: str, v: std.json.Value, mut out: Vec<(str, str)>) {
+    match v {
+        .Str(x) => if x.starts_with("./") { out.push((part.clone(), x.clone())) }
+        .List { items } => for i in 0..items.len() { own_files(part, items[i], mut out) }
+        .Object { values, .. } => for i in 0..values.len() { own_files(part, values[i], mut out) }
+        _ => {}
+    }
+}
+/// What a value says when it is a text, or a list of them.
+priv fn texts_in(v: std.json.Value) -> Vec<str> {
+    match v {
+        .Str(x) => [x.clone()]
+        .List { items } => [items[i].as_str() ?? "" for i in 0..items.len()]
+        _ => []
+    }
+}
+/// One that can't be read says nothing.
+priv fn config_of(dir: str, text: str) -> Config {
+    let out = Config { dir: dir.clone() }
+    let v = (try std.json.Value.parse(strict(text))).ok() ?? return out
+    if v.get_view("extends") is .Some(x) { out.extends = texts_in(x) }
+    if v.get_view("references") is .Some(x) { if x is .List { items } { for i in 0..items.len() { if items[i].get_view("path") is .Some(p) { out.parts.append_move(texts_in(p)) } } } }
+    let o = v.get_view("compilerOptions") ?? return out
+    if o.get_view("baseUrl") is .Some(x) { for at in texts_in(x) { out.base = joined(dir, at) } }
+    if o.get_view("paths") is .Some(x) { if x is .Object { keys, values } { out.paths = .Some([(keys[k].clone(), texts_in(values[k])) for k in 0..keys.len()]) } }
+    out
+}
+/// JSON without the comments and the commas before an end that a tsconfig.json may have.
+priv fn strict(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    // Where a comma stands in `out` that nothing has come after.
+    let comma: Option<u64> = .None
+    let (i, n): (u64, u64) = (0, text.len())
+    while i < n {
+        let from = i
+        let c = text.byte(i)
+        i += 1
+        // Outside a text it can only be the mark that some editors begin a file with.
+        if c > 127 { continue }
+        if c == '/' && i < n && (text.byte(i) == '/' || text.byte(i) == '*') {
+            i = if text.byte(i) == '/' { text.find_from("\n", i) ?? n } else { (text.find_from("*/", i + 1) ?? n - 2) + 2 }
+            continue
+        }
+        if c == '"' {
+            while i < n && text.byte(i) != '"' { i += if text.byte(i) == '\\' { 2 } else { 1 } }
+            i = std.num.min(i + 1, n)
+        }
+        if c == ']' || c == '}' { if comma is .Some(at) { out.truncate(at) } }
+        if c == ',' { comma = .Some(out.len()) } else if c > ' ' { comma = .None }
+        out.push_str(text[from..i])
+    }
+    (try out.to_str()).ok() ?? ""
+}
+/// A tsconfig.json with what it takes from others. `seen`: those that were read for it, since they can go in a ring.
+priv fn settled(path: str, all: Map<str, Config>, mut seen: std.Set<str>) -> Config {
+    let own = all.lookup(path) ?? return Config { dir: "" }
+    if seen.len() > 30 || !seen.insert(path.clone()) { return own }
+    let out = Config { dir: own.dir.clone() }
+    for x in own.extends {
+        if !x.starts_with(".") { continue }
+        let to = joined(own.dir, x) ?? continue
+        let more = settled(if all.contains(to) { to } else { "$to.json" }, all, mut seen)
+        if more.base.is_some() { out.base = more.base.clone() }
+        if more.paths.is_some() {
+            out.dir = more.dir.clone()
+            out.paths = more.paths.clone()
+        }
+    }
+    if own.base.is_some() { out.base = own.base.clone() }
+    if own.paths.is_some() {
+        out.dir = own.dir.clone()
+        out.paths = own.paths.clone()
+    }
+    // One that only names others beside it, such as tsconfig.app.json.
+    if out.paths.is_none() && out.base.is_none() { for x in own.parts {
+        let to = joined(own.dir, x) ?? continue
+        if !all.contains(to) || codeblood.patch.dir_of(to) != own.dir { continue }
+        let more = settled(to, all, mut seen)
+        if more.paths.is_some() || more.base.is_some() { return more }
+    } }
+    out
+}
+/// The file that an import in `dir` means by a short name. When there is none, what it was looked for as if it ought to be there.
+priv fn Shorts.leads(x: Shorts, dir: str, what: str, known: Map<str, u64>) -> (Option<u64>, Option<str>) {
+    let missing: Option<str> = .None
+    // Such a name says just where its file is, so one that is only called the same is another.
+    let stems: Map<str, u64> = Map.new()
+    for a in above(dir) {
+        let c = x.configs.get_view(a) ?? continue
+        let home = if c.base is .Some(base) { base.clone() } else { c.dir.clone() }
+        // The one that says the most before its `*` counts, and one without before all.
+        let (best, far): (Option<u64>, u64) = (.None, 0)
+        let paths = c.paths ?? []
+        for k in 0..paths.len() {
+            let own = paths[k].0.find("*") ?? NONE
+            if starred(paths[k].0, what).is_some() && (best.is_none() || own > far) {
+                best = .Some(k)
+                far = own
+            }
+        }
+        if best is .Some(k) {
+            let inner = starred(paths[k].0, what) ?? ""
+            for file in paths[k].1 {
+                let at = joined(home, file.clone().replace("*", inner)) ?? continue
+                if source_file(at, "", known, stems) is .Some(i) { return (.Some(i), .None) }
+                // `*` and `@*` match every package too, and types are no code.
+                if missing.is_none() && far > 1 && !"/$at".contains("/node_modules/") && !at.ends_with(".d.ts") { missing = .Some(codeblood.patch.name_of(at)) }
+            }
+        }
+        if c.base.is_some() { if script_file(joined(home, what) ?? break, known) is .Some(i) { return (.Some(i), .None) } }
+        break
+    }
+    if what.starts_with("#") { for a in above(dir) {
+        let pack = x.packs.get_view(a) ?? continue
+        if pack.leads(what, known, stems) is .Some(i) { return (.Some(i), .None) }
+        for k in 0..pack.ways.len() { if missing.is_none() && !pack.ways[k].1.ends_with(".d.ts") && starred(pack.ways[k].0, what) is .Some(inner) { missing = .Some(codeblood.patch.name_of(pack.ways[k].1.replace("*", inner))) } }
+        break
+    } }
+    (.None, missing)
+}
+/// Whether an import that led nowhere looks as if it means a file of the repository: it has a mark of a short name, or names no package that is known.
+priv fn Shorts.is_own(x: Shorts, what: str) -> bool {
+    if ["@/", "~/", "#/"].any({ m => what.starts_with(m) }) { return true }
+    if x.others.is_empty() || !what.contains("/") || what.contains(":") || what.starts_with("#") || what.starts_with("/") { return false }
+    let p = what.split("/")
+    // Node's own, and what SvelteKit makes.
+    if ["fs", "path", "stream", "timers", "util", "dns", "readline", "assert", "inspector", "$$app", "$$env"].any({ n => n == p[0] }) { return false }
+    !x.others.contains(if what.starts_with("@") { "${p[0]}/${p[1]}" } else { p[0].clone() })
+}
+/// Whether what is imported is no code, such as a picture or a style.
+priv fn is_thing(path: str) -> bool { [".css", ".scss", ".sass", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".json", ".html", ".md", ".mdx", ".txt", ".graphql", ".gql", ".wasm", ".woff", ".woff2", ".mp3", ".mp4", ".node", ".d.ts"].any({ e => path.ends_with(e) }) }
+priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: Map<str, Pack>, stems: Map<str, u64>, shorts: Shorts, mut lost: Lost) -> Vec<(u64, By)> {
+    let out: Vec<(u64, By)> = []
+    let code = r.code.trim()
+    if code.starts_with("//") || code.starts_with("*") || code.starts_with("/*") { return out }
+    for said in quoted(code) {
+        // What a loader is told with comes after the name.
+        let what = said.split("?")[0].clone()
+        // A name that is put together is no import.
+        if what.contains("$${") { continue }
+        let dir = codeblood.patch.dir_of(r.path)
+        if what.starts_with(".") {
+            let at = joined(dir, what) ?? continue
+            if script_file(at, known) is .Some(i) { out.push((i, .Way)) } else if !is_thing(at) && !(codeblood.order.kind_by(r.path) is .Tests) && script_file(at, others).is_none() && !["$at.d.ts", "$at/index.d.ts", if at.ends_with(".js") { "${at[..at.len() - 3]}.d.ts" } else { at.clone() }].any({ x => others.contains(x) }) { lost.take(said) }
+            continue
+        }
+        let (named, missing) = shorts.leads(dir, what, known)
+        if named is .Some(i) {
+            out.push((i, .Name))
+            continue
+        }
+        let short = ["@/", "~/", "#/"].any({ x => what.starts_with(x) })
+        let rest = if short { what[2..].clone() } else { what.clone() }
+        if short || what.contains("/") && !what.starts_with("@") {
+            let hit: Option<u64> = .None
+            for a in above(dir) { for more in ["src", "", "app"] { if hit.is_none() && (short || more != "app") { hit = script_file(in_dir(a, in_dir(more, rest)), known) } } }
+            if hit is .Some(i) {
+                out.push((i, .Name))
+                continue
+            }
+        }
+        let p = what.split("/")
+        let n: u64 = if what.starts_with("@") { 2 } else { 1 }
+        if p.len() >= n { if packs.get_view(std.text.join([p[k].clone() for k in 0..n], "/")) is .Some(home) {
+            let inner = std.text.join([p[k].clone() for k in n..p.len()], "/")
+            if home.leads(inner, known, stems) is .Some(i) {
+                out.push((i, .Pack(home.dir.len())))
+                continue
+            }
+            // One from elsewhere can have the name of one in here that gives nothing.
+            if !home.ways.is_empty() || !shorts.others.contains(std.text.join([p[k].clone() for k in 0..n], "/")) { missing = .Some(inner) }
+        } }
+        if missing.is_none() && shorts.is_own(what) { missing = .Some(what.clone()) }
+        if missing is .Some(x) { if !is_thing(x) {
+            lost.take(said)
+        } }
+    }
+    out
+}
+/// What stands in quotes right after `from`, `import` or `require`.
+fn quoted(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in ["from", "import", "require"] {
+        let i: u64 = 0
+        loop {
+            i = code.find_from(word, i) ?? break
+            let k = i + word.len()
+            i = k
+            while k < code.len() && (code.byte(k) == ' ' || code.byte(k) == '(') { k += 1 }
+            if k >= code.len() || code.byte(k) != '"' && code.byte(k) != '\'' { continue }
+            let mark: str = if code.byte(k) == '"' { "\"" } else { "'" }
+            let end = code.find_from(mark, k + 1) ?? continue
+            if end > k + 1 { out.push(code[k + 1..end].clone()) }
+        }
+    }
+    out
+}
+priv fn python_file(at: str, known: Map<str, u64>) -> Option<u64> {
+    for x in ["$at.py", "$at/__init__.py", "$at.pyi"] { if known.lookup(x) is .Some(i) { return .Some(i) } }
+    .None
+}
+priv fn told_python(r: Row, known: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let code = r.code.split("#")[0].trim()
+    let dir = codeblood.patch.dir_of(r.path)
+    let from = code.starts_with("from ")
+    if !from && !code.starts_with("import ") { return out }
+    let cut = code.split(" import ")
+    let (modules, names): (Vec<str>, Vec<str>) = if from { ([cut[0][5..].trim()], if cut.len() > 1 { cut[1].replace("(", "").replace(")", "").split(",") } else { [] }) } else { (code[6..].clone().split(","), []) }
+    for m in modules {
+        let name = m.trim().split(" ")[0].clone()
+        let dots: u64 = 0
+        while dots < name.len() && name.byte(dots) == '.' { dots += 1 }
+        let way = name[dots..].clone().replace(".", "/")
+        let homes: Vec<str> = if dots > 0 { [joined(dir, std.text.join([".." for _ in 1..dots], "/")) ?? continue] } else { above(dir) }
+        for h in homes {
+            let at = if way.is_empty() { h.clone() } else { in_dir(h, way) }
+            let hit = false
+            // A module of the package is meant rather than the package.
+            for n in names { if python_file(in_dir(at, n.trim().split(" ")[0]), known) is .Some(i) {
+                out.push(i)
+                hit = true
+            } }
+            if !hit { if python_file(at, known) is .Some(i) {
+                out.push(i)
+                hit = true
+            } }
+            if hit { break }
+        }
+    }
+    out
+}
+priv fn told_c(r: Row, known: Map<str, u64>) -> Vec<(u64, By)> {
+    let p = r.code.split("\"")
+    if p.len() < 2 { return [] }
+    let dir = codeblood.patch.dir_of(r.path)
+    for a in above(dir) { for more in ["", "include", "src"] { if known.lookup(joined(in_dir(a, more), p[1]) ?? continue) is .Some(i) { return [(i, if more.is_empty() && a == dir { By.Way } else { By.Name })] } } }
+    []
+}
