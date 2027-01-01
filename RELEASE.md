@@ -1,5 +1,6 @@
-# v1.0.0
+# v1.1.0
 
-- The first version called Codeblood
-- What DW Editor remembered comes along
-
+- The left panel stays in place in every view
+- Graph and GitHub lists sit in that panel
+- A slimmer left edge, with signs only
+- A calmer minimap
