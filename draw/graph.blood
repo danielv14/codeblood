@@ -479,8 +479,6 @@ priv fn bow(mut k: ui.canvas.Ctx, s: State, y: Way) {
     let ahead: f32 = if down { 1.0 } else { -1.0 }
     if y.head() > 0.0 { tip(mut k, y.point(x, end), if y.across { ahead } else { 0.0 }, if y.across { 0.0 } else { ahead }, rgb, y.head()) }
 }
-/// A colour as it looks with so much of it on the ground of the picture.
-priv fn State.faded(s: State, h: codeblood.look.Hue, part: f32) -> ui.Color { ui.Color.from_rgb(s.look.theme.faded(h, part), 1.0) }
 priv fn way_rgb(k: WayKind) -> codeblood.look.Hue { match k { .Plain => .Grey(7), .Mine => ACCENT, .Odd => AMBER, .New => ADDED, .Gone => GONE } }
 /// The head of an arrow that points along `dx`, `dy`.
 priv fn tip(mut k: ui.canvas.Ctx, at: ui.canvas.Pt, dx: f32, dy: f32, rgb: ui.Color, size: f32) { k.tri_solid(at, ui.canvas.Pt.new(at.x - dx * size * 1.5 - dy * size * 0.8, at.y - dy * size * 1.5 + dx * size * 0.8), ui.canvas.Pt.new(at.x - dx * size * 1.5 + dy * size * 0.8, at.y - dy * size * 1.5 - dx * size * 0.8), rgb, 0) }
