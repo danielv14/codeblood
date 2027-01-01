@@ -1,0 +1,147 @@
+/// Makes, renames and throws away files and folders from the list of the files. A name is written there, in the row that it will have.
+namespace codeblood
+
+/// The folder that the buttons over the list make something in: that of the file in front.
+pub fn State.dir_here(s: State) -> str {
+    let i = s.here() ?? return ""
+    let g = s.views[i].goal
+    if g.path.is_empty() || g.is_talk() || !g.is_here() { "" } else { codeblood.patch.dir_of(g.path) }
+}
+/// Before which of the rows of the files the name is written, and how deep: first in its folder. Another name for one that is there stands in its place.
+fn State.naming_row(s: State) -> Option<(u64, u64, bool)> {
+    let n = s.naming.clone() ?? return .None
+    if !n.was.is_empty() {
+        let k = s.name_rows.find_index({ r => r.path == n.was }) ?? return .None
+        return .Some((k, s.name_rows[k].depth, n.folder))
+    }
+    if n.dir.is_empty() { return .Some((0, 0, n.folder)) }
+    let k = s.name_rows.find_index({ r => r.file.is_none() && r.path == n.dir }) ?? return .Some((0, 0, n.folder))
+    .Some((k + 1, s.name_rows[k].depth + 1, n.folder))
+}
+/// Opens the folders down to this one.
+fn State.open_down(mut s: State, dir: str) {
+    let at = ""
+    for part in dir.split("/") {
+        if part.is_empty() { continue }
+        at = if at.is_empty() { part.clone() } else { "$at/$part" }
+        let _ = s.folders.insert("+$at")
+    }
+    s.lay_names()
+}
+fn State.roll_to_row(mut s: State, k: u64) { s.side_top = std.f32.clamp(seen_row(k, s.side_top, s.side_room() - s.side_row(), s.side_row()), 0.0, s.side_most()) }
+
+fn State.begin_naming(mut s: State, dir: str, folder: bool) {
+    if s.project.is_empty() { return }
+    s.open_down(dir)
+    s.naming = .Some(Naming { dir: dir.clone(), folder })
+    if s.naming_row() is .Some((k, _, _)) { s.roll_to_row(k) }
+}
+fn State.name_it(mut s: State) {
+    let n = s.naming.clone() ?? return
+    let name = n.text.trim()
+    if n.busy { return }
+    // Nothing was wanted after all.
+    if name.is_empty() || !n.was.is_empty() && name == codeblood.patch.name_of(n.was) {
+        s.naming = .None
+        return
+    }
+    let path = if n.dir.is_empty() { name } else { "${n.dir}/$name" }
+    let wrong = codeblood.repo.misnamed(path)
+    if !wrong.is_empty() {
+        s.fault(wrong)
+        return
+    }
+    s.naming = .Some(Naming { busy: true, ..n.clone() })
+    s.jobs.push(if n.was.is_empty() { .Make { root: s.project.clone(), path, folder: n.folder } } else { .Rename { root: s.project.clone(), from: n.was.clone(), to: path } })
+}
+/// What was made. `ignored`: by Git, so that it won't be listed.
+struct Fresh { path: str, folder: bool, ignored: bool }
+/// With a problem the name is still there to be written in another way.
+fn State.made(mut s: State, root: str, x: Fresh, problem: str) {
+    let (path, folder) = (x.path.clone(), x.folder)
+    if s.naming is .Some(n) { s.naming = if problem.is_empty() || root != s.project { .None } else { .Some(Naming { busy: false, ..n.clone() }) } }
+    if !problem.is_empty() {
+        s.fault(problem)
+        return
+    }
+    s.after_disk(root)
+    if root != s.project { return }
+    if x.ignored {
+        s.say("${codeblood.patch.name_of(path)} is made. Git ignores it, so it isn't in the list")
+        s.lay_names()
+    } else {
+        let all = [p.clone() for p in s.names if !p.ends_with("/") || !path.starts_with(p)]
+        all.push(if folder { "$path/" } else { path.clone() })
+        s.relist(all, if folder { path.clone() } else { codeblood.patch.dir_of(path) })
+    }
+    if s.name_rows.find_index({ r => r.path == path }) is .Some(k) { s.roll_to_row(k) }
+    if !folder {
+        s.keep_spot()
+        s.visit(Goal { root: root.clone(), path: path.clone() }, false, .None)
+    }
+}
+
+fn State.begin_rename(mut s: State, path: str) {
+    if s.project.is_empty() || path.is_empty() { return }
+    s.open_down(codeblood.patch.dir_of(path))
+    s.naming = .Some(Naming { dir: codeblood.patch.dir_of(path), folder: s.name_rows.any({ r => r.file.is_none() && r.path == path }), was: path.clone(), text: codeblood.patch.name_of(path) })
+}
+/// Where `path` is when `from` is called `to`.
+fn moved_to(path: str, from: str, to: str) -> str { if path == from { to.clone() } else if path.starts_with("$from/") { "$to${path[from.len()..]}" } else { path.clone() } }
+priv fn is_in(path: str, at: str) -> bool { path == at || path.starts_with("$at/") }
+priv fn rename_views(mut all: Vec<View>, root: str, from: str, to: str) {
+    for v in mut all {
+        if v.goal.root != root || !v.goal.is_here() || v.goal.is_talk() || !is_in(v.goal.path, from) { continue }
+        v.goal.path = moved_to(v.goal.path, from, to)
+        // What was asked for goes by the old name, and is never answered.
+        v.loading = false
+        for f in mut v.list { f.path = v.goal.path.clone() }
+    }
+}
+fn State.renamed(mut s: State, root: str, names: (str, str), problem: str) {
+    let (from, to) = (names.0.clone(), names.1.clone())
+    if s.naming is .Some(n) { s.naming = if problem.is_empty() || root != s.project { .None } else { .Some(Naming { busy: false, ..n.clone() }) } }
+    if !problem.is_empty() {
+        s.fault(problem)
+        return
+    }
+    // What is open goes along, with what isn't saved in it.
+    rename_views(mut s.views, root, from, to)
+    for d in mut s.desks { rename_views(mut d.views, root, from, to) }
+    s.shelf = [v.clone() for v in s.shelf if v.goal.root != root || !v.goal.is_here() || !is_in(v.goal.path, from)]
+    for g in mut s.back { if g.root == root && g.is_here() && !g.is_talk() { g.path = moved_to(g.path, from, to) } }
+    for g in mut s.ahead { if g.root == root && g.is_here() && !g.is_talk() { g.path = moved_to(g.path, from, to) } }
+    s.after_disk(root)
+    if root != s.project { return }
+    let open: std.Set<str> = std.Set.new()
+    for p in s.folders.items_view() { let _ = open.insert(if p.starts_with("+") { "+${moved_to(p[1..].clone(), from, to)}" } else { p.clone() }) }
+    s.folders = open
+    s.relist([moved_to(p, from, to) for p in s.names], codeblood.patch.dir_of(to))
+    if s.name_rows.find_index({ r => r.path == to }) is .Some(k) { s.roll_to_row(k) }
+}
+/// Shows these names until Git has told what there is.
+fn State.relist(mut s: State, all: Vec<str>, dir: str) {
+    if s.names_of == s.project { s.names = [all[i].clone() for i in codeblood.tree.order(all)] }
+    s.jobs.push(.Names { root: s.project.clone() })
+    s.open_down(dir)
+}
+
+/// Asks first. It can be taken back from the trash, but not what was never saved.
+fn State.ask_trash(mut s: State, path: str) {
+    if s.project.is_empty() || path.is_empty() { return }
+    let name = codeblood.patch.name_of(path)
+    let inside = [1u64 for p in s.names if p.starts_with("$path/") && !p.ends_with("/")].len()
+    let unsaved = s.views.any({ v => v.goal.root == s.project && is_in(v.goal.path, path) && v.is_dirty() && !v.goal.is_talk() })
+    s.put(Ask { name: "Move $name to the Trash?", more: "${if inside > 0 { "${count(inside, "file")} in it ${if inside == 1 { "goes" } else { "go" }} along. " } else { "" }}You can take it back from there.${if unsaved { " What you haven't saved in it is lost." } else { "" }}", yes: "Move to Trash", what: .Trash { root: s.project.clone(), path: path.clone() } })
+}
+fn State.trashed(mut s: State, root: str, path: str, problem: str) {
+    if !problem.is_empty() {
+        s.fault(problem)
+        return
+    }
+    for id in [v.id for v in s.views if v.goal.root == root && v.goal.is_here() && !v.goal.is_talk() && is_in(v.goal.path, path)] { s.close_view(id) }
+    s.shelf = [v.clone() for v in s.shelf if v.goal.root != root || !v.goal.is_here() || !is_in(v.goal.path, path)]
+    s.after_disk(root)
+    s.say("${codeblood.patch.name_of(path)} is in the Trash")
+    if root == s.project { s.relist([p.clone() for p in s.names if !is_in(p, path)], "") }
+}

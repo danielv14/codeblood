@@ -1,0 +1,78 @@
+/// The branches that a worktree can be switched to, and the switch itself. Git brings along what isn't committed, or stays where it
+/// is. Nothing is ever thrown away for it: what Git would do silently is refused here.
+namespace codeblood.repo
+
+/// A branch to switch to.
+@derive(Eq, Show)
+pub struct Head {
+    pub name: str
+    pub age: str
+    /// The worktree that asks is on it.
+    pub here: bool = false
+    /// The worktree that it is checked out in, or "". Git lets a branch be in only one.
+    pub at: str = ""
+    /// What it begins at when only the server has it: "origin/name". "" for one that is here.
+    pub from: str = ""
+}
+
+/// All branches that are here and then those that only the server has, each the latest first.
+pub fn heads(root: str) -> Vec<Head> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (out, far): (Vec<Head>, Vec<Head>) = ([], [])
+    let own: std.Set<str> = std.Set.new()
+    let rows = [l.split("\x1f") for l in (git(root, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%1f%(committerdate:relative)%1f%(HEAD)%1f%(worktreepath)", "refs/heads", "refs/remotes/origin"]) ?? "").split("\n")]
+    for p in rows { if p.len() == 4 && p[0].starts_with("refs/heads/") {
+        let name = p[0][11..].clone()
+        let _ = own.insert(name.clone())
+        out.push(Head { name, age: short(p[1]), here: p[2] == "*", at: p[3].clone() })
+    } }
+    for p in rows { if p.len() == 4 && p[0].starts_with("refs/remotes/origin/") && p[0] != "refs/remotes/origin/HEAD" {
+        let name = p[0][20..].clone()
+        if !own.contains(name) { far.push(Head { from: "origin/$name", name, age: short(p[1]) }) }
+    } }
+    out.append_move(move far)
+    out
+}
+
+/// Files that aren't committed as they are now.
+pub fn loose(root: str) -> u64 needs { std.sys.Process, std.sys.Env, std.sys.Fs } { listed(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]).len() }
+
+/// `left`: the branch that it was on, or "". `loose`: files that aren't committed and came along. `problem`: why it is where it was.
+@derive(Eq, Show)
+pub struct Switched { pub left: str, pub loose: u64 = 0, pub problem: str = "" }
+
+/// Puts the worktree on another branch. `from`: what it begins at when it isn't here yet, or "".
+/// As `from`: a new branch that begins where one is.
+pub const HERE: str = "HEAD"
+pub fn switch_to(root: str, name: str, from: str) -> Switched needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let left = branch_of(root)
+    // On no branch nothing else would lead back to these.
+    if left.is_empty() && from != HERE {
+        let said = (git(root, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"]) ?? "").trim()
+        let lone = (try std.num.parse_u64(said)).ok() ?? return Switched { left, problem: "Not switched. Git can't tell whether the commits here are on a branch" }
+        if lone > 0 { return Switched { left, problem: "Not switched. ${if lone == 1 { "1 commit here is" } else { "$lone commits here are" }} on no branch and would be lost. Make a branch of it first" } }
+    }
+    // An ignored file, such as `.env`, would be written over without a word.
+    let args: Vec<str> = ["switch", "--quiet", "--no-guess", "--no-overwrite-ignore"]
+    args.append_move(if from.is_empty() { [name.clone()] } else if from == HERE { ["--create", name.clone()] } else { ["--track", "--create", name.clone(), from.clone()] })
+    match ask(root, args, codeblood.tools.How { seconds: SLOW_SECONDS }) {
+        .Done(_) => Switched { left, loose: loose(root) }
+        .Failed(why) => Switched { left, problem: "Not switched. ${refusal(why, name)}" }
+        .Missing => Switched { left, problem: "git isn't installed." }
+    }
+}
+/// Takes a worktree away, and leaves its branch. Git refuses when something in it isn't committed. Answers why not, or "".
+pub fn drop_tree(home: str, root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    match ask(home, ["worktree", "remove", root.clone()], codeblood.tools.How { seconds: SLOW_SECONDS }) {
+        .Done(_) => ""
+        .Failed(why) => if why.contains("modified or untracked") { "Something in it isn't committed" } else if why.contains("locked") { "It is locked" } else { refusal(why, "") }
+        .Missing => "git isn't installed."
+    }
+}
+/// What Git says about it, on one line. The files that are in the way stand on lines of their own, after a tab.
+fn refusal(why: str, name: str) -> str {
+    let lines = why.split("\n")
+    let files = [l.trim() for l in lines if l.starts_with("\t")]
+    if files.is_empty() { return lines[0].replace("fatal: ", "").replace("error: ", "") }
+    let rest = files.len() - 1
+    "${codeblood.patch.name_of(files[0])}${if rest == 0 { " isn't committed, and is" } else { " and $rest more aren't committed, and are" }} different on $name"
+}

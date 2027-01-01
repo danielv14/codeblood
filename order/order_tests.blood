@@ -1,0 +1,22 @@
+namespace codeblood.order
+
+priv fn file(path: str, words: str) -> codeblood.patch.FileDiff { codeblood.patch.untracked(path, .Some(words.clone())) }
+priv fn told(files: Vec<codeblood.patch.FileDiff>) -> str { std.text.join(["${codeblood.patch.name_of(files[i].path)}:${g.label()[0..1]}" for (i, g) in reading(files)], " ") }
+
+test "what others build on comes first, tests late, noise last" {
+    let fs: Vec<codeblood.patch.FileDiff> = [
+        file("bun.lock", "x")
+        file("README.md", "readBranch")
+        file("package.json", "{}")
+        file("src/addCommand.ts", "import { readBranch } from './repo'\nexport const worktreeAdd = () => readBranch(1)\n")
+        file("src/cli.ts", "import { worktreeAdd } from './addCommand'\nworktreeAdd()\n")
+        file("src/repo.ts", "export const readBranch = (p) => p\n")
+        file("test/repo.test.ts", "readBranch(2)")
+    ]
+    assert told(fs) == "repo.ts:C addCommand.ts:C cli.ts:C repo.test.ts:T README.md:D package.json:S bun.lock:G"
+}
+
+test "files that need each other are both there" {
+    let fs: Vec<codeblood.patch.FileDiff> = [file("a.ts", "export const aaaa = bbbb\n"), file("b.ts", "export const bbbb = aaaa\n"), file("c.ts", "x")]
+    assert reading(fs).len() == 3
+}

@@ -1,0 +1,82 @@
+namespace codeblood.memory
+
+priv fn file(path: str, words: str) -> codeblood.patch.FileDiff { codeblood.patch.untracked(path, .Some(words.clone())) }
+
+test "a file stays read until its changes do" {
+    let m = empty()
+    let a = file("a.ts", "one")
+    assert m.reading("/w", a) is .Unread
+    m.set_read("/w", a, true)
+    let again = Memory.from_text(m.text())
+    assert again.reading("/w", a) is .Read && again.reading("/other", a) is .Unread
+    assert again.reading("/w", file("a.ts", "two")) is .ChangedSince
+    again.set_read("/w", a, false)
+    assert again.reading("/w", a) is .Unread
+}
+
+test "notes are written, changed, taken away and sent in order" {
+    let m = empty()
+    m.write("/w", Note { path: "b.ts", line: 9, old: false, code: "  x()", words: "Why?" })
+    m.write("/w", Note { path: "a.ts", line: 12, old: true, code: "y", words: "Keep this" })
+    m.write("/w", Note { path: "a.ts", line: 3, old: false, code: "z", words: "first" })
+    m.write("/w", Note { path: "a.ts", line: 3, old: false, code: "z", words: "Rename" })
+    assert m.notes("/w").len() == 3
+    let s = m.as_message("/w", "fix")
+    assert s.ends_with("comments:\n\na.ts:3\n> z\nRename\n\na.ts:12 (removed line)\n> y\nKeep this\n\nb.ts:9\n> x()\nWhy?\n")
+    m.write("/w", Note { path: "b.ts", line: 9, old: false, code: "", words: " " })
+    assert m.notes("/w").len() == 2
+    m.clear_notes("/w")
+    assert m.notes("/w").is_empty()
+}
+
+test "a file that can't be read trusts nobody, and one from before the last fields came is read" {
+    let m = Memory.from_text("{oops")
+    assert is_broken("{oops") && !is_broken("") && m.notes("/w").is_empty() && !m.trusts("/w")
+    m.set_trust("/w", true)
+    assert Memory.from_text(m.text()).trusts("/w") && !Memory.from_text(m.text()).trusts("/x")
+    let old = Memory.from_text("{\"strange\":[\"/x\"],\"places\":[{\"root\":\"/w\",\"notes\":[{\"path\":\"a\",\"line\":1,\"words\":\"why\"}]}]}")
+    assert old.notes("/w").len() == 1 && !old.trusts("/x") && old.trusts("/w")
+}
+
+test "notes go along when lines are written above them" {
+    let m = empty()
+    m.write("/w", Note { path: "a.ts", line: 2, old: false, code: "same();", words: "Why?" })
+    m.write("/w", Note { path: "a.ts", line: 3, old: false, code: "}", words: "Here" })
+    assert m.follow("/w", [file("b.ts", "same();"), file("a.ts", "new\none\nsame();\n}\nx\nsame();\n")])
+    assert [n.line for n in m.notes("/w")] == [3, 3]
+    assert !m.follow("/w", [file("a.ts", "gone\n")]) && m.notes("/w")[0].line == 3
+}
+
+test "what was read in a worktree that is gone is forgotten, but no note and no doubt" {
+    let f = codeblood.patch.untracked("a.ts", .Some("x\n"))
+    let m = empty()
+    for x in ["/r/main", "/r/gone", "/r/noted", "/r/main@origin/a@b", "/r/gone@c1"] { m.set_read(x, f, true) }
+    m.write("/r/noted", Note { path: "a.ts", line: 1, old: false, code: "x", words: "Why?" })
+    m.set_trust("/r/gone", false)
+    assert m.tidy({ x => x == "/r/main" }) && !m.tidy({ x => x == "/r/main" })
+    assert m.reading("/r/main", f) is .Read && m.reading("/r/main@origin/a@b", f) is .Read && m.reading("/r/noted", f) is .Read
+    assert m.reading("/r/gone", f) is .Unread && m.reading("/r/gone@c1", f) is .Unread && !m.trusts("/r/gone")
+    assert m.slots().len() == 3 && m.slots().contains(slot("/r/main", "a.ts")) && !m.slots().contains(slot("/r/gone", "a.ts"))
+}
+
+test "the doubt about a branch stays with it when its worktree goes to another one" {
+    let m = empty()
+    m.switched("/r", "/r", "main", "far", true)
+    assert !m.trusts("/r")
+    m.switched("/r", "/r", "far", "main", false)
+    assert m.trusts("/r")
+    // Also in another worktree, and until somebody says yes.
+    m.switched("/r", "/w", "fix", "far", false)
+    assert !m.trusts("/w") && m.trusts("/r")
+    m.set_trust("/w", true)
+    m.set_theirs("/r", "far", false)
+    m.switched("/r", "/r", "main", "far", false)
+    assert m.trusts("/r")
+    // On no branch there is nothing to keep it with.
+    m.set_trust("/r", false)
+    m.switched("/r", "/r", "", "main", false)
+    assert !m.trusts("/r")
+    let lost = Memory.from_text("{")
+    lost.switched("/r", "/r", "a", "b", false)
+    assert !lost.trusts("/r")
+}

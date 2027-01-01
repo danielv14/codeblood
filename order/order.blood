@@ -1,0 +1,78 @@
+/// The order in which changed files are easiest to understand: what others build on first, then those that use it, then tests,
+/// and at last what isn't read closely.
+namespace codeblood.order
+
+@derive(Copy, Eq, Show)
+pub enum Group { Code, Tests, Docs, Settings, Pictures, Generated }
+pub fn Group.label(g: Group) -> str { match g { .Code => "Code", .Tests => "Tests", .Docs => "Docs", .Settings => "Settings", .Pictures => "Images and other files", .Generated => "Generated" } }
+
+/// The places of `files` in reading order, each with its group. A file comes after the ones that make names it uses; between
+/// equals the one that more depend on, then the one with more changes, comes first.
+pub fn reading(files: Vec<codeblood.patch.FileDiff>) -> Vec<(u64, Group)> {
+    let n = files.len()
+    // Who makes each name in lines that are new. A name that two files make says nothing.
+    let maker: std.Map<str, u64> = std.Map.new()
+    for i in 0..n { if kind_of(files[i]) is .Code { for l in files[i].lines { if l.kind is .Added && l.cols < 400 { for name in codeblood.find.made_in(l.text) {
+        // Local names are indented further than what a file offers.
+        if name.len() < 4 || indent(l.text) > 4 { continue }
+        let was = maker.get_cloned(name)
+        if was.is_none() { maker.insert(name.clone(), i) } else if was != .Some(i) { maker.insert(name.clone(), n) }
+    } } } } }
+    let uses: Vec<std.Set<u64>> = []
+    let users: Vec<u64> = Vec.filled(n, 0)
+    for i in 0..n {
+        let own: std.Set<u64> = std.Set.new()
+        if kind_of(files[i]) is .Code { for l in files[i].lines { if l.kind is .Added && l.cols < 400 { for name in codeblood.find.names_in(l.text) {
+            let j = maker.get_cloned(name) ?? continue
+            if j != i && j < n && own.insert(j) { users[j] += 1 }
+        } } } }
+        uses.push(own)
+    }
+    let order: Vec<(u64, bool)> = []
+    let done: Vec<bool> = [!(kind_of(f) is .Code) for f in files]
+    loop {
+        // The one that waits for the fewest; in a ring somebody has to begin.
+        let best = n
+        let least = std.u64.MAX
+        for i in 0..n { if !done[i] {
+            let waits: u64 = 0
+            for j in uses[i].items_view() { if !done[j] { waits += 1 } }
+            let better = if best == n || waits < least { true } else if waits > least { false } else if users[i] != users[best] { users[i] > users[best] } else { size(files[i]) > size(files[best]) }
+            if better {
+                best = i
+                least = waits
+            }
+        } }
+        if best == n { break }
+        done[best] = true
+        order.push((best, uses[best].len() != 0))
+    }
+    // What stands on its own comes before all that uses something, also where it had to wait for its turn.
+    order.sort_by { a, b => std.Ord.cmp(if a.1 { 1u64 } else { 0 }, if b.1 { 1u64 } else { 0 }) }
+    let out: Vec<(u64, Group)> = [(i, Group.Code) for (i, _) in order]
+    for g in [Group.Tests, .Docs, .Settings, .Pictures, .Generated] { for i in 0..n { if kind_of(files[i]) == g { out.push((i, g)) } } }
+    out
+}
+
+priv fn size(f: codeblood.patch.FileDiff) -> u64 { f.added + f.gone }
+priv fn indent(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && s.byte(n) == ' ' { n += 1 }
+    n
+}
+
+/// What isn't text is looked at, and not read, whatever it is called.
+fn kind_of(f: codeblood.patch.FileDiff) -> Group { if f.binary && !codeblood.patch.is_generated(f.path) { .Pictures } else { kind_by(f.path) } }
+fn kind_by(path: str) -> Group {
+    if codeblood.patch.is_generated(path) { return .Generated }
+    let name = codeblood.patch.name_of(path)
+    let dirs = "/${codeblood.patch.dir_of(path)}/"
+    for x in [".test.", ".spec.", "_test.", "_tests.", ".stories."] { if name.contains(x) { return .Tests } }
+    for x in ["/test/", "/tests/", "/__tests__/", "/spec/", "/e2e/", "/fixtures/", "/__mocks__/"] { if dirs.contains(x) { return .Tests } }
+    for x in [".md", ".mdx", ".markdown", ".txt", ".rst", ".adoc"] { if name.ends_with(x) { return .Docs } }
+    if name.starts_with("LICENSE") { return .Docs }
+    if name.starts_with(".") || name.starts_with("Dockerfile") { return .Settings }
+    for x in [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".ico", ".pdf", ".woff", ".woff2", ".ttf"] { if name.ends_with(x) { return .Pictures } }
+    for x in [".json", ".yml", ".yaml", ".toml", ".lock", ".conf", ".ini"] { if name.ends_with(x) { return .Settings } }
+    if name.contains(".config.") { .Settings } else { .Code }
+}

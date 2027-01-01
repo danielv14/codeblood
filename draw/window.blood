@@ -1,0 +1,415 @@
+/// The whole window: the bar at its top, the side bar, the panes with their tabs, and what lies over it all.
+namespace codeblood
+
+pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: State) {
+    let _ = v.width()
+    v.stack("window", ui.Box { w: px(s.w), h: px(s.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        shortcuts(mut v, s)
+        if s.side_w() > 0.0 {
+            draw_side(mut v, look, s)
+            draw_side_end(mut v, s)
+            draw_side_thumb(mut v, s)
+        }
+        v.stack("stage", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+            let whole = s.stage()
+            for (p, r) in s.layout.areas(whole) { draw_pane(mut v, look, s, p, r) }
+            for e in s.layout.edges(whole) { draw_edge(mut v, s, e) }
+        }
+        if s.term_seen() { draw_term(mut v, look, terms, s) }
+        // Half of it lies over the panes.
+        if s.side_w() > 0.0 { draw_side_edge(mut v, s) }
+        draw_top(mut v, look, s)
+        draw_rail(mut v, look, s)
+        if s.hold is .Some(h) { if h.on { draw_hold(mut v, s, h) } }
+        if s.tip is .Some(t) { if !t.words.is_empty() { draw_tip(mut v, s, t) } }
+        if s.drafting() { if s.draft is .Some(d) { draw_draft(mut v, look, s, d) } }
+        if s.offer is .Some(o) { if o.shown { draw_offer(mut v, look, s, o) } }
+        if s.refs is .Some(r) { if r.open { draw_refs(mut v, look, s, r) } }
+        if s.verdicts { draw_verdicts(mut v, look, s) }
+        if s.settings is .Some(p) { draw_settings(mut v, look, s, p) }
+        if s.finder is .Some(f) { draw_finder(mut v, look, s, f) }
+        if s.ask is .Some(a) { draw_ask(mut v, s, a) }
+        if !s.toast.is_empty() { draw_toast(mut v, look, s) }
+        if s.menu is .Some(m) { draw_menu(mut v, look, s, m) }
+        if s.hint is .Some(h) { if h.shown { draw_hint(mut v, s, h) } }
+    }
+}
+
+/// Keys that work wherever the keyboard is.
+priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
+    let cmd = ui.Mods { cmd: true }
+    let more = ui.Mods { cmd: true, shift: true }
+    v.key(.Char { ch: 'j' }, cmd, .Term)
+    v.key(.Char { ch: '`' }, if std.os.macos() { ui.Mods { ctrl: true } } else { cmd }, .Term)
+    // In the terminal the keys belong to the program there, but for those that no program on a Mac gets.
+    let theirs = s.term_held && s.finder.is_none() && !s.verdicts && s.ask.is_none()
+    if theirs && !std.os.macos() {
+        v.key(.Char { ch: 'p' }, more, .Finder(.Actions))
+        return
+    }
+    if !theirs { v.key(.Escape, ui.Mods {}, .Close) }
+    // A question is answered first.
+    if s.ask is .Some(a) {
+        if a.save { v.key(.Enter, ui.Mods {}, .Answer(.Save)) }
+        return
+    }
+    let one: Vec<(u32, Msg)> = [('p', .Finder(.All)), ('k', .Finder(.All)), ('e', .Finder(.Trees)), ('f', .Seek), ('g', .SeekNext(true)), ('/', .Comment), ('o', .Finder(.Repos)), ('b', .ToggleSide), ('s', .Write), (',', .Settings), ('1', .Side(.Files)), ('2', .Side(.Changes)), ('3', .Side(.Branches)), ('4', .Hub), ('5', .Side(.Commits)), ('6', .Side(.Problems)), ('[', .Back), (']', .Ahead), ('\\', .Split(.Right))]
+    for (ch, m) in one { if !(theirs && (ch == 'f' || ch == 'k' || ch == '/')) { v.key(.Char { ch }, cmd, m.clone()) } }
+    let two: Vec<(u32, Msg)> = [('p', .Finder(.Actions)), ('f', .Finder(.Project)), ('g', .SeekNext(false)), ('o', .ToName), ('c', .CopyNotes), ('v', .Preview), ('\\', .Split(.Down)), ('e', .NextPane), ('[', .NextTab(false)), (']', .NextTab(true))]
+    for (ch, m) in two { v.key(.Char { ch }, more, m.clone()) }
+    v.key(.Char { ch: '=' }, cmd, .SetLook(codeblood.look.Look { code_size: std.num.min(s.look.code_size + 1, codeblood.look.SIZE_MOST), ..s.look.clone() }))
+    v.key(.Char { ch: '-' }, cmd, .SetLook(codeblood.look.Look { code_size: std.num.max(s.look.code_size - 1, codeblood.look.SIZE_LEAST), ..s.look.clone() }))
+    if theirs {
+        v.key(.Char { ch: 'w' }, cmd, .TermHide)
+        return
+    }
+    if s.layout.focused().shown() is .Some(id) { v.key(.Char { ch: 'w' }, cmd, .CloseTab(id)) }
+    if s.send_held { v.key(.Enter, more, .Send(.Both)) }
+    v.key(.Enter, cmd, if s.send_held { .Send(.Commit) } else if s.drafting() { if s.pull_here().is_some() || s.replies() { .NoteNow } else { .NoteDone } } else if s.talks() { .Say } else if s.pull_here().is_some() { .Verdicts } else { .Sending })
+    v.key(.Tab, ui.Mods { ctrl: true }, .NextTab(true))
+    v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .NextTab(false))
+    if std.os.macos() { v.key(.Char { ch: 'g' }, ui.Mods { ctrl: true }, .ToNumber) }
+    v.key(.F { n: 12 }, ui.Mods {}, .Define)
+    v.key(.F { n: 12 }, ui.Mods { shift: true }, .Refer)
+    v.key(.F { n: 4 }, ui.Mods {}, .RefsAt(1))
+    v.key(.F { n: 4 }, ui.Mods { shift: true }, .RefsAt(-1))
+}
+
+// Panes
+
+priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes.Pane, r: codeblood.panes.Rect) {
+    let front = p.id == s.layout.focus
+    let shown = p.shown()
+    let (x, room) = s.tab_row(r)
+    let (from, sizes) = s.tabs_in(p, room)
+    let some = sizes.len()
+    let taken: f32 = 0.0
+    for w in sizes { taken += w }
+    // By the number of the pane. A press on a tab changes which view is shown, and a tab that got another key by it would never hear
+    // that it was let go.
+    v.col_at("tabs", p.id, ui.Box { w: px(r.x + r.w), h: px(r.y + s.tabs_h()), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("tabs", ui.Box { h: px(s.tabs_h()), gap: s.z(TAB_GAP), align: .Center, style: v.style(ui.Style { bg: .Some(s.ink(SIDE)), clip_children: true }) }) { v =>
+            v.spacer("before", px(x - r.x - s.z(TAB_GAP)), px(1.0))
+            for k in from..from + some { draw_tab(mut v, look, s, p.tabs[k], k, sizes[k - from], k == p.at, if p.tabs[k] == TERM_TAB { s.term_held } else { front }) }
+            if some < p.tabs.len() {
+                let rest = [Item { label: s.tab_title(p.tabs[k]), sign: .Some(s.tab_sign(p.tabs[k])), msg: .Front(p.tabs[k]) } for k in 0..p.tabs.len() if k < from || k >= from + some]
+                let n = rest.len()
+                v.row("rest", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(3.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)), hover_bg: .Some(s.veil(0.26)) })) }) { v =>
+                    v.on_click(.MenuWith(Menu { x: std.f32.min(x + taken, r.x + r.w - s.z(258.0)), y: r.y + s.tabs_h(), all: rest }))
+                    word(mut v, "n", "$n", type_of(s, 12.0, REGULAR, DIM))
+                    sign(mut v, look, s, "d", .Down, 10.0, 9.0, FAINT)
+                }
+                v.describe_label("$n more tabs")
+                hinted(mut v, s, "${count(n, "more tab")}")
+            }
+            v.space()
+            if shown == .Some(TERM_TAB) {
+                icon(mut v, look, s, "clear", .Erase, "Clear the terminal", .TermClear, 14.0, 24.0, if std.os.macos() { "⌘K" } else { "Ctrl ⇧K" })
+                icon(mut v, look, s, "under", .Under, "Move the terminal under the code", .TermMove)
+            } else if shown.is_some() && front { icon(mut v, look, s, "split", .SplitRight, "Split right", .Split(.Right), 14.0, 24.0, key("\\")) }
+            v.spacer("end", px(s.z(EDGE - TAB_GAP)), px(1.0))
+        }
+    }
+    // By the number of the view, which the keyboard finds it by.
+    v.col_ix(shown ?? 0, ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.spacer("above", px(1.0), px(s.tabs_h()))
+        if shown == .Some(TERM_TAB) {
+            v.rect("term", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.ink(BACK)) }) })
+            return
+        }
+        let at: Option<u64> = if shown is .Some(id) { s.view_at(id) } else { .None }
+        let i = at ?? {
+            draw_start(mut v, look, s, r.w)
+            return
+        }
+        if s.views[i].goal.path.is_empty() {
+            draw_bar(mut v, look, s, i)
+            draw_about(mut v, look, s, s.views[i])
+        }
+        if s.views[i].goal.topic() is .Some(n) {
+            draw_topic_bar(mut v, look, s, i, n)
+            draw_topic(mut v, look, s, i, n)
+        } else if s.views[i].goal.is_hub() { draw_hub(mut v, look, s, i) } else if s.views[i].goal.is_chart() { draw_chart(mut v, look, s, i) } else if s.views[i].goal.is_picture() { draw_picture(mut v, look, s, i) } else if s.views[i].goal.shown { draw_paper(mut v, look, s, i) } else { draw_code(mut v, look, s, i) }
+    }
+}
+
+/// Between two tabs. It is taken from the one before it.
+const TAB_GAP: f32 = 4.0
+/// What kind of thing a tab shows.
+fn State.tab_sign(s: State, id: u64) -> Sign {
+    if id == TERM_TAB { return .Terminal }
+    let i = s.view_at(id) ?? return .File
+    let g = s.views[i].goal
+    if g.is_hub() { return .Pull }
+    if g.is_chart() { return .Graph }
+    if g.topic() is .Some(n) { return if s.topic(n) is .Some(t) { if !t.off.is_empty() { .Talk } else if t.pull.is_some() { if t.stand is .Merged { .Merged } else { .Pull } } else { .Issue } } else { .Talk } }
+    if !g.path.is_empty() { return file_sign(g.path) }
+    match g.base { .Commit(_) => .Commits, .Ref { .. } => .Pull, _ => .Changes }
+}
+priv fn draw_tab(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, k: u64, w: f32, on: bool, front: bool) {
+    let title = s.tab_title(id)
+    let (stays, dirty) = if s.view_at(id) is .Some(i) { (s.stays(s.views[i]), s.views[i].is_dirty()) } else { (true, false) }
+    let (wide_, h) = (w - s.z(TAB_GAP), s.z(28.0))
+    v.stack_ix(k, ui.Box { w: px(wide_), h: px(h), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if !on && v.hover_within(v.scope_id().index(k)) { s.veil(ROW_OVER) } else { clear() }) }) }) { v =>
+        // Of the tabs that are shown the one with the keyboard has the colour.
+        if on { box(mut v, s.z(INSET), h - 2.0, wide_ - s.z(INSET) * 2.0, 2.0, if front { s.ink(ACCENT) } else { s.veil(0.4) }, 1.0) }
+        let held = s.hold.is_some()
+        v.stack("b", ui.Box { h: .Fill }) { _v => }
+        v.on_input { move e =>
+            let (ax, ay) = (e.rect.x + e.x, e.rect.y + e.y)
+            match e.kind {
+                .Down { .. } if other_button(e) => .Send(.MenuOn { x: ax, y: ay, on: .Tab(id) })
+                .Down { button: .Left, clicks } => .Send(if clicks == 2 { .Pin(id) } else { .Grab { view: id, x: ax, y: ay } })
+                .Down { button: .Middle, .. } => .Send(.CloseTab(id))
+                .Move => if held { .Send(.Drag { x: ax, y: ay }) } else { .Pass }
+                .Up { button: .Left } => .Send(.Drop)
+                .Cancel => .Send(.Close)
+                _ => .Pass
+            }
+        }
+        if held { v.cursor(.Pointer) }
+        v.describe_label(title)
+        if !held { hinted(mut v, s, title) }
+        v.row("in", ui.Box { h: .Fill, gap: s.z(4.0), align: .Center, pad: ui.Insets { left: s.z(INSET - 2.0), top: 0.0, right: s.z(INSET - 4.0), bottom: 0.0 }, style: v.style(ui.Style { blocks_input: false }) }) { v =>
+            // One that the next takes the place of is fainter and leans, until it is kept.
+            let rgb = if !on || !front { DIM } else if stays { TEXT } else { SOFT }
+            let face = if on { MEDIUM } else { REGULAR }
+            sign(mut v, look, s, "what", s.tab_sign(id), 16.0, 13.0, if on { DIM } else { FAINT })
+            line(mut v, "t", title, .Fill, type_of(s, 13.0, if stays { face } else { leaning(face) }, rgb))
+            if dirty { sign(mut v, look, s, "d", .Dot, 12.0, 12.0, ACCENT) }
+            if on || w > s.z(80.0) { icon(mut v, look, s, "x", .Close, "Close $title", .CloseTab(id), 11.0, 20.0) }
+        }
+    }
+}
+
+priv fn draw_edge(mut v: ui.View<Msg>, s: State, e: codeblood.panes.Edge) {
+    let (id, down) = (e.id, e.down)
+    let (x, y) = (if down { e.line.x } else { e.line.x - 3.0 }, if down { e.line.y - 3.0 } else { e.line.y })
+    let (w, h) = (if down { e.line.w } else { 7.0 }, if down { 7.0 } else { e.line.h })
+    v.col_at("edge", id, ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("grip", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { hover_bg: .Some(s.ink(ACCENT, 0.12)) }) }) { v => if down { box(mut v, 0.0, 3.0, w, 1.0, s.veil(0.24)) } else { box(mut v, 3.0, 0.0, 1.0, h, s.veil(0.24)) } }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Take
+            .Move if e.x < -0.5 || e.x > w + 0.5 || e.y < -0.5 || e.y > h + 0.5 || !down && (e.x < 3.0 || e.x > 4.0) || down && (e.y < 3.0 || e.y > 4.0) => .Send(.PullEdge { edge: id, x: e.rect.x + e.x, y: e.rect.y + e.y })
+            _ => .Pass
+        } }
+        v.cursor(if down { .ResizeNS } else { .ResizeEW })
+    }
+}
+
+/// Where the tab lands that is dragged.
+priv fn draw_hold(mut v: ui.View<Msg>, s: State, h: Hold) {
+    if s.landing(h) is .Some((_, _, _, r)) { v.col("landing", ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("r", ui.Box { w: px(r.w), h: px(r.h), style: v.style(ui.Style { bg: .Some(s.ink(ACCENT, if r.w < 4.0 { 1.0 } else { 0.1 })) }) }) } }
+}
+
+/// Over the changes of a commit: all that was written about it, who made it and when.
+priv fn draw_about(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    let (rows, more) = s.about_lines(x)
+    if rows.is_empty() { return }
+    let a = (x.review ?? return).about ?? return
+    v.col("about", ui.Box { h: px(s.about_h(x)), pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE + INSET), bottom: s.z(18.0) }, style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        v.row("t", ui.Box { h: px(s.z(26.0)), align: .Center }) { v => line(mut v, "t", rows[0], .Fill, type_of(s, 16.0, HALF, TEXT)) }
+        v.row("w", ui.Box { h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v =>
+            draw_face(mut v, s, a.who)
+            word(mut v, "n", a.who, type_of(s, 13.0, MEDIUM, TEXT))
+            line(mut v, "a", "${a.age}  ·  ${a.at}", .Fill, type_of(s, 13.0, REGULAR, FAINT))
+        }
+        if rows.len() > 1 {
+            gap(mut v, "g", s.z(12.0))
+            for k in 1..rows.len() { v.row_ix(k, ui.Box { h: px(s.z(18.0)), align: .Center }) { v => line(mut v, "l", rows[k], .Fill, type_of(s, 13.0, REGULAR, DIM)) } }
+        }
+        if more { v.row("m", ui.Box { h: px(s.z(28.0)), align: .End }) { v =>
+            let words = if x.turned.contains(ABOUT) { "Show less" } else { "Show all of it" }
+            // It begins where the words over it do.
+            v.row("b", ui.Box { w: .Hug, h: px(s.z(22.0)), gap: s.z(4.0), align: .Center, style: v.style(ringed(s, ui.Style { radius: s.z(4.0), hover_bg: .Some(s.veil(0.18)) })) }) { v =>
+                v.on_click(.MoreAbout(x.id))
+                word(mut v, "t", words, type_of(s, 12.0, MEDIUM, ACCENT))
+                sign(mut v, look, s, "d", if x.turned.contains(ABOUT) { .Up } else { .Down }, 12.0, 10.0, ACCENT)
+            }
+            v.describe_label(words)
+        } }
+    }
+}
+
+/// Over a review: what it is compared with, how far one has come, and what can be done with it.
+priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
+    let x = s.views[i]
+    let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
+    let (done, all) = s.progress(x)
+    match x.goal.base {
+        .Branch | .Uncommitted | .Staged | .Unstaged => {
+            let main = x.goal.base is .Branch
+            let part = x.goal.is_part()
+            let root = x.goal.root.clone()
+            left.push(Tool { key: "all", label: "Whole branch", what: .Some(.Branch), msg: .Visit { goal: Goal { root: root.clone() }, keep: false }, how: Look_ { on: main, quiet: !main }, rank: if main { 9 } else { 7 }, tip: if x.review is .Some(r) { if main && !r.against.is_empty() { "All changes since ${r.against}" } else { "" } } else { "" } })
+            left.push(Tool { key: "now", label: "Uncommitted", what: .Some(.Changes), msg: .Visit { goal: Goal { root, base: .Uncommitted }, keep: false }, how: Look_ { on: !main && !part, quiet: main || part }, rank: if main { 7 } else { 9 } })
+            if part { left.push(Tool { key: "part", label: if x.goal.base is .Staged { "Staged" } else { "Not staged" }, how: Look_ { rgb: TEXT }, rank: 9 }) }
+        }
+        .Commit(id) => {
+            left.push(Tool { key: "id", label: "Commit ${codeblood.repo.brief(id)}", what: .Some(.Commits), rank: 9 })
+            left.push(Tool { key: "copy", what: .Some(.Copy), msg: .CopyText(id.clone()), tip: "Copy the whole number of the commit", rank: 4 })
+        }
+        .Ref { .. } => if x.number() is .Some(n) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "id", label: "Branch on the server", what: .Some(.Cloud), rank: 7 }) }
+    }
+    if x.review is .Some(r) { if !r.problem.is_empty() && !r.files.is_empty() { left.push(Tool { key: "lacks", label: "Not all is shown", what: .Some(.Alert), msg: .Lacks, how: Look_ { quiet: true, rgb: AMBER }, rank: 6, tip: "Why not all is shown" }) } }
+    // First how one reads it, then what others say, and last what comes after it.
+    if all > 0 {
+        if !x.goal.is_part() {
+            right.push(Tool { key: "n", label: "$done of $all read", how: Look_ { rgb: if done == all { ADDED } else { DIM } }, rank: 3 })
+            if done > 0 || x.since { right.push(Tool { key: "since", label: "Only unread", msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since }, rank: 2, tip: if x.since { "Show all of it" } else { "Hide what is marked as read" } }) }
+        }
+        right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "Where in the code these changes are" })
+        right.push(Tool { key: "up", what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 4 })
+        right.push(Tool { key: "down", what: .Some(.Down), msg: .NextChange(true), tip: "Next change", keys: "J", rank: 4 })
+        let fits = x.w > s.cell * SPLIT_COLS
+        right.push(Tool { key: "split", label: "Side by side", what: .Some(.Beside), msg: .ToggleSplit, how: Look_ { on: s.look.split && fits, quiet: true, off: !fits }, tip: if fits { "" } else { "Side by side needs a wider pane" }, keys: if fits { "S" } else { "" }, rank: 2 })
+    }
+    if s.number_of(x) is .Some(n) { right.append_cloned(talk_tools(s, n, x.number().is_none())) }
+    if x.goal.base is .Ref { .. } { if tree_tool(s, x.pull) is .Some(y) { right.push(y) } }
+    if x.goal.is_here() && !(x.goal.base is .Branch) && !s.writes() { right.push(Tool { key: "send", label: "Commit", what: .Some(.Commits), msg: .Sending, how: Look_ { quiet: true }, rank: 6 }) }
+    if s.theirs(x) { right.push(Tool { key: "ask", label: "Review with Claude", what: .Some(.Terminal), msg: .AskReview, how: Look_ { quiet: true }, rank: 1 }) }
+    if x.pull.is_some() && (if x.review is .Some(r) { r.problem.is_empty() || !r.files.is_empty() } else { false }) {
+        let own = if x.pull is .Some(p) { p.mine } else { false }
+        right.push(Tool { key: "end", label: if own { "Comment" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, keys: key("Enter"), rank: 9 })
+    }
+    draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
+}
+
+// Under the panes
+
+/// `of`: what it is a row for, which stays lit while the list that the other button opened there is open.
+fn row_style(mut v: ui.View<Msg>, s: State, on: bool, id: ui.Id = ui.Id.none(), of: Option<Thing> = .None) -> ui.StyleId {
+    let over = s.veil(if on { 0.34 } else { ROW_OVER })
+    let under = !id.is_none() && v.hover_within(id)
+    let base = ui.Style { radius: s.z(5.0), bg: .Some(if under || of.is_some() && (if s.menu is .Some(m) { m.on == of } else { false }) { over } else if on { s.veil(0.26) } else { clear() }), hover_bg: .Some(over), pressed_bg: .Some(s.veil(0.38)) }
+    let ring = ringed(s, base)
+    // The ring is for the keyboard. With the pointer in the window a row that is pressed would have it too, also while one drags away from it.
+    v.style(if v.hover_within(ui.key("window")) { ui.Style { pressed_border: .Some(clear()), ..ring } } else { ring })
+}
+/// A row under the pointer. It is fainter than the one that is chosen.
+const ROW_OVER: f32 = 0.21
+
+/// Words that can be pressed.
+fn press(mut v: ui.View<Msg>, s: State, key: str, words: str, rgb: codeblood.look.Hue, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(0.22)), pressed_bg: .Some(s.veil(0.3)) })) }) { v =>
+        v.on_click(move msg)
+        word(mut v, "t", words, type_of(s, 12.0, REGULAR, rgb))
+    }
+    v.describe_label(words)
+}
+
+/// The same with a sign before them.
+fn tool(mut v: ui.View<Msg>, look: Signs, s: State, key: str, what: Sign, words: str, rgb: codeblood.look.Hue, move msg: Msg, keys: str = "") {
+    v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), gap: s.z(5.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(0.22)), pressed_bg: .Some(s.veil(0.3)) })) }) { v =>
+        v.on_click(move msg)
+        sign(mut v, look, s, "i", what, 14.0, 13.0, rgb)
+        word(mut v, "t", words, type_of(s, 12.0, REGULAR, rgb))
+    }
+    v.describe_label(words)
+    if !keys.is_empty() { hinted(mut v, s, "", keys) }
+}
+
+/// The name of what the pointer rests on, and the keys for it. It is under that, or over it at the foot of the window.
+priv fn draw_hint(mut v: ui.View<Msg>, s: State, h: Hint) {
+    let (st, quick) = (type_of(s, 12.0, REGULAR, TEXT), type_of(s, 12.0, REGULAR, FAINT))
+    let both = !h.words.is_empty() && !h.keys.is_empty()
+    let rows = if h.words.is_empty() { [] } else { told_rows(mut v, h.words, st.font, std.f32.min(s.z(HINT_MOST), s.w - s.rail_w() - s.z(32.0))) }
+    let long: f32 = 0.0
+    for r in rows { long = std.f32.max(long, wide(mut v, r, st.font)) }
+    let w = s.z(if both { 26.0 } else { 16.0 }) + long + (if h.keys.is_empty() { 0.0 } else { wide(mut v, h.keys, quick.font) })
+    let line_h = s.z(18.0)
+    let high = s.z(8.0) + line_h * std.num.max(rows.len(), 1).to_f32()
+    let (rail, low) = (s.rail_w(), h.at.y >= s.top_h())
+    // Beside a sign at the left edge, where it covers none of the others, and nothing of the panel goes in over these either.
+    let beside = low && h.at.x + h.at.w <= rail
+    let least = if low && h.at.x < s.left_w() { rail + s.z(EDGE) } else { 6.0 }
+    let x = if beside { rail + 2.0 } else { std.f32.clamp(std.f32.round(h.at.x + (h.at.w - w) * 0.5), least, std.f32.max(s.w - w - 6.0, least)) }
+    let y = if beside { std.f32.round(h.at.y + (h.at.h - high) * 0.5) } else if h.at.y + h.at.h + high + 12.0 < s.h { h.at.y + h.at.h + 6.0 } else { h.at.y - high - 6.0 }
+    v.col("hint", ui.Box { w: px(x + w), h: px(y + high), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.decorative()
+        v.row("p", ui.Box { w: px(w), h: px(high), gap: s.z(10.0), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: s.look.theme.shade(0.45), blocks_input: false }) }) { v =>
+            if !rows.is_empty() { v.col("t", ui.Box { w: px(long), h: .Hug }) { v => for k in 0..rows.len() { v.row_ix(k, ui.Box { h: px(line_h), align: .Center }) { v => line(mut v, "l", rows[k], .Fill, if k == 0 { st } else { type_of(s, 12.0, REGULAR, DIM) }) } } } }
+            if !h.keys.is_empty() { word(mut v, "k", h.keys, quick) }
+        }
+    }
+}
+
+/// How wide what is told under the pointer gets before it goes on in another row.
+const HINT_MOST: f32 = 380.0
+/// The rows of it. What is told after a name has rows of its own.
+priv fn told_rows(mut v: ui.View<Msg>, words: str, font: ui.Font, most: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in words.split("  ·  ") {
+        let row = ""
+        for w in part.split(" ") {
+            let more = if row.is_empty() { w.clone() } else { "$row $w" }
+            if !row.is_empty() && wide(mut v, more, font) > most {
+                out.push(row)
+                row = w.clone()
+            } else { row = more }
+        }
+        out.push(row)
+    }
+    out
+}
+
+/// What a name is, over the line that it stands in.
+priv fn draw_tip(mut v: ui.View<Msg>, s: State, t: Tip) {
+    let font = font_of(s, 12.0, MONO)
+    let rows: Vec<str> = []
+    for l in t.words.split("\n") { if rows.len() < 12 && !(l.trim().is_empty() && rows.is_empty()) { rows.push(l.clone()) } }
+    let w: f32 = 60.0
+    for l in rows { w = std.f32.max(w, wide(mut v, l, font)) }
+    w = std.f32.min(w + s.z(24.0), std.f32.min(s.z(620.0), s.w - 16.0))
+    let high = std.f32.ceil(font.size_pt * 1.55)
+    let h = rows.len().to_f32() * high + s.z(16.0)
+    let x = std.f32.clamp(t.x - s.z(12.0), 8.0, std.f32.max(s.w - w - 8.0, 8.0))
+    let y = if t.y - h - 4.0 > 8.0 { t.y - h - 4.0 } else { t.y + s.row() + 4.0 }
+    v.col("tip", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.decorative()
+        v.col("p", ui.Box { w: px(w), h: px(h), pad: insets(s.z(12.0), s.z(8.0)), style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.5), clip_children: true }) }) { v => for k in 0..rows.len() { v.row_ix(k, ui.Box { h: px(high) }) { v => line(mut v, "l", rows[k], .Fill, ui.Style { color: .Some(s.ink(if k == 0 { TEXT } else { DIM })), font }) } } }
+    }
+}
+
+/// A new version, in a row under the panes. All that is new stands in the settings.
+priv fn draw_offer(mut v: ui.View<Msg>, look: Signs, s: State, o: Offer) {
+    let (ready, bad, busy) = (o.step is .Ready, !o.problem.is_empty(), o.step is .Fetching)
+    let at = s.stage()
+    let (y, h) = (at.y + at.h, s.offer_h())
+    v.col("offer", ui.Box { w: px(at.x + at.w), h: px(y + h), pad: corner(at.x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("in", ui.Box { w: px(at.w), h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(EDGE)), style: v.style(ui.Style { bg: .Some(s.ink(OVER)), clip_children: true }) }) { v =>
+            if busy { turning(mut v, look, s, "i") } else { sign(mut v, look, s, "i", if bad { .Alert } else if ready { .Check } else { .Fetch }, 16.0, 14.0, if bad { GONE } else if ready { ADDED } else { ACCENT }) }
+            let st = type_of(s, 13.0, MEDIUM, TEXT)
+            // In a narrow window only what is needed has room. What is new stands in the settings too.
+            let small = at.w < s.z(520.0)
+            let told = if ready { "The new version is in place" } else if busy { "Installing ${o.version}" } else if bad { if small { "Not installed" } else { "${o.version} couldn't be installed" } } else if small { "${o.version} is out" } else { "${codeblood.look.NAME} ${o.version} is out" }
+            if small { line(mut v, "t", told, .Fill, st) } else { word(mut v, "t", told, st) }
+            let more = o.what.len() > 1
+            // A few letters of a change say less than the way to all of them.
+            if !small { if !ready && at.w <= s.z(640.0) { v.space() } else { line(mut v, "l", if ready { "Your tabs and panes come back after the restart" } else if bad { o.problem.clone() } else if o.what.is_empty() { "" } else { "${o.what[0]}${if more { ", and ${o.what.len() - 1} more" } else { "" }}" }, .Fill, type_of(s, 12.0, REGULAR, if bad { GONE } else { DIM })) } }
+            if busy { return }
+            if bad || !small && !ready && !o.what.is_empty() { button(mut v, s, "what", if bad { "See why" } else { "See what's new" }, .SettingsPage(.Updates), Look_ { quiet: true }) }
+            if !small { button(mut v, s, "no", "Later", .UpdateLater, Look_ { quiet: true }) }
+            if ready { button(mut v, s, "yes", "Restart", .Restart, Look_ { main: true }) } else { button(mut v, s, "yes", if bad { "Try again" } else { "Install" }, .Update, Look_ { main: true }) }
+            if small { icon(mut v, look, s, "no", .Close, "Later", .UpdateLater, 11.0, 24.0) }
+        }
+    }
+}
+
+/// What comes by itself, and seldom, fades in. What a key opens is there at once.
+const QUICK: motion.Spring = motion.Spring { duration: 0.2, bounce: 0.0 }
+priv fn draw_toast(mut v: ui.View<Msg>, look: Signs, s: State) {
+    let st = type_of(s, 13.0, REGULAR, TEXT)
+    let back = s.regrets()
+    let w = std.f32.min(wide(mut v, s.toast, st.font) + s.z(32.0 + (if s.toast_bad { 56.0 } else if back { 98.0 } else { 0.0 })), s.w - 40.0)
+    let h = s.z(36.0)
+    let (x, y) = (std.f32.round((s.w - w) * 0.5), s.h - h - s.z(16.0) - s.offer_h() - (if s.term && !s.term_docked() { s.term_room().h } else { 0.0 }) - (if s.talks() { s.z(104.0) } else { 0.0 }))
+    v.col("toast", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: s.z(8.0), transition: .Curve(QUICK) }) }) { v =>
+        v.row("p", ui.Box { w: px(w), h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(if s.toast_bad { 12.0 } else { 16.0 })), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(if s.toast_bad { s.ink(GONE, 0.5) } else { s.veil(0.3) }), shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: s.look.theme.shade(0.5), blocks_input: s.toast_bad || back }) }) { v =>
+            if s.toast_bad { sign(mut v, look, s, "bad", .Alert, 16.0, 15.0, GONE) }
+            line(mut v, "t", s.toast, .Fill, st)
+            if s.toast_bad { icon(mut v, look, s, "x", .Close, "Close", .Hush, 11.0, 22.0) }
+            if back { button(mut v, s, "back", "Put it back", .PutBack) }
+        }
+    }
+}

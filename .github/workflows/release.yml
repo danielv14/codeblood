@@ -1,0 +1,82 @@
+name: Release
+
+# Builds and publishes a version of codeblood. The app looks for it, and `codeblood update` fetches it. It starts in two ways:
+# - RELEASE.md on main gets a new version. An agent writes it when asked to: see the skill `release`. What stands there is what the reader gets to know.
+# - "Run workflow" on GitHub. If RELEASE.md has no new version, this is the next patch, with the titles of the pull requests.
+on:
+  push:
+    branches: [main]
+    paths: [RELEASE.md]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.look.outputs.version }}
+      written: ${{ steps.look.outputs.written }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Before the first release there is none to ask for.
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=1" --jq 'if length == 0 then "v0.0.0" else empty end')
+          last=${last:-$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)}
+          version=$(tools/next.sh "$last")
+          if [ -n "$version" ]; then echo "written=yes" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -n "$(tools/changed.sh "$last")" ]; then version=$(tools/next.sh "$last" patch); fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "${version:-Nothing} is released after $last." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  app:
+    needs: look
+    if: needs.look.outputs.version
+    # What `mac.yml` asks for, or GitHub refuses to start it.
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+    uses: ./.github/workflows/mac.yml
+    with:
+      version: ${{ needs.look.outputs.version }}
+
+  # By itself, so that nothing that builds can write to the repository.
+  release:
+    needs: [look, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          name: app
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.look.outputs.version }}
+          WRITTEN: ${{ needs.look.outputs.written }}
+        run: |
+          tag="v$VERSION"
+          # What `tools/get.sh` compares its download with.
+          sha256sum Codeblood.zip > Codeblood.zip.sha256
+          tail -n +2 RELEASE.md > "$RUNNER_TEMP/notes.md" || true
+          if [ -n "$WRITTEN" ]; then notes=(--notes-file "$RUNNER_TEMP/notes.md"); else notes=(--generate-notes); fi
+          # Two may have been started at the same time.
+          if gh release view "$tag" >/dev/null 2>&1; then echo "$tag is there already."
+          else gh release create "$tag" Codeblood.zip Codeblood.zip.sha256 --target "$GITHUB_SHA" --title "$tag" "${notes[@]}" --latest; fi

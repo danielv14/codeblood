@@ -1,0 +1,163 @@
+/// Pictures: where one is, how it is fetched, and its pixels. It knows nothing of the window.
+///
+/// `named` finds the place that a text means, `fetch` reads it and `decode` makes pixels of it.
+namespace codeblood.picture
+
+@derive(Eq, Hash, Show)
+pub enum Place {
+    /// A file of a worktree: on the disk, or with `at` as a commit or the index has it.
+    File { root: str, at: str, path: str }
+    /// On GitHub. Nothing is fetched from anywhere else: whoever wrote the text would learn who reads it, and when.
+    Web(str)
+}
+/// Where a text stands that names pictures. Without `root` it is no file, and only names those on GitHub.
+pub struct From { pub root: str = "", pub at: str = "", pub dir: str = "" }
+
+/// `w` and `h`: how large it is meant to be. `wide` and `high`: how many pixels there are here, which can be fewer, or more when it
+/// is drawn with lines.
+pub struct Picture {
+    pub w: u64
+    pub h: u64
+    pub wide: u64
+    pub high: u64
+    pub pixels: Vec<u8>
+    /// Something can be seen through it.
+    pub clear: bool = false
+    /// It has words in it that aren't drawn here.
+    pub mute: bool = false
+    pub bytes: u64 = 0
+}
+
+/// `stamp`: of the file that was read, to ask with the next time. Empty when none was.
+pub enum Got { Same, Here { picture: Picture, stamp: str }, Not { why: str, stamp: str } }
+priv fn not(why: str, stamp: str = "") -> Got { .Not { why: why.clone(), stamp: stamp.clone() } }
+
+/// A file by its name. What is in it is found out when it is read.
+pub fn is_picture(path: str) -> bool { is_drawn(path) || ends(path, [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".qoi", ".tif", ".tiff"]) }
+/// One that is written as a text, which is what is shown of it at first.
+pub fn is_drawn(path: str) -> bool { ends(path, [".svg"]) }
+priv fn ends(path: str, all: Vec<str>) -> bool {
+    let name = std.text.ascii_lower_str(path)
+    all.any({ x => name.ends_with(x) })
+}
+
+/// The place that `src` means in a text that stands there. None when it isn't shown.
+pub fn named(src: str, from: From) -> Option<Place> {
+    if src.starts_with("https://") { return if is_github(src) { .Some(.Web(src.clone())) } else { .None } }
+    if from.root.is_empty() || src.contains(":") || src.starts_with("//") || src.starts_with("#") { return .None }
+    let path = ""
+    std.enc.push_percent_decode_lossy(mut path, src.split("#")[0].split("?")[0])
+    path = std.path.normalize(if path.starts_with("/") { path[1..].clone() } else { std.path.join(from.dir, path) })
+    if path.is_empty() || path == "." || path.starts_with("..") || path.starts_with("/") || !is_picture(path) { return .None }
+    .Some(.File { root: from.root.clone(), at: from.at.clone(), path })
+}
+priv fn is_github(url: str) -> bool {
+    // The name ends at more than a slash, and "https://evil.example?.githubusercontent.com" is not GitHub.
+    let host = std.text.ascii_lower_str(url[8..].clone().split("/")[0])
+    for c in std.bytes.of_str(host) { if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-') { return false } }
+    host == "github.com" || host.ends_with(".githubusercontent.com")
+}
+
+const BYTES_MOST: u64 = 40_000_000
+/// One that is written as a text takes far longer to draw than to read.
+const DRAWN_MOST: u64 = 2_000_000
+
+/// `known`: the stamp of the one that is here already, or "".
+pub fn fetch(p: Place, known: str) -> Got needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (raw, stamp): (Vec<u8>, str) = match p {
+        .File { root, at, path } => if at.is_empty() {
+            let file = std.path.join(root, path)
+            let x = (try std.sys.Fs.lstat(file)).ok() ?? return not("It is gone")
+            // A link can lead out of the worktree, and to something that never ends.
+            if !(x.kind is .File) { return not("It is not a file") }
+            let stamp = "${x.len} ${x.modified.ns} ${x.inode}"
+            if stamp == known { return .Same }
+            if x.len > BYTES_MOST { return not(LARGE, stamp) }
+            ((try std.sys.Fs.read(file)).ok() ?? return not("It can't be read"), stamp)
+        } else {
+            let id = (codeblood.repo.git(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", "$at:$path"]) ?? return not("It is gone")).trim()
+            if id == known { return .Same }
+            let .Done(raw) = codeblood.repo.ask(root, ["cat-file", "blob", id.clone()]) else { return not("It can't be read") }
+            (raw.clone(), id)
+        }
+        .Web(url) => {
+            // What has an address there stays as it is.
+            if !known.is_empty() { return .Same }
+            let raw = from_github(url) ?? return not("GitHub didn't send it")
+            // Anyone can write one there that takes minutes to draw.
+            if looks_drawn(raw) { return not("SVG isn't shown from GitHub") }
+            (raw, "web")
+        }
+    }
+    if raw.len() > BYTES_MOST { return not(LARGE, stamp) }
+    match decode(raw) { .Ok(x) => .Here { picture: move x, stamp }, .Err(why) => not(why, stamp) }
+}
+const LARGE: str = "It is too large"
+
+/// `gh` has the key for what only some may see, and hands it to nobody but GitHub.
+priv fn from_github(url: str) -> Option<Vec<u8>> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    for args in asked(url) { if codeblood.tools.run("gh", "/", args, codeblood.tools.How { seconds: 30 }) is .Done(raw) { if !raw.is_empty() { return .Some(raw.clone()) } } }
+    .None
+}
+/// The ways to ask for it, the best first. A file of a repository is asked for as such, since its address in the browser takes no key.
+/// Nobody can see where the name of a branch ends and the way to the file begins, so the likely ones are tried.
+fn asked(url: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let p = url[8..].clone().split("#")[0].split("?")[0].split("/")
+    let first: u64 = if p[0] == "raw.githubusercontent.com" { 3 } else if p[0] == "github.com" && p.len() > 3 && (p[3] == "blob" || p[3] == "raw") { 4 } else { p.len() }
+    if first + 2 < p.len() && p[first] == "refs" && p[first + 1] == "heads" { first += 2 }
+    if !p.any({ x => x == ".." }) { for n in 1..=3u64 { if first + n < p.len() {
+        let branch = ""
+        std.enc.push_percent_decode_lossy(mut branch, std.text.join([p[k].clone() for k in first..first + n], "/"))
+        out.push(["api", "--method", "GET", "repos/${p[1]}/${p[2]}/contents/${std.text.join([p[k].clone() for k in first + n..p.len()], "/")}", "-f", "ref=$branch", "-H", "Accept: application/vnd.github.raw"])
+    } } }
+    out.push(["api", "--method", "GET", url.clone()])
+    out
+}
+
+/// More than this is never seen at once, and would only fill the memory.
+const WIDE_MOST: f64 = 2400.0
+const PIXELS_MOST: f64 = 10_000_000.0
+/// How much smaller one of this size is kept.
+priv fn share(w: u64, h: u64) -> f64 {
+    let (x, y) = (w.to_f64(), h.to_f64())
+    std.num.min(std.num.min(1.0, WIDE_MOST / x), std.num.min(8000.0 / y, std.f64.sqrt(PIXELS_MOST / (x * y))))
+}
+priv fn part(n: u64, by: f64) -> u64 { std.num.max(std.f64.round(n.to_f64() * by).to_u64(), 1) }
+
+/// Makes pixels of what is in a file, or says why it can't.
+pub fn decode(raw: [u8]) -> Result<Picture, str> {
+    if raw.len() >= 24 && std.text.from_utf8_lossy(raw[0..24]) == "version https://git-lfs." { return .Err("Git LFS keeps it, and it isn't fetched") }
+    if looks_drawn(raw) { return if raw.len() > DRAWN_MOST { .Err(LARGE.clone()) } else { drawn(raw) } }
+    let x = try { image.decode(raw, image.Caps.default())? } catch {
+        image.Error.PixelLimit { .. } => return .Err(LARGE.clone())
+        _ => return .Err("It is no picture that can be shown here")
+    }
+    let (w, h) = (x.w.to_u64(), x.h.to_u64())
+    let by = share(w, h)
+    if by < 1.0 { x = (try image.resample(x, part(w, by).to_u32(), part(h, by).to_u32(), .Box)).ok() ?? return .Err(LARGE.clone()) }
+    let image.Image { w: wide, h: high, pixels } = move x
+    .Ok(Picture { w, h, wide: wide.to_u64(), high: high.to_u64(), clear: is_clear(pixels), pixels: move pixels, bytes: raw.len() })
+}
+priv fn looks_drawn(raw: [u8]) -> bool {
+    let head = std.text.from_utf8_lossy(raw[0..std.num.min(raw.len(), 1000)]).trim()
+    head.starts_with("<") && (head.contains("<svg") || head.starts_with("<?xml"))
+}
+/// Twice as fine as it is large, for a sharp screen.
+priv fn drawn(raw: [u8]) -> Result<Picture, str> {
+    let own = (try svg.render(raw, 0, 0)).ok() ?? return .Err("It can't be drawn")
+    let (w, h) = (own.width, own.height)
+    if w == 0 || h == 0 { return .Err("It can't be drawn") }
+    let by = share(w * 2, h * 2) * 2.0
+    let x = (try svg.render(raw, part(w, by), part(h, by))).ok() ?? own
+    let svg.Surface { width: wide, height: high, pixels } = move x
+    .Ok(Picture { w, h, wide, high, clear: is_clear(pixels), pixels: move pixels, mute: std.text.from_utf8_lossy(raw).contains("<text"), bytes: raw.len() })
+}
+priv fn is_clear(pixels: [u8]) -> bool {
+    let i: u64 = 3
+    while i < pixels.len() {
+        if pixels[i] < 250 { return true }
+        i += 4
+    }
+    false
+}

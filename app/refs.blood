@@ -1,0 +1,244 @@
+/// The references of a name, in a box over the window: the files that have them at the left, and the code at the chosen one at the
+/// right. A double click, Enter or the button opens that file. The list is kept after that: `F4` goes on through it, and a button in
+/// the bar at the top opens it again.
+namespace codeblood
+
+/// A row of the list: a file with how many places there are in it, or one of them, by its number.
+@derive(Copy, Eq, Show)
+pub enum RefRow { File { first: u64, count: u64 }, Place(u64) }
+
+/// `view`: the one that they were asked from, and `goal` what it shows. `all` has the places of a file together.
+pub struct Refs {
+    pub view: u64
+    pub goal: Goal
+    pub pull: Option<codeblood.github.Pull> = .None
+    pub word: Word
+    pub all: Vec<codeblood.find.Place>
+    pub rows: Vec<RefRow> = []
+    /// The files that are folded together.
+    pub shut: std.Set<str> = std.Set.new()
+    pub served: bool = false
+    pub lacks: str = ""
+    /// The box is open.
+    pub open: bool = true
+    /// The place that is chosen, and how far the list is rolled.
+    pub at: u64 = 0
+    pub top: f32 = 0.0
+    /// The file of that place, once it was read, and its first line in sight.
+    pub file: Option<codeblood.patch.FileDiff> = .None
+    pub from: f32 = 0.0
+}
+pub fn Refs.files(r: Refs) -> u64 { [1u64 for x in r.rows if x is .File { .. }].len() }
+/// The line of a file has the name that was asked for, and not another thing that is called the same.
+pub fn Refs.has(r: Refs, path: str, line: u64) -> bool { r.all.any({ p => p.line == line && p.path == path }) }
+
+pub fn refs_id() -> ui.Id { ui.key("window").child("refs").child("panel").child("in").child("keys") }
+
+// How large it is
+
+pub fn State.refs_box(s: State) -> codeblood.panes.Rect {
+    let w = std.f32.min(s.z(1360.0), s.w - s.z(64.0))
+    let h = std.f32.min(s.z(900.0), s.h - s.z(72.0))
+    codeblood.panes.Rect { x: std.f32.round((s.w - w) * 0.5), y: std.f32.round((s.h - h) * 0.5), w, h }
+}
+/// What is said of how they were found gets a row of its own where the name leaves it no room.
+pub fn State.refs_cares(s: State, r: Refs) -> bool { !r.served && s.refs_box().w < s.z(1000.0) }
+pub fn State.refs_care_h(s: State) -> f32 { s.z(32.0) }
+pub fn State.refs_head_h(s: State, r: Refs) -> f32 { s.z(48.0) + (if s.refs_cares(r) { s.refs_care_h() } else { 0.0 }) }
+/// In a narrow window the code is under the list and not beside it.
+pub fn State.refs_narrow(s: State) -> bool { s.refs_box().w < s.z(600.0) }
+/// The name of the file over its code.
+pub fn State.refs_bar_h(s: State) -> f32 { s.z(40.0) }
+/// How much of it the list takes.
+pub fn State.refs_list_w(s: State) -> f32 {
+    let w = s.refs_box().w
+    if s.refs_narrow() { w } else { std.f32.floor(std.f32.clamp(w * 0.4, s.z(260.0), s.z(520.0))) }
+}
+/// The room for the list, and for the code.
+pub fn State.refs_room(s: State, r: Refs) -> f32 {
+    let h = s.refs_box().h - s.refs_head_h(r)
+    std.f32.max((if s.refs_narrow() { std.f32.floor(h * 0.42) } else { h }) - s.z(8.0), s.side_row())
+}
+pub fn State.refs_code_h(s: State, r: Refs) -> f32 { std.f32.max(s.refs_box().h - s.refs_head_h(r) - s.refs_bar_h() - (if s.refs_narrow() { s.refs_room(r) + s.z(8.0) } else { 0.0 }), s.row()) }
+/// A file stands a little apart from the places of the one before it.
+pub fn State.refs_gap(s: State, r: Refs, n: u64) -> f32 { if n > 0 && r.rows[n] is .File { .. } && r.rows[n - 1] is .Place(_) { s.z(10.0) } else { 0.0 } }
+/// Where a row of the list begins, with the room over it. After the last one that is how high the list is.
+pub fn State.refs_y(s: State, r: Refs, n: u64) -> f32 {
+    let y = n.to_f32() * s.side_row()
+    for k in 0..n { y += s.refs_gap(r, k) }
+    y
+}
+pub fn State.refs_most(s: State, r: Refs) -> f32 { std.f32.max(s.refs_y(r, r.rows.len()) - s.refs_room(r), 0.0) }
+
+pub fn State.refs_open(s: State) -> bool { if s.refs is .Some(r) { r.open } else { false } }
+/// The list that can be opened again: as long as one is in a file that it has, or where it was asked for.
+pub fn State.refs_kept(s: State) -> Option<Refs> {
+    let .Some(r) = s.refs else { return .None }
+    let v = s.views[s.here() ?? return .None]
+    if r.open || r.all.is_empty() || v.goal.root != r.goal.root || v.goal.at() != r.goal.at() { return .None }
+    if v.goal.path == r.goal.path || r.all.any({ p => p.path == v.goal.path }) { .Some(r.clone()) } else { .None }
+}
+
+// What is done with it
+
+/// The places of a file under its name, unless it is folded together.
+fn ref_rows(all: Vec<codeblood.find.Place>, shut: std.Set<str>) -> Vec<RefRow> {
+    let out: Vec<RefRow> = []
+    let k: u64 = 0
+    while k < all.len() {
+        let end = k
+        while end < all.len() && all[end].path == all[k].path { end += 1 }
+        out.push(.File { first: k, count: end - k })
+        if !shut.contains(all[k].path) { for i in k..end { out.push(.Place(i)) } }
+        k = end
+    }
+    out
+}
+/// What is shown first. Asked where a name is used that is where it is made, and asked there the first use of it.
+fn first_ref(all: Vec<codeblood.find.Place>, word: Word) -> u64 {
+    let here: Option<u64> = all.find_index({ p => p.path == word.path && p.line == word.line })
+    let made = if here is .Some(k) { all[k].makes } else { false }
+    if !made { if all.find_index({ p => p.makes }) is .Some(k) { return k } }
+    for imports in [false, true] { for k in 0..all.len() { if here != .Some(k) && (imports || !all[k].import) { return k } } }
+    0
+}
+
+/// Opens the box with what was found.
+fn State.show_refs(mut s: State, i: u64, word: Word, found: Vec<codeblood.find.Place>, served: bool, lacks: str) {
+    let all = codeblood.find.by_file(found)
+    let at = first_ref(all, word)
+    s.refs = .Some(Refs { view: s.views[i].id, goal: s.views[i].goal.clone(), pull: s.views[i].pull.clone(), word: word.clone(), rows: ref_rows(all, std.Set.new()), all, served, lacks: lacks.clone() })
+    s.hold_refs()
+    s.choose_ref(at)
+}
+/// It lies over all, so the keyboard is nowhere else.
+priv fn State.hold_refs(mut s: State) {
+    s.tip = .None
+    s.rest = .None
+    s.hover = .None
+    s.send_held = false
+    s.term_held = false
+}
+/// Opens the box again, where it was left.
+fn State.again_refs(mut s: State) {
+    let i = s.here() ?? return
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    r.open = true
+    r.view = s.views[i].id
+    // The file may be another one by now.
+    r.file = .None
+    let at = r.at
+    s.refs = .Some(move r)
+    s.hold_refs()
+    s.choose_ref(at)
+}
+fn State.shut_refs(mut s: State) {
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    r.open = false
+    s.refs = .Some(move r)
+}
+/// Somebody who goes elsewhere is done with the box, but not with the list.
+fn State.leave_refs(mut s: State) {
+    if !s.refs_open() { return }
+    let here: Option<u64> = if s.here() is .Some(i) { .Some(s.views[i].id) } else { .None }
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    r.open = here == .Some(r.view) && !s.send_held && !s.term_held
+    s.refs = .Some(move r)
+}
+
+fn State.fold_ref(mut s: State, k: u64) {
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    if k < r.all.len() {
+        let path = r.all[k].path.clone()
+        if !r.shut.remove(path) { let _ = r.shut.insert(path) }
+        r.rows = ref_rows(r.all, r.shut)
+        r.top = std.f32.min(r.top, s.refs_most(r))
+    }
+    s.refs = .Some(move r)
+}
+fn State.choose_ref(mut s: State, k: u64) {
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    if k < r.all.len() {
+        let p = r.all[k].clone()
+        r.at = k
+        if r.shut.remove(p.path) { r.rows = ref_rows(r.all, r.shut) }
+        let row = r.rows.find_index({ x => x == RefRow.Place(k) }) ?? 0
+        let (room, high) = (s.refs_room(r), s.side_row())
+        // Of the first one in a file its name is seen too.
+        if row > 0 { if r.rows[row - 1] is .File { .. } { r.top = seen_at(s.refs_y(r, row - 1), high + s.refs_gap(r, row - 1), r.top, room) } }
+        r.top = seen_at(s.refs_y(r, row), high, r.top, room)
+        r.from = std.f32.max(p.line.to_f32() - 1.0 - std.f32.floor(s.refs_code_h(r) / s.row() * 0.35), 0.0)
+        if !(if r.file is .Some(f) { f.path == p.path } else { false }) {
+            r.file = .None
+            s.ask_text(Goal { path: p.path, ..r.goal.clone() })
+        }
+    }
+    s.refs = .Some(move r)
+}
+/// As many on or back, past the files that are folded together. None when there is no more that way.
+fn ref_after(r: Refs, d: i64) -> Option<u64> {
+    let seen = [k for k in 0..r.all.len() if !r.shut.contains(r.all[k].path) && (if d > 0 { k > r.at } else { k < r.at })]
+    if seen.is_empty() || d == 0 { return .None }
+    let n = std.num.min((if d > 0 { d } else { 0 - d }).to_u64(), seen.len())
+    .Some(if d > 0 { seen[n - 1] } else { seen[seen.len() - n] })
+}
+/// As many on or back. Without the box that one is opened at once.
+fn State.next_ref(mut s: State, d: i64) {
+    let .Some(r) = s.refs else { return }
+    if r.all.is_empty() { return }
+    if r.open {
+        s.choose_ref(ref_after(r, d) ?? return)
+        return
+    }
+    let k = std.num.clamp(r.at.to_i64() + d, 0, r.all.len().to_i64() - 1).to_u64()
+    s.open_ref(k, 0)
+}
+/// Where the name begins in the line of a place, as a goal has it. 0 when that isn't known.
+fn col_of(p: codeblood.find.Place, name: str) -> u64 {
+    let all = codeblood.find.all_in(p.code, name)
+    if all.is_empty() { 0 } else { p.lead + byte_to_unit(p.code, all[0]) + 1 }
+}
+/// To the file of a place, at its line or at another one. The box has done its work then.
+fn State.open_ref(mut s: State, k: u64, line: u64) {
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    r.open = false
+    r.at = k
+    let (name, goal, pull) = (r.word.name.clone(), r.goal.clone(), r.pull.clone())
+    let place: Option<codeblood.find.Place> = if k < r.all.len() { .Some(r.all[k].clone()) } else { .None }
+    let p = place ?? {
+        s.refs = .Some(move r)
+        return
+    }
+    let to = if line > 0 { line } else { p.line }
+    // Another line may have the name as well.
+    let col = if to == p.line { col_of(p, name) } else if r.file is .Some(f) { if to <= f.lines.len() { col_of(codeblood.find.place(p.path, to, f.lines[to - 1].text, name), name) } else { 0 } } else { 0 }
+    s.refs = .Some(move r)
+    s.keep_spot()
+    s.visit(Goal { path: p.path.clone(), line: to, col, shown: false, ..goal }, false, pull)
+    if s.here() is .Some(j) { s.views[j].word = .Some(Word { name, path: p.path, line: to, col }) }
+}
+/// Rolls the list, or the code beside it.
+fn State.roll_refs(mut s: State, dy: f32, code: bool) {
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    if code {
+        if r.file is .Some(f) { r.from = std.f32.clamp(r.from + dy / s.row(), 0.0, std.f32.max(f.lines.len().to_f32() - s.refs_code_h(r) / s.row() + 1.0, 0.0)) }
+    } else { r.top = std.f32.clamp(r.top + dy, 0.0, s.refs_most(r)) }
+    s.refs = .Some(move r)
+}
+/// A file was read: maybe the one that the box waits for.
+fn State.show_ref(mut s: State, root: str, at: str, path: str, text: Option<str>) {
+    let r = std.mem.replace(mut s.refs, .None) ?? return
+    if r.open && r.at < r.all.len() && r.all[r.at].path == path && r.goal.root == root && r.goal.at() == at { r.file = .Some(codeblood.patch.whole(path, text)) }
+    s.refs = .Some(move r)
+}
+
+test "the references of a file stand together under its name" {
+    let all = [codeblood.find.Place { path: p.0.clone(), line: p.1, code: "x", makes: p.0 == "a.ts", import: p.1 == 1 } for p in [("a.ts", 4u64), ("b.ts", 1), ("b.ts", 7)]]
+    assert ref_rows(all, std.Set.new()) == [RefRow.File { first: 0, count: 1 }, RefRow.Place(0), RefRow.File { first: 1, count: 2 }, RefRow.Place(1), RefRow.Place(2)]
+    let shut = std.Set.new<str>()
+    let _ = shut.insert("b.ts")
+    assert ref_rows(all, shut) == [RefRow.File { first: 0, count: 1 }, RefRow.Place(0), RefRow.File { first: 1, count: 2 }]
+    // From a use to where it is made, and from there to the first one that uses it, which no import does.
+    assert first_ref(all, Word { name: "x", path: "b.ts", line: 7 }) == 0
+    assert first_ref(all, Word { name: "x", path: "a.ts", line: 4 }) == 2
+}

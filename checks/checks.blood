@@ -1,0 +1,286 @@
+/// What the project's own tools find wrong with the changed files: TypeScript, ESLint, oxlint and Prettier, in the versions and
+/// with the settings that the project has. Nothing is installed, and a worktree without its packages is left alone.
+namespace codeblood.checks
+
+@derive(Copy, Eq, Show)
+pub enum Grave { Wrong, Careful, Form }
+
+@derive(Eq, Show)
+pub struct Problem {
+    pub path: str
+    /// From 1. The column counts UTF-16 units, as these tools do; `end` is 0 when it isn't told.
+    pub line: u64
+    pub col: u64
+    pub end: u64 = 0
+    pub grave: Grave
+    pub words: str
+    /// The tool and its rule.
+    pub by: str
+}
+
+pub struct Report {
+    pub problems: Vec<Problem> = []
+    /// The tools that looked.
+    pub tools: Vec<str> = []
+    /// Why there may be more than is told, or "".
+    pub lacks: str = ""
+    /// The command that gets what it lacks.
+    pub cure: str = ""
+    /// The tools that took too long. They rest until somebody asks for them: the next time would take as long.
+    pub slow: Vec<str> = []
+    /// Somebody waited for it, so each tool got more time.
+    pub asked: bool = false
+    /// There was no file to look at.
+    pub idle: bool = false
+}
+
+const ESLINT_MARKS: [str; 9] = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc"]
+
+/// How long a tool may take by itself, and when somebody asked for it.
+const SECONDS: u64 = 180
+const SECONDS_ASKED: u64 = 900
+
+/// Looks at the files `paths`, and with TypeScript at all that depends on them. `cache`: a folder of our own. `rest`: the tools that
+/// are left out. `asked`: somebody waits for it, so each gets more time.
+pub fn look(root: str, paths: Vec<str>, cache: str, rest: Vec<str>, asked: bool) -> Report needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let r = Report { slow: rest.clone(), asked, idle: !paths.any({ p => std.sys.Fs.exists("$root/$p") ?? false }) }
+    let mine = [p.clone() for p in paths if is_script(p) && (std.sys.Fs.exists("$root/$p") ?? false)]
+    let form = [p.clone() for p in paths if is_formed(p) && (std.sys.Fs.exists("$root/$p") ?? false)]
+    if !mine.is_empty() && bin(root, "", "").is_none() {
+        r.lacks = "Type errors show when packages are installed"
+        r.cure = "npm install"
+        for (mark, command) in [("bun.lock", "bun install"), ("bun.lockb", "bun install"), ("pnpm-lock.yaml", "pnpm install"), ("yarn.lock", "yarn"), ("package-lock.json", "npm ci")] { if std.sys.Fs.exists("$root/$mark") ?? false {
+            r.cure = command.clone()
+            break
+        } }
+        return r
+    }
+    for (dir, own) in by_home(root, mine, ["tsconfig.json"]) {
+        if own.is_empty() { continue }
+        let .Some(tsc) = bin(root, dir, "tsc") else { continue }
+        let slot = "$cache/${codeblood.memory.slot(root, dir)}"
+        // A tsconfig that only refers to others has no files itself.
+        if (std.sys.Fs.read_text(under(root, dir, "tsconfig.json")) ?? "").contains("\"references\"") {
+            let there = lend(root, slot)
+            r.run("TypeScript", root, dir, tsc, ["-b", "--noEmit", "--pretty", "false"]) { out, dir => tsc_in(out, dir) }
+            take_back(root, slot, there)
+        } else { r.run("TypeScript", root, dir, tsc, ["--noEmit", "--pretty", "false", "--incremental", "--tsBuildInfoFile", "$slot.tsbuildinfo"]) { out, dir => tsc_in(out, dir) } }
+    }
+    for (dir, own) in by_home(root, mine, ESLINT_MARKS) {
+        let .Some(eslint) = bin(root, dir, "eslint") else { continue }
+        let args: Vec<str> = ["--format", "json", "--no-error-on-unmatched-pattern", "--"]
+        for p in own { args.push("$root/$p") }
+        r.run("ESLint", root, dir, eslint, args) { out, _ => eslint_in(out, root) }
+    }
+    if !mine.is_empty() { if bin(root, "", "oxlint") is .Some(oxlint) {
+        let args: Vec<str> = ["--format", "json", "--"]
+        args.append_cloned(mine)
+        r.run("oxlint", root, "", oxlint, args) { out, _ => oxlint_in(out) }
+    } }
+    if !form.is_empty() && has_prettier(root) { if bin(root, "", "prettier") is .Some(prettier) {
+        let args: Vec<str> = ["--list-different", "--ignore-unknown", "--"]
+        args.append_cloned(form)
+        r.run("Prettier", root, "", prettier, args) { out, _ => prettier_in(out) }
+    } }
+    r.problems.sort_by { a, b => if a.path != b.path { std.Ord.cmp(a.path, b.path) } else { std.Ord.cmp(a.line * 100_000 + a.col, b.line * 100_000 + b.col) } }
+    r
+}
+
+/// With `-b` TypeScript keeps what it knows beside the project, and can't be told another place. So it gets that from `slot`
+/// for as long as it runs. Answers which such files the project had by itself.
+priv fn lend(root: str, slot: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let there = infos(root)
+    let all = (std.sys.Fs.read_text("$slot.infos") ?? "").split("\n")
+    for k in 0..all.len() { if !all[k].is_empty() && !there.contains(all[k]) { let _ = (try std.sys.Fs.rename("$slot.$k.info", all[k])).ok() } }
+    there
+}
+priv fn take_back(root: str, slot: str, there: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let ours = [x.clone() for x in infos(root) if !there.contains(x)]
+    // On another disk they can't be moved. Then it begins anew each time.
+    for k in 0..ours.len() { if (try std.sys.Fs.rename(ours[k], "$slot.$k.info")).ok().is_none() { let _ = (try std.sys.Fs.remove(ours[k])).ok() } }
+    let _ = (try std.sys.Fs.write("$slot.infos", std.bytes.of_str(std.text.join(ours, "\n")))).ok()
+}
+/// Those under `node_modules` are in nobody's way.
+priv fn infos(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let said = codeblood.tools.run("find", root, [root.clone(), "(", "-name", "node_modules", "-o", "-name", ".git", ")", "-prune", "-o", "-type", "f", "-name", "*.tsbuildinfo", "-print"])
+    [x.clone() for x in (said.text() ?? "").split("\n") if !x.is_empty()]
+}
+
+/// Has ESLint and Prettier put right what they can, in that order. Answers what went wrong, or "". The tools only say how a file should be. It is
+/// written here, and only over the text that they were given: an agent may have written there meanwhile.
+pub fn fix(root: str, paths: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let there = [p.clone() for p in paths if std.sys.Fs.exists("$root/$p") ?? false]
+    let done = false
+    let missed: std.Set<str> = std.Set.new()
+    let how = codeblood.tools.How { seconds: 120 }
+    for (dir, own) in by_home(root, [p.clone() for p in there if is_script(p)], ESLINT_MARKS) {
+        let .Some(eslint) = bin(root, dir, "eslint") else { continue }
+        let was = [codeblood.repo.text(root, p) ?? "" for p in own]
+        let args: Vec<str> = ["--fix-dry-run", "--format", "json", "--no-error-on-unmatched-pattern", "--"]
+        for p in own { args.push("$root/$p") }
+        let .Some(x) = codeblood.tools.report(eslint, "$root/$dir", args, how) else { return "ESLint took too long." }
+        done = true
+        for (path, now) in eslint_fixes(x.out, root) { for k in 0..own.len() { if own[k] == path && !codeblood.repo.swap(root, path, was[k], now) { let _ = missed.insert(path.clone()) } } }
+    }
+    let form = [p.clone() for p in there if is_formed(p)]
+    if !form.is_empty() && has_prettier(root) { if bin(root, "", "prettier") is .Some(prettier) {
+        let args: Vec<str> = ["--list-different", "--ignore-unknown", "--"]
+        args.append_cloned(form)
+        let .Some(x) = codeblood.tools.report(prettier, root, args, how) else { return "Prettier took too long." }
+        done = true
+        let wrong = ""
+        for p in prettier_in(x.out) {
+            let was = codeblood.repo.text(root, p.path) ?? continue
+            match codeblood.tools.run(prettier, root, ["--stdin-filepath", p.path.clone()], codeblood.tools.How { input: was.clone(), seconds: 60 }) {
+                .Done(raw) => if !codeblood.repo.swap(root, p.path, was, std.text.from_utf8_lossy(raw.view_of())) { let _ = missed.insert(p.path.clone()) }
+                .Failed(why) => wrong = first_line(why)
+                .Missing => {}
+            }
+        }
+        // It ends badly also when it only found something to do.
+        if wrong.is_empty() && !x.ok && !x.err.trim().is_empty() { wrong = first_line(x.err) }
+        if !wrong.is_empty() { return wrong }
+    } }
+    if missed.len() > 0 { return "${codeblood.count(missed.len(), "file")} changed meanwhile and ${if missed.len() == 1 { "was" } else { "were" }} left alone. Fix again when nobody writes there" }
+    if done { "" } else { "This worktree has neither Prettier nor ESLint ready to use." }
+}
+
+priv fn Report.run(mut r: Report, name: str, root: str, dir: str, program: str, args: Vec<str>, read: (str, str) -> Vec<Problem>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if r.slow.contains(name) {
+        r.lacks = "$name took too long and rests"
+        return
+    }
+    let .Some(x) = codeblood.tools.report(program, if dir.is_empty() { root } else { "$root/$dir" }, args, codeblood.tools.How { seconds: if r.asked { SECONDS_ASKED } else { SECONDS } }) else {
+        r.slow.push(name.clone())
+        r.lacks = "$name took too long and rests"
+        return
+    }
+    let found = read(x.out, dir)
+    if found.is_empty() && !x.ok {
+        r.lacks = "$name: ${first_line(if x.err.trim().is_empty() { x.out } else { x.err })}"
+        return
+    }
+    if !r.tools.contains(name) { r.tools.push(name.clone()) }
+    for p in found { if !r.problems.contains(p) { r.problems.push(p.clone()) } }
+}
+priv fn first_line(s: str) -> str { s.trim().split("\n")[0].trim() }
+
+fn is_script(p: str) -> bool {
+    for x in [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte"] { if p.ends_with(x) { return true } }
+    false
+}
+priv fn is_formed(p: str) -> bool {
+    if is_script(p) { return true }
+    for x in [".json", ".css", ".scss", ".html", ".md", ".mdx", ".yml", ".yaml", ".graphql"] { if p.ends_with(x) { return true } }
+    false
+}
+
+/// `path/in/root/name`, where `dir` may be "".
+priv fn under(root: str, dir: str, name: str) -> str { if dir.is_empty() { "$root/$name" } else { "$root/$dir/$name" } }
+
+/// The program of a package, from `dir` upwards but never out of the worktree. Without a name: the folder that they are in.
+fn bin(root: str, dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let at = dir.clone()
+    loop {
+        let file = under(root, at, if name.is_empty() { "node_modules" } else { "node_modules/.bin/$name" })
+        if std.sys.Fs.exists(file) ?? false { return .Some(file) }
+        if at.is_empty() { return .None }
+        at = codeblood.patch.dir_of(at)
+    }
+}
+
+/// The files, together with the nearest folder above them that has one of `marks`. Files without one are left out.
+priv fn by_home(root: str, paths: Vec<str>, marks: [str]) -> Vec<(str, Vec<str>)> needs { std.sys.Fs } {
+    let out: Vec<(str, Vec<str>)> = []
+    for p in paths {
+        let dir = codeblood.patch.dir_of(p)
+        let found = false
+        loop {
+            for m in marks { if std.sys.Fs.exists(under(root, dir, m)) ?? false { found = true } }
+            if found || dir.is_empty() { break }
+            dir = codeblood.patch.dir_of(dir)
+        }
+        if !found { continue }
+        let known = false
+        for i in 0..out.len() { if out[i].0 == dir {
+            out[i].1.push(p.clone())
+            known = true
+        } }
+        if !known { out.push((dir, [p.clone()])) }
+    }
+    out
+}
+/// Only where the project says that it wants it: without settings it would find fault with everything.
+priv fn has_prettier(root: str) -> bool needs { std.sys.Fs } {
+    for x in [".prettierrc", ".prettierrc.json", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts"] { if std.sys.Fs.exists("$root/$x") ?? false { return true } }
+    (std.sys.Fs.read_text("$root/package.json") ?? "").contains("\"prettier\":")
+}
+
+// What each of them prints
+
+/// src/b.ts(2,7): error TS2322: Type 'number' is not assignable to type 'string'.
+fn tsc_in(out: str, dir: str) -> Vec<Problem> {
+    let all: Vec<Problem> = []
+    for raw in out.split("\n") {
+        let row = raw.clone()
+        let at = row.find("): error TS") ?? continue
+        let open = std.text.rfind(row[0..at], "(") ?? continue
+        let place = row[open + 1..at].clone().split(",")
+        if place.len() != 2 { continue }
+        let rest = row[at + 9..].clone()
+        let colon = rest.find(": ") ?? continue
+        all.push(Problem { path: joined(dir, row[0..open].clone()), line: std.num.parse_u64(place[0]) ?? 1, col: std.num.parse_u64(place[1]) ?? 1, grave: .Wrong, words: rest[colon + 2..].trim(), by: rest[0..colon].clone() })
+    }
+    all
+}
+/// tsc tells where a file is as seen from its own folder.
+priv fn joined(dir: str, path: str) -> str {
+    let parts: Vec<str> = if dir.is_empty() { [] } else { dir.split("/") }
+    for x in path.split("/") { if x == ".." { let _ = (try parts.pop()).ok() } else if x != "." { parts.push(x.clone()) } }
+    std.text.join(parts, "/")
+}
+
+@derive(std.Json)
+priv struct EslintFile { @std.Json(rename: "filePath") priv path: str, priv messages: Vec<EslintWord> = [], priv output: Option<str> = .None }
+@derive(std.Json)
+priv struct EslintWord { @std.Json(rename: "ruleId") priv rule: Option<str> = .None, priv severity: u64 = 2, priv message: str = "", priv line: u64 = 1, priv column: u64 = 1, @std.Json(rename: "endLine") priv end_line: Option<u64> = .None, @std.Json(rename: "endColumn") priv end: Option<u64> = .None }
+/// The files that it would write otherwise, with their new text.
+fn eslint_fixes(out: str, root: str) -> Vec<(str, str)> {
+    let files = (try std.json.decode<Vec<EslintFile>>(out)).ok() ?? return []
+    [(inside(root, f.path), f.output.clone() ?? "") for f in files if f.output.is_some()]
+}
+fn eslint_in(out: str, root: str) -> Vec<Problem> {
+    let all: Vec<Problem> = []
+    let files = (try std.json.decode<Vec<EslintFile>>(out)).ok() ?? return all
+    for f in files { for m in f.messages {
+        // That a file is left out by the settings is no fault.
+        if m.rule.is_none() && m.message.starts_with("File ignored") { continue }
+        all.push(Problem { path: inside(root, f.path), line: std.num.max(m.line, 1), col: std.num.max(m.column, 1), end: if m.end_line == .Some(m.line) { m.end ?? 0 } else { 0 }, grave: if m.severity >= 2 { .Wrong } else { .Careful }, words: m.message.split("\n")[0].trim(), by: m.rule.clone() ?? "ESLint" })
+    } }
+    all
+}
+/// On a Mac a folder can go by two names, as /tmp and /private/tmp.
+priv fn inside(root: str, path: str) -> str {
+    let i = path.find("$root/") ?? return path.clone()
+    path[i + root.len() + 1..].clone()
+}
+
+@derive(Copy, std.Json)
+priv struct OxSpan { priv line: u64 = 1, priv column: u64 = 1, priv length: u64 = 0 }
+@derive(Copy, std.Json)
+priv struct OxLabel { priv span: OxSpan }
+@derive(std.Json)
+priv struct OxWord { priv message: str = "", priv code: str = "oxlint", priv severity: str = "error", priv filename: str = "", priv labels: Vec<OxLabel> = [] }
+@derive(std.Json)
+priv struct OxOut { priv diagnostics: Vec<OxWord> = [] }
+fn oxlint_in(out: str) -> Vec<Problem> {
+    let all: Vec<Problem> = []
+    let o = (try std.json.decode<OxOut>(out)).ok() ?? return all
+    for d in o.diagnostics {
+        let (line, col, n) = if d.labels.is_empty() { (1u64, 1u64, 0u64) } else { (d.labels[0].span.line, d.labels[0].span.column, d.labels[0].span.length) }
+        all.push(Problem { path: d.filename.clone(), line, col, end: if n == 0 { 0 } else { col + n }, grave: if d.severity == "error" { .Wrong } else { .Careful }, words: d.message.clone(), by: d.code.clone() })
+    }
+    all
+}
+
+fn prettier_in(out: str) -> Vec<Problem> { [Problem { path: p.trim(), line: 1, col: 1, grave: .Form, words: "Not formatted as Prettier would", by: "Prettier" } for p in out.split("\n") if !p.trim().is_empty()] }

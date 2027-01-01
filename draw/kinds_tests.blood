@@ -1,0 +1,21 @@
+namespace codeblood
+
+test "a file has the sign of its kind" {
+    assert file_sign("src/app/Button.tsx") == .Glyph(0xe7ba)
+    assert file_sign("Button.JSX") == file_sign("a.tsx")
+    assert file_sign("src/retry.test.ts") == .Glyph(0xe628)
+    assert file_sign("logo.png") == .Picture
+}
+test "the name of a file says more than its end" {
+    assert file_sign("web/package.json") != file_sign("web/data.json")
+    assert file_sign("package-lock.json") == file_sign("Cargo.lock")
+    assert file_sign("Dockerfile") == file_sign("docker-compose.yml")
+    assert file_sign("vite.config.ts") != file_sign("config.ts")
+    assert file_sign(".env.local") == file_sign("app.ini")
+}
+test "a file of a kind that isn't known has the page" {
+    assert file_sign("bin/run") == .File
+    assert file_sign("v1.2/notes") == .File
+    assert file_sign("x.zzz") == .File
+    assert file_sign("x.") == .File
+}

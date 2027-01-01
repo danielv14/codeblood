@@ -1,0 +1,110 @@
+/// The folder of our own on this computer: what is remembered from one time to the next, and what one `codeblood` leaves for the one
+/// that has the window. Nothing else knows what the files in it are called.
+/// It is only for the one who uses this computer: it holds texts of private projects.
+namespace codeblood.own
+
+/// A text that is kept whole and read again at the next start.
+@derive(Copy, Eq, Show)
+pub enum Kept {
+    /// What was read, the notes, and which worktrees are trusted.
+    Memory
+    Look
+    /// The tabs and panes of each worktree.
+    Desk
+    /// How large the window was.
+    Size
+    /// The places that a terminal knows to find programs in. From the Dock a program gets none of them.
+    Path
+}
+priv fn Kept.name(k: Kept) -> str {
+    match k {
+        .Memory => "memory.json"
+        .Look => "look.json"
+        .Desk => "desk.json"
+        .Size => "size.json"
+        .Path => "path"
+    }
+}
+
+/// How large the window is, in points.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Size { pub w: f32, pub h: f32 }
+/// The window gets no smaller than this.
+pub const LEAST: Size = Size { w: 640.0, h: 420.0 }
+pub const USUAL: Size = Size { w: 1360.0, h: 860.0 }
+pub fn Size.text(x: Size) -> str { std.json.encode(x) }
+/// Reads what `text` wrote, but no larger than `room`: the screen it was on may be gone. Something else gives the usual size.
+pub fn size_from(text: str, room: Option<Size>) -> Size {
+    let x = (try std.json.decode<Size>(text)).ok() ?? USUAL
+    if room is .Some(r) { x = Size { w: std.f32.min(x.w, r.w), h: std.f32.min(x.h, r.h) } }
+    Size { w: std.f32.max(x.w, LEAST.w), h: std.f32.max(x.h, LEAST.h) }
+}
+
+/// Where the folder is.
+pub fn home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("CODEBLOOD_HOME") is .Some(x) { return x }
+    let home = std.sys.Env.var_non_empty("HOME") ?? "/tmp"
+    if std.os.macos() { return "$home/Library/Application Support/Codeblood" }
+    "${std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "$home/.local/share"}/codeblood"
+}
+/// Where the app kept it when it was called DW Editor. "" when the folder is one that was asked for.
+pub fn old_home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("CODEBLOOD_HOME").is_some() { return "" }
+    "${std.path.parent(home()) ?? return ""}/dw"
+}
+/// Copies what was kept in `old`, unless there is something in `home` already. What lies in `old` is left as it was.
+pub fn take_over(old: str, home: str) needs { std.sys.Fs } {
+    let all = [Kept.Memory, Kept.Look, Kept.Desk, Kept.Size, Kept.Path]
+    if old.is_empty() || all.any({ k => std.sys.Fs.exists("$home/${k.name()}") ?? true }) { return }
+    for f in (try std.sys.Fs.list("$old/read")).ok() ?? [] { if as_read(old, f.name) is .Some(text) { keep_as_read(home, f.name, text) } }
+    for k in all {
+        let text = read(old, k)
+        // Pull requests that were fetched lie under the name of the app in each repository.
+        if !text.is_empty() { keep(home, k, text.replace("refs/dw/pull/", "refs/codeblood/pull/")) }
+    }
+}
+/// What two `codeblood` can't both have: the one that has it has the window.
+pub fn lock_path(home: str) -> str { "$home/lock" }
+
+/// "" when nothing was kept.
+pub fn read(home: str, what: Kept) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text("$home/${what.name()}")).ok() ?? "" }
+pub fn keep(home: str, what: Kept, text: str) needs { std.sys.Fs } { put(home, what.name(), text) }
+/// Puts a memory that can't be read out of the way of the next one, where somebody can still look at it. What it is called there.
+pub fn set_aside(home: str) -> str needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.rename("$home/${Kept.Memory.name()}", "$home/memory-broken.json")).ok()
+    "memory-broken.json"
+}
+
+/// What `codeblood` was asked for in a terminal, and where.
+@derive(Eq, Show, std.Json)
+pub struct Ask { pub cwd: str, pub words: Vec<str> }
+/// Leaves a question for the `codeblood` that has the window. Each has a file of its own, so that none is written over.
+pub fn ask(home: str, a: Ask) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } { put("$home/asks", "${std.sys.Clock.now()}-${std.sys.Process.pid()}.json", std.json.encode(a)) }
+/// The first of the questions that were left. It is taken away with that, also when it can't be read.
+pub fn left(home: str) -> Option<Ask> needs { std.sys.Fs } {
+    let all = [f.name.clone() for f in (try std.sys.Fs.list("$home/asks")).ok() ?? [] if f.name.ends_with(".json")]
+    if all.is_empty() { return .None }
+    all.sort()
+    let at = "$home/asks/${all[0]}"
+    let x = (try std.json.decode<Ask>((try std.sys.Fs.read_text(at)).ok() ?? "")).ok()
+    let _ = (try std.sys.Fs.remove(at)).ok()
+    x
+}
+
+/// Keeps the text of a file as it was when it was marked as read, to see later what came after that. `slot`: what it goes by.
+pub fn keep_as_read(home: str, slot: str, text: str) needs { std.sys.Fs } { put("$home/read", slot, text) }
+pub fn as_read(home: str, slot: str) -> Option<str> needs { std.sys.Fs } { (try std.sys.Fs.read_text("$home/read/$slot")).ok() }
+/// Throws away the texts that go by none of `slots`.
+pub fn clear_read(home: str, slots: std.Set<str>) needs { std.sys.Fs } { for f in (try std.sys.Fs.list("$home/read")).ok() ?? [] { if !slots.contains(f.name) { let _ = (try std.sys.Fs.remove("$home/read/${f.name}")).ok() } } }
+
+/// Whether a folder was removed. One on a disk that isn't there now, as below `/Volumes/Name`, may come back.
+pub fn is_gone(path: str) -> bool needs { std.sys.Fs } {
+    let parts = path.split("/")
+    let disk = if parts.len() > 3 { "/${parts[1]}/${parts[2]}" } else { "/" }
+    !(std.sys.Fs.exists(path) ?? true) && (std.sys.Fs.exists(disk) ?? false)
+}
+
+priv fn put(dir: str, name: str, text: str) needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.make_dir_all(dir)).ok()
+    let _ = (try std.sys.Fs.write("$dir/$name", std.bytes.of_str(text))).ok()
+}

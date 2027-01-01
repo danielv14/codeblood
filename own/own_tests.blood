@@ -1,0 +1,90 @@
+namespace codeblood.own
+
+test "what is kept is there the next time, and nothing is \"\"" {
+    provide { std.sys.MemFs } {
+        assert read("/own", .Desk) == ""
+        keep("/own", .Desk, "tabs")
+        keep("/own", .Look, "fonts")
+        assert read("/own", .Desk) == "tabs" && read("/own", .Look) == "fonts" && read("/own", .Memory) == ""
+    }
+}
+
+test "a memory that can't be read is out of the way and still there" {
+    provide { std.sys.MemFs } {
+        keep("/own", .Memory, "{")
+        let name = set_aside("/own")
+        assert read("/own", .Memory) == ""
+        assert std.sys.Fs.read_text("/own/$name")? == "{"
+    }
+}
+
+test "questions are taken one at a time in the order they were left, and a broken one is thrown away" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Process.Test } {
+        assert left("/own") is .None
+        ask("/own", Ask { cwd: "/a", words: ["pr", "12"] })
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        ask("/own", Ask { cwd: "/b", words: [] })
+        std.sys.Fs.write("/own/asks/-.json", std.bytes.of_str("not json"))?
+        assert left("/own") is .None
+        assert left("/own") == .Some(Ask { cwd: "/a", words: ["pr", "12"] })
+        assert left("/own") == .Some(Ask { cwd: "/b", words: [] })
+        assert left("/own") is .None
+    }
+}
+
+test "the text of a file as it was read is kept under what it goes by" {
+    provide { std.sys.MemFs } {
+        keep_as_read("/own", "17", "one")
+        assert as_read("/own", "17") == .Some("one") && as_read("/own", "18") is .None
+    }
+}
+
+test "only the texts that are still marked are kept" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let home = t.path().clone()
+        for x in ["1", "2"] { keep_as_read(home, x, "text") }
+        let some: std.Set<str> = std.Set.new()
+        let _ = some.insert("2")
+        clear_read(home, some)
+        assert as_read(home, "1").is_none() && as_read(home, "2") == .Some("text")
+        t.close()?
+    }
+}
+
+test "a folder on a disk that isn't there is not gone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let home = t.path().clone()
+        assert !is_gone(home) && is_gone("$home/fix")
+        assert !is_gone("/Volumes/codeblood-no-such-disk/dev/fix")
+        t.close()?
+    }
+}
+
+test "the window is as large as it was, where there is room for it" {
+    let x = Size { w: 1500.5, h: 900.0 }
+    assert size_from(x.text(), .None) == x
+    assert size_from(x.text(), .Some(Size { w: 1440.0, h: 1000.0 })) == Size { w: 1440.0, h: 900.0 }
+    assert size_from("", .None) == USUAL && size_from("{", .None) == USUAL
+    assert size_from(Size { w: 1.0, h: -5.0 }.text(), .None) == LEAST
+}
+
+test "what was kept under the old name of the app comes along once" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let (old, home) = ("${t.path()}/dw", "${t.path()}/Codeblood")
+        take_over(old, home)
+        assert read(home, .Look).is_empty()
+        keep(old, .Look, "15")
+        keep(old, .Desk, "[refs/dw/pull/7]")
+        keep_as_read(old, "a", "text")
+        ask(home, Ask { cwd: "/", words: [] })
+        take_over(old, home)
+        assert read(home, .Look) == "15" && read(home, .Desk) == "[refs/codeblood/pull/7]" && as_read(home, "a") == .Some("text")
+        keep(old, .Look, "16")
+        take_over(old, home)
+        assert read(home, .Look) == "15" && read(old, .Desk) == "[refs/dw/pull/7]"
+        t.close()?
+    }
+}

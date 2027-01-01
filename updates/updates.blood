@@ -1,0 +1,82 @@
+/// New versions of this program itself: which there are on GitHub, and how one gets in place of this one.
+namespace codeblood.updates
+
+/// `what`: a line for each change that came with it.
+@derive(Eq, Show)
+pub struct Release { pub version: str, pub what: Vec<str> }
+
+@derive(std.Json)
+priv struct Raw { priv tag_name: str, @std.Json(default: true) priv draft: bool, @std.Json(default: true) priv prerelease: bool, @std.Json(default: true) priv assets: Vec<Asset>, @std.Json(default: true) priv body: Option<str> }
+@derive(std.Json)
+priv struct Asset { priv name: str }
+
+const ALL: str = "https://api.github.com/repos/danielv14/codeblood/releases?per_page=30"
+
+/// What GitHub has, or why that isn't known.
+pub fn releases() -> (Vec<Release>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    match codeblood.tools.run("curl", "/", ["-fsSL", "--proto", "=https", "--max-time", "25", ALL], codeblood.tools.How { seconds: 30 }) {
+        .Done(raw) => releases_in(std.text.from_utf8_lossy(raw.view_of()))
+        .Failed(why) => ([], "GitHub didn't say which versions there are. ${last_line(why)}")
+        .Missing => ([], "`curl` isn't installed, and new versions are fetched with it")
+    }
+}
+/// Those that have the app in them, the latest first.
+pub fn releases_in(json: str) -> (Vec<Release>, str) {
+    let all = (try std.json.decode<Vec<Raw>>(json)).ok() ?? return ([], "GitHub's answer could not be read")
+    ([Release { version: if x.tag_name.starts_with("v") { x.tag_name[1..].clone() } else { x.tag_name.clone() }, what: changes_in(x.body ?? "") } for x in all if !x.draft && !x.prerelease && x.assets.any({ a => a.name == "Codeblood.zip" })], "")
+}
+/// The points of the notes, `- Something new`. When nobody wrote any, GitHub did: `* Title by @somebody in https://...`.
+priv fn changes_in(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in body.lines() {
+        if l.starts_with("- ") { out.push(l[2..].trim().clone()) }
+        if !l.starts_with("* ") { continue }
+        let end = std.text.rfind(l, " by @") ?? continue
+        if end > 2 { out.push(l[2..end].clone()) }
+    }
+    out
+}
+
+/// Whether version `a` came after `b`. Something that isn't a version came before all.
+pub fn is_after(a: str, b: str) -> bool {
+    let (x, y) = (parts(a), parts(b))
+    for i in 0..std.num.min(x.len(), y.len()) { if x[i] != y[i] { return x[i] > y[i] } }
+    x.len() > y.len()
+}
+priv fn parts(version: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for x in version.split(".") { out.push(std.num.parse_u64(x) ?? return []) }
+    out
+}
+
+/// The version of the app, or "" when it isn't one.
+pub fn version_of(app: str) -> str needs { std.sys.Fs } { if app.is_empty() { "" } else { version_in((try std.sys.Fs.read_text("$app/Contents/Info.plist")).ok() ?? "") } }
+pub fn version_in(plist: str) -> str {
+    let rest = plist.split("<key>CFBundleShortVersionString</key>")
+    if rest.len() < 2 { return "" }
+    let from = rest[1].find("<string>") ?? return ""
+    let to = rest[1].find("</string>") ?? return ""
+    if to < from + 8 { "" } else { rest[1][from + 8..to].clone() }
+}
+
+/// The Mac app that the program `me` lies in, or "" when it isn't in one.
+pub fn app_of(me: str) -> str { if me.ends_with(".app/Contents/MacOS/codeblood") { me[..me.len() - "/Contents/MacOS/codeblood".len()].clone() } else { "" } }
+
+/// Runs `tools/get.sh`, which the app has with it. Whether it is in place then, and what came of it.
+pub fn update(app: str) -> (bool, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if app.is_empty() { return (false, "Only the Mac app can be updated from here") }
+    match codeblood.tools.run("$app/Contents/Resources/get.sh", "/", ["--to", codeblood.patch.dir_of(app)], codeblood.tools.How { seconds: 300 }) {
+        .Done(raw) => (true, last_line(std.text.from_utf8_lossy(raw.view_of())))
+        .Failed(why) => (false, if why.is_empty() { "The update failed. Run codeblood update in a terminal to see why" } else { last_line(why) })
+        .Missing => (false, "This ${codeblood.look.NAME} came without its updater. Install it again as the README says")
+    }
+}
+priv fn last_line(text: str) -> str {
+    let all = text.trim().split("\n")
+    all[all.len() - 1].clone()
+}
+/// Opens the app when the program `pid`, which has its window now, is gone.
+pub fn open_again(app: str, pid: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    // The shell doesn't wait for what it leaves behind, and neither does this program.
+    let _ = codeblood.tools.run("/bin/sh", "/", ["-c", r#"(while kill -0 "$1"; do sleep 0.1; done; exec open "$2") > /dev/null 2>&1 &"#, "sh", "$pid", app.clone()], codeblood.tools.How { seconds: 10 })
+}

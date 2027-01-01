@@ -1,0 +1,207 @@
+/// With the real `git`, in folders of their own.
+namespace codeblood.repo
+
+priv fn sh(dir: str, line: str) needs { std.sys.Process } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null; $line"]
+    c.cwd = dir.clone()
+    let out = try { std.sys.Process.run_status(c)?.status is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+    assert out
+}
+
+priv fn seen(root: str, base: Base) -> Review needs { std.sys.Process, std.sys.Env, std.sys.Fs } { read(root, base) ?? Review { root: "", base: .Branch, against: "", files: [] } }
+
+test "a branch, its worktrees and its commits" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let root = "$top/main"
+        sh(top, "git init -q -b main main && cd main && printf 'one\\ntwo\\n' > a.txt && git add . && git commit -qm first")
+        sh(root, "git worktree add -q ../fix -b fix && cd ../fix && printf 'one\\n2\\n' > a.txt && git commit -qam 'Change two' && echo three >> a.txt && mkdir src && echo new > src/n.ts && ln -s /etc/passwd link")
+        let fix = "$top/fix"
+        assert root_of("$fix/src") == .Some((fix.clone(), "src/")) && root_of(fix) == .Some((fix.clone(), ""))
+        let all = seen(fix, .Branch)
+        assert all.against == "main" && all.problem.is_empty()
+        assert [f.path.clone() for f in all.files] == ["src/n.ts", "a.txt", "link"]
+        assert all.files[1].added == 2 && all.files[1].gone == 1
+        assert read(fix, .Branch, all.sign).is_none() && read(fix, .Uncommitted, all.sign).is_some()
+        // A link is never followed.
+        assert all.files[2].binary
+        let now = seen(fix, .Uncommitted)
+        assert now.files[1].added == 1 && now.files[1].gone == 0
+        let cs = commits(fix)
+        assert cs.len() == 2 && cs[0].title == "Change two" && !cs[0].pushed && cs[1].pushed
+        let one = seen(fix, .Commit(cs[0].id.clone()))
+        assert one.files.len() == 1 && one.files[0].gone == 1 && one.files[0].added == 1
+        // The first commit has nothing before it.
+        assert seen(fix, .Commit(cs[1].id.clone())).files[0].added == 2
+        assert text_at(fix, cs[1].id, "a.txt") == .Some("one\ntwo\n")
+        let ws = [w.count() for w in worktrees(root)]
+        assert ws.len() == 2 && ws[0].main && ws[0].name == "main" && ws[0].files == 0
+        assert ws[1].name == "fix" && ws[1].files == 3 && ws[1].loose == 3 && ws[1].added == 3 && ws[1].gone == 1
+        assert names(fix) == ["src/n.ts", "a.txt", "link"]
+        sh(fix, "mv a.txt b.txt")
+        assert names(fix).contains("a.txt") && names_there(fix) == ["src/n.ts", "b.txt", "link"]
+        sh(fix, "mv b.txt a.txt")
+        assert !seen("$top/nowhere", .Branch).problem.is_empty()
+        // Claude puts its worktrees inside the repository. They are none of its files.
+        sh(root, "git worktree add -q .claude/worktrees/fox -b claude/fox")
+        assert seen(root, .Uncommitted).files.is_empty() && names(root) == ["a.txt"] && worktrees(root).any({ w => w.name == "claude/fox" && w.born > 0 })
+        // What the server has is read without touching what is here.
+        sh(top, "git clone -q main server && cd main && git remote add origin ../server && cd ../server && git switch -qc theirs && echo x > t.txt && git add . && git commit -qm t && git update-ref refs/pull/7/head HEAD && git switch -q main")
+        assert fetch_pull(root, 7, "origin/main").is_empty()
+        // It brings no more than is needed, and the branch that it goes to may be gone.
+        assert !branches(root).any({ b => b.name == "theirs" })
+        assert fetch_pull(root, 7, "origin/gone").is_empty()
+        assert fetch(root).is_empty()
+        assert branches(root).any({ b => b.name == "theirs" })
+        for name in [pull_ref(7), "origin/theirs"] {
+            let r = seen(root, .Ref { name: name.clone(), onto: "origin/main" })
+            assert r.files.len() == 1 && r.files[0].path == "t.txt" && r.against == "main"
+        }
+        assert !fetch_pull(root, 99, "").is_empty()
+        // One that the server no longer has goes from the list, and what a pull request was read with stays.
+        sh(root, "git -C ../server branch gone && git update-ref refs/heads/mine HEAD")
+        assert fetch(root).is_empty() && branches(root).any({ b => b.name == "gone" })
+        sh(top, "git -C server branch -D gone")
+        assert fetch(root).is_empty() && !branches(root).any({ b => b.name == "gone" })
+        sh(root, "git rev-parse -q --verify refs/codeblood/pull/7 && git rev-parse -q --verify refs/heads/mine")
+        t.close()?
+    }
+}
+
+test "a branch can't have its own hooks run by reading, fetching or checking it out" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let root = "$top/main"
+        sh(top, "git init -q -b main main && cd main && echo a > a.txt && git add . && git commit -qm a && git switch -qc bad && mkdir .githooks && printf '#!/bin/sh\\ntouch $top/ran\\n' > .githooks/post-checkout && cp .githooks/post-checkout .githooks/reference-transaction && chmod +x .githooks/* && git add . && git commit -qm b && git switch -q main && git clone -q . ../server && git -C ../server branch other && git remote add origin ../server && git config core.hooksPath .githooks")
+        let at = "$top/wt"
+        assert ask(root, ["worktree", "add", "--quiet", at.clone(), "bad"]) is .Done(_)
+        assert fetch(at).is_empty()
+        assert !(std.sys.Fs.exists("$top/ran") ?? true)
+        t.close()?
+    }
+}
+
+test "a file in another encoding is told apart, and so is one that is locked" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "printf 'H\\344r\\n' > latin.txt && printf 'H\\303\\244r\\n' > utf.txt && chmod 444 utf.txt")
+        let (a, b) = (on_disk(top, "latin.txt"), on_disk(top, "utf.txt"))
+        assert if a is .Some(x) { !x.exact && !x.locked } else { false }
+        assert if b is .Some(x) { x.exact && x.locked && x.text == "Här\n" } else { false }
+        t.close()?
+    }
+}
+
+test "a line is found again after what came before it, unless it was changed itself" {
+    assert hunk_in("a", "@@ -3,2 +3 @@ fn") == .Some(Shift { path: "a", at: 2, gone: 2, new: 1 })
+    assert hunk_in("a", "@@ -3,0 +4,5 @@") == .Some(Shift { path: "a", at: 3, gone: 0, new: 5 })
+    assert hunk_in("a", "-- @@ -3 +4 @@").is_none()
+    let all: Vec<Shift> = [Shift { path: "a", at: 2, gone: 2, new: 1 }, Shift { path: "a", at: 9, gone: 0, new: 5 }]
+    assert [shifted(all, "a", n) for n in [2u64, 3u64, 4u64, 5u64, 9u64, 10u64]] == [2u64, 0u64, 0u64, 4u64, 8u64, 14u64]
+    assert shifted(all, "b", 10) == 10
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main . && printf 'one\ntwo\nthree\n' > a.txt && git add . && git commit -qm first && git switch -qc fix && printf 'zero\none\nTWO\nthree\n' > a.txt")
+        let head = commits(top)[0].id.clone()
+        let now = shifts(top, head, ["a.txt", "gone.txt"]) ?? []
+        assert [shifted(now, "a.txt", n) for n in 1u64..=3] == [2u64, 0u64, 4u64]
+        assert shifts(top, "0123456789012345678901234567890123456789", ["a.txt"]).is_none()
+        assert branch_there(top) == .Some("fix")
+        sh(top, "git switch -qC main")
+        assert branch_there(top).is_none()
+        t.close()?
+    }
+}
+
+test "a branch that is merged still shows what it brought" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main . && echo one > a.txt && git add . && git commit -qm first && git switch -qc fix && echo two > b.txt && git add . && git commit -qm second && git switch -q main && echo x > c.txt && git add . && git commit -qm other && git merge -q --no-ff -m merge fix && echo y > c.txt && git commit -qam later")
+        let r = read(top, .Ref { name: "fix", onto: "main" }, 0)
+        assert (if r is .Some(x) { [f.path.clone() for f in x.files] } else { [] }) == ["b.txt"]
+        t.close()?
+    }
+}
+
+test "the name on GitHub" {
+    assert github_in("git@github.com:o/r.git") == .Some("o/r") && github_in("https://github.com/o/r") == .Some("o/r")
+    assert github_in("https://gitlab.com/o/r").is_none() && github_in("").is_none()
+}
+
+test "a branch without a common beginning says so, and a cut diff ends with a whole file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = "${t.path()}/r"
+        sh(t.path(), "git init -q -b main r && cd r && echo a > a.txt && git add . && git commit -qm a && git switch -q --orphan lone && echo b > b.txt && git add . && git commit -qm b && echo c >> b.txt")
+        let r = seen(root, .Branch)
+        assert r.against == "last commit" && r.files.len() == 1 && r.problem.contains("left main")
+        assert seen(root, .Uncommitted).problem.is_empty()
+        t.close()?
+    }
+    assert whole_files("diff --git a/x b/x\n+1\ndiff --git a/y b/y\n+2") == "diff --git a/x b/x\n+1\n"
+    assert whole_files("diff --git a/x b/x\n+1\n+2 and mo") == "diff --git a/x b/x\n+1\n"
+}
+
+test "a new file is read again when it was written to, and a text is only put over the one it was made from" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = "${t.path()}/r"
+        sh(t.path(), "git init -q -b main r && cd r && printf '/**\\n 1\\n 2\\n 3\\n 4\\n const x = 1\\n 5\\n */\\n' > 'a b.ts' && git add . && git commit -qm a && sed -i.bak s/x/y/ 'a b.ts' && rm *.bak && git commit -qam b && echo one > n.txt && echo > x.tsbuildinfo")
+        let one = seen(root, .Uncommitted)
+        assert one.files.len() == 1 && read(root, .Uncommitted, one.sign).is_none()
+        sh(root, "echo two > n.txt")
+        assert seen(root, .Uncommitted).files[0].lines[0].text == "two"
+        assert !swap(root, "n.txt", "one\n", "three\n") && text(root, "n.txt") == .Some("two\n")
+        assert swap(root, "n.txt", "two\n", "three\n") && text(root, "n.txt") == .Some("three\n")
+        // What a commit did is coloured with the file as it left it.
+        let c = seen(root, .Commit(commits(root)[0].id.clone()))
+        assert c.files[0].hunks[0].hidden == 2
+        for l in c.files[0].lines { assert l.runs.all({ r => r.tone is .Comment || r.tone is .Space }) }
+        t.close()?
+    }
+}
+
+test "the text of a file is kept as read only when it is the one that was read" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = "${t.path()}/main"
+        sh(t.path(), "git init -q -b main main && cd main && seq 9 > old.txt && echo one > '[a].txt' && echo one > a.txt && echo x > b.txt && git add . && git commit -qm first && git switch -qc fix && git mv old.txt new.txt && echo ten >> new.txt && echo two > '[a].txt' && echo two > a.txt && git add . && git commit -qm second && echo n > n.txt && echo y > b.txt")
+        let all = seen(root, .Branch).files
+        assert all.len() == 5
+        for f in all {
+            let was = if f.status is .Renamed(from) { from.clone() } else { "" }
+            assert (f.path == "new.txt") == (was == "old.txt")
+            assert text_as_read(root, .Branch, f.path, was, f.print) == text(root, f.path) && text(root, f.path).is_some()
+        }
+        sh(root, "for f in *.txt; do echo more >> \"$$f\"; done")
+        for f in all { assert text_as_read(root, .Branch, f.path, if f.status is .Renamed(from) { from.clone() } else { "" }, f.print).is_none() }
+        t.close()?
+    }
+}
+
+test "trouble with the server is told in words that say what to do" {
+    assert plain("fatal: 'origin' does not appear to be a git repository\nfatal: Could not read from remote repository.").contains("no server")
+    assert plain("fatal: could not read Username for 'https://github.com': terminal prompts disabled").contains("isn't signed in")
+    assert plain("fatal: unable to access 'https://x/': Could not resolve host: x").contains("network")
+    assert plain("fatal: bad object") == "bad object" && plain("hook: no") == "hook: no"
+}
+
+test "what is thrown away is in the trash of a Mac" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-trash")?
+        let top = t.path().clone()
+        sh(top, "mkdir -p in/'a b' && echo x > 'in/a b/å.ts' && echo y > in/c.ts && echo z > out.ts")
+        assert trash("$top/in", "../out.ts") != "" && trash("$top/in", "none.ts") != "" && !is_missing(top, "out.ts")
+        if std.os.macos() {
+            assert trash("$top/in", "a b/å.ts") == "" && is_missing(top, "in/a b/å.ts") && !is_missing(top, "in/a b")
+            assert trash("$top/in", "a b") == "" && is_missing(top, "in/a b") && !is_missing(top, "in/c.ts")
+        }
+        t.close()?
+    }
+}

@@ -1,0 +1,571 @@
+/// Codeblood: a quiet place to read what agents have written. This file has the window and the threads beside it.
+namespace codeblood
+
+/// The toolkit's call that is safe from any thread, as Blood's own terminal binds it.
+shareable extern service Bell {
+    fn ring(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
+}
+/// A Mac moves the window by its whole top. So it may not while the pointer is on something there. `compact`: that top is made low.
+/// `pinch`: how much two fingers on the trackpad spread since it was asked last, in thousandths and with 2^32 added.
+/// `side`: the next press on a button at the side of the mouse, as `State.side_button` takes it, or 0.
+/// `room`: how large a window can be on the main screen, the width above the lower 32 bits, or 0 when that isn't known.
+extern service Top {
+    fn movable(on: u64) -> u64 = "codeblood_movable"
+    fn compact() -> u64 = "codeblood_compact"
+    fn side(host: u64, tick: u64) -> u64 = "codeblood_side"
+    fn pinch() -> u64 = "codeblood_pinch"
+    fn room() -> u64 = "codeblood_room"
+}
+
+/// How it is started. `codeblood [PATH[:LINE] | WORKTREE | pr NUMBER]` opens that, in the window that is there already if there is one.
+/// `codeblood --ask ...` only leaves the question, for a window that is started in another way: on a Mac by `open`.
+/// `codeblood --shots WIDTH HEIGHT STEP...` goes through steps without a window (see `shots.blood`).
+struct Start { words: Vec<str> = [], cwd: str = "", steps: Vec<str> = [], shots: bool = false, asks: bool = false, size: codeblood.own.Size = codeblood.own.USUAL }
+fn start_of(args: Vec<str>) -> Start {
+    let out = Start {}
+    if args.len() >= 3 && args[0] == "--shots" {
+        out.shots = true
+        out.size = codeblood.own.Size { w: (std.num.parse_f64(args[1]) ?? codeblood.own.USUAL.w.to_f64()).to_f32(), h: (std.num.parse_f64(args[2]) ?? codeblood.own.USUAL.h.to_f64()).to_f32() }
+        out.steps = [args[i].clone() for i in 3..args.len()]
+        return out
+    }
+    out.asks = args.len() > 0 && args[0] == "--ask"
+    // Started from the Dock, macOS may add words of its own.
+    out.words = [a.clone() for a in args if !a.starts_with("-")]
+    out
+}
+
+/// Turns that the window takes before all is drawn: fonts and signs come after the first ones.
+priv const WARM: u64 = 8
+
+/// One thread beside the window. It ends when its inbox is closed. `shares`: another one takes from the same inbox, so this one
+/// takes only what it does next.
+fn work_on(shares: bool, jobs: std.sync.Channel<Job>, news: std.sync.Channel<Option<News>>, home: str, window: std.sync.Mutex<u64>) needs { Bell, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let servers = codeblood.talk.Servers.new()
+    let next: Vec<Job> = []
+    loop {
+        if next.is_empty() {
+            let .Some(j) = (try jobs.recv()).ok() else { break }
+            next.push(j)
+        }
+        loop {
+            if shares { break }
+            let .Some(j) = std.Result.ok(jobs.try_recv()) else { break }
+            next.push(j)
+        }
+        let .Some(j) = (try next.remove(0)).ok() else { continue }
+        let done: Option<News> = if next.any({ k => j.outdone(k) }) { .None } else { work(j, home, mut servers) }
+        let _ = news.try_send(move done)
+        let w = window.with { mut w => w }
+        if w != 0 { let _ = Bell.ring(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+    }
+    servers.close()
+}
+
+fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, Top, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks } {
+    let home = codeblood.own.home()
+    if !how.shots { codeblood.own.take_over(codeblood.own.old_home(), home) }
+    // The threads get the environment as it is now: C lets nobody read it while another could write.
+    let env = std.sys.Env.snapshot()
+    let bare = env.clone()
+    // From the Dock a program gets none of the places that a terminal knows. They are kept from the last time, and only the
+    // first time it waits for them.
+    let known = codeblood.own.read(home, .Path)
+    let asks_shell = !how.shots && std.os.macos()
+    let first = asks_shell && known.is_empty()
+    if first { known = keep_path(home) }
+    if !known.is_empty() { env = (try std.sys.EnvMap.set(env.clone(), "PATH", "${env.get("PATH") ?? ""}:$known")).ok() ?? env }
+    let front: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move front)
+    let back: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move back)
+    let disk: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move disk)
+    let checks: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move checks)
+    let words: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move words)
+    let net: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move net)
+    let pull: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move pull)
+    let hub: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move hub)
+    let pictures: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    let web: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move pictures)
+    defer std.sync.Channel.release(move web)
+    let news: std.sync.Channel<Option<News>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move news)
+    let eyes: std.sync.Channel<Vec<i32>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move eyes)
+    let roots: std.sync.Channel<str> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move roots)
+    let stirs: std.sync.Channel<codeblood.stir.Stir> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move stirs)
+    // Whether a terminal had something to read since the window read them all.
+    let spoke = std.sync.Mutex.new(false)
+    defer { let _ = std.sync.Mutex.into_inner(move spoke) }
+    let window = std.sync.Mutex.new(0u64)
+    defer { let _ = std.sync.Mutex.into_inner(move window) }
+    let out: u8 = 0
+    scope {
+        let a = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(true, front, news, home, window) } }
+        let b = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(true, front, news, home, window) } }
+        let c = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, back, news, home, window) } }
+        let d = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, checks, news, home, window) } }
+        let e = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, words, news, home, window) } }
+        let f = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, net, news, home, window) } }
+        let g = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, disk, news, home, window) } }
+        let h = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, hub, news, home, window) } }
+        let p = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, pull, news, home, window) } }
+        let q = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, pictures, news, home, window) } }
+        let u = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, web, news, home, window) } }
+        let i = fork { while codeblood.term.watch(eyes) {
+            spoke.with { mut x => x = true }
+            let w = window.with { mut w => w }
+            if w != 0 { let _ = Bell.ring(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+        } }
+        let k = fork { provide { std.sys.Env.Fixed(env.clone()) } { codeblood.stir.watch(roots) { x =>
+            let _ = stirs.try_send(x.clone())
+            let w = window.with { mut w => w }
+            if w != 0 { let _ = Bell.ring(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+        } } }
+        // For the next time: where programs are changes, as when `node` gets a new version.
+        // It is asked without the places from the last time, or those would never go.
+        let y = fork { provide { std.sys.Env.Fixed(bare.clone()) } { if asks_shell && !first { let _ = keep_path(home) } } }
+        out = window_loop(how, home, front, disk, back, checks, words, net, pull, hub, pictures, web, news, window, eyes, spoke, roots, stirs)
+        window.with { mut w => w = 0 }
+        // Nothing that was marked or written is lost. The rest would only be thrown away, and may take minutes: until then a new
+        // window couldn't open.
+        std.sync.Channel.close(disk)
+        let _ = g.join()
+        if !how.shots { std.sys.Process.exit(out) }
+        std.sync.Channel.close(front)
+        std.sync.Channel.close(back)
+        std.sync.Channel.close(checks)
+        std.sync.Channel.close(words)
+        std.sync.Channel.close(net)
+        std.sync.Channel.close(pull)
+        std.sync.Channel.close(hub)
+        std.sync.Channel.close(pictures)
+        std.sync.Channel.close(web)
+        let _ = a.join()
+        let _ = b.join()
+        let _ = c.join()
+        let _ = d.join()
+        let _ = e.join()
+        let _ = f.join()
+        let _ = h.join()
+        let _ = p.join()
+        let _ = q.join()
+        let _ = u.join()
+        std.sync.Channel.close(eyes)
+        let _ = i.join()
+        std.sync.Channel.close(roots)
+        let _ = k.join()
+        let _ = y.join()
+    }
+    out
+}
+
+fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sync.Channel<Job>, back: std.sync.Channel<Job>, checks: std.sync.Channel<Job>, words: std.sync.Channel<Job>, net: std.sync.Channel<Job>, pull: std.sync.Channel<Job>, hub: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, web: std.sync.Channel<Job>, news: std.sync.Channel<Option<News>>, shared: std.sync.Mutex<u64>, eyes: std.sync.Channel<Vec<i32>>, spoke: std.sync.Mutex<bool>, roots: std.sync.Channel<str>, stirs: std.sync.Channel<codeblood.stir.Stir>) -> u8 needs { ui.WindowHost, Top, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let real = !how.shots
+    let r = if real { ui.app.Runner.open<ui.app.Main, Msg>() } else { ui.app.Runner.open_headless<ui.app.Main, Msg>() }
+    defer r.close()
+    let look = Signs.new()
+    defer look.close()
+    let terms = codeblood.term.Terms.new()
+    defer terms.close()
+    let seen: Vec<i32> = []
+    let watched = ""
+    let s = State { w: how.size.w, h: how.size.h, lights: if std.os.macos() { LIGHTS_W } else { 0.0 } }
+    s.look = codeblood.look.from_text(codeblood.own.read(home, .Look))
+    let app = codeblood.updates.app_of(std.sys.Process.self_path() ?? "")
+    if real { s.size = .Some(how.size) }
+    // Read now, since a newer one may lie there later.
+    if real { s.version = codeblood.updates.version_of(app) }
+    let kept = codeblood.own.read(home, .Memory)
+    s.memory = codeblood.memory.Memory.from_text(kept)
+    if codeblood.memory.is_broken(kept) {
+        let at = codeblood.own.set_aside(home)
+        s.fault("What you had read could not be opened. It is kept in $at")
+    } else if real {
+        if s.memory.tidy({ x => !codeblood.own.is_gone(x) }) { s.save() }
+        codeblood.own.clear_read(home, s.memory.slots())
+    }
+    // Two things may be on their way: what was open last, and what is asked for now, which comes in front of it.
+    if real { let _ = s.come_back(codeblood.own.read(home, .Desk)) }
+    let at_step: u64 = 0
+    // How long the pictures took to describe, for the step `time`.
+    let took = std.sync.Mutex.new(Vec.new<u64>())
+    defer { let _ = std.sync.Mutex.into_inner(move took) }
+    let rolls: u64 = 0
+    let tabs: u64 = 0
+    let focus = ui.Id.none()
+    let (turns, quiet, waiting) = (0u64, 0u64, 0u64)
+    if real { codeblood.agent.clear(home) }
+    s.moves = real
+    let ears = codeblood.agent.Ears.new(home)
+    let listens: u64 = 0
+    let (dressed, still, low, shot, told) = (false, false, false, "", "")
+    loop {
+        if turns < WARM || !real { r.wake_now() }
+        // On X11 a key that comes in while a picture is handed over is noticed only at the next wake. So after each picture the
+        // window looks a few times by itself.
+        if real { r.set_idle_wait_ms(match quiet { 0 => 8, 1 => 30, 2 => 120, _ => ui.app.DEFAULT_IDLE_WAIT_MS }) }
+        quiet += 1
+        let title = if s.root().is_empty() { codeblood.look.NAME } else { "${codeblood.patch.name_of(s.home(s.root()))} · ${s.branch(s.root())}" }
+        let on_ = r.next(
+            mut s,
+            { s, mut sh =>
+                // The toolbar has nothing in it. With one a Mac puts its three buttons further in from the corner.
+                // `tabbed`: without it ⌘W is the Mac's own, and closes the window.
+                sh.window_with(ui.app.MAIN, title, ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: how.size.w, h: how.size.h }, min: .Some(ui.Size { w: codeblood.own.LEAST.w, h: codeblood.own.LEAST.h }), toolbar: .Unified { sidebar_w: 0.0 }, tabbed: true }, theme: if s.look.theme.is_light() { .Light } else { .Dark }, capacity: 1024 })
+                sh.on_change { i => .Resized { w: i.w, h: i.h, focused: i.focused } }
+                if real {
+                    sh.on_close(.Leave)
+                    sh.every("beat", std.time.millis(1000), .Beat)
+                }
+                if s.rest is .Some(x) { sh.at("rest", x.due, .Rested) }
+                if s.pulled is .Some(x) { sh.at("roll", x.due, .Roll) }
+                if s.glide is .Some(x) { sh.at("glide", x.due, .ChartGlide) }
+                if s.drag_due() is .Some(at) { sh.at("tug", at, .ChartTug) }
+                if s.hint is .Some(x) { if !x.shown && !x.spent { sh.at("hint", x.due, .Pointed) } }
+                if !s.toast.is_empty() { sh.at("toast", s.toast_due, .Quiet) }
+            },
+            { _id, s, mut v =>
+                let t = std.time.Timer.start()
+                draw(mut v, look, terms, s)
+                took.with { mut x => x.push(t.elapsed_ns()) }
+            },
+            { mut s, move m, mut c =>
+                s.clock = ui.WindowHost.now_ns()
+                on(mut s, move m, mut c)
+            },
+        )
+        if s.ending || !on_ {
+            for j in s.jobs { if j.lane() is .Disk { let _ = disk.try_send(j.clone()) } }
+            break
+        }
+        if !r.is_open(ui.app.MAIN) { return 2 }
+        turns += 1
+        let window = r.window_handle(ui.app.MAIN)
+        shared.with { mut w => w = window }
+        if real { took.with { mut x => x.clear() } }
+        s.clock = ui.WindowHost.now_ns()
+
+        // It is told again where the pointer is, or the row that was under it would stay lit.
+        if std.mem.replace(mut s.rolled, .None) is .Some(at) { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, (at.0 * PLACE).to_i32(), (at.1 * PLACE).to_i32()) } }
+
+        if real { loop {
+            let n = Top.side(window, ui.engine.EV_TICK.to_u64())
+            if n == 0 { break }
+            if s.side_button(n) is .Some(m) { tell(mut r, mut s, m) }
+        } }
+        if real {
+            let by = (Top.pinch().to_f64() - 4294967296.0) / 1000.0
+            if by != 0.0 { if s.pinched(std.f32.exp(by.to_f32())) is .Some(m) { tell(mut r, mut s, m) } }
+        }
+        if s.dress {
+            s.dress = false
+            let l = s.look.clone()
+            let _ = r.with_window(ui.app.MAIN) { mut w => dress(mut w, l) }
+            dressed = true
+            turns = std.num.min(turns, WARM - 4)
+        }
+        if dressed {
+            let wide: Vec<f32> = []
+            let face = ui.Font.sized(s.look.code_size.to_f32(), MONO).measure_key().to_u64()
+            // The font may not be there yet, in the first turns: then the next one asks again.
+            if ui.host_field_offsets(window, std.bytes.of_str(TEN), s.look.code_size.to_f32(), face, [0, 10], mut wide) == 2 {
+                let cell = (wide[1] - wide[0]).abs() / 10.0
+                if cell > 1.0 {
+                    if cell != s.cell { tell(mut r, mut s, .Cell(cell)) }
+                    dressed = turns < WARM
+                }
+            }
+        }
+        if std.mem.replace(mut s.seek_fonts, false) {
+            let (app, code): (Vec<str>, Vec<str>) = ([], [])
+            let _ = r.with_window(ui.app.MAIN) { mut w =>
+                let dir = fonts_dir()
+                let _ = w.font(APP_FACES, "$dir/geist-regular.ttf", 0) && w.font(CODE_FACES, "$dir/geist-mono-regular.ttf", 0)
+                // Each stays at a face of its own, for the settings to write its name with.
+                for x in codeblood.look.families(false) { if w.font(APP_FACES + 1 + app.len().to_u8(), x, 0) { app.push(x.clone()) } }
+                for x in codeblood.look.families(true) { if w.font(CODE_FACES + 1 + code.len().to_u8(), x, 0) { code.push(x.clone()) } }
+            }
+            tell(mut r, mut s, .Fonts { app, code })
+        }
+        if std.mem.replace(mut s.leaving, false) {
+            let ps = if terms.is_empty() { "" } else { if codeblood.tools.report("ps", "/", ["-axo", "pid=,ppid=,tty=,comm="]) is .Some(x) { x.out.clone() } else { "" } }
+            tell(mut r, mut s, .LeaveNow(codeblood.term.running(ps, std.sys.Process.pid().to_u64())))
+        }
+        let (moved, soon) = terminals(mut r, mut s, mut terms, home)
+        if !terms.is_empty() && s.clock >= listens {
+            listens = s.clock + LISTEN_NS
+            for h in ears.listen(home) {
+                quiet = 0
+                tell(mut r, mut s, .Agent(h.clone()))
+            }
+        }
+        // The spinner is still in pictures.
+        let spins = real && (s.shows_trees() && s.claude_works() || s.waits())
+        if spins && s.clock / SPIN_NS != s.spin { tell(mut r, mut s, .Spin(s.clock / SPIN_NS)) }
+        if moved {
+            quiet = 0
+            r.invalidate(ui.app.MAIN)
+        }
+        if real {
+            let most: u64 = if spins { SPIN_NS / 1_000_000 } else if terms.is_empty() { 0 } else { LISTEN_NS / 1_000_000 }
+            if soon is .Some(ms) { r.set_idle_wait_ms(if most > 0 { std.num.min(ms, most) } else { ms }) } else if most > 0 && quiet > 3 { r.set_idle_wait_ms(most) }
+        }
+        let all = terms.eyes()
+        if spoke.with({ mut x => std.mem.replace(mut x, false) }) || all != seen {
+            seen = all.clone()
+            let _ = eyes.try_send(move all)
+        }
+        if real && !s.project.is_empty() && s.project != watched {
+            watched = s.project.clone()
+            let _ = roots.try_send(watched.clone())
+        }
+        loop { tell(mut r, mut s, .Stir(std.Result.ok(stirs.try_recv()) ?? break)) }
+        if !s.copied.is_empty() { let _ = ui.engine.host_clipboard_write(window, std.mem.replace(mut s.copied, "")) }
+        if std.mem.replace(mut s.paste, false) { if ui.engine.host_clipboard_read(window) is .Some(x) { tell(mut r, mut s, .Pasted(x)) } }
+        loop {
+            let .Some(n) = std.Result.ok(news.try_recv()) else { break }
+            waiting -= 1
+            if n is .Some(x) { tell(mut r, mut s, .Heard(x)) }
+        }
+        if real { if codeblood.own.left(home) is .Some(a) { s.jobs.push(.Enter { cwd: a.cwd.clone(), words: a.words.clone() }) } }
+        for j in std.mem.replace(mut s.jobs, []) {
+            waiting += 1
+            match j.lane() {
+                .Front => { let _ = front.try_send(j.clone()) }
+                .Disk => { let _ = disk.try_send(j.clone()) }
+                .Back => { let _ = back.try_send(j.clone()) }
+                .Checks => { let _ = checks.try_send(j.clone()) }
+                .Words => { let _ = words.try_send(j.clone()) }
+                .Net => { let _ = net.try_send(j.clone()) }
+                .Pull => { let _ = pull.try_send(j.clone()) }
+                .Hub => { let _ = hub.try_send(j.clone()) }
+                .Pictures => { let _ = pictures.try_send(j.clone()) }
+                .Web => { let _ = web.try_send(j.clone()) }
+            }
+        }
+
+        let (pixels, dropped) = (std.mem.replace(mut s.pixels, []), std.mem.replace(mut s.dropped, []))
+        if !pixels.is_empty() {
+            turns = std.num.min(turns, WARM - 2)
+            r.invalidate(ui.app.MAIN)
+        }
+        if r.find_slot(ui.app.MAIN) is .Some(n) { if r.take_slot(n) is .Some(x) {
+            let slot = move x
+            let (now, rolled) = follow(mut slot.session.scene, focus)
+            focus = now
+            r.restore_slot(n, move slot)
+            if rolled || now != s.keyed {
+                s.keyed = now
+                turns = std.num.min(turns, WARM - 2)
+                r.invalidate(ui.app.MAIN)
+            }
+        } }
+        let _ = r.with_window(ui.app.MAIN) { mut w =>
+            for id in dropped { w.release_image(id) }
+            for (place, x) in pixels { s.hang(place, w.replace_image(if s.picture(place) is .Some(old) { old.id } else { ui.ImageId.none() }, x.pixels, x.wide, x.high)) }
+            if s.on_top() != still {
+                still = s.on_top()
+                if real { let _ = Top.movable(if still { 0 } else { 1 }) }
+            }
+            if real && std.os.macos() {
+                if !low { low = Top.compact() > 0 }
+                // In full screen there is none of it.
+                let i = w.titlebar_insets()
+                let (x, h) = (if i.left > 0.0 { i.left + 14.0 } else { 0.0 }, i.top)
+                s.full = i.left <= 0.0
+                if x != s.lights || h != s.lights_h {
+                    s.lights = x
+                    s.lights_h = h
+                    turns = std.num.min(turns, WARM - 2)
+                }
+            }
+            if look.fill(mut w) { turns = std.num.min(turns, WARM - 2) }
+        }
+        if turns < WARM { r.invalidate(ui.app.MAIN) }
+        if real || turns < WARM || waiting > 0 { continue }
+        if rolls > 0 {
+            rolls -= 1
+            let t = std.time.Timer.start()
+            if s.here() is .Some(i) { tell(mut r, mut s, if s.views[i].goal.is_chart() { .ChartPan { view: s.views[i].id, dx: 7.0, dy: 3.0 } } else { .Scroll { view: s.views[i].id, dy: 311.0 } }) }
+            let done = t.elapsed_ns()
+            if rolls == 0 && took.with({ mut x => !x.is_empty() }) {
+                let all = took.with { mut x => std.mem.replace(mut x, []) }
+                all.sort()
+                std.sys.Stdio.eprintln("${s.views.len()} views: a picture is described in ${all[all.len() / 2] / 1000} µs, the slowest of ${all.len()} in ${all[all.len() - 1] / 1000} µs, the last roll in ${done / 1000} µs")
+            }
+            continue
+        }
+        // Everything stands still: time for a picture, or for the next step.
+        if !shot.is_empty() {
+            let ok = false
+            let _ = r.with_window(ui.app.MAIN) { mut w => ok = w.screenshot(shot) }
+            if !ok { return 3 }
+            shot = ""
+        }
+        if tabs > 0 {
+            tabs -= 1
+            let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(ui.engine.EV_KEY, 0, 9, 48) }
+            turns = 2
+            r.invalidate(ui.app.MAIN)
+            continue
+        }
+        if at_step >= how.steps.len() { return 0 }
+        let next = how.steps[at_step].clone()
+        at_step += 1
+        if next.starts_with("shot=") { shot = next[5..].clone() } else if next.starts_with("focus=") {
+            // As many presses on Tab, each after what the one before it did.
+            tabs = std.num.parse_u64(next[6..]) ?? 1
+        } else if next == "time" {
+            rolls = 200
+            let _ = took.with { mut x => x.clear() }
+        } else {
+            told = next.clone()
+            let ok = r.send(mut s, ui.app.MAIN, .Nothing) { mut s, move _m, mut c => if !step(mut s, next, mut c) { told = "" } }
+            if !ok || told.is_empty() {
+                std.sys.Stdio.eprintln("no such step: $next")
+                return 4
+            }
+            if s.jobs.is_empty() { s.arrange() }
+        }
+        turns = 2
+        r.invalidate(ui.app.MAIN)
+    }
+    if real { let _ = disk.try_send(.SaveDesk(s.desk_text())) }
+    if s.new_size() is .Some(x) { let _ = disk.try_send(.SaveSize(x.text())) }
+    if real && s.again && !app.is_empty() { codeblood.updates.open_again(app, std.sys.Process.pid().to_u64()) }
+    0
+}
+
+/// Rolls to what the keyboard went to since `was`, unless it stands well in sight. It comes high up, so that what is after it is seen
+/// too: Tab only goes to what is in sight. Where the keyboard is now, and whether anything was rolled.
+priv fn follow(mut w: ui.Scene<Msg>, was: ui.Id) -> (ui.Id, bool) needs { ui.WindowHost } {
+    let id = w.focused()
+    if id == was || id.is_none() || !w.focus_visible() { return (id, false) }
+    let at = w.rect_of(id) ?? return (id, false)
+    let of = ui.Id.none()
+    {
+        let d = w.slab.v.decl
+        let i = (d.find(id) ?? return (id, false)).to_u64()
+        for k in 0..i { if d.kind[k] is .Scroll && d.end[k].to_u64() > i { of = d.id[k] } }
+    }
+    let room = w.rect_of(of) ?? return (id, false)
+    if at.h > room.h * 0.5 || at.y >= room.y + 8.0 && at.y + at.h <= room.y + room.h * 0.7 { return (id, false) }
+    let y = std.f32.max(w.scroll_of(of) + at.y - room.y - room.h * 0.35, 0.0)
+    (id, w.set_host_scroll(of, y, .Settled, ui.WindowHost.now_ns()))
+}
+
+/// Hands the terminals what was typed, and the window what they wrote. Whether it looks different, and in how many
+/// milliseconds they want to be looked after again.
+priv fn terminals(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut terms: codeblood.term.Terms, home: str) -> (bool, Option<u64>) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let root = if s.term_seen() { s.project.clone() } else { "" }
+    let room = s.term_room()
+    let (w, h) = (room.w, room.h - s.term_head())
+    let size = s.look.code_size.to_f32()
+    let fit = codeblood.term.Fit { cell: s.cell, row: std.f32.round(size * 1.4), size, face: MONO, icons: ICONS, theme: s.look.theme }
+    let wishes: Vec<codeblood.term.Wish> = []
+    let moved = false
+    if !root.is_empty() && !terms.has(root) {
+        if terms.is_empty() { codeblood.agent.set_up(home) }
+        let wrong = terms.start(root, own_shell(), shell_env(home, root), w, h, fit)
+        moved = true
+        if !wrong.is_empty() {
+            s.fault(wrong)
+            wishes.push(.Ended(root.clone()))
+        } else { tell(mut r, mut s, .TermReady) }
+    }
+    for k in std.mem.replace(mut s.term_in, []) {
+        match k {
+            .Keys(x) => wishes.append_move(terms.put(root, x, s.clock))
+            .Clear => terms.clear(root, s.clock)
+        }
+    }
+    if terms.fit(root, w, h, fit, s.term_held && s.focused, s.clock) { moved = true }
+    let (fresh, more) = terms.turn(root, s.clock)
+    wishes.append_move(move more)
+    for x in wishes { tell(mut r, mut s, .TermWish(x.clone())) }
+    let soon: Option<u64> = if terms.due(root, s.clock) is .Some(t) { .Some(std.num.clamp((if t > s.clock { t - s.clock } else { 0 }) / 1_000_000, 4, 1000)) } else { .None }
+    (moved || fresh, soon)
+}
+/// Keeps the places that the shell of this person finds programs in. They are "" when it doesn't tell, and then the old ones stay.
+priv fn keep_path(home: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let path = codeblood.tools.path_of_shell(own_shell(), std.sys.Env.var_non_empty("HOME") ?? "/")
+    if !path.is_empty() { codeblood.own.keep(home, .Path, path) }
+    path
+}
+priv fn own_shell() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("SHELL") is .Some(x) { return x }
+    for x in ["/bin/zsh", "/bin/bash"] { if std.sys.Fs.exists(x) ?? false { return x.clone() } }
+    "/bin/sh"
+}
+priv fn shell_env(home: str, root: str) -> Vec<(str, str)> needs { std.sys.Env } {
+    let out: Vec<(str, str)> = [("TERM_PROGRAM", "codeblood")]
+    out.append_move(codeblood.agent.env(home, root, std.sys.Env.var("PATH") ?? "/usr/bin:/bin", std.sys.Env.var("ZDOTDIR") ?? ""))
+    // From the Dock no language is set, and then a shell on a Mac takes å for two signs.
+    if std.os.macos() && ["LC_ALL", "LC_CTYPE", "LANG"].all({ x => std.sys.Env.var_non_empty(x).is_none() }) { out.push(("LC_CTYPE", "UTF-8")) }
+    out
+}
+
+/// What the window counts a place in: parts of a point.
+priv const PLACE: f32 = 16.0
+priv fn tell(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, move m: Msg) needs { ui.WindowHost } { let _ = r.send(mut s, ui.app.MAIN, move m) { mut s, move m, mut c => on(mut s, move m, mut c) } }
+
+/// How often the window looks what Claude Code told in the terminals, and turns the spinner.
+priv const LISTEN_NS: u64 = 250_000_000
+priv const SPIN_NS: u64 = 125_000_000
+
+/// Ten letters, to see how wide one is.
+priv const TEN: str = "0000000000"
+
+priv fn dress(mut w: ui.Window, l: codeblood.look.Look) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let dir = fonts_dir()
+    if !w.font(ICONS, "$dir/nerd-symbols.ttf", 0) { std.sys.Stdio.eprintln("font not loaded: nerd-symbols") }
+    for (face, weight, file) in [(REGULAR, 0u8, "geist-regular"), (MEDIUM, 1, "geist-medium"), (HALF, 2, "geist-half"), (MONO, 0, "geist-mono-regular"), (ITALIC, 0, "geist-italic"), (MEDIUM_ITALIC, 1, "geist-medium-italic")] {
+        if if face == MONO { own(mut w, face, l.code_font, weight) } else { face != ITALIC && face != MEDIUM_ITALIC && own(mut w, face, l.app_font, weight) } { continue }
+        if !w.font(face, "$dir/$file.ttf", weight) { std.sys.Stdio.eprintln("font not loaded: $file") }
+    }
+}
+/// Whether a font of this computer was wanted and found.
+priv fn own(mut w: ui.Window, face: u8, family: str, weight: u8) -> bool needs { ui.WindowHost } { family != codeblood.look.OWN && w.font(face, family, weight) }
+/// Beside the program, in a Mac app among its resources, or in the project folder.
+priv fn fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
+    let me = codeblood.patch.dir_of(std.sys.Process.self_path() ?? "")
+    for x in ["$me/fonts", "$me/../Resources/fonts"] { if std.sys.Fs.exists(x) ?? false { return x.clone() } }
+    "fonts"
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, Bell, Top, pty.PtySys, std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        let how = start_of(std.os.args())
+        if how.shots { return run(how) }
+        let home = codeblood.own.home()
+        let _ = (try std.sys.Fs.make_dir_all(home)).ok()
+        if how.asks { codeblood.own.keep(home, .Path, std.sys.Env.var("PATH") ?? "") }
+        if !how.words.is_empty() { codeblood.own.ask(home, codeblood.own.Ask { cwd: std.sys.Env.var_non_empty("PWD") ?? "/", words: how.words.clone() }) }
+        if how.asks { return 0 }
+        // One window is enough: the one that is there finds what was asked for.
+        let lock = (try std.sys.Fs.try_lock_path(codeblood.own.lock_path(home))).ok() ?? {
+            std.sys.Stdio.eprintln("${codeblood.look.NAME} can't write in $home")
+            return 1
+        }
+        match move lock {
+            .None => 0
+            .Some(x) => {
+                let room = Top.room()
+                how.size = codeblood.own.size_from(codeblood.own.read(home, .Size), if room == 0 { .None } else { .Some(codeblood.own.Size { w: (room >> 32).to_f32(), h: (room & 0xFFFFFFFF).to_f32() }) })
+                let out = run(how)
+                x.release()
+                out
+            }
+        }
+    }
+}

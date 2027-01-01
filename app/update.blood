@@ -1,0 +1,53 @@
+/// New versions of Codeblood: the window looks for them by itself, says so in a box, and is only ever opened again when it is asked to.
+namespace codeblood
+
+/// How long until it looks again, and how long when that failed: the computer may have been without a network.
+const LOOK_NS: u64 = 3 * 3600 * 1_000_000_000
+const LOOK_SOON_NS: u64 = 600 * 1_000_000_000
+
+fn State.look_for_update(mut s: State) {
+    if s.version.is_empty() || s.clock < s.look_at { return }
+    s.look_at = s.clock + LOOK_NS
+    s.lookup = .Busy
+    s.jobs.push(.Latest { asked: false })
+}
+
+/// What is found stands on a page of the settings. When that is open nothing else has to say it.
+fn State.shows_updates(s: State) -> bool { s.settings == .Some(.Updates) }
+
+/// What was found is said once. It comes back when it is asked for, or when there is a newer one still.
+fn State.heard_latest(mut s: State, all: Vec<codeblood.updates.Release>, problem: str, asked: bool) {
+    let tells = asked && !s.shows_updates()
+    s.lookup = if problem.is_empty() { .Done { at: s.clock } } else { .Failed { why: problem.clone() } }
+    if !problem.is_empty() {
+        s.look_at = std.num.min(s.look_at, s.clock + LOOK_SOON_NS)
+        if tells { s.fault(problem) }
+        return
+    }
+    let version = s.version.clone()
+    let what: Vec<str> = []
+    for r in all { if codeblood.updates.is_after(r.version, s.version) {
+        if codeblood.updates.is_after(r.version, version) { version = r.version.clone() }
+        what.append_cloned(r.what)
+    } }
+    if version == s.version {
+        if tells { s.say("${codeblood.look.NAME} $version is the latest version") }
+        return
+    }
+    let old = std.mem.replace(mut s.offer, .None)
+    if old is .Some(o) { if o.version == version || o.step is .Fetching {
+        s.offer = .Some(Offer { shown: o.shown || tells, ..o })
+        return
+    } }
+    s.offer = .Some(Offer { version, what, shown: !s.shows_updates() })
+}
+
+fn State.install(mut s: State) {
+    let o = std.mem.replace(mut s.offer, .None) ?? return
+    if o.step is .Found { s.jobs.push(.Update) }
+    s.offer = .Some(Offer { step: if o.step is .Found { .Fetching } else { o.step }, problem: "", ..o })
+}
+fn State.installed(mut s: State, done: bool, words: str) {
+    let o = std.mem.replace(mut s.offer, .None) ?? return
+    s.offer = .Some(Offer { step: if done { .Ready } else { .Found }, problem: if done { "" } else { words.clone() }, shown: true, ..o })
+}

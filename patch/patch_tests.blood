@@ -1,0 +1,166 @@
+/// Reading diffs, only through the way in.
+namespace codeblood.patch
+
+const TWO: str = """
+diff --git a/src/a.ts b/src/a.ts
+index 111..222 100644
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -10,4 +10,5 @@ function run() {
+ const a = 1
+-const limit = 10
++const limit = 20
++const more = true
+ done()
+ }
+diff --git a/old name.txt b/new name.txt
+similarity index 100%
+rename from old name.txt
+rename to new name.txt
+diff --git a/logo.png b/logo.png
+new file mode 100644
+index 000..333
+Binary files /dev/null and b/logo.png differ
+"""
+
+test "a diff becomes files with numbers, pairs and counts" {
+    let fs = parse(TWO)
+    assert fs.len() == 3
+    let f = fs[0]
+    assert f.path == "src/a.ts" && f.added == 2 && f.gone == 1 && !f.tail
+    assert f.hunks.len() == 1 && f.hunks[0].hidden == 9 && f.hunks[0].about == "function run() {"
+    assert f.lines.len() == 6
+    assert f.lines[1].old == 11 && f.lines[1].new == 0 && f.lines[2].new == 11 && f.lines[3].new == 12
+    assert f.lines[1].mate == 2 && f.lines[2].mate == 1 && f.lines[3].mate == NONE
+    assert f.lines[2].text[f.lines[2].from..f.lines[2].to] == "20"
+    assert f.lines[0].runs.len() > 1
+}
+
+test "renames and binary files need no lines" {
+    let fs = parse(TWO)
+    assert fs[1].path == "new name.txt" && fs[1].status == .Renamed("old name.txt") && fs[1].lines.is_empty()
+    assert fs[2].path == "logo.png" && fs[2].binary && fs[2].status == .Added
+}
+
+test "a removed line that looks like a header stays a line" {
+    let f = parse("diff --git a/x.sql b/x.sql\n--- a/x.sql\n+++ b/x.sql\n@@ -1,2 +1 @@\n--- old comment\n keep\n")
+    assert f.len() == 1 && f[0].path == "x.sql" && f[0].lines[0].text == "-- old comment" && f[0].gone == 1
+}
+
+test "the print follows the content and not the names of the blobs" {
+    let a = parse(TWO)[0].print
+    assert parse(TWO.replace("111..222", "111..999"))[0].print == a
+    assert parse(TWO.replace("limit = 20", "limit = 30"))[0].print != a
+}
+
+test "hidden lines come in before, between and after" {
+    let now = ""
+    for i in 1..=30u64 { now.push(if i == 10 { "new ten\n" } else if i == 20 { "new twenty\n" } else { "line $i\n" }) }
+    let f = parse("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -9,3 +9,3 @@\n line 9\n-ten\n+new ten\n line 11\n@@ -19,5 +19,5 @@\n line 19\n-twenty\n+new twenty\n line 21\n line 22\n line 23\n")[0].clone()
+    assert f.hunks[0].hidden == 8 && f.hunks[1].hidden == 7
+    f.reveal(1, now)
+    assert f.hunks[1].hidden == 0 && f.lines[f.hunks[1].from].text == "line 12" && f.lines[f.hunks[1].from].old == 12
+    f.reveal(0, now)
+    assert f.lines[0].text == "line 1" && f.lines[0].new == 1
+    f.reveal(2, now)
+    assert !f.tail && f.lines[f.lines.len() - 1].text == "line 30"
+    // Every line of the file is there once.
+    let n: u64 = 0
+    for l in f.lines { if l.new != 0 {
+        n += 1
+        assert l.new == n
+    } }
+    assert n == 30
+}
+
+test "new files and whole files" {
+    let f = untracked("a/b.rs", .Some("fn a() {}\n\tb\n"))
+    assert f.added == 2 && f.lines[1].text == "\tb" && f.lines[1].cols == 5 && f.status == .Added
+    assert whole("x", .Some("a\nb")).lines.len() == 2 && whole("x", .Some("")).lines.is_empty()
+    assert untracked("x.bin", .None).binary
+}
+
+test "tabs reach the next stop" {
+    for (raw, want) in [("\t\tx", 9u64), ("a\tb", 5), ("\ta\tb", 9), ("abcd\te", 9), ("å\tb", 5)] { assert whole("x", .Some(raw.clone())).lines[0].cols == want }
+    assert between_cols("a\tåb", 1, 4) == 4 && byte_at("a\tåb", 4) == 2 && byte_at("a\tåb", 2) == 1 && byte_at("a\tåb", 4, 1) == 4
+}
+
+test "what tools made is known by its name" {
+    assert is_generated("package-lock.json") && is_generated("a/dist/x.js") && is_generated("t/__snapshots__/a.snap")
+    assert !is_generated("src/lock.ts") && !is_generated("distance/a.ts")
+}
+
+test "two texts are compared without Git" {
+    let f = between("a b.ts", "one\ntwo\n", "one\n2\n") ?? whole("", .None)
+    assert f.path == "a b.ts" && f.added == 1 && f.gone == 1
+    assert between("a", "x", "x").is_none()
+}
+
+test "a rename where the middle is inside a letter, and names between quotes" {
+    let all = parse("diff --git a/åååååå.txt b/x.txt\nsimilarity index 100%\nrename from åååååå.txt\nrename to x.txt\n")
+    assert all.len() == 1 && all[0].path == "x.txt"
+    let b = parse("diff --git \"a/data/a/\\\\t\\\".bin\" \"b/data/a/\\\\t\\\".bin\"\nBinary files a and b differ\n")
+    assert b[0].path == "data/a/\\t\".bin"
+}
+
+test "a file in conflict is listed" {
+    let all = parse("diff --cc a.txt\nindex 1,2..0\n--- a/a.txt\n+++ b/a.txt\n@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +a\n++=======\n+ b\n++>>>>>>> x\ndiff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1 +1 @@\n-x\n+y\n")
+    assert [f.path.clone() for f in all] == ["a.txt", "b"] && all[0].conflict && !all[1].tail
+}
+
+test "a file that is written in looks as if it was read anew" {
+    let rows: Vec<str> = ["let a = 1", "/* b", "c */ d()", "\t\"å\"", "e", ""]
+    let f = whole("x.ts", .Some(std.text.join(rows, "\n")))
+    let next: Vec<Vec<str>> = [
+        ["let a = 12", "/* b", "c */ d()", "\t\"å\"", "e", ""],
+        ["let a = 12", "/* b", "", "c d()", "\t\"å\"", "e", ""],
+        ["let a = 12", "b", "", "c d()", "\t\"å\"", "e"],
+        ["e"], [""], ["x", ""], ["x", "x", "x"], ["x", "x"], ["`a", "x", "x"]
+    ]
+    for n in next {
+        f.rewrite(n)
+        let want = whole("x.ts", .Some(std.text.join(n, "\n")))
+        assert f.lines == want.lines && f.hunks == want.hunks
+    }
+}
+
+test "what begins in the middle of a comment is coloured as one, on both sides" {
+    let lines: Vec<str> = ["/**", " one", " two", " three", " four", " five", " const old = 1", " six", " seven", " eight", " */", "const a = 1"]
+    let old = std.text.join(lines, "\n")
+    let new = old.replace("const old", "const new")
+    let f = between("a.ts", old, new) ?? FileDiff { path: "", status: .Modified }
+    assert f.hunks[0].hidden == 3
+    for l in f.lines { assert l.runs.all({ r => r.tone is .Comment || r.tone is .Space }) }
+    // The rest of the file is shown, and is no comment any more.
+    f.reveal(1, new)
+    assert f.lines[f.lines.len() - 1].runs[0].tone is .Keyword
+}
+
+test "Markdown in the middle of a fence is coloured as the code there, also while it is written" {
+    let lines: Vec<str> = ["# a", "```ts", "one()", "two()", "three()", "four()", "// old", "five()", "```", "# b"]
+    let old = std.text.join(lines, "\n")
+    let new = old.replace("// old", "// new")
+    let f = between("a.md", old, new) ?? FileDiff { path: "", status: .Modified }
+    assert f.hunks[0].hidden == 3
+    for l in f.lines { if l.text.starts_with("//") { assert l.runs.all({ r => r.tone is .Comment }) } }
+    let g = whole("a.md", .Some(old))
+    for n in [lines.clone(), ["# a", "one()", "```", "# b"], ["---", "a: 1", "---", "# b"], ["", "---", "a: 1", "---", "# b"]] {
+        g.rewrite(n)
+        assert g.lines == whole("a.md", .Some(std.text.join(n, "\n"))).lines
+    }
+}
+
+test "a file is the same one whether or not another follows it" {
+    let one = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n"
+    let two = one.replace("a/a", "a/b").replace("b/a", "b/b")
+    assert parse(one)[0].print == parse("$one$two")[0].print
+    assert parse(two)[0].print == parse("$one$two")[1].print
+}
+
+test "the two sides of a conflict are told apart" {
+    let f = whole("a.ts", .Some("a\n<<<<<<< HEAD\none\n||||||| base\nwas\n=======\ntwo\n>>>>>>> tax\nz"))
+    assert f.clashes && [l.clash for l in f.lines] == [Clash.No, .Mark, .Ours, .Mark, .Mark, .Mark, .Theirs, .Mark, .No]
+    f.rewrite(["a", "one", "z"])
+    assert !f.clashes && f.lines.all({ l => l.clash is .No })
+    assert !whole("a.md", .Some("<<<<<<< is a mark\nof Git")).clashes
+}

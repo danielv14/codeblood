@@ -1,0 +1,177 @@
+/// Pictures in the window: which are in sight, which of them have to be fetched, and how much room each takes.
+namespace codeblood
+
+@derive(Copy)
+pub struct Size { pub w: f32, pub h: f32 }
+/// What is known of a picture. Its pixels are with the window, which knows them as `id`. `why`: it can't be shown. `cost`: how much
+/// memory it takes there. `missed`: when it couldn't be fetched.
+pub struct Hung { pub id: ui.ImageId = ui.ImageId.none(), pub size: Size = Size { w: 0.0, h: 0.0 }, pub clear: bool = false, pub mute: bool = false, pub bytes: u64 = 0, pub cost: u64 = 0, pub stamp: str = "", pub why: str = "", pub busy: bool = false, pub missed: u64 = 0 }
+
+/// More than this isn't kept, but for what is in sight.
+const HUNG_MOST: u64 = 300_000_000
+/// Nor more than this even then.
+const SEEN_MOST: u64 = 600_000_000
+/// A text with more pictures than this has the rest as links.
+const PAPER_PICTURES: u64 = 40
+/// How high a picture is among the changes at most, before the letters of the program grow.
+const PICTURE_H: f32 = 420.0
+/// So long until GitHub is asked again for one that it didn't send.
+const MISSED_NS: u64 = 60_000_000_000
+
+/// Only once its size is known, or why it isn't shown.
+pub fn State.picture(s: State, p: codeblood.picture.Place) -> Option<Hung> {
+    let x = s.pictures.get_cloned(p) ?? return .None
+    if x.size.w > 0.0 || !x.why.is_empty() { .Some(x) } else { .None }
+}
+/// One that a file shows by itself, with or without the preview.
+pub fn Goal.is_picture(g: Goal) -> bool { !g.path.is_empty() && codeblood.picture.is_picture(g.path) && (g.shown || !codeblood.picture.is_drawn(g.path)) }
+pub fn Goal.picture(g: Goal) -> codeblood.picture.Place { .File { root: g.root.clone(), at: g.at(), path: g.path.clone() } }
+/// A text that can be shown as it is meant to look.
+pub fn has_preview(path: str) -> bool { is_markdown(path) || codeblood.picture.is_drawn(path) }
+
+/// The old and the new picture of a changed file, with whether it is the old one. Empty when it isn't one.
+pub fn View.sides(v: View, f: codeblood.patch.FileDiff) -> Vec<(bool, codeblood.picture.Place)> {
+    let .Some(r) = v.review else { return [] }
+    if !f.binary || f.conflict || !codeblood.picture.is_picture(f.path) { return [] }
+    let out: Vec<(bool, codeblood.picture.Place)> = []
+    if !(f.status is .Added) { out.push((true, .File { root: r.root.clone(), at: r.from.clone(), path: if f.status is .Renamed(was) { was.clone() } else { f.path.clone() } })) }
+    if !(f.status is .Deleted) { out.push((false, .File { root: r.root.clone(), at: r.to.clone(), path: f.path.clone() })) }
+    out
+}
+/// How large a picture is in some room. It never grows.
+pub fn fitted(x: Size, w: f32, h: f32) -> Size {
+    let by = std.f32.min(std.f32.min(w / x.w, h / x.h), 1.0)
+    Size { w: std.f32.max(std.f32.round(x.w * by), 1.0), h: std.f32.max(std.f32.round(x.h * by), 1.0) }
+}
+/// How wide each of `n` pictures beside each other can be in a review.
+pub fn State.picture_w(s: State, v: View, n: u64) -> f32 { std.f32.max((v.w - s.z(18.0) * (n + 1).to_f32() - RULER) / std.num.max(n, 1).to_f32(), 20.0) }
+/// How much of the height goes to what stands around them.
+pub fn State.picture_rim(s: State, w: f32) -> f32 { s.picture_top(w) + s.z(16.0) }
+/// The words over them take two rows where one is too short. `w`: how wide each has room to be.
+pub fn State.picture_top(s: State, w: f32) -> f32 { s.z(if s.picture_slim(w) { 52.0 } else { 32.0 }) }
+pub fn State.picture_slim(s: State, w: f32) -> bool { w < s.z(210.0) }
+/// How large one is shown in a review: as much smaller as the other one of that file, so that one sees which is the larger.
+pub fn State.picture_fit(s: State, v: View, f: codeblood.patch.FileDiff, x: Size) -> Size {
+    let all = v.sides(f)
+    let w = s.picture_w(v, all.len())
+    let by = 1.0f32
+    for (_, p) in all { if s.picture(p) is .Some(k) { if k.size.w > 0.0 && k.size.h > 0.0 { by = std.f32.min(by, std.f32.min(w / k.size.w, s.z(PICTURE_H) / k.size.h)) } } }
+    fitted(x, x.w * by, x.h * by)
+}
+fn State.picture_rows(s: State, v: View, f: codeblood.patch.FileDiff) -> u64 {
+    let all = v.sides(f)
+    if all.is_empty() { return 0 }
+    // Until it is known, about as much as most of them take.
+    let high = 0.0f32
+    for (_, p) in all { high = std.f32.max(high, if s.picture(p) is .Some(x) { if x.size.w > 0.0 { s.picture_fit(v, f, x.size).h } else { 0.0 } } else { s.z(160.0) }) }
+    std.f32.ceil((high + s.picture_rim(s.picture_w(v, all.len()))) / s.row()).to_u64()
+}
+
+/// The pictures that are in sight in a view, or will be when it is rolled a little.
+fn State.places_in(s: State, i: u64) -> Vec<codeblood.picture.Place> {
+    let v = s.views[i]
+    if v.goal.is_picture() { return [v.goal.picture()] }
+    let out: Vec<codeblood.picture.Place> = []
+    for p in v.paper {
+        for b in p.bits { if b.picture is .Some(x) { out.push(x.clone()) } }
+        if p.kind is .Table { rows } { for r in rows { for c in r { for b in c { if b.picture is .Some(x) { out.push(x.clone()) } } } } }
+    }
+    out.truncate(PAPER_PICTURES)
+    if !v.goal.path.is_empty() { return out }
+    let from = (std.f32.max(v.top - v.h, 0.0) / s.row()).to_u64()
+    let file = codeblood.patch.NONE
+    for n in from..std.num.min(from + (v.h * 3.0 / s.row()).to_u64(), v.page.rows.len()) {
+        let r = v.page.rows[n]
+        if !(r.kind is .Picture) || r.file == file { continue }
+        file = r.file
+        for (_, p) in v.sides(v.list[file]) { out.push(p.clone()) }
+    }
+    out
+}
+/// Fetches what a view needs, when it is in sight. `again`: also what is here already, if it may be another one now.
+fn State.look_for(mut s: State, i: u64, again: bool) {
+    let id = s.views[i].id
+    if !s.layout.panes().any({ p => p.shown() == .Some(id) }) { return }
+    for p in s.places_in(i) {
+        let x = s.pictures.get_cloned(p) ?? Hung {}
+        if x.busy { continue }
+        if !x.stamp.is_empty() || !x.why.is_empty() {
+            if !again { continue }
+            // What has an address on GitHub stays as it is.
+            if p is .Web(_) && (x.why.is_empty() || s.clock < x.missed + MISSED_NS) { continue }
+        }
+        x.busy = true
+        s.jobs.push(.Picture { place: p.clone(), known: x.stamp.clone() })
+        s.pictures.insert(p.clone(), x)
+    }
+}
+fn State.take_picture(mut s: State, place: codeblood.picture.Place, move got: codeblood.picture.Got) {
+    let old = s.pictures.get_cloned(place) ?? Hung {}
+    let new = match move got {
+        .Same => {
+            s.pictures.insert(place.clone(), Hung { busy: false, ..old })
+            return
+        }
+        .Not { why, stamp } => {
+            if !old.id.is_none() { s.dropped.push(old.id) }
+            Hung { why, stamp, missed: s.clock }
+        }
+        .Here { picture: x, stamp } => {
+            let now = Hung { id: old.id, size: Size { w: x.w.to_f32(), h: x.h.to_f32() }, clear: x.clear, mute: x.mute, bytes: x.bytes, cost: x.pixels.len(), stamp }
+            s.pixels.push((place.clone(), x))
+            now
+        }
+    }
+    let other = old.size.w != new.size.w || old.size.h != new.size.h || old.why != new.why
+    s.pictures.insert(place.clone(), new)
+    if s.drop_pictures() > SEEN_MOST { if s.pictures.get_cloned(place) is .Some(x) { if x.cost > 0 {
+        s.forget_pixels([place.clone()])
+        s.pictures.insert(place.clone(), Hung { why: "There are too many large ones here", stamp: x.stamp, missed: s.clock })
+        other = true
+    } } }
+    if !other { return }
+    // Also where it isn't in sight: the rows after it would stand over it when it is.
+    for i in 0..s.views.len() { if s.views[i].goal.path.is_empty() {
+        let v = s.views[i]
+        if v.list.any({ f => v.sides(f).any({ x => x.1 == place }) }) { s.lay(i) }
+    } }
+}
+/// The window has the pixels now.
+pub fn State.hang(mut s: State, place: codeblood.picture.Place, id: ui.ImageId) { if s.pictures.get_cloned(place) is .Some(x) { s.pictures.insert(place.clone(), Hung { id, ..x }) } else { s.dropped.push(id) } }
+priv fn State.forget_pixels(mut s: State, gone: Vec<codeblood.picture.Place>) {
+    for p in gone { if s.pictures.remove(p) is .Some(x) { if !x.id.is_none() { s.dropped.push(x.id) } } }
+    let all = std.mem.replace(mut s.pixels, [])
+    for (q, x) in move all { if !gone.contains(q) { s.pixels.push((q, x)) } }
+}
+/// Gives back the memory of those that nobody sees, when it is much. They are fetched again when they are come back to. Says how
+/// much is taken after that.
+priv fn State.drop_pictures(mut s: State) -> u64 {
+    let all: Vec<(codeblood.picture.Place, u64)> = []
+    let cost: u64 = 0
+    s.pictures.for_each { p, x =>
+        cost += x.cost
+        if x.cost > 0 && !x.busy { all.push((p.clone(), x.cost)) }
+    }
+    if cost <= HUNG_MOST { return cost }
+    let seen: Vec<codeblood.picture.Place> = []
+    for i in 0..s.views.len() {
+        let id = s.views[i].id
+        if s.layout.panes().any({ p => p.shown() == .Some(id) }) { seen.append_move(s.places_in(i)) }
+    }
+    let gone: Vec<codeblood.picture.Place> = []
+    for (p, n) in all {
+        if cost <= HUNG_MOST { break }
+        if seen.contains(p) { continue }
+        cost -= n
+        gone.push(p.clone())
+    }
+    s.forget_pixels(gone)
+    cost
+}
+
+/// How large it is, as "1280 × 720  ·  34 kB".
+pub fn Hung.told(x: Hung) -> str {
+    let n = x.bytes
+    let size = if n < 1000 { "$n bytes" } else if n < 1_000_000 { "${(n + 500) / 1000} kB" } else { "${n / 1_000_000}.${n % 1_000_000 / 100_000} MB" }
+    "${x.size.w.to_u64()} × ${x.size.h.to_u64()}  ·  $size${if x.mute { "  ·  its text isn't drawn here" } else { "" }}"
+}

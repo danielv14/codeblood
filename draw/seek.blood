@@ -1,0 +1,38 @@
+/// The field for the search in a page, over the code at its top right.
+namespace codeblood
+
+fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
+    let w = std.f32.min(s.z(430.0), x.w - s.map_w(x) - 24.0)
+    let h = s.z(38.0)
+    let (left, top) = (x.w - s.map_w(x) - w - 20.0, s.row() * 2.0 + s.z(8.0))
+    v.col("seek", ui.Box { w: px(left + w), h: px(top + h), pad: corner(left, top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("in", ui.Box { w: px(w), h: px(h), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.45), blocks_input: true }) }) { v =>
+            let high = s.z(30.0)
+            sign(mut v, look, s, "i", .Search, 18.0, 14.0, FAINT)
+            v.field("f", "Search on this page", k.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, k.text.is_empty()) }) { move t => .SeekText(t) }
+            v.on_key(.Enter, ui.Mods {}, .SeekNext(true))
+            v.on_key(.Enter, ui.Mods { shift: true }, .SeekNext(false))
+            v.on_key(.Escape, ui.Mods {}, .SeekEnd)
+            if !k.text.is_empty() { word(mut v, "n", if k.hits.is_empty() { "None" } else { "${k.at + 1} of ${k.hits.len()}" }, type_of(s, 12.0, REGULAR, if k.hits.is_empty() { GONE } else { DIM })) }
+            draw_match(mut v, s)
+            if k.hits.is_empty() {
+                // There is nowhere to go.
+                for (key, what) in [("up", Sign.Up), ("down", .Down)] { sign(mut v, look, s, key, what, 24.0, 13.0, OUT) }
+            } else {
+                icon(mut v, look, s, "up", .Up, "Previous", .SeekNext(false), 13.0, 24.0, "⇧Enter")
+                icon(mut v, look, s, "down", .Down, "Next", .SeekNext(true), 13.0, 24.0, "Enter")
+            }
+            icon(mut v, look, s, "x", .Close, "Close the search", .SeekEnd, 11.0)
+        }
+    }
+}
+
+/// How the words that are searched for have to be met, on a page and in the project.
+fn draw_match(mut v: ui.View<Msg>, s: State) {
+    let how = s.match_
+    for (key, label, tip, on, msg) in [("case", "Aa", "Capitals count", how.capitals, Msg.SeekHow(Match { capitals: !how.capitals, whole: how.whole })), ("whole", "Word", "Only whole words", how.whole, .SeekHow(Match { capitals: how.capitals, whole: !how.whole }))] {
+        button(mut v, s, key, label, msg.clone(), Look_ { on, quiet: !on, rgb: FAINT })
+        v.describe_label(tip)
+        hinted(mut v, s, tip)
+    }
+}

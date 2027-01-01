@@ -1,0 +1,120 @@
+/// The terminal of the worktree that one is in: when it is open, who has the keyboard, and where its wishes go. The shells
+/// themselves are in `term/`, and belong to the window loop.
+namespace codeblood
+
+/// The number of its tab, where views have theirs. It is a view of nothing, and there is one at most.
+pub const TERM_TAB: u64 = 0xffff_ffff
+
+pub enum TermIn { Keys(ui.terminal.PaneInput), Clear }
+
+pub fn term_id() -> ui.Id { ui.key("window").child("term").child("all").child("in").child("keys").child("b") }
+
+fn State.term_turn(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.project.is_empty() {
+        s.say("Open a repository first")
+        return
+    }
+    if s.term && s.term_held {
+        s.term_hide(mut c)
+        return
+    }
+    if !s.term {
+        s.term = true
+        if s.look.term_tab { s.term_dock() }
+        s.arrange()
+    }
+    if s.term_docked() { s.front(TERM_TAB) }
+    s.finder = .None
+    s.settings = .None
+    s.send_held = false
+    s.verdicts = false
+    s.term_held = true
+    c.focus(term_id())
+}
+fn State.term_hide(mut s: State, mut c: ui.Cmds<Msg>) {
+    if !s.term { return }
+    s.term = false
+    s.term_held = false
+    s.term_back = false
+    s.layout.close(TERM_TAB)
+    s.arrange()
+    s.type_into(mut c)
+}
+pub fn State.term_docked(s: State) -> bool { s.layout.pane_of(TERM_TAB).is_some() }
+/// It is open, and no other tab is before it.
+pub fn State.term_seen(s: State) -> bool { s.term && (if s.layout.pane_of(TERM_TAB) is .Some(p) { p.shown() == .Some(TERM_TAB) } else { true }) }
+/// Beside the code. The pane of the code stays the one where files are opened.
+priv fn State.term_dock(mut s: State) {
+    let was = s.layout.focus
+    s.layout.put(TERM_TAB, was, .Right)
+    s.layout.focus = was
+}
+fn State.term_move(mut s: State, mut c: ui.Cmds<Msg>) {
+    let tab = !s.term_docked()
+    if tab { if s.term { s.term_dock() } } else { s.layout.close(TERM_TAB) }
+    s.term_keep(tab)
+    s.arrange()
+    if !s.term { s.term_turn(mut c) } else {
+        s.term_held = true
+        s.type_into(mut c)
+    }
+}
+/// The next one opens where this one was put.
+fn State.term_keep(mut s: State, tab: bool) { if s.look.term_tab != tab { s.set_look(codeblood.look.Look { term_tab: tab, ..s.look.clone() }) } }
+/// A pane with nothing but the terminal isn't one to read in: another one has the keys of the code, `was` if that can be.
+fn State.settle(mut s: State, was: u64) {
+    if s.layout.focused().tabs != [TERM_TAB] { return }
+    let to: Option<u64> = .None
+    for p in s.layout.panes() { if p.tabs != [TERM_TAB] && (to.is_none() || p.id == was) { to = .Some(p.id) } }
+    if to is .Some(id) { s.layout.focus = id }
+}
+fn State.term_wheel(mut s: State, dy: f32, col: u64, row: u64, x: f32, y: f32, mods: vt.KeyMods) {
+    // Down is on in the page, but back for the terminal.
+    s.term_roll -= dy / s.row()
+    let n = std.f32.trunc(s.term_roll)
+    if n == 0.0 { return }
+    s.term_roll -= n
+    s.term_in.push(.Keys(.Scroll { delta_lines: n.to_i64(), mods, col, row, x_pt: x, y_pt: y }))
+}
+
+fn State.term_wish(mut s: State, move w: codeblood.term.Wish, mut c: ui.Cmds<Msg>) {
+    match move w {
+        .Copy(t) => s.copied = t
+        .Paste => s.paste = true
+        .Browse(url) => if url.starts_with("https://") || url.starts_with("http://") { s.jobs.push(.Browse(url)) }
+        .Open { path, line, col } => {
+            let p = within(path, s.project) ?? {
+                s.say("$path is not in this worktree")
+                return
+            }
+            s.keep_spot()
+            s.visit(Goal { root: s.project.clone(), path: p, line, col }, true, .None)
+            s.term_held = false
+            s.type_into(mut c)
+        }
+        .Ended(root) => {
+            if root == s.project { s.term_hide(mut c) }
+            s.shells = [x.clone() for x in s.shells if x != root]
+            // One that was killed with its shell had no time to tell.
+            s.claudes = [x.clone() for x in s.claudes if x.term != root]
+            for d in mut s.desks { if d.root == root {
+                d.term = false
+                d.layout.close(TERM_TAB)
+            } }
+        }
+    }
+}
+/// The path from the worktree, as the shell in it wrote it; None for one outside of it.
+fn within(path: str, root: str) -> Option<str> {
+    let p = if path.starts_with("$root/") { path[root.len() + 1..].clone() } else { path.clone() }
+    while p.starts_with("./") { p = p[2..].clone() }
+    if p.is_empty() || p.starts_with("/") || p.starts_with("~") || p.starts_with("../") || p.contains("/../") { .None } else { .Some(p) }
+}
+
+test "a path from the terminal is one of the worktree" {
+    assert within("/w/a/src/x.ts", "/w/a") == .Some("src/x.ts")
+    assert within("./src/x.ts", "/w/a") == .Some("src/x.ts")
+    assert within("/w/ab/x.ts", "/w/a").is_none()
+    assert within("../x.ts", "/w/a").is_none()
+    assert within("src/../../x.ts", "/w/a").is_none()
+}

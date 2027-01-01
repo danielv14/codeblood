@@ -1,0 +1,352 @@
+/// The panel beside the signs at the left edge: one list at a time, with its name over it.
+namespace codeblood
+
+fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
+    v.col("side", ui.Box { w: px(s.left_w()), h: px(s.h), pad: corner(s.rail_w(), s.top_h()), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)), clip_children: true }) }) { v =>
+        v.row("head", ui.Box { h: px(s.side_head_h()), gap: s.z(2.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 } }) { v =>
+            let st = type_of(s, 13.0, HALF, TEXT)
+            line(mut v, "t", s.side_name(), px(wide(mut v, s.side_name(), st.font)), st)
+            // Beside a pull request one could take the files of the worktree for its own.
+            let away = if s.here() is .Some(i) { s.views[i].goal.is_remote() && (s.side is .Files | .Commits | .Problems) } else { false }
+            v.spacer("apart", px(s.z(6.0)), px(1.0))
+            line(mut v, "of", if away { "in ${s.branch(s.project)}" } else if s.side is .Changes { s.changes_of() } else { "" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+            if s.side is .Files && !s.project.is_empty() {
+                icon(mut v, look, s, "file", .FilePlus, "New file", .NewFile { dir: s.dir_here(), folder: false })
+                icon(mut v, look, s, "folder", .FolderPlus, "New folder", .NewFile { dir: s.dir_here(), folder: true })
+            }
+            if s.side is .Files && s.has_open_folders() { icon(mut v, look, s, "fold", .FoldAll, "Close all folders", .CloseFolders) }
+            if s.side is .Branches && !s.project.is_empty() { icon(mut v, look, s, "more", .Plus, "New branch", .Finder(.Make)) }
+            icon(mut v, look, s, "hide", .Bar, "Hide the panel", .ToggleSide, 14.0, 24.0, key("B"))
+        }
+        draw_work(mut v, look, s)
+        if s.writes() { if s.sending is .Some(x) { draw_sending(mut v, look, s, x) } }
+        if s.sifts() {
+            v.col("sift", ui.Box { h: px(s.sift_h()), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
+                let high = s.z(30.0)
+                v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
+                    sign(mut v, look, s, "i", .Search, 16.0, 13.0, FAINT)
+                    v.field("f", "Search commits", s.sift, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, s.sift.is_empty()) }) { move t => .Sift(t) }
+                    v.on_key(.Enter, ui.Mods {}, .SiftTake)
+                    v.on_key(.Escape, ui.Mods {}, .SiftEnd)
+                }
+            }
+        }
+        let all = s.side_list()
+        let row = s.side_row()
+        let room = s.side_room()
+        let top = std.f32.clamp(s.side_top, 0.0, std.f32.max(all.len().to_f32() * row - room, 0.0))
+        let first = std.num.min((top / row).to_u64(), all.len())
+        let end = std.num.min(first + (room / row).to_u64() + 2, all.len())
+        let here = s.here()
+        let tally = tally_w(mut v, s)
+        v.list("list", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * row - top, sticky: .None, count: all.len() }) { v => for k in first..end { draw_side_row(mut v, look, s, all[k], k, here, tally) } }
+        v.on_input { move e => match e.kind {
+            .Wheel { dy, .. } => .Send(.RollSide { dy, x: e.rect.x + e.x, y: e.rect.y + e.y })
+            // Below the last row.
+            .Down { .. } if other_button(e) => .Send(.MenuAt { x: e.rect.x + e.x, y: e.rect.y + e.y })
+            _ => .Pass
+        } }
+    }
+}
+
+/// What the list is rolled with, at the edge of the side bar.
+fn draw_side_thumb(mut v: ui.View<Msg>, s: State) {
+    let (room, most) = (s.side_room(), s.side_most())
+    if most <= 0.0 { return }
+    let thumb = s.side_thumb()
+    let y = s.h - room
+    let at = std.f32.min(s.side_top, most) / most * (room - thumb)
+    let held = s.side_hold
+    let w: f32 = 9.0
+    let x = s.left_w() - w
+    v.col("side thumb", ui.Box { w: px(x + w), h: px(y + room), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("strip", ui.Box { w: px(w), h: px(room) }) { v =>
+            v.col("at", ui.Box { w: px(w), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(5.0), h: px(thumb), style: v.style(ui.Style { radius: 2.5, bg: .Some(s.veil(if held.is_some() { 0.5 } else { 0.3 })), hover_bg: .Some(s.veil(0.5)) }) }) }
+            v.decorative()
+        }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Send(.HoldSide(.Some(if e.y >= at && e.y <= at + thumb { e.y - at } else { thumb * 0.5 }), e.y))
+            .Move => if held.is_some() { .Send(.PullSide(e.y - (held ?? 0.0))) } else { .Pass }
+            .Up { button: .Left } | .Cancel => if held.is_some() { .Send(.HoldSide(.None, 0.0)) } else { .Pass }
+            .Wheel { dy, .. } => .Send(.RollSide { dy, x: e.rect.x + e.x, y: e.rect.y + e.y })
+            _ => .Pass
+        } }
+    }
+}
+
+/// What the side bar is made wider and narrower with. Two presses give it back the width it had at first.
+fn draw_side_edge(mut v: ui.View<Msg>, s: State) {
+    let (x, y, w) = (s.left_w() - 1.0, s.top_h(), 5.0f32)
+    let h = s.h - y
+    v.col("side edge", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("grip", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { hover_bg: .Some(s.ink(ACCENT, 0.5)) }) }) { _v => }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, clicks } => if clicks == 2 { .Send(.SideGrow(s.rail_w() + codeblood.look.SIDE.to_f32() * s.look.scale())) } else { .Take }
+            .Move if e.x < -0.5 || e.x > w + 0.5 => .Send(.SideGrow(e.rect.x + e.x))
+            _ => .Pass
+        } }
+        v.cursor(.ResizeEW)
+    }
+}
+
+fn State.trouble_rgb(s: State) -> codeblood.look.Hue {
+    if s.report(s.root()) is .Some(c) { if c.report is .Some(r) { if r.problems.any({ p => p.grave is .Wrong }) { return GONE } } }
+    AMBER
+}
+
+/// The sign of what became of a file, and the word for it.
+fn status_sign(f: codeblood.patch.FileDiff) -> (Sign, codeblood.look.Hue, str) {
+    if f.conflict || f.clashes { return (.Warning, AMBER, "conflict") }
+    match f.status { .Added => (.Came, ADDED, "new"), .Deleted => (.Went, GONE, "deleted"), .Renamed(from) => (.Moved, ACCENT, "was $from"), .Modified => (.Edited, FAINT, "changed") }
+}
+
+/// A list that goes on fades out, so that no row is cut off at the end. It lies over the side bar, or the letters would be over it.
+fn draw_side_end(mut v: ui.View<Msg>, s: State) {
+    let w = s.side_w()
+    // The same at the top, once rows went up under it.
+    if s.side_top > 0.0 {
+        let (y, h) = (s.h - s.side_room(), s.side_row())
+        v.col("side start", ui.Box { w: px(s.left_w()), h: px(y + h), pad: corner(s.rail_w(), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("fade", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(clear()), blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(SIDE), to: s.ink(SIDE, 0.0), vertical: true }) }) }) }
+    }
+    if s.side_top >= s.side_most() { return }
+    let h = std.f32.round(s.side_row() * 1.5)
+    let y = s.h - h
+    v.col("side end", ui.Box { w: px(s.left_w()), h: px(y + h), pad: corner(s.rail_w(), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("fade", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(clear()), blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(SIDE, 0.0), to: s.ink(SIDE), vertical: true }) }) }) }
+}
+
+priv fn draw_tree(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
+    if i >= s.trees.len() { return }
+    let t = s.trees[i]
+    let on = t.root == s.root()
+    let lit = on && !(if s.here() is .Some(h) { s.views[h].goal.is_remote() } else { false })
+    let to = t.root.clone()
+    let pull = s.pull_for(t.name)
+    let asks = if pull is .Some(p) { p.wanted } else { false }
+    let small = font_of(s, 12.0)
+    let waits = s.claude_in(t.root) is .Some(.Waits)
+    let taken = if waits { wide(mut v, "waits for you", small) + s.z(6.0) } else { 0.0 }
+    if pull is .Some(p) { taken += wide(mut v, "#${p.number}", small) + s.z(if p.went is .Badly { 26.0 } else { 6.0 }) }
+    if asks { taken += wide(mut v, "Review", small) + s.z(8.0) }
+    if t.clashes { taken += s.z(20.0) }
+    let room = s.side_w() - s.z(EDGE * 2.0 + 16.0 + 20.0) - taken
+    // Only where next to nothing of the name would be left it gives way for the name, or the rows would look as if some lacked it.
+    let sizes = counts_w(mut v, s, t.added, t.gone)
+    let sized = !waits && room - sizes >= s.z(80.0)
+    if sized { room -= sizes }
+    v.row_ix(k, ui.Box { h: px(s.side_row()), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, lit, v.scope_id().index(k), .Some(.Tree(i))) }) { v =>
+        v.on_click(.Project(to))
+        let does = s.claude_in(t.root)
+        let new = s.came.contains(t.root)
+        match does {
+            .Some(.Works) => turning(mut v, look, s, "i")
+            .Some(.Waits) => sign(mut v, look, s, "i", .Dot, 14.0, 13.0, AMBER)
+            .Some(.Done) => sign(mut v, look, s, "i", .Check, 14.0, 12.0, ADDED)
+            .None => if new { sign(mut v, look, s, "i", .Dot, 14.0, 13.0, ACCENT) } else { sign(mut v, look, s, "i", .Branch, 14.0, 13.0, FAINT) }
+        }
+        let st = type_of(s, 13.0, if lit { MEDIUM } else { REGULAR }, if on || new { TEXT } else { DIM })
+        // What tells two long names apart often stands last in them.
+        line(mut v, "n", short_of(mut v, t.name, st.font, room), .Fill, st)
+        if t.clashes { sign(mut v, look, s, "clash", .Warning, 14.0, 13.0, AMBER) }
+        // One that waits for a review stands here and not under the heading for these.
+        if asks { word(mut v, "asks", "Review", type_of(s, 12.0, MEDIUM, ACCENT)) }
+        if pull is .Some(p) { draw_number(mut v, look, s, p) }
+        if does is .Some(.Waits) { word(mut v, "w", "waits for you", type_of(s, 12.0, REGULAR, AMBER)) } else if sized { counts(mut v, s, t.added, t.gone) }
+    }
+    // A name that can be read needs no box over its neighbours.
+    let long = wide(mut v, t.name, font_of(s, 13.0)) > room
+    let more: Vec<str> = if long || pull.is_some() || t.clashes { [t.name.clone()] } else { [] }
+    if t.clashes { more.push("Conflicts to solve") }
+    if pull is .Some(p) { more.push("#${p.number} ${p.title}${if p.wanted { ", waits for your review" } else { "" }}${went_told(p)}") }
+    v.describe_label("Worktree ${t.name}${match s.claude_in(t.root) { .Some(.Works) => ", Claude works", .Some(.Waits) => ", Claude waits for you", .Some(.Done) => ", Claude is done", .None => if s.came.contains(t.root) { ", new" } else { "" } }}${if t.clashes { ", conflicts to solve" } else { "" }}${if pull is .Some(p) { ", pull request ${p.number}${went_told(p)}" } else { "" }}")
+    hinted(mut v, s, std.text.join(more, "  ·  "), "", .Some(.Tree(i)))
+}
+/// A pull request that is only on GitHub goes by what it is about, and the words need all the room. How much it changes is told under the pointer.
+priv fn draw_pull(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
+    let p = s.pull_ix(i) ?? return
+    let on = if s.here() is .Some(h) { s.views[h].goal.is_remote() && s.views[h].number() == .Some(p.number) } else { false }
+    v.row_ix(k, ui.Box { h: px(s.side_row()), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
+        v.on_click(.SeePull(p.number))
+        sign(mut v, look, s, "i", if p.draft { .Draft } else { .Pull }, 14.0, 13.0, if p.draft { FAINT } else { ADDED })
+        line(mut v, "n", p.title, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on || p.wanted { TEXT } else { DIM }))
+        draw_number(mut v, look, s, p)
+    }
+    v.describe_label("Pull request ${p.number}, ${p.title}${went_told(p)}")
+    hinted(mut v, s, "#${p.number} ${p.title}  ·  ${p.who}, ${p.branch}${if p.draft { ", draft" } else { "" }}${went_told(p)}${if p.added + p.gone > 0 { "  ·  +${p.added} −${p.gone}" } else { "" }}")
+}
+/// The number of a pull request. Only what went wrong has a sign: the others can be read as they are.
+priv fn draw_number(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.github.Pull) {
+    if p.went is .Badly { sign(mut v, look, s, "bad", .Alert, 14.0, 12.0, GONE) }
+    word(mut v, "p", "#${p.number}", type_of(s, 12.0, REGULAR, FAINT))
+}
+priv fn went_told(p: codeblood.github.Pull) -> str { match p.went { .Badly => ", checks failed", .Running => ", checks running", .Well => ", checks passed", .Nothing => "" } }
+fn counts(mut v: ui.View<Msg>, s: State, added: u64, gone: u64) {
+    if added > 0 { word(mut v, "a", "+$added", type_of(s, 12.0, REGULAR, ADDED)) }
+    if gone > 0 { word(mut v, "g", "−$gone", type_of(s, 12.0, REGULAR, GONE)) }
+}
+
+fn counts_w(mut v: ui.View<Msg>, s: State, added: u64, gone: u64) -> f32 {
+    let (font, out) = (font_of(s, 12.0), 0.0f32)
+    if added > 0 { out += wide(mut v, "+$added", font) + s.z(6.0) }
+    if gone > 0 { out += wide(mut v, "−$gone", font) + s.z(6.0) }
+    out
+}
+
+/// How wide the numbers are at most on the files that have buttons, which so stand under each other. All of them count, or the buttons would move as the list is rolled.
+priv fn tally_w(mut v: ui.View<Msg>, s: State) -> f32 {
+    if !s.works_here() { return 0.0 }
+    let i = s.review_here() ?? return 0.0
+    let .Some(x) = s.sending else { return 0.0 }
+    let .Some(n) = x.now else { return 0.0 }
+    let open = Set.new<str>()
+    for p in n.staged { let _ = open.insert(p.path.clone()) }
+    for p in n.loose { let _ = open.insert(p.path.clone()) }
+    // The sign of a file that is read needs its room too.
+    let (out, most) = (s.z(14.0), 0u64)
+    for f in s.views[i].list {
+        // Only what has as many letters as the longest can be wider.
+        let long = (if f.added > 0 { "+${f.added}" } else { "" }).len() + (if f.gone > 0 { "-${f.gone} " } else { "" }).len()
+        if long < most || !open.contains(f.path) { continue }
+        most = long
+        out = std.f32.max(out, counts_w(mut v, s, f.added, f.gone) - s.z(6.0))
+    }
+    out
+}
+/// How wide what ends the row of a file is: its numbers, or the sign that it is read.
+priv fn tally_of(mut v: ui.View<Msg>, s: State, i: u64, f: codeblood.patch.FileDiff) -> f32 { if s.memory.reading(s.place(s.views[i].goal), f) is .Read { s.z(14.0) } else { std.f32.max(counts_w(mut v, s, f.added, f.gone) - s.z(6.0), 0.0) } }
+
+/// How far in a row starts, by how deep it lies.
+priv fn deep(s: State, d: u64) -> ui.Insets { ui.Insets { left: s.z(8.0) + d.to_f32() * s.z(12.0), top: 0.0, right: s.z(8.0), bottom: 0.0 } }
+
+/// What a name in the tree has room in.
+priv fn name_room(s: State, depth: u64) -> f32 { s.side_w() - s.z(EDGE * 2.0 + 8.0 + 36.0) - deep(s, depth).left }
+/// What a row of the tree tells under the pointer: its name, when there is no room for all of it. One that can be read needs no box over its neighbours.
+priv fn cut_name(mut v: ui.View<Msg>, s: State, name: str, depth: u64) -> str { if wide(mut v, name, font_of(s, 13.0)) > name_room(s, depth) { name.clone() } else { "" } }
+
+/// What isn't committed is seen by the colour of its name, and told in words to who can't see it.
+priv fn pending_rgb(x: Uncommitted, else_: codeblood.look.Hue) -> codeblood.look.Hue { match x { .New => ADDED, .Changed => AMBER, .Nothing => else_ } }
+priv fn pending_told(x: Uncommitted) -> str { match x { .New => ", new", .Changed => ", changed", .Nothing => "" } }
+
+priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u64, here: Option<u64>, tally: f32) {
+    let row = s.side_row()
+    let gap_ = s.z(6.0)
+    match r {
+        .Tree(i) => draw_tree(mut v, look, s, i, k)
+        .Pull(i) => draw_pull(mut v, look, s, i, k)
+        .Label(words) => v.row_ix(k, ui.Box { h: px(row), align: .End, pad: ui.Insets { left: s.z(8.0), top: 0.0, right: s.z(8.0), bottom: s.z(4.0) } }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
+        .Word(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, REGULAR, DIM)) }
+        .Deed { label, msg } => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
+            v.on_click(msg.clone())
+            line(mut v, "t", label, .Fill, if msg is .Folder(_) { type_of(s, 12.0, REGULAR, DIM) } else { type_of(s, 13.0, MEDIUM, ACCENT) })
+        }
+        .Folder { depth, name, path, open } => {
+            // Among the changes all of them have some.
+            let inside: Uncommitted = if path.starts_with("+") { s.pending_in(path[1..], true) } else { .Nothing }
+            v.row_ix(k, ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: deep(s, depth), style: row_style(mut v, s, false, v.scope_id().index(k), .Some(.Folder { path: path.clone(), open })) }) { v =>
+                v.on_click(.Folder(path.clone()))
+                sign(mut v, look, s, "o", if open { .Down } else { .Right }, 14.0, 10.0, FAINT)
+                sign(mut v, look, s, "i", .Filled, 14.0, 13.0, DIM)
+                line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, pending_rgb(inside, DIM)))
+            }
+            if !(inside is .Nothing) { v.describe_label("$name${pending_told(inside)}") }
+            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(.Folder { path: path.clone(), open }))
+        }
+        .File { depth, name, path } => {
+            let on = if here is .Some(i) { s.views[i].goal.path == path } else { false }
+            let to: Msg = .OpenNow { path: path.clone(), line: 0, col: 0 }
+            let open = s.pending_in(path)
+            v.row_ix(k, ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: deep(s, depth), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.File(path.clone()))) }) { v =>
+                v.on_click(to.clone())
+                v.spacer("o", px(s.z(14.0)), px(1.0))
+                sign(mut v, look, s, "i", file_sign(path), 14.0, 13.0, FAINT)
+                line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, pending_rgb(open, if on { TEXT } else { DIM })))
+            }
+            v.describe_label("$name${pending_told(open)}")
+            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(.File(path.clone())), .Some(.Keep(to)))
+        }
+        .Naming { depth, folder } => if s.naming is .Some(n) {
+            let high = s.z(24.0)
+            // Its place in the list may change while one writes, and the keyboard goes by the key.
+            v.row("naming", ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: ui.Insets { right: 0.0, ..deep(s, depth) } }) { v =>
+                v.spacer("o", px(s.z(14.0)), px(1.0))
+                sign(mut v, look, s, "i", if folder { .Folder } else { file_sign(n.text) }, 14.0, 13.0, ACCENT)
+                v.field("f", if folder { "Name of the folder" } else { "Name of the file" }, n.text, ui.FieldSpec { h: px(high), style: v.style(ui.Style { bg: .Some(s.veil(0.14)), radius: s.z(4.0), border_w: 1.0, border: .Some(s.ink(ACCENT)), color: .Some(s.ink(if n.text.is_empty() { FAINT } else { TEXT })), caret_ink: .Some(s.ink(ACCENT)), pad: insets(s.z(6.0), std.f32.round((high - 13.0 * s.look.scale() * 1.25) * 0.5)), font: font_of(s, 13.0) }) }) { move t => .Naming(t) }
+                v.on_key(.Enter, ui.Mods {}, .NamingDone)
+                v.on_key(.Escape, ui.Mods {}, .NamingEnd)
+            }
+        }
+        .Changed { depth, name, dir, file } => {
+            let i = s.review_here() ?? return
+            let x = s.views[i]
+            if file >= x.list.len() { return }
+            let f = x.list[file]
+            let on = here == .Some(i) && s.file_at_top(i) == file
+            let reading = s.memory.reading(s.place(x.goal), f)
+            let read = reading is .Read
+            v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: deep(s, depth), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Changed(file))) }) { v =>
+                v.on_click(.ToFile(f.path.clone()))
+                let known = s.problems(x.goal, f.path)
+                let wrong = known.any({ p => p.grave is .Wrong })
+                let careful = known.any({ p => p.grave is .Careful })
+                let (what, rgb, _) = status_sign(f)
+                sign(mut v, look, s, "what", what, 14.0, 13.0, if read { FAINT } else { rgb })
+                sign(mut v, look, s, "i", file_sign(f.path), 14.0, 13.0, FAINT)
+                let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if read { FAINT } else if f.status is .Deleted { DIM } else { TEXT })
+                // The name is worth more than the way to it, which gets what is left.
+                let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }
+                // The numbers stand under each other at the edge, and so do the buttons before them. A file without buttons has their place for its folder.
+                let turns = staged || loose
+                let end = if turns { tally } else { tally_of(mut v, s, i, f) }
+                let most = s.side_w() - s.z(EDGE * 2.0 + 8.0 + 40.0 + 6.0) - deep(s, depth).left - end - s.z(6.0 + (if loose { 50.0 } else if staged { 28.0 } else { 0.0 }) + (if staged { 20.0 } else { 0.0 }) + (if wrong || careful { 20.0 } else { 0.0 }) + (if reading is .ChangedSince { 16.0 } else { 0.0 }))
+                let shown = short_of(mut v, name, st.font, most)
+                line(mut v, "n", shown, px(wide(mut v, shown, st.font)), st)
+                let far = type_of(s, 12.0, REGULAR, FAINT)
+                // A few letters of it say nothing.
+                if most - wide(mut v, shown, st.font) >= std.f32.min(wide(mut v, dir, far.font), s.z(34.0)) { line(mut v, "d", dir, .Fill, far) } else { v.space() }
+                if wrong || careful { sign(mut v, look, s, "bad", if wrong { .Alert } else { .Warning }, 14.0, 12.0, if read { FAINT } else if wrong { GONE } else { AMBER }) }
+                if reading is .ChangedSince { sign(mut v, look, s, "r", .Dot, 10.0, 9.0, ACCENT) }
+                // Beside the button that takes it back.
+                if staged { sign(mut v, look, s, "staged", if loose { .Half } else { .Full }, 14.0, 12.0, ACCENT) }
+                if turns { draw_turns(mut v, look, s, f.path, (staged, loose)) }
+                v.row("tally", ui.Box { w: px(end), h: px(row), gap: gap_, align: .Center, justify: .End }) { v => if read { sign(mut v, look, s, "r", .Check, 14.0, 12.0, ADDED) } else { counts(mut v, s, f.added, f.gone) } }
+            }
+            let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }
+            let about = "${f.path}, ${status_sign(f).2}${if staged && loose { ", partly staged" } else if staged { ", staged" } else if loose { ", not staged" } else { "" }}${match reading { .Read => ", read", .ChangedSince => ", changed since you read it", .Unread => "" }}"
+            v.describe_label(about)
+            hinted(mut v, s, about, "", .Some(.Changed(file)))
+        }
+        .Commit(n) => {
+            let c = s.commits[n]
+            let on = if here is .Some(i) { s.views[i].goal.base == .Commit(c.id.clone()) } else { false }
+            v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Commit(n))) }) { v =>
+                v.on_click(.Visit { goal: Goal { root: s.root(), base: .Commit(c.id.clone()) }, keep: false })
+                draw_face(mut v, s, c.who, 16.0)
+                line(mut v, "t", c.title, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on || !c.pushed { TEXT } else { DIM }))
+                if s.unpushed(n) { sign(mut v, look, s, "up", .Up, 14.0, 11.0, ACCENT) }
+                word(mut v, "a", c.age, type_of(s, 12.0, REGULAR, FAINT))
+            }
+            hinted(mut v, s, "${c.title}  ·  ${c.who}, ${if c.age == "now" { "just now" } else { "${c.age} ago" }}${if s.unpushed(n) { "  ·  not pushed" } else { "" }}", "", .Some(.Commit(n)), .Some(.Visit { goal: Goal { root: s.root(), base: .Commit(c.id.clone()) }, keep: true }))
+        }
+        .Pile { .. } | .Pending { .. } => draw_pending_row(mut v, look, s, r, k, here)
+        .Bad { name, dir, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
+            v.on_click(.OpenNow { path: if dir.is_empty() { name.clone() } else { "$dir/$name" }, line: 0, col: 0 })
+            let st = type_of(s, 13.0, MEDIUM, TEXT)
+            let shown = short_of(mut v, name, st.font, s.side_w() - s.z(90.0))
+            sign(mut v, look, s, "i", file_sign(name), 14.0, 13.0, FAINT)
+            word(mut v, "n", shown, st)
+            line(mut v, "d", dir, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+            word(mut v, "c", "$n", type_of(s, 12.0, REGULAR, FAINT))
+        }
+        .Problem(n) => if s.report(s.root()) is .Some(c) { if c.report is .Some(rep) {
+            let p = rep.problems[n]
+            let on = if here is .Some(i) { s.views[i].goal.path == p.path && p.line > 0 && s.went_path == p.path && s.went_line == p.line } else { false }
+            v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: deep(s, 1), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
+                v.on_click(.OpenNow { path: p.path.clone(), line: p.line, col: p.col })
+                sign(mut v, look, s, "g", match p.grave { .Wrong => .Alert, .Careful => .Warning, .Form => .Letters }, 14.0, 12.0, match p.grave { .Wrong => GONE, .Careful => AMBER, .Form => FAINT })
+                line(mut v, "w", p.words, .Fill, type_of(s, 12.0, REGULAR, DIM))
+                if !(p.grave is .Form) { word(mut v, "l", "line ${p.line}", type_of(s, 12.0, REGULAR, FAINT)) }
+            }
+            v.describe_label("${p.words} ${p.by}, line ${p.line}")
+            hinted(mut v, s, p.words)
+        } }
+    }
+}

@@ -1,0 +1,82 @@
+namespace codeblood.repo
+
+priv fn paths(all: Vec<Pending>) -> Vec<str> { [p.path.clone() for p in all] }
+priv fn lines_of(r: Review, path: str) -> Vec<str> {
+    for f in r.files { if f.path == path { return [l.text.clone() for l in f.lines] } }
+    []
+}
+
+test "chosen files are committed, sent to a branch of the same name, and brought back" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let root = "$top/a"
+        sh(top, "git init -q --bare -b main server && git init -q -b main a && cd a && git config user.name t && git config user.email t@t && git remote add origin ../server && printf 'one\\n' > one.txt && echo x > '[id].ts' && echo y > i.ts && echo old > old.txt && git add . && git commit -qm first && git push -q origin main && git switch -qc fix origin/main")
+        sh(root, "echo 2 >> one.txt && echo x2 > '[id].ts' && echo y2 > i.ts && rm old.txt && mkdir src && echo n > 'src/å b.ts' && echo stray > stray.txt && git add stray.txt")
+        let now = standing(root)
+        assert now.branch == "fix" && now.new && now.ahead == 0
+        assert [f.sign.clone() for f in now.loose if f.path == "old.txt"] == ["D"] && [f.sign.clone() for f in now.loose if f.path == "src/å b.ts"] == ["A"]
+        assert now.loose.len() == 5 && now.staged == [Pending { path: "stray.txt", sign: "A" }]
+        // The brackets of a name are no pattern, and a file that is gone since is passed over.
+        assert stage(root, ["stray.txt"], false) == "" && standing(root).staged.is_empty()
+        assert stage(root, ["[id].ts", "old.txt", "src/å b.ts", "nothing"], true) == ""
+        assert paths(standing(root).staged) == ["src/å b.ts", "[id].ts", "old.txt"]
+        // What was changed again after it was staged is in both, and each has its own part.
+        sh(root, "echo x3 >> '[id].ts'")
+        assert paths(standing(root).loose) == ["[id].ts", "i.ts", "one.txt", "stray.txt"]
+        let (in_, out) = (seen(root, .Staged), seen(root, .Unstaged))
+        assert in_.files.len() == 3 && out.files.len() == 4
+        assert lines_of(in_, "[id].ts") == ["x", "x2"]
+        assert lines_of(out, "[id].ts") == ["x2", "x3"]
+        assert text_at(root, INDEX, "[id].ts") == .Some("x2\n")
+        // An agent stages the same file once more, with something in it that the reader hasn't seen.
+        let seen_ = standing(root).sign
+        sh(root, "cp '[id].ts' keep && echo x4 > '[id].ts' && git --literal-pathspecs add '[id].ts'")
+        assert commit(root, seen_, "x").contains("meanwhile") && commit_all(root, ["i.ts"], "x").contains("meanwhile")
+        sh(root, "printf 'x2\\n' > '[id].ts' && git --literal-pathspecs add '[id].ts' && mv keep '[id].ts'")
+        assert commit(root, seen_, "Three\n\nand why") == ""
+        assert paths(standing(root).loose) == ["[id].ts", "i.ts", "one.txt", "stray.txt"]
+        sh(root, "test \"$(git log -1 --format=%B | head -3 | tr '\\n' '|')\" = 'Three||and why|' && test \"$(git show 'HEAD:[id].ts')\" = x2 && git --literal-pathspecs checkout -q -- '[id].ts'")
+        assert commit(root, standing(root).sign, " ") != "" && commit(root, standing(root).sign, "x") != ""
+        assert push(root) == ""
+        // It began at `origin/main`, which must not get it.
+        sh(top, "test \"$(git -C server rev-parse main)\" != \"$(git -C server rev-parse fix)\"")
+        assert standing(root).ahead == 0 && !standing(root).new
+
+        // Somebody else goes on with the branch.
+        sh(top, "git clone -q -b fix server b && cd b && git config user.name o && git config user.email o@o && echo more > more.txt && git add . && git commit -qm more && git push -q")
+        assert pull(root) == "" && (std.sys.Fs.exists("$root/more.txt") ?? false)
+        sh("$top/b", "echo again >> more.txt && git commit -qam again && git push -q")
+        assert commit_all(root, ["i.ts", "one.txt", "stray.txt"], "Rest") == ""
+        assert push(root).starts_with("The server has commits")
+        assert pull(root).starts_with("Both sides")
+        assert standing(root).ahead == 1 && standing(root).behind == 1
+
+        // A hook that says no is heard, and a conflict isn't committed.
+        sh(root, "printf '#!/bin/sh\\necho lint failed >&2; exit 1\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo z > z.txt")
+        assert commit_all(root, ["z.txt"], "z").contains("lint failed")
+        // It isn't staged after that, or what is put right would be left out.
+        assert standing(root).staged.is_empty()
+        sh(root, "rm .git/hooks/pre-commit z.txt && git reset -q && git switch -qc other HEAD~1 && echo c > i.ts && git commit -qam c")
+        sh(root, "! git merge -q fix >/dev/null 2>&1")
+        assert commit_all(root, ["i.ts"], "no").contains("conflicts") && commit(root, standing(root).sign, "no").contains("conflicts")
+        sh(root, "echo both > i.ts")
+        assert stage(root, ["i.ts"], true) == "" && commit(root, standing(root).sign, "Both") == ""
+        sh(root, "test -z \"$(git status --porcelain)\" && git rev-parse -q --verify HEAD^2 >/dev/null")
+
+        // One side deleted what the other changed: that leaves no marks, and is still nobody's decision.
+        sh(root, "git switch -qc gone && git rm -q i.ts && git commit -qm gone && git switch -q other && echo w > i.ts && git commit -qam w && ! git merge -q gone >/dev/null 2>&1")
+        assert commit_all(root, ["i.ts"], "no").contains("conflicts")
+        sh(root, "git ls-files -u | grep -q i.ts && git merge --abort")
+
+        // A file that was moved is two, in the list and in the diff.
+        sh(root, "git mv i.ts j.ts")
+        assert paths(standing(root).staged) == ["i.ts", "j.ts"] && [f.path.clone() for f in seen(root, .Staged).files] == ["i.ts", "j.ts"]
+
+        // Before the first commit there is nothing to compare with.
+        sh(top, "git init -q -b main new && echo a > new/a.txt")
+        assert stage("$top/new", ["a.txt"], true) == "" && seen("$top/new", .Staged).files.len() == 1
+        assert stage("$top/new", ["a.txt"], false) == "" && paths(standing("$top/new").loose) == ["a.txt"]
+        t.close()?
+    }
+}

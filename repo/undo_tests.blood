@@ -1,0 +1,77 @@
+namespace codeblood.repo
+
+priv fn change(root: str, base: Base, path: str, n: u64) -> Block needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let all: Vec<Block> = []
+    for f in seen(root, base).files { if f.path == path { for i in 0..f.lines.len() { if block_at(f, i) is .Some(b) { all.push(b.clone()) } } } }
+    all[n].clone()
+}
+priv fn is(root: str, path: str, words: str) -> bool needs { std.sys.Fs } { (try std.sys.Fs.read_text("$root/$path")).ok() == .Some(words.clone()) }
+
+test "files are taken back to what is staged, and put there again" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "git init -q -b main && echo one > '[a].txt' && echo a > a.txt && echo old > old.txt && git add . && git commit -qm first")
+        sh(root, "echo two > '[a].txt' && git --literal-pathspecs add '[a].txt' && echo three > '[a].txt' && echo b > a.txt && rm old.txt && mkdir -p new && printf '\\377\\n' > new/run && chmod +x new/run && ln -s a.txt link")
+        let (all, why) = undo(root, ["[a].txt", "old.txt", "new/run", "nothing"])
+        assert why == "" && all.len() == 3
+        // What was staged stays, and a file that wasn't named too.
+        assert is(root, "[a].txt", "two\n") && is(root, "a.txt", "b\n") && is(root, "old.txt", "old\n") && !(std.sys.Fs.exists("$root/new/run") ?? true)
+        sh(root, "rmdir new")
+        assert put_back(root, all) == ""
+        assert is(root, "[a].txt", "three\n") && !(std.sys.Fs.exists("$root/old.txt") ?? true)
+        sh(root, "test -x new/run && printf '\\377\\n' | cmp - new/run")
+        // Somebody has gone on with it.
+        let (again, _) = undo(root, ["a.txt"])
+        sh(root, "echo c > a.txt")
+        assert put_back(root, again).starts_with("a.txt has changed since") && is(root, "a.txt", "c\n")
+        assert undo(root, ["link"]).1 != "" && undo(root, ["nothing"]) == ([], "")
+        t.close()?
+    }
+}
+
+test "one change of several is taken back or staged by itself" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "git init -q -b main && printf '1\\r\\n2\\r\\n3\\r\\n4\\r\\n5\\r\\n6' > 'a b.txt' && git add . && git commit -qm first && git switch -qc fix && printf '1\\r\\n2\\r\\n3\\r\\n4\\r\\n5\\r\\nsix' > 'a b.txt' && git commit -qam second")
+        // A line that went, one that came and the last one, which has no end.
+        sh(root, "printf '1\\r\\n3\\r\\nnew\\r\\n4\\r\\n5\\r\\nsix' > 'a b.txt'")
+        let last = change(root, .Branch, "a b.txt", 2)
+        assert last.words == ["6", "six"]
+        // What is committed is taken back to what it was before the branch.
+        let (all, why) = undo_block(root, .Branch, last)
+        assert why == "" && is(root, "a b.txt", "1\r\n3\r\nnew\r\n4\r\n5\r\n6")
+        assert put_back(root, all) == "" && is(root, "a b.txt", "1\r\n3\r\nnew\r\n4\r\n5\r\nsix")
+        assert undo_block(root, .Uncommitted, change(root, .Uncommitted, "a b.txt", 0)).1 == ""
+        assert is(root, "a b.txt", "1\r\n2\r\n3\r\nnew\r\n4\r\n5\r\nsix")
+
+        sh(root, "printf 'one\\r\\n2\\r\\n3\\r\\nnew\\r\\n4\\r\\n5\\r\\nsix' > 'a b.txt'")
+        let new = change(root, .Unstaged, "a b.txt", 1)
+        assert stage_block(root, new, true) == "" && text_at(root, INDEX, "a b.txt") == .Some("1\r\n2\r\n3\r\nnew\r\n4\r\n5\r\nsix")
+        // It is there no more, so a second press does nothing.
+        assert stage_block(root, new, true).contains("meanwhile")
+        assert stage_block(root, change(root, .Staged, "a b.txt", 0), false) == "" && standing(root).staged.is_empty()
+        // The same lines with other words in them.
+        sh(root, "sed -i 's/new/newer/' 'a b.txt'")
+        assert undo_block(root, .Uncommitted, new).1.contains("meanwhile")
+        t.close()?
+    }
+}
+
+test "a side of a conflict is chosen, and it can be put back" {
+    let text = "a\n<<<<<<< HEAD\none\n||||||| base\nwas\n=======\ntwo\n>>>>>>> tax\nz\n<<<<<<< HEAD\n=======\n>>>>>>> tax"
+    assert kept(text, 2, .Current) == .Some("a\none\nz\n<<<<<<< HEAD\n=======\n>>>>>>> tax")
+    assert kept(text, 2, .Incoming) == .Some("a\ntwo\nz\n<<<<<<< HEAD\n=======\n>>>>>>> tax")
+    assert kept(text, 2, .Both) == .Some("a\none\ntwo\nz\n<<<<<<< HEAD\n=======\n>>>>>>> tax")
+    assert kept("<<<<<<< HEAD\none\n=======\ntwo", 1, .Both).is_none() && kept(text, 1, .Both).is_none() && kept(text, 99, .Both).is_none()
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "printf '<<<<<<< HEAD\\r\\none\\r\\n=======\\r\\ntwo\\r\\n>>>>>>> tax\\r\\n' > a.txt")
+        let (all, why) = solve(root, "a.txt", 1, .Incoming)
+        assert why == "" && is(root, "a.txt", "two\r\n")
+        assert put_back(root, all) == "" && solve(root, "a.txt", 2, .Both).1.contains("meanwhile")
+        t.close()?
+    }
+}

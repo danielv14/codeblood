@@ -1,0 +1,40 @@
+namespace codeblood.agent
+
+test "only what is new is told, and a word that is half written is not" {
+    let a = ("1", "works\n/w/a\n/w/a/src\n")
+    let b = ("2", "waits\n/w/b\n/w/b\n")
+    assert news([], [a.clone(), b.clone()]) == [Heard { term: "/w/a", at: "/w/a/src", does: .Some(.Works) }, Heard { term: "/w/b", at: "/w/b", does: .Some(.Waits) }]
+    assert news([a.clone(), b.clone()], [a.clone(), ("2", "rests\n/w/b\n/w/b\n")]) == [Heard { term: "/w/b", at: "/w/b", does: .None }]
+    assert news([a.clone()], [a.clone()]).is_empty()
+    assert news([], [("1", "wor")]).is_empty()
+}
+
+test "a claude in a shell of ours gets the hooks, and what they say is heard" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood it's")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = "${t.path()}/own"
+        let real = "${t.path()}/real"
+        std.sys.Fs.make_dir_all(real)?
+        // Stands in for Claude Code: it shows what it was started with, and says one word as a hook does.
+        std.sys.write_text(std.path.join(real, "claude"), r#"#!/bin/sh
+echo "$@" > "$REAL/args"
+echo '{}' | sh "$CODEBLOOD_CLAUDE/say" works
+"#)?
+        set_up(home)
+        let ears = Ears.new(home)
+        let c = std.sys.command("sh")
+        c.args = ["-c", "chmod 755 \"$$REAL/claude\"; claude -c"]
+        c.cwd = t.path().clone()
+        let all = ["$k=$x" for (k, x) in env(home, t.path(), "$real:/usr/bin:/bin", "")]
+        all.push("REAL=$real")
+        c.env = .Some(all)
+        let _ = std.sys.Process.run(c)?
+        assert std.sys.Fs.read_text(std.path.join(real, "args"))? == "--settings $home/claude/hooks.json -c\n"
+        let said = ears.listen(home)
+        assert said.len() == 1 && said[0].term == t.path() && said[0].does == .Some(.Works)
+        assert ears.listen(home).is_empty() && !words_in(home).is_empty()
+        clear(home)
+        assert words_in(home).is_empty()
+    }
+}

@@ -1,0 +1,122 @@
+/// What Claude Code does in the terminals. A `claude` that is started in one of them gets a few hooks for that session alone,
+/// on top of the person's own settings, which are never changed. Each hook leaves one word in a file, and `Ears` reads them.
+namespace codeblood.agent
+
+@derive(Copy, Eq, Ord, Show)
+pub enum Does { Done, Works, Waits }
+
+/// `term`: the worktree of the terminal it was started in. `at`: the folder it works in. None: it stands still, or has ended.
+@derive(Eq, Show)
+pub struct Heard { pub term: str, pub at: str, pub does: Option<Does> }
+
+/// Which hook says what, and for which matcher. An interrupt is not a `Stop`.
+priv fn hooks_of() -> Vec<(str, str, str)> {
+    [
+        ("SessionStart", "", "rests"), ("UserPromptSubmit", "", "works"), ("PostToolUse", "", "works"), ("PostToolUseFailure", "", "works"),
+        ("PermissionRequest", "", "waits"), ("PreToolUse", "AskUserQuestion|ExitPlanMode", "waits"), ("Notification", "permission_prompt|elicitation_dialog", "waits"),
+        ("Notification", "idle_prompt", "rests"), ("Stop", "", "done"), ("StopFailure", "", "waits"), ("Interrupt", "", "rests"), ("SessionEnd", "", "rests"),
+    ]
+}
+
+/// Writes the files that a shell of ours needs.
+pub fn set_up(home: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let own = std.path.join(home, "claude")
+    for x in ["bin", "zsh", "now"] { let _ = (try std.sys.Fs.make_dir_all(std.path.join(own, x))).ok() }
+    let all: Vec<(str, str)> = [("hooks.json", hooks(std.path.join(own, "say"))), ("say", SAY.clone()), ("bin/claude", CLAUDE.clone()), ("zsh/.zshenv", ZSHENV.clone())]
+    for (name, text) in all { let _ = (try std.sys.Fs.write(std.path.join(own, name), std.bytes.of_str(text))).ok() }
+    let _ = codeblood.tools.run("chmod", own, ["755", "bin/claude"], codeblood.tools.How { seconds: 5 })
+}
+/// What a shell in the terminal of `root` is started with. `path` and `zsh`: PATH and ZDOTDIR as they are without us.
+pub fn env(home: str, root: str, path: str, zsh: str) -> Vec<(str, str)> {
+    let own = std.path.join(home, "claude")
+    let now = std.path.join(own, "now")
+    let bin = std.path.join(own, "bin")
+    let slot = "${std.hash.xxh64(std.bytes.of_str(root), 0)}"
+    let out: Vec<(str, str)> = [("CODEBLOOD_CLAUDE", own.clone()), ("CODEBLOOD_ROOT", root.clone()), ("CODEBLOOD_SAYS", std.path.join(now, slot)), ("PATH", "$bin:$path"), ("PROMPT_COMMAND", BASH.clone()), ("ZDOTDIR", std.path.join(own, "zsh"))]
+    if !zsh.is_empty() { out.push(("CODEBLOOD_ZDOTDIR", zsh.clone())) }
+    out
+}
+
+priv fn hooks(say: str) -> str {
+    let quoted = "'${say.replace("'", "'\\''")}'"
+    let names: Vec<str> = []
+    let all: Vec<str> = []
+    let list = hooks_of()
+    for h in list { if !names.contains(h.0) { names.push(h.0.clone()) } }
+    for n in names {
+        let some: Vec<str> = []
+        for h in list { if h.0 == n { some.push("{\"matcher\":${std.json.encode(h.1)},\"hooks\":[{\"type\":\"command\",\"command\":${std.json.encode("sh $quoted ${h.2}")},\"timeout\":5}]}") } }
+        all.push("${std.json.encode(n)}:[${std.text.join(some, ",")}]")
+    }
+    "{\"hooks\":{${std.text.join(all, ",")}}}"
+}
+
+/// What it reads is thrown away: it may hold anything. What it prints would be read by Claude, so it prints nothing.
+priv const SAY: str = r#"cat > /dev/null
+[ -n "$CODEBLOOD_SAYS" ] || exit 0
+printf '%s\n%s\n%s\n' "$1" "$CODEBLOOD_ROOT" "$PWD" > "$CODEBLOOD_SAYS.$$" 2> /dev/null && mv -f "$CODEBLOOD_SAYS.$$" "$CODEBLOOD_SAYS"
+exit 0
+"#
+/// Stands before the real one in PATH, and becomes it. Whoever gives settings of their own gets just those.
+priv const CLAUDE: str = r#"#!/bin/sh
+hooks="$CODEBLOOD_CLAUDE/hooks.json"
+for a in "$@"; do case "$a" in --settings|--settings=*) hooks= ;; esac; done
+IFS=:
+for d in $PATH; do
+    [ "$d" = "$CODEBLOOD_CLAUDE/bin" ] && continue
+    [ -x "$d/claude" ] && [ ! -d "$d/claude" ] || continue
+    [ -n "$hooks" ] && [ -f "$hooks" ] && exec "$d/claude" --settings "$hooks" "$@"
+    exec "$d/claude" "$@"
+done
+echo "claude: command not found" >&2
+exit 127
+"#
+/// The first file that zsh reads. It gives way to the person's own at once. When the shell asks for a line, no Claude is in front
+/// of it any more, and what the settings did to PATH is done. The number of the shell makes the first prompt news in each window.
+priv const ZSHENV: str = r#"if [[ -n "$CODEBLOOD_ZDOTDIR" ]]; then ZDOTDIR="$CODEBLOOD_ZDOTDIR"; else unset ZDOTDIR; fi
+[[ -f "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
+if [[ -o interactive ]]; then
+    _codeblood_line() {
+        [[ "$path[1]" == "$CODEBLOOD_CLAUDE/bin" ]] || path=("$CODEBLOOD_CLAUDE/bin" ${path:#$CODEBLOOD_CLAUDE/bin})
+        printf 'rests\n%s\n%s\n%s\n' "$CODEBLOOD_ROOT" "$CODEBLOOD_ROOT" $$ >| "$CODEBLOOD_SAYS" 2> /dev/null
+        return 0
+    }
+    typeset -ga precmd_functions
+    precmd_functions+=(_codeblood_line)
+fi
+"#
+priv const BASH: str = r#"case "$PATH" in "$CODEBLOOD_CLAUDE/bin":*) ;; *) PATH="$CODEBLOOD_CLAUDE/bin:$PATH" ;; esac; printf 'rests\n%s\n%s\n%s\n' "$CODEBLOOD_ROOT" "$CODEBLOOD_ROOT" $$ >| "$CODEBLOOD_SAYS" 2> /dev/null"#
+
+/// What was heard before: only what is new is told.
+pub struct Ears { priv was: Vec<(str, str)> }
+/// Throws away what older windows left behind. Only for the one that has the window.
+pub fn clear(home: str) needs { std.sys.Fs } {
+    let dir = std.path.join(home, "claude/now")
+    for f in (try std.sys.Fs.list(dir)).ok() ?? [] { let _ = (try std.sys.Fs.remove(std.path.join(dir, f.name))).ok() }
+}
+/// What is there already is not news.
+pub fn Ears.new(home: str) -> Ears needs { std.sys.Fs } { Ears { was: words_in(home) } }
+pub fn Ears.listen(mut x: Ears, home: str) -> Vec<Heard> needs { std.sys.Fs } {
+    let now = words_in(home)
+    let out = news(x.was, now)
+    x.was = now
+    out
+}
+priv fn words_in(home: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let dir = std.path.join(home, "claude/now")
+    let out: Vec<(str, str)> = []
+    // One with a point in its name is still being written.
+    for f in (try std.sys.Fs.list(dir)).ok() ?? [] { if !f.name.contains(".") { out.push((f.name.clone(), (try std.sys.Fs.read_text(std.path.join(dir, f.name))).ok() ?? "")) } }
+    out
+}
+priv fn news(was: Vec<(str, str)>, now: Vec<(str, str)>) -> Vec<Heard> {
+    let out: Vec<Heard> = []
+    for n in now { if !was.contains(n) { if heard(n.1) is .Some(h) { out.push(h) } } }
+    out
+}
+priv fn heard(text: str) -> Option<Heard> {
+    let l = text.split("\n")
+    if l.len() < 4 { return .None }
+    let does: Option<Does> = match l[0] { "works" => .Some(.Works), "waits" => .Some(.Waits), "done" => .Some(.Done), _ => .None }
+    .Some(Heard { term: l[1].clone(), at: l[2].clone(), does })
+}

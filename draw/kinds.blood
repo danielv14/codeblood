@@ -1,0 +1,85 @@
+/// What sign a file has, by its name. They are letters of the font with symbols that comes along (Seti UI, Devicons and others, see
+/// licenses), and have the colour of the signs around them: a list of files is read by its names, and these only help to find them.
+namespace codeblood
+
+/// That of a page with a folded corner for what is not known.
+pub fn file_sign(path: str) -> Sign {
+    let name = std.text.ascii_lower_str(codeblood.patch.name_of(path))
+    if by_name(name) is .Some(x) { return .Glyph(x) }
+    let end = (std.text.rfind(name, ".") ?? return .File) + 1
+    if by_end(name[end..]) is .Some(x) { .Glyph(x) } else if codeblood.picture.is_picture(name) { .Picture } else { .File }
+}
+
+/// Those that a tool looks for by name, where the end says less.
+priv fn by_name(name: str) -> Option<u32> {
+    match name {
+        "package.json" | ".npmrc" | ".npmignore" => return .Some(0xe718)
+        "package-lock.json" | "npm-shrinkwrap.json" | "pnpm-lock.yaml" | "bun.lockb" | "go.sum" => return .Some(LOCK)
+        "makefile" | "gnumakefile" => return .Some(0xe673)
+        ".gitignore" | ".gitattributes" | ".gitmodules" | ".gitkeep" | ".mailmap" => return .Some(0xe702)
+        ".dockerignore" | "compose.yml" | "compose.yaml" => return .Some(DOCKER)
+        ".editorconfig" | ".nvmrc" | ".prettierrc" | ".prettierignore" => return .Some(SETTINGS)
+        "go.mod" => return .Some(0xe627)
+        "gemfile" | "rakefile" => return .Some(0xe739)
+        _ => {}
+    }
+    if name == "dockerfile" || name.starts_with("dockerfile.") || name.ends_with(".dockerfile") || name.starts_with("docker-compose") { return .Some(DOCKER) }
+    if name == "license" || name.starts_with("license.") || name.starts_with("licence") || name == "copying" { return .Some(0xe60a) }
+    if name == ".env" || name.starts_with(".env.") { return .Some(SETTINGS) }
+    if name.starts_with("tsconfig") && name.ends_with(".json") { return .Some(0xe628) }
+    if name.starts_with("vite.config.") || name.starts_with("vitest.config.") { return .Some(0xe8d6) }
+    if name.starts_with("webpack.config.") { return .Some(0xe6a3) }
+    if name.starts_with(".eslint") || name.starts_with("eslint.config.") { return .Some(0xe655) }
+    .None
+}
+priv fn by_end(end: str) -> Option<u32> {
+    .Some(match end {
+        "jsx" | "tsx" => 0xe7ba
+        "ts" | "mts" | "cts" => 0xe628
+        "js" | "mjs" | "cjs" => 0xe60c
+        "html" | "htm" => 0xe736
+        "css" | "less" => 0xe749
+        "scss" | "sass" => 0xe603
+        "vue" => 0xe6a0
+        "svelte" => 0xe697
+        "json" | "jsonc" | "json5" | "jsonl" | "webmanifest" => 0xe60b
+        "yml" | "yaml" => 0xe8eb
+        "toml" => 0xe6b2
+        "xml" | "plist" | "xsl" => 0xe60e
+        "ini" | "cfg" | "conf" | "properties" => SETTINGS
+        "lock" => LOCK
+        "md" | "mdx" | "markdown" => 0xe73e
+        "txt" | "log" => 0xe64e
+        "csv" | "tsv" => 0xe64a
+        "pdf" => 0xe67d
+        "sh" | "bash" | "zsh" | "fish" => 0xf489
+        "sql" | "db" | "sqlite" => 0xe706
+        "graphql" | "gql" => 0xe662
+        "prisma" => 0xe684
+        "tf" | "tfvars" => 0xe69a
+        "blood" => 0xe275
+        "py" | "pyi" => 0xe606
+        "rb" | "erb" => 0xe739
+        "go" => 0xe627
+        "rs" => 0xe7a8
+        "swift" => 0xe699
+        "java" => 0xe738
+        "kt" | "kts" => 0xe634
+        "php" => 0xe608
+        "c" | "h" => 0xe61e
+        "cc" | "cpp" | "cxx" | "hpp" => 0xe61d
+        "cs" => 0xe648
+        "lua" => 0xe620
+        "dart" => 0xe64c
+        "ex" | "exs" => 0xe62d
+        "svg" => 0xe698
+        "ttf" | "otf" | "woff" | "woff2" => 0xe659
+        "zip" | "tar" | "gz" | "tgz" => 0xe6aa
+        "mp4" | "mov" | "webm" => 0xe69f
+        "mp3" | "wav" | "ogg" | "flac" => 0xe638
+        _ => return .None
+    })
+}
+priv const LOCK: u32 = 0xe672
+priv const DOCKER: u32 = 0xe650
+priv const SETTINGS: u32 = 0xe690

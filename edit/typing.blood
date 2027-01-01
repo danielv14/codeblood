@@ -1,0 +1,317 @@
+/// What the keyboard does to the text: letters, line breaks, what is taken away, and what is pasted.
+namespace codeblood.edit
+
+fn letters_of(x: str) -> Vec<str> {
+    let (out, i): (Vec<str>, u64) = ([], 0)
+    while i < x.len() {
+        let z = i + 1
+        while z < x.len() && !x.is_char_boundary(z) { z += 1 }
+        out.push(x[i..z].clone())
+        i = z
+    }
+    out
+}
+fn Text.letter(mut t: Text, x: str) -> bool {
+    let all = t.carets()
+    let c = if x.len() == 1 { x.byte(0) } else { 0 }
+    let kind: Kind = if c != ' ' { .Letter } else if t.last is .Space | .Spaces && t.going { .Spaces } else { .Space }
+    let first = t.last.ends(kind)
+    if c == '\n' { return t.run([t.broken(a.span().0, a.span().1) for a in all], .Letter, Ties { after: true }) }
+    if !t.tongue.code || c == 0 { return t.run([Deed { edits: [(a.span().0, a.span().1, x.clone())] } for a in all], kind, Ties { before: !first, after: true }) }
+
+    let close = t.partner(all, c)
+    // A bracket that closes goes as far out as what it closes.
+    let fits = [t.settled(a, c) for a in all]
+    if fits.all({ f => f.is_some() }) {
+        let deeds: Vec<Deed> = []
+        let now = if close is .Some((s, false)) { s.clone() } else { "" }
+        for k in 0..all.len() {
+            let (a, z) = all[k].span()
+            let l = t.lines[a.line]
+            let n = spaces_in(l)
+            let rest = if n == l.len() { "" } else { l[std.num.min(n, a.at)..std.num.max(n, a.at)].clone() }
+            let space = fits[k].clone() ?? ""
+            let words = "$space$rest$x"
+            deeds.push(Deed { edits: [(Place { line: a.line, at: 0 }, z, "$words$now")], then: .Within(words.len(), words.len()) })
+        }
+        let other = t.run(deeds, .Letter, Ties { after: true })
+        if !now.is_empty() { t.has_closed(1, now.len()) }
+        if close is .Some((s, true)) { t.close_later(s) }
+        return other
+    }
+    // One that came by itself is gone past.
+    if t.is_past(all, c) { return t.run([Deed { edits: [(a.at, Place { line: a.at.line, at: a.at.at + 1 }, x.clone())] } for a in all], .Letter, Ties { before: !first, after: true }) }
+    if close is .Some((s, later)) {
+        if later {
+            let other = t.run([Deed { edits: [(a.at, a.at, x.clone())] } for a in all], .Letter)
+            t.close_later(s)
+            return other
+        }
+        let other = t.run([Deed { edits: [(a.at, a.at, "$x$s")], then: .Within(1, 1) } for a in all], .Letter, Ties { after: true })
+        t.has_closed(1, s.len())
+        return other
+    }
+    if t.goes_round(all, c) {
+        let end = if c == '$' { "" } else if c == '<' { ">" } else if opens(c) { closer(c) } else { x }
+        return t.run([Deed { edits: [(a.span().0, a.span().0, x.clone()), (a.span().1, a.span().1, end.clone())], then: .Stays(0), of: .Some(Caret { at: a.span().1, mark: a.span().0 }) } for a in all], .Other)
+    }
+    if all.len() == 1 && closes(c) != 0 && !all[0].is_open() {
+        let p = all[0].at
+        let l = t.lines[p.line]
+        if is_blank(l[0..p.at].clone()) { if t.seek(p, c) is .Some(m) { if m.line != p.line {
+            return t.run([Deed { edits: [(Place { line: p.line, at: 0 }, p, "${t.plain(lead(t.lines[m.line]))}$x")] }], .Letter, Ties { before: true })
+        } } }
+    }
+    t.run([Deed { edits: [(a.span().0, a.span().1, x.clone())] } for a in all], kind, Ties { before: !first, after: true })
+}
+/// What closes this, and whether it has to be a change of its own. None where nothing is to come by itself.
+fn Text.partner(t: Text, all: Vec<Caret>, c: u8) -> Option<(str, bool)> {
+    let quote = t.tongue.quotes(c)
+    if !opens(c) && !quote && c != '*' || all.any({ a => a.is_open() }) { return .None }
+    let doc = c == '*'
+    if doc && !(t.tongue.docs && t.follow(all, "/*")) { return .None }
+    let hole = c == '{' && t.tongue.ticks && t.follow(all, "$$")
+    let loose: Option<Vec<Place>> = if opens(c) { .Some(t.pairs().1) } else { .None }
+    for a in all {
+        let p = a.at
+        let l = t.lines[p.line]
+        if p.at < l.len() {
+            let n = l.byte(p.at)
+            let free = n == ';' || n == ':' || n == '.' || n == ',' || n == '=' || n == '>' || kind_of(n) == 0 || closes(n) != 0 || (if t.tongue.ticks { n == '`' } else { opens(c) && (n == '"' || n == '\'' || n == '`') })
+            if !free { return .None }
+        }
+        if loose is .Some(v) { if v.any({ q => !q.before(p) && t.byte(q) == closer(c).byte(0) }) { return .None } }
+        if c != '`' && quote && p.at > 0 && kind_of(l.byte(p.at - 1)) == 1 { return .None }
+        if !quote && !doc { continue }
+        let what = stuff_of(t.tongue, "${l[0..p.at]}a")
+        for n in [if p.at > 0 { p.at - 1 } else { p.at }, p.at] { if what[n] == 1 || what[n] == 2 && quote && c != '"' { return .None } }
+    }
+    if doc { return .Some((" */", true)) }
+    if hole && all.all({ a => t.byte(a.at) == '}' }) { return .Some(("", true)) }
+    let end = if quote { std.text.from_utf8_lossy([c]) } else { closer(c) }
+    .Some((end, hole))
+}
+/// Whether each of them has this right before it.
+priv fn Text.follow(t: Text, all: Vec<Caret>, s: str) -> bool { all.all { a => t.lines[a.at.line][0..a.at.at].ends_with(s) } }
+/// Puts it after the carets, which stay where they are.
+priv fn Text.close_later(mut t: Text, s: str) {
+    if s.is_empty() { return }
+    let _ = t.run([Deed { edits: [(a.at, a.at, s.clone())], then: .Within(0, 0) } for a in t.carets()], .Letter, Ties { before: true, after: true })
+    t.has_closed(1, s.len())
+}
+priv fn Text.has_closed(mut t: Text, open: u64, close: u64) {
+    let all = [Closed { a: Place { line: c.at.line, at: c.at.at - open }, at: c.at, z: Place { line: c.at.line, at: c.at.at + close } } for c in t.carets()]
+    all.sort_by { a, b => in_order(a.a, b.a) }
+    t.closed.push(all)
+}
+fn Text.came(t: Text, p: Place) -> bool { t.closed.any { x => x.any { c => c.at == p } } }
+priv fn Text.is_past(t: Text, all: Vec<Caret>, c: u8) -> bool {
+    let quote = t.tongue.quotes(c)
+    if closes(c) == 0 && !quote { return false }
+    all.all { a => !a.is_open() && t.byte(a.at) == c && t.came(a.at) && !(quote && a.at.at > 0 && t.lines[a.at.line].byte(a.at.at - 1) == '\\') }
+}
+priv fn Text.goes_round(t: Text, all: Vec<Caret>, c: u8) -> bool {
+    let quote = c == '"' || c == '\'' || c == '`'
+    if !opens(c) && !t.tongue.quotes(c) && !((c == '<' || c == '$') && t.tongue.ticks) { return false }
+    all.all { a => {
+        let (b, e) = a.span()
+        if b == e { return false }
+        let some = false
+        for i in b.line..=e.line { if !is_blank(t.lines[i][if i == b.line { b.at } else { 0 }..if i == e.line { e.at } else { t.lines[i].len() }].clone()) { some = true } }
+        let was = t.byte(b)
+        some && !(quote && b.line == e.line && e.at == b.at + 1 && (was == '"' || was == '\'' || was == '`'))
+    } }
+}
+/// The space that a line gets when this is typed in it, when it is to have another.
+priv fn Text.settled(t: Text, a: Caret, c: u8) -> Option<str> {
+    if !t.tongue.curly || !is_bracket(c) { return .None }
+    let (b, e) = a.span()
+    let before = bare(t.tongue, t.lines[b.line], 0, b.at)
+    let after = bare(t.tongue, t.lines[e.line], e.at, t.lines[e.line].len())
+    let now = t.lines[b.line][0..std.num.min(spaces_in(t.lines[b.line]), b.at)].clone()
+    let out: Option<str> = .None
+    if closes(c) != 0 {
+        if goes_out("$before$after") || !is_blank(before) { return .None }
+        let x = t.near(b.line, .None, false)?
+        out = .Some(if x.more { x.space } else { t.back(x.space) })
+    } else if b == e && b.line > 0 && is_blank("$before$after") && holds_next(t.lines[b.line - 1]) {
+        let x = t.near(b.line, .None, false)?
+        if t.further(x.space) == lead(t.lines[b.line]) { out = .Some(x.space) }
+    }
+    let s = t.plain(out?)
+    if s == t.plain(now) { .None } else { .Some(s) }
+}
+
+/// What a line break does in the place of what stands between.
+priv fn Text.broken(t: Text, a: Place, z: Place) -> Deed {
+    let (l, e) = (t.lines[a.line].clone(), t.lines[z.line].clone())
+    let now = l[0..std.num.min(spaces_in(l), a.at)].clone()
+    let (before, after) = (bare(t.tongue, l, 0, a.at), bare(t.tongue, e, z.at, e.len()))
+    if rule_of(t.tongue, if a.line > 0 { t.bare_line(a.line - 1) } else { "" }, before, after) is .Some(r) {
+        let s = now[0..now.len() - std.num.min(r.less, now.len())].clone()
+        let tab = if r.turn is .In || r.turn is .Both && r.add.is_empty() { t.further(s) } else if r.turn is .Out { t.back(s) } else { s.clone() }
+        let new = "\n${t.plain("$tab${r.add}")}"
+        if r.turn is .Both { return Deed { edits: [(a, z, "$new\n${t.plain(s)}")], then: .Within(new.len(), new.len()), airy: true } }
+        return Deed { edits: [(a, z, new)], airy: true }
+    }
+    if t.tongue.curly {
+        let x = t.near(a.line + 1, .Some(l[0..a.at].clone())) ?? Near { space: now.clone() }
+        let s = if x.more { t.further(x.space) } else { x.space }
+        if goes_out(after) { s = t.back(s) }
+        let new = "\n${t.plain(s)}"
+        let n = spaces_in(e)
+        // What was space before the letters is not there twice.
+        let end = Place { line: z.line, at: std.num.max(z.at, n) }
+        if n < e.len() && z.at <= n {
+            let col = codeblood.patch.width(e[0..z.at].clone())
+            if t.tab == "\t" { col = (col + t.unit() - 1) / t.unit() }
+            if col + 1 < new.len() { return Deed { edits: [(a, end, new)], then: .Within(1 + col, 1 + col), airy: true } }
+        }
+        return Deed { edits: [(a, end, new)], airy: true }
+    }
+    Deed { edits: [(a, z, "\n${t.plain(now)}")], airy: true }
+}
+fn Text.open_row(mut t: Text, under: bool) -> bool {
+    let deeds = [if under || c.at.line > 0 {
+        let line = if under { c.at.line } else { c.at.line - 1 }
+        let end = Place { line, at: t.lines[line].len() }
+        t.broken(end, end)
+    } else { Deed { edits: [(Place {}, Place {}, "\n")], then: .Within(0, 0) } } for c in t.carets()]
+    t.run(deeds, .Other, Ties { after: true })
+}
+
+// Taking away
+
+fn Text.erase(mut t: Text, s: Step) -> bool {
+    let all = t.carets()
+    if s is .BackLine | .DeleteLine { return t.erase_to(s is .BackLine) }
+    let spans: Vec<(Place, Place)> = []
+    let (kind, first): (Kind, bool) = (if s is .Back { .Left } else if s is .Delete { .Right } else { .Other }, false)
+    if s is .Back && all.all({ c => t.is_pair(c) }) {
+        first = true
+        spans = [around(c.at) for c in all]
+    } else { for c in all {
+        let p = c.at
+        let span = if c.is_open() { c.span() } else { match s {
+            .Back => (t.back_from(p), p)
+            .Delete => (p, t.right(p))
+            .BackWord => if t.is_pair(c) { around(c.at) } else { (t.word_before(p), p) }
+            _ => (p, t.word_after(p))
+        } }
+        if span.0.line != span.1.line { first = true }
+        spans.push(span)
+    } }
+    let words = s is .BackWord | .DeleteWord
+    t.run([Deed { edits: [(x.0, x.1, "")] } for x in spans], kind, Ties { before: !(first || words || t.last != kind), after: !words })
+}
+/// Whether it stands in two brackets or quotes with nothing in them, and the second came by itself.
+priv fn Text.is_pair(t: Text, c: Caret) -> bool {
+    let p = c.at
+    if c.is_open() || p.at == 0 || !t.came(p) { return false }
+    let (was, next) = (t.lines[p.line].byte(p.at - 1), t.byte(p))
+    opens(was) && closes(next) == was || t.tongue.quotes(was) && was == next
+}
+fn around(p: Place) -> (Place, Place) { (Place { line: p.line, at: p.at - 1 }, Place { line: p.line, at: p.at + 1 }) }
+/// In the space that a line begins with it goes back a whole step.
+priv fn Text.back_from(t: Text, p: Place) -> Place {
+    let l = t.lines[p.line]
+    if p.at == 0 || p.at > spaces_in(l) { return t.left(p) }
+    Place { line: p.line, at: near(l, (codeblood.patch.width(l[0..p.at].clone()) - 1) / t.unit() * t.unit()) }
+}
+/// From where a word is taken away. More than one space goes by itself.
+priv fn Text.word_before(t: Text, p: Place) -> Place {
+    if p.at == 0 { return t.left(p) }
+    let l = t.lines[p.line]
+    let at = p.at
+    while at > 0 && kind_of(l.byte(at - 1)) == 0 { at -= 1 }
+    if at + 1 >= p.at { at = if run_before(l, p.at) is .Some(r) { r.a } else { 0 } }
+    Place { line: p.line, at }
+}
+priv fn Text.word_after(t: Text, p: Place) -> Place {
+    let l = t.lines[p.line]
+    if p.at >= l.len() {
+        if p.line + 1 >= t.lines.len() { return p }
+        // The next line comes up without the space before it.
+        return Place { line: p.line + 1, at: spaces_in(t.lines[p.line + 1]) }
+    }
+    let n = spaces_in(l[p.at..].clone())
+    Place { line: p.line, at: if n > 0 { p.at + n } else if run_after(l, p.at) is .Some(r) { r.z } else { l.len() } }
+}
+/// To the beginning or the end of the line, or past it when nothing is there.
+priv fn Text.erase_to(mut t: Text, back: bool) -> bool {
+    let own = t.carets()[0].span()
+    let spans: Vec<(Place, Place)> = []
+    for c in t.carets() {
+        let (a, z) = c.span()
+        let edge = Place { line: a.line, at: if back { 0 } else { t.lines[a.line].len() } }
+        spans.push(if back { (if a == z && a == edge { t.left(a) } else { edge }, z) } else if a != z { (a, z) } else { (a, if a == edge { t.right(a) } else { edge }) })
+    }
+    t.erase_all(spans, own, .Other)
+}
+/// Takes these away. Those that meet are one, and the one where the first caret is stays first.
+priv fn Text.erase_all(mut t: Text, spans: Vec<(Place, Place)>, own: (Place, Place), kind: Kind) -> bool {
+    let all = spans.clone()
+    all.sort_by { a, b => in_order(a.0, b.0) }
+    let out: Vec<(Place, Place)> = []
+    for s in all {
+        let n = out.len()
+        if n > 0 && !out[n - 1].1.before(s.0) { if out[n - 1].1.before(s.1) { out[n - 1].1 = s.1 } } else { out.push(s) }
+    }
+    if out.find_index({ s => !s.1.before(own.0) && !own.1.before(s.0) }) is .Some(k) {
+        let s = out[k]
+        out = [out[n] for n in 0..out.len() if n != k]
+        out = [if n == 0 { s } else { out[n - 1] } for n in 0..=out.len()]
+    }
+    t.run([Deed { edits: [(s.0, s.1, "")], of: .Some(only(s.0)) } for s in out], kind)
+}
+fn Text.cut(mut t: Text) -> bool {
+    let all = t.carets()
+    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+    let deeds: Vec<Deed> = []
+    let last: Option<u64> = .None
+    for c in all {
+        let (a, z) = c.span()
+        if a == z {
+            let line = a.line
+            a = Place { line, at: 0 }
+            z = t.line_of(line).1
+            if line + 1 == t.lines.len() && line > 0 && last != .Some(line) { a = Place { line: line - 1, at: t.lines[line - 1].len() } }
+            last = .Some(z.line)
+        }
+        deeds.push(Deed { edits: [(a, z, "")], of: .Some(c) })
+    }
+    t.run(deeds, .Other)
+}
+
+// Pasting
+
+fn Text.put(mut t: Text, x: str) -> bool {
+    let n = t.carets().len()
+    if n > 1 {
+        // As many lines as there are carets, and each has its own.
+        let rows = (if x.ends_with("\n") { x[0..x.len() - 1].clone() } else { x.clone() }).split("\n")
+        if rows.len() == n { return t.put_each(rows) }
+    }
+    t.run([Deed { edits: [(c.span().0, c.span().1, x.clone())] } for c in t.carets()], .Other)
+}
+fn Text.put_each(mut t: Text, rows: Vec<str>) -> bool {
+    let all = t.carets()
+    if rows.len() != all.len() { return t.put(std.text.join(rows, "\n")) }
+    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+    t.run([Deed { edits: [(all[k].span().0, all[k].span().1, rows[k].clone())], of: .Some(all[k]) } for k in 0..rows.len()], .Other)
+}
+fn Text.put_rows(mut t: Text, x: str) -> bool {
+    let all = t.carets()
+    if all.any({ c => c.is_open() }) || !x.ends_with("\n") || x[0..x.len() - 1].contains("\n") { return t.put(x) }
+    t.run([Deed { edits: [(Place { line: c.at.line, at: 0 }, Place { line: c.at.line, at: 0 }, x.clone())], then: .Moves } for c in all], .Other)
+}
+/// Takes what is chosen to another place.
+fn Text.carry(mut t: Text, to: Place, copy: bool) -> bool {
+    if t.is_many() { return false }
+    let (a, z) = t.span()
+    if a == z || to.in_(a, z) && !(copy && (to == a || to == z)) { return false }
+    let x = t.between(a, z)
+    let edits: Vec<(Place, Place, str)> = if copy { [] } else { [(a, z, "")] }
+    edits.push((to, to, x.clone()))
+    t.run([Deed { edits, then: .Within(0, x.len()) }], .Other)
+}

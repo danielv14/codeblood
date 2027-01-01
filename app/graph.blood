@@ -1,0 +1,1006 @@
+/// The graph of the code: what is open and chosen in it, what happens there, and what is told beside it.
+namespace codeblood
+
+/// What is chosen or under the pointer: a group, or what one has to do with another, by their places in the plan, or a file by its place in the graph.
+@derive(Copy, Eq, Show)
+pub enum Pick { Nothing, Group(u64), File(u64), Flow { from: u64, to: u64 } }
+
+/// A graph as it is looked at. `open`: the folders that one sees into. `marks`: what changed is shown.
+/// `zoom`: how large it is beside its natural size, or 0 for as large as lets all of it be seen. `mid`: what is in the middle of the picture, as a place on the map in
+/// its natural size, once it was moved. `list_top`: how far the list beside it is rolled.
+pub struct Chart {
+    pub root: str
+    pub base: codeblood.repo.Base
+    pub graph: codeblood.graph.Graph
+    pub plan: codeblood.graph.Plan
+    pub open: Vec<str> = []
+    pub tests: bool = false
+    pub marks: bool = true
+    pub pick: Pick = .Nothing
+    /// All that what is chosen has to do with, also through others.
+    pub stream: codeblood.graph.Stream = codeblood.graph.Stream {}
+    /// Whether what it reaches through others is lit too, and which way one looks from it.
+    pub far: bool = false
+    pub side: Facing = .Both
+    pub over: Pick = .Nothing
+    /// Which part of it the pointer is on.
+    pub over_on: On = .Body
+    pub zoom: f32 = 0.0
+    pub mid: Option<(f32, f32)> = .None
+    /// Where the pointer is on the page, and since when it holds the map.
+    pub at_x: f32 = 0.0
+    pub at_y: f32 = 0.0
+    pub grab: Option<Grab> = .None
+    /// What is pulled to another place in the hand, and what was: in which order, as it was before each, what that does, and what an agent is told of it.
+    /// `disk`: the graph without the moves, when there are any.
+    pub drag: Option<Drag> = .None
+    /// A folder that was opened under what is pulled is held there, also where the map would else have more air beside it than it has to.
+    pub under: bool = false
+    /// Whether `graph.slips` were judged by something else than what the imports tell, and have to be judged again when that is gone.
+    pub slipped: bool = false
+    pub moves: Vec<codeblood.graph.Shift> = []
+    /// How it was before each thing that was done to it, and the folders that were put in another layer, with the layers as they were before the first of those.
+    pub past: Vec<Before> = []
+    pub steps: Vec<LayerStep> = []
+    pub layers0: Option<Vec<codeblood.look.Layers>> = .None
+    pub disk: Option<codeblood.graph.Graph> = .None
+    pub news: codeblood.graph.MoveNews = codeblood.graph.MoveNews {}
+    pub told: str = ""
+    /// How many links go against the flow inside each group that is shut, and for which graph each link was last judged.
+    pub inside: Vec<u64> = []
+    pub odd: Vec<bool> = []
+    pub odd_for: str = ""
+    /// It pulls what is in sight on the small map.
+    pub small: bool = false
+    pub list_top: f32 = 0.0
+    /// What is looked for among the names.
+    pub words: str = ""
+    /// `listed`: in a narrow pane the list is open. `more`: which parts of the list are told to the end.
+    pub listed: bool = false
+    pub more: Vec<Part> = []
+    /// Where the pointer holds the roll bar of the list, from the top of it.
+    pub held: Option<f32> = .None
+}
+/// The map as it is held: where the pointer took it, what was out of sight then, and whether it was pulled since. If not, it was a press.
+@derive(Copy)
+pub struct Grab { pub x: f32, pub y: f32, pub left: f32, pub top: f32, pub clicks: u32, pub pulled: bool = false }
+/// From what is chosen to what it uses, to what uses it, or both.
+@derive(Copy, Eq, Show)
+pub enum Facing { Both, Out, In }
+/// What the list has more of than it tells at first.
+@derive(Copy, Eq, Show)
+pub enum Part { Touched, Slips, News, Against, Astray, Leaned, Found, Moves, Worse, Inside, Past }
+const CHARTS_MOST: u64 = 4
+
+/// It has no file, so it goes by "#graph".
+pub fn chart_goal(root: str, base: codeblood.repo.Base) -> Goal { Goal { root: root.clone(), base: base.clone(), path: "#graph", shown: true } }
+pub fn Goal.is_chart(g: Goal) -> bool { g.shown && g.path == "#graph" }
+pub fn State.chart_of(s: State, g: Goal) -> Option<u64> { s.charts.find_index({ c => c.root == g.root && c.base == g.base }) }
+fn State.chart_in(s: State, view: u64) -> Option<(u64, u64)> {
+    let i = s.view_at(view) ?? return .None
+    if !s.views[i].goal.is_chart() { return .None }
+    .Some((i, s.chart_of(s.views[i].goal) ?? return .None))
+}
+
+fn State.ask_chart(mut s: State, g: Goal) {
+    let known = if s.chart_of(g) is .Some(k) { s.charts[k].graph.sign } else { 0 }
+    if !s.jobs.any({ j => if j is .Chart { root, base, .. } { root == g.root && base == g.base } else { false } }) { s.jobs.push(.Chart { root: g.root.clone(), base: g.base.clone(), known }) }
+}
+fn State.take_chart(mut s: State, root: str, base: codeblood.repo.Base, graph: Option<codeblood.graph.Graph>) {
+    let g = (graph ?? return).clone()
+    if s.chart_of(chart_goal(root, base)) is .Some(k) {
+        // Files and groups may have other numbers now.
+        let (pick, file) = (s.charts[k].pick_told(), if s.charts[k].pick is .File(f) { s.charts[k].graph.files[f].path.clone() } else { "" })
+        // Files are saved all the time, also while the pointer holds the map or something on it.
+        let grab = s.charts[k].grab
+        s.take_moved(k, g)
+        s.charts[k].pick = .Nothing
+        s.plan_chart(k)
+        s.charts[k].grab = grab
+        s.drag_again(k)
+        s.charts[k].pick = if !file.is_empty() { if s.charts[k].graph.files.find_index({ f => f.path == file }) is .Some(f) { Pick.File(f) } else { .Nothing } } else { s.charts[k].pick_from(pick) }
+        s.charts[k].stream = s.charts[k].streamed()
+        return
+    }
+    if s.charts.len() >= CHARTS_MOST { let _ = s.charts.remove(0) ?? return }
+    s.charts.push(Chart { root: root.clone(), base: base.clone(), graph: g, plan: codeblood.graph.Plan {} })
+    let k = s.charts.len() - 1
+    // One folder with all in it says nothing, so that one sees into it at once.
+    s.charts[k].open = s.charts[k].opens_first()
+    s.plan_chart(k)
+}
+/// The layers of this project that the reader has set.
+fn State.orders_of(s: State, root: str) -> Vec<codeblood.graph.Order> {
+    let home = s.home(root)
+    [codeblood.graph.Order { at: l.at.clone(), rows: l.rows.clone() } for l in s.look.layers if l.root == home]
+}
+/// Groups it anew. What is chosen stays chosen, as far as it is still there.
+fn State.plan_chart(mut s: State, k: u64) {
+    let pick = s.charts[k].pick_told()
+    let orders = s.orders_of(s.charts[k].root)
+    s.charts[k].plan = codeblood.graph.plan(s.charts[k].graph, s.charts[k].open, s.charts[k].tests, orders)
+    if s.charts[k].disk is .Some(g) {
+        let was = codeblood.graph.plan(g, s.charts[k].open, s.charts[k].tests, orders)
+        s.charts[k].plan.stand_as(was)
+    }
+    s.tell_moved(k, orders)
+    s.tell_slips(k, orders)
+    s.look_inside(k, orders)
+    s.charts[k].pick = s.charts[k].pick_from(pick)
+    s.charts[k].stream = s.charts[k].streamed()
+    s.charts[k].over = .Nothing
+    s.charts[k].grab = .None
+}
+/// What the change brought against the flow is judged by where things lie on disk, and by the layers as they were before the reader put a folder in another here.
+/// What the moves of the reader put right or wrong is told among those.
+priv fn State.tell_slips(mut s: State, k: u64, orders: Vec<codeblood.graph.Order>) {
+    let c = s.charts[k].clone()
+    let first = if c.layers0 is .Some(x) { if c.steps.is_empty() { orders.clone() } else { [codeblood.graph.Order { at: l.at.clone(), rows: l.rows.clone() } for l in x] } } else { orders.clone() }
+    if orders.is_empty() && first.is_empty() && c.moves.is_empty() { 
+        if !c.slipped { return }
+        s.charts[k].slipped = false
+    } else { s.charts[k].slipped = true }
+    s.charts[k].graph.slips = codeblood.graph.slips_left(c.disk ?? c.graph, c.graph, first, c.news.better)
+}
+/// Counts what goes against the flow where it can't be seen. Each link is only judged when something else than what is open is another.
+priv fn State.look_inside(mut s: State, k: u64, orders: Vec<codeblood.graph.Order>) {
+    let c = s.charts[k].clone()
+    let now = "${c.graph.sign} ${c.tests} ${std.text.join(["${m.from}>${m.to}" for m in c.moves], "|")} ${std.text.join(["${o.at}:${std.text.join([std.text.join(r, ",") for r in o.rows], ";")}" for o in orders], "|")}"
+    if now != c.odd_for {
+        s.charts[k].odd = codeblood.graph.all_odd(c.graph, orders, c.tests)
+        s.charts[k].odd_for = now
+    }
+    let out: Vec<u64> = Vec.filled(c.plan.groups.len(), 0)
+    for i in 0..c.graph.links.len() { if s.charts[k].odd[i] {
+        let (a, b) = (c.plan.of[c.graph.links[i].from], c.plan.of[c.graph.links[i].to])
+        if a == b && a != codeblood.graph.NONE { if c.plan.groups[a].shut() { out[a] += 1 } }
+    } }
+    s.charts[k].inside = out
+}
+/// What is chosen by its paths, since groups get other numbers when a folder opens.
+priv fn Chart.pick_told(c: Chart) -> (Pick, Vec<(str, bool)>) { (c.pick, match c.pick { .Group(g) => [c.key(g)], .Flow { from, to } => [c.key(from), c.key(to)], _ => [] }) }
+priv fn Chart.key(c: Chart, g: u64) -> (str, bool) { (c.plan.groups[g].path.clone(), c.plan.groups[g].loose) }
+priv fn Chart.pick_from(c: Chart, was: (Pick, Vec<(str, bool)>)) -> Pick {
+    let now: Vec<u64> = []
+    for (path, loose) in was.1 { now.push(c.plan.find(path, loose) ?? return .Nothing) }
+    match was.0 {
+        .Group(_) => .Group(now[0])
+        .Flow { .. } => .Flow { from: now[0], to: now[1] }
+        x => x
+    }
+}
+
+// What happens there
+
+/// Opens a folder where it stands, or closes it. Its corner stays where it is on the page.
+fn State.chart_open(mut s: State, view: u64, path: str) {
+    let (i, k) = s.chart_in(view) ?? return
+    let g = s.charts[k].plan.find(path, false) ?? return
+    let opens = !s.charts[k].plan.groups[g].open
+    let v = s.views[i].clone()
+    let old = s.sheet(s.charts[k], v)
+    let (left, top) = s.corner(s.charts[k], v, old)
+    let was = old.stalls[old.stall(g) ?? return]
+    if opens { s.charts[k].open.push(path.clone()) } else { s.charts[k].open = [x.clone() for x in s.charts[k].open if x != path && !codeblood.graph.is_in(x, path)] }
+    s.charts[k].zoom = old.scale
+    s.plan_chart(k)
+    s.glide = .None
+    let n = s.charts[k].plan.find(path, false) ?? return
+    let (w, high) = s.chart_room(s.charts[k], v)
+    // So that one can take in what came, as long as it can still be read.
+    let whole = s.whole_sheet(s.charts[k], v)
+    if opens { if whole.stall(n) is .Some(q) { s.charts[k].zoom = std.f32.min(old.scale, std.f32.max(std.f32.min(w / (whole.stalls[q].w + s.z(24.0)), high / (whole.stalls[q].h + s.z(24.0))), OPENED_AT)) } }
+    // With all of it in sight again it stands in the middle, as from the start.
+    if !opens && s.fits_at(s.charts[k], v, whole) >= std.f32.min(old.scale, 1.0) {
+        s.charts[k].zoom = 0.0
+        s.charts[k].mid = .None
+        return
+    }
+    let new = s.sheet(s.charts[k], v)
+    let t = new.stalls[new.stall(n) ?? return]
+    // Its name was at the edge when the rest of it was further up.
+    let (x, y) = (std.f32.max(was.x - left, 0.0), std.f32.max(was.y - top, 0.0))
+    let (to_x, to_y) = (t.x - x, t.y - y)
+    // What is in it stands in the middle of its layers, so that one sees nothing at the beginning of those that are wider than the page.
+    let (at_x, at_y) = (into_sight(t.x - s.z(12.0), t.x + t.w + s.z(12.0), to_x, w), into_sight(t.y - s.z(12.0), t.y + t.h + s.z(12.0), to_y, high))
+    // And a map that isn't wider than the page stands in the middle of it, as from the start.
+    let mid = if new.across { at_x } else if new.w <= w { (new.w - w) * 0.5 } else if opens && t.w > w { t.x + (t.w - w) * 0.5 } else { at_x }
+    let level = if !new.across { at_y } else if new.h <= high { (new.h - high) * 0.5 } else if opens && t.h > high { t.y + (t.h - high) * 0.5 } else { at_y }
+    s.chart_place(i, k, mid, level)
+}
+/// Opens all the way to these files, and nothing else that isn't open already.
+priv fn State.open_to(mut s: State, k: u64, files: Vec<u64>, inside: bool) {
+    for f in files {
+        let dir = codeblood.patch.dir_of(s.charts[k].graph.files[f].path)
+        if !inside { dir = codeblood.patch.dir_of(dir) }
+        while !dir.is_empty() {
+            if !s.charts[k].open.contains(dir) { s.charts[k].open.push(dir.clone()) }
+            dir = codeblood.patch.dir_of(dir)
+        }
+    }
+    s.plan_chart(k)
+}
+/// Goes to a file or a folder that was looked for: opens the way there, and chooses it.
+fn State.chart_show(mut s: State, view: u64, path: str) {
+    let (i, k) = s.chart_in(view) ?? return
+    s.charts[k].words = ""
+    let pick: Pick = .Nothing
+    if s.charts[k].graph.files.find_index({ f => f.path == path }) is .Some(f) {
+        if s.charts[k].graph.files[f].is_test && !s.charts[k].tests { s.charts[k].tests = true }
+        s.open_to(k, [f], true)
+        pick = .File(f)
+    } else if s.charts[k].graph.files.find_index({ f => codeblood.graph.is_in(f.path, path) }) is .Some(f) {
+        // Up to the folder that it is in.
+        let dir = codeblood.patch.dir_of(path)
+        while !dir.is_empty() {
+            if !s.charts[k].open.contains(dir) { s.charts[k].open.push(dir.clone()) }
+            dir = codeblood.patch.dir_of(dir)
+        }
+        if s.charts[k].graph.files[f].is_test && !s.charts[k].tests { s.charts[k].tests = true }
+        s.plan_chart(k)
+        pick = if s.charts[k].plan.find(path, false) is .Some(g) { .Group(g) } else { .Nothing }
+    }
+    // Large enough to read its name.
+    let x = s.whole_sheet(s.charts[k], s.views[i])
+    s.charts[k].zoom = std.f32.max(s.scale_of(s.charts[k], s.views[i], x), SHOWN_AT)
+    s.charts[k].mid = .Some((0.0, 0.0))
+    s.chart_pick(view, pick)
+}
+const SHOWN_AT: f32 = 0.9
+/// So far out the map goes at most to have all of a folder in sight when it opens.
+const OPENED_AT: f32 = 0.75
+/// Opens the way to all that was changed, so that one sees which files those are.
+fn State.chart_changes(mut s: State, view: u64) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.chart_keep(k)
+    s.open_to(k, [f for f in 0..s.charts[k].graph.files.len() if !(s.charts[k].graph.files[f].stand is .Same) && s.charts[k].plan.of[f] != codeblood.graph.NONE], true)
+    // Not smaller than that the files can be read, and it goes on below.
+    s.charts[k].zoom = ZOOM_ACROSS
+    s.charts[k].mid = .None
+}
+/// Closes all folders, as it was at first.
+fn State.chart_shut(mut s: State, view: u64) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.chart_keep(k)
+    s.charts[k].open = s.charts[k].opens_first()
+    s.charts[k].zoom = 0.0
+    s.charts[k].mid = .None
+    s.glide = .None
+    s.plan_chart(k)
+}
+/// The folders that are open from the start, since each is the only one where it stands.
+pub fn Chart.opens_first(c: Chart) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = ""
+    for _ in 0..6 {
+        let one: Option<str> = .None
+        for f in c.graph.files {
+            if f.is_test && !c.tests || !codeblood.graph.is_in(f.path, at) { continue }
+            let from = if at.is_empty() { 0 } else { at.len() + 1 }
+            let cut = f.path.find_from("/", from) ?? continue
+            if one is .Some(x) { if x != f.path[..cut] { return out } } else { one = .Some(f.path[..cut].clone()) }
+        }
+        at = one ?? return out
+        out.push(at.clone())
+    }
+    out
+}
+fn State.chart_pick(mut s: State, view: u64, pick: Pick) {
+    let (i, k) = s.chart_in(view) ?? return
+    s.charts[k].pick = pick
+    s.charts[k].side = .Both
+    s.charts[k].far = false
+    s.charts[k].words = ""
+    s.charts[k].stream = s.charts[k].streamed()
+    s.charts[k].list_top = 0.0
+    s.charts[k].more = []
+    let v = s.views[i].clone()
+    // What is chosen in the list is brought into sight. Of an arrow that is both ends, from further away if need be.
+    let (w, high) = s.chart_room(s.charts[k], v)
+    for _ in 0..12 {
+        let sheet = s.sheet(s.charts[k], v)
+        let (x0, y0, x1, y1) = s.place_of(s.charts[k], sheet, pick) ?? return
+        if pick is .Flow { .. } { if sheet.scale > ZOOM_READ && (x1 - x0 > w || y1 - y0 > high) {
+            s.charts[k].zoom = std.f32.max(sheet.scale * 0.85, ZOOM_READ)
+            continue
+        } }
+        let (left, top) = s.corner(s.charts[k], v, sheet)
+        let to = (into_sight(x0, x1, left, w), into_sight(y0, y1, top, high))
+        if to != (left, top) { s.chart_place(i, k, to.0, to.1) }
+        return
+    }
+}
+/// How everything that is chosen hangs together with the rest.
+priv fn Chart.streamed(c: Chart) -> codeblood.graph.Stream {
+    match c.pick {
+        .Nothing => codeblood.graph.Stream {}
+        .Group(g) => codeblood.graph.stream(c.graph, c.plan, if c.side is .Out { [] } else { c.plan.groups[g].files.clone() }, if c.side is .In { [] } else { c.plan.groups[g].files.clone() })
+        .File(f) => codeblood.graph.stream(c.graph, c.plan, if c.side is .Out { [] } else { [f] }, if c.side is .In { [] } else { [f] })
+        .Flow { from, to } => {
+            let all = c.links_in(from, to)
+            codeblood.graph.stream(c.graph, c.plan, [l.from for l in all], [l.to for l in all])
+        }
+    }
+}
+/// To where a new link goes against the flow: opens the way to the folder in which its ends part, and chooses it there.
+fn State.chart_slip(mut s: State, view: u64, at: str, from: u64, to: u64) {
+    let (i, k) = s.chart_in(view) ?? return
+    let dir = at.clone()
+    while !dir.is_empty() {
+        if !s.charts[k].open.contains(dir) { s.charts[k].open.push(dir.clone()) }
+        dir = codeblood.patch.dir_of(dir)
+    }
+    s.plan_chart(k)
+    let (a, b) = (s.charts[k].plan.of[from], s.charts[k].plan.of[to])
+    s.charts[k].zoom = s.scale_of(s.charts[k], s.views[i], s.whole_sheet(s.charts[k], s.views[i]))
+    if a == codeblood.graph.NONE || b == codeblood.graph.NONE || a == b {
+        s.chart_pick(view, .File(from))
+        return
+    }
+    let (x, y) = s.charts[k].plan.meet(a, b)
+    s.chart_pick(view, .Flow { from: x, to: y })
+}
+/// To what was changed in a file.
+fn State.chart_change(mut s: State, view: u64, file: u64) {
+    let (_, k) = s.chart_in(view) ?? return
+    let path = s.charts[k].on_disk(file)
+    let goal = Goal { root: s.charts[k].root.clone(), base: s.charts[k].base.clone() }
+    s.keep_spot()
+    s.visit(goal, false, .None)
+    if s.here() is .Some(i) { s.to_line(i, codeblood.page.Anchor { path, old: false, line: 0, into: 0 }) }
+}
+/// All the layers that the reader has set for a project are these from now on.
+fn State.set_layers(mut s: State, k: u64, all: Vec<codeblood.look.Layers>) {
+    let home = s.home(s.charts[k].root)
+    s.look.layers = [l.clone() for l in s.look.layers if l.root != home]
+    for l in all { s.look.layers.push(l.clone()) }
+    s.jobs.push(.SaveLook(s.look.text()))
+    for n in 0..s.charts.len() { if s.home(s.charts[n].root) == home {
+        s.charts[n].graph.slips = codeblood.graph.slips(s.charts[n].graph, s.orders_of(s.charts[n].root))
+        s.plan_chart(n)
+    } }
+}
+/// Keeps the layers of a folder as they are wanted for this project, or forgets them when there are none. All of its graphs get them.
+fn State.keep_layers(mut s: State, k: u64, at: str, rows: Vec<Vec<str>>) {
+    let home = s.home(s.charts[k].root)
+    let all = [l.clone() for l in s.look.layers if l.root == home && l.at != at]
+    if !rows.is_empty() { all.push(codeblood.look.Layers { root: home, at: at.clone(), rows: rows.clone() }) }
+    s.set_layers(k, all)
+}
+/// Moves the folder that is chosen a layer up, or down.
+fn State.chart_move(mut s: State, view: u64, up: bool) {
+    let (i, k) = s.chart_in(view) ?? return
+    let .Group(g) = s.charts[k].pick else { return }
+    let p = s.charts[k].plan.clone()
+    let l = p.level(p.groups[g].up) ?? return
+    let rows = p.told_rows(l)
+    let r = p.levels[l].rows.find_index({ r => r.contains(g) }) ?? return
+    if up && r == 0 || !up && r + 1 >= rows.len() { return }
+    s.layer_put(k, l, p.groups[g].path, if up { r - 1 } else { r + 1 }, false)
+    // It stays in sight where it goes.
+    let x = s.sheet(s.charts[k], s.views[i])
+    let (x0, y0, x1, y1) = s.place_of(s.charts[k], x, s.charts[k].pick) ?? return
+    let ((left, top), (w, high)) = (s.corner(s.charts[k], s.views[i], x), s.chart_room(s.charts[k], s.views[i]))
+    let to = (into_sight(x0, x1, left, w), into_sight(y0, y1, top, high))
+    if to != (left, top) { s.chart_place(i, k, to.0, to.1) }
+}
+/// Back to the layers as the imports tell them.
+fn State.chart_guess(mut s: State, view: u64, at: str) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.chart_keep(k)
+    s.charts[k].steps = [x.clone() for x in s.charts[k].steps if x.at != at]
+    s.keep_layers(k, at, [])
+}
+/// From the top down, or from left to right.
+fn State.chart_across(mut s: State) {
+    s.look.graph_across = !s.look.graph_across
+    s.jobs.push(.SaveLook(s.look.text()))
+    for c in mut s.charts {
+        c.zoom = 0.0
+        c.mid = .None
+    }
+}
+fn State.chart_find(mut s: State, view: u64, words: str) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.charts[k].words = words.clone()
+    s.charts[k].list_top = 0.0
+}
+/// The files and folders whose way has all the words in it. Those whose own name begins with them come first.
+pub fn Chart.found(c: Chart) -> Vec<(str, bool)> {
+    let words = [w.clone() for w in std.text.ascii_lower_str(c.words).split(" ") if !w.is_empty()]
+    if words.is_empty() { return [] }
+    let all: Vec<(u64, str, bool)> = []
+    let seen: std.Set<str> = std.Set.new()
+    for f in c.graph.files {
+        rank(mut all, words, f.path, false)
+        let dir = codeblood.patch.dir_of(f.path)
+        while !dir.is_empty() {
+            if !seen.insert(dir.clone()) { break }
+            rank(mut all, words, dir, true)
+            dir = codeblood.patch.dir_of(dir)
+        }
+    }
+    all.sort_by { a, b => if a.0 != b.0 { std.Ord.cmp(a.0, b.0) } else if a.1.len() != b.1.len() { std.Ord.cmp(a.1.len(), b.1.len()) } else { std.Ord.cmp(a.1, b.1) } }
+    all.truncate(FOUND_MOST)
+    [(x.1.clone(), x.2) for x in all]
+}
+const FOUND_MOST: u64 = 60
+priv fn rank(mut all: Vec<(u64, str, bool)>, words: Vec<str>, path: str, folder: bool) {
+    let low = std.text.ascii_lower_str(path)
+    if words.any({ w => !low.contains(w) }) { return }
+    let name = codeblood.patch.name_of(low)
+    // A folder is only found by its own name, or each would come for all that it is in.
+    if folder && !name.contains(words[words.len() - 1]) { return }
+    all.push((if name == words[0] { 0 } else if name.starts_with(words[0]) { if folder { 1 } else { 2 } } else if name.contains(words[words.len() - 1]) { 3 } else { 4 }, path.clone(), folder))
+}
+/// Goes to the first that was found.
+fn State.chart_take(mut s: State, view: u64) {
+    let (_, k) = s.chart_in(view) ?? return
+    let all = s.charts[k].found()
+    if !all.is_empty() { s.chart_show(view, all[0].0) }
+}
+/// So much a press on a button zooms.
+pub const ZOOM_STEP: f32 = 1.5
+/// Out again, until all of the map is in sight.
+fn State.chart_fit(mut s: State, view: u64) {
+    let (i, k) = s.chart_in(view) ?? return
+    // A list that lies over a part of it is folded.
+    if s.chart_low(s.views[i]) && s.charts[k].is_told() {
+        s.charts[k].listed = false
+        s.charts[k].pick = .Nothing
+        s.charts[k].words = ""
+    }
+    s.chart_step(view, 0.0)
+}
+/// What a button does to the scale. In a window it takes a moment, so that the eye can follow where it goes.
+fn State.chart_step(mut s: State, view: u64, by: f32) {
+    let (i, k) = s.chart_in(view) ?? return
+    let x = s.whole_sheet(s.charts[k], s.views[i])
+    let from = s.scale_of(s.charts[k], s.views[i], x)
+    let to = std.f32.clamp((if s.glide is .Some(g) { if g.view == view { g.to } else { from } } else { from }) * by, s.fits_at(s.charts[k], s.views[i], x), ZOOM_MOST)
+    if s.moves { s.glide = .Some(Glide { view, from, to, since: s.clock, due: s.clock }) } else { s.chart_zoom(view, to / from, .None) }
+}
+/// A moment further on the way there.
+fn State.chart_glide(mut s: State) {
+    let g = s.glide ?? return
+    let t = std.f32.clamp((s.clock - g.since).to_f32() / GLIDE_NS, 0.0, 1.0)
+    let (i, k) = s.chart_in(g.view) ?? {
+        s.glide = .None
+        return
+    }
+    // Fast at first, since the press was just now.
+    let gone = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    let now = s.scale_of(s.charts[k], s.views[i], s.whole_sheet(s.charts[k], s.views[i]))
+    s.chart_zoom(g.view, (if t >= 1.0 { g.to } else { g.from * std.f32.pow(g.to / g.from, gone) }) / now, .None)
+    s.glide = if t >= 1.0 { .None } else { .Some(Glide { due: s.clock + 8000000, ..g }) }
+}
+const GLIDE_NS: f32 = 200000000.0
+/// A scale on its way to another.
+@derive(Copy)
+pub struct Glide { pub view: u64, pub from: f32, pub to: f32, pub since: u64, pub due: u64 }
+/// Larger by `by`, or smaller. What is at a place on the page stays there: under the pointer, or in the middle when a button was pressed.
+fn State.chart_zoom(mut s: State, view: u64, by: f32, at: Option<(f32, f32)>) {
+    let (i, k) = s.chart_in(view) ?? return
+    let old = s.sheet(s.charts[k], s.views[i])
+    let zoom = std.f32.clamp(old.scale * by, s.fits_at(s.charts[k], s.views[i], old.scaled(1.0 / old.scale)), ZOOM_MOST)
+    if zoom == old.scale { return }
+    let (w, high) = s.chart_room(s.charts[k], s.views[i])
+    let (x, y) = if at is .Some(p) { (std.f32.clamp(p.0, 0.0, w), std.f32.clamp(p.1 - s.chart_head(), 0.0, high)) } else { (w * 0.5, high * 0.5) }
+    let (left, top) = s.corner(s.charts[k], s.views[i], old)
+    s.charts[k].zoom = zoom
+    s.chart_place(i, k, (x + left) * zoom / old.scale - x, (y + top) * zoom / old.scale - y)
+}
+fn State.chart_pan(mut s: State, view: u64, dx: f32, dy: f32) {
+    let (i, k) = s.chart_in(view) ?? return
+    s.glide = .None
+    let (left, top) = s.corner(s.charts[k], s.views[i], s.sheet(s.charts[k], s.views[i]))
+    s.chart_place(i, k, left + dx, top + dy)
+}
+/// The pointer takes the map. Only when it lets go without having pulled it was that a press.
+fn State.chart_grab(mut s: State, view: u64, x: f32, y: f32, clicks: u32) {
+    let (i, k) = s.chart_in(view) ?? return
+    let (left, top) = s.corner(s.charts[k], s.views[i], s.sheet(s.charts[k], s.views[i]))
+    s.glide = .None
+    s.charts[k].grab = .Some(Grab { x, y, left, top, clicks })
+}
+fn State.chart_drop(mut s: State, view: u64, press: bool) -> Option<Msg> {
+    let (_, k) = s.chart_in(view) ?? return .None
+    s.charts[k].small = false
+    let g = std.mem.replace(mut s.charts[k].grab, .None) ?? return .None
+    if s.charts[k].drag.is_some() {
+        if press { s.drag_end(view, k) } else { s.drag_quit(k) }
+        return .Some(.PointOut)
+    }
+    if press && !g.pulled { s.chart_press(view, g.x, g.y, g.clicks) } else { .None }
+}
+/// What two fingers that spread or close do, or nothing where there is no map.
+pub fn State.pinched(s: State, by: f32) -> Option<Msg> {
+    if s.ask.is_some() { return .None }
+    let view = s.views[s.here() ?? return .None].id
+    let (_, k) = s.chart_in(view) ?? return .None
+    .Some(.ChartZoom { view, by, at: .Some((s.charts[k].at_x, s.charts[k].at_y)) })
+}
+/// Brings a place on all of the map into the middle.
+fn State.chart_go(mut s: State, view: u64, x: f32, y: f32) {
+    let (i, k) = s.chart_in(view) ?? return
+    let (w, high) = s.chart_room(s.charts[k], s.views[i])
+    let z = s.sheet(s.charts[k], s.views[i]).scale
+    s.charts[k].small = true
+    s.chart_place(i, k, x * z - w * 0.5, y * z - high * 0.5)
+}
+/// Lights what is reached through others too, or not any more.
+fn State.chart_far(mut s: State, view: u64) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.charts[k].far = !s.charts[k].far
+}
+fn State.chart_face(mut s: State, view: u64, side: Facing) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.charts[k].side = side
+    s.charts[k].stream = s.charts[k].streamed()
+}
+/// Opens the list in a narrow pane, or folds it.
+fn State.chart_told(mut s: State, view: u64) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.charts[k].listed = !s.charts[k].listed
+    s.charts[k].list_top = 0.0
+    s.charts[k].words = ""
+}
+fn State.chart_more(mut s: State, view: u64, part: Part) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.charts[k].more.push(part)
+}
+/// What Escape does: ends the search, or lets go of what is chosen.
+fn State.chart_leave(mut s: State) -> bool {
+    let view = s.views[s.here() ?? return false].id
+    let (_, k) = s.chart_in(view) ?? return false
+    if s.charts[k].drag.is_some() {
+        s.drag_quit(k)
+    } else if !s.charts[k].words.is_empty() { s.chart_find(view, "") } else if !(s.charts[k].pick is .Nothing) { s.chart_pick(view, .Nothing) } else {
+        // The one that was opened last, as long as it is there.
+        let first = s.charts[k].opens_first()
+        for n in 0..s.charts[k].open.len() {
+            let path = s.charts[k].open[s.charts[k].open.len() - 1 - n].clone()
+            if first.contains(path) { continue }
+            if s.charts[k].plan.find(path, false) is .Some(g) { if s.charts[k].plan.groups[g].open {
+                s.chart_open(view, path)
+                return true
+            } }
+        }
+        return false
+    }
+    true
+}
+fn State.chart_turn(mut s: State, view: u64, tests: bool) {
+    let (_, k) = s.chart_in(view) ?? return
+    if !tests {
+        s.charts[k].marks = !s.charts[k].marks
+        return
+    }
+    s.charts[k].tests = !s.charts[k].tests
+    s.plan_chart(k)
+}
+/// How much there is in all of the list, and how much of that is in sight.
+pub fn State.chart_long(s: State, c: Chart, v: View) -> (f32, f32) {
+    let all: f32 = s.z(12.0)
+    for r in s.chart_rows(c, v.id) { all += s.chart_row_h(r) }
+    (all, std.f32.max(s.chart_list(c, v).1 - s.beside_head(c, v), 0.0))
+}
+/// What stands over the list: the field to find something in, and under it the way back from what is chosen.
+pub fn State.beside_head(s: State, c: Chart, v: View) -> f32 { s.z(if c.pick is .Nothing || !c.words.is_empty() { 48.0 } else { 80.0 }) }
+fn State.chart_roll(mut s: State, view: u64, dy: f32) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.chart_scroll(view, s.charts[k].list_top + dy)
+}
+fn State.chart_scroll(mut s: State, view: u64, top: f32) {
+    let (i, k) = s.chart_in(view) ?? return
+    let (all, room) = s.chart_long(s.charts[k], s.views[i])
+    s.charts[k].list_top = std.f32.clamp(top, 0.0, std.f32.max(all - room, 0.0))
+}
+fn State.chart_hold(mut s: State, view: u64, held: Option<f32>) {
+    let (_, k) = s.chart_in(view) ?? return
+    s.charts[k].held = held
+}
+/// A press opens a folder, and chooses a file, an arrow, or a folder by the sign on it.
+fn State.chart_press(mut s: State, view: u64, x: f32, y: f32, clicks: u32) -> Option<Msg> {
+    let (i, k) = s.chart_in(view) ?? return .None
+    let c = s.charts[k].clone()
+    let (pick, on) = s.chart_at(c, s.views[i], x, y - s.chart_head())
+    if clicks >= 2 {
+        // The first press may have moved it from under the pointer.
+        if pick is .File(f) { return .Some(s.chart_opens(c, f, 0)) }
+        if c.pick is .File(f) { return .Some(s.chart_opens(c, f, 0)) }
+        return .None
+    }
+    if pick is .Group(g) { if !(on is .Aim) && !c.plan.groups[g].loose { return .Some(.ChartOpen { view, path: c.plan.groups[g].path.clone() }) } }
+    // What is chosen already is let go by another press.
+    .Some(.ChartPick { view, pick: if pick == c.pick { .Nothing } else { pick } })
+}
+/// Lights what is under the pointer, and has its whole name told.
+fn State.chart_over(mut s: State, view: u64, x: f32, y: f32) -> Option<Msg> {
+    let (i, k) = s.chart_in(view) ?? return .None
+    s.charts[k].at_x = x
+    s.charts[k].at_y = y
+    if s.charts[k].grab is .Some(g) {
+        // A hand that shakes a little while it presses doesn't pull.
+        if !g.pulled && (x - g.x).abs() + (y - g.y).abs() < 5.0 { return .None }
+        s.charts[k].grab = .Some(Grab { pulled: true, ..g })
+        s.glide = .None
+        if !g.pulled { let _ = s.drag_begin(i, k, g.x, g.y) }
+        if s.charts[k].drag.is_some() {
+            s.drag_on(i, k, x, y)
+            return if !g.pulled { .Some(.PointOut) } else { .None }
+        }
+        s.chart_place(i, k, g.left + g.x - x, g.top + g.y - y)
+        return if !g.pulled { .Some(.PointOut) } else { .None }
+    }
+    let (pick, on) = s.chart_at(s.charts[k], s.views[i], x, y - s.chart_head())
+    if pick == s.charts[k].over && on == s.charts[k].over_on { return .None }
+    s.charts[k].over = pick
+    s.charts[k].over_on = on
+    let (px_, py) = (s.views[i].x + x, s.views[i].y + y)
+    let c = s.charts[k].clone()
+    let words = match pick {
+        // Over its own name there is nothing to add.
+        .File(f) if c.shows(f, s.sheet(c, s.views[i]), s) => return .Some(.PointOut)
+        .File(f) => "${c.graph.files[f].path}${if c.graph.files[f].old.is_empty() { "" } else { ", was ${c.graph.files[f].old}" }}"
+        .Flow { from, to } => c.said(from, to)
+        .Group(g) if on is .Aim => if c.pick == pick { "Show all again" } else { "Show only what ${c.name(g)} has to do with" }
+        .Group(g) if g < c.inside.len() && c.inside[g] > 0 => "${count(c.inside[g], "link")} inside ${c.name(g)} ${if c.inside[g] == 1 { "goes" } else { "go" }} against the flow"
+        _ => return .Some(.PointOut)
+    }
+    .Some(.Point { words, keys: "", at: ui.Rect { x: px_ - 6.0, y: py - 6.0, w: 12.0, h: 14.0 }, x: px_, y: py })
+}
+/// What an arrow says, in words.
+pub fn Chart.said(c: Chart, from: u64, to: u64) -> str {
+    for f in c.plan.flows { if f.from == from && f.to == to { return if f.n == 0 { "${c.name(from)} no longer uses ${c.name(to)}" } else { "${c.name(from)} uses ${c.name(to)}, ${count(f.n, "link")}${if c.marks && f.came > 0 { ", ${f.came} new" } else { "" }}${if f.against { ". Against the flow" } else { "" }}" } } }
+    ""
+}
+/// Whether a file has its whole name in sight, and no other to tell.
+priv fn Chart.shows(c: Chart, f: u64, x: Sheet, s: State) -> bool {
+    let t = x.stalls[x.stall(c.plan.of[f]) ?? return false]
+    x.names_files() && c.graph.files[f].old.is_empty() && codeblood.patch.name_of(c.graph.files[f].path).len().to_f32() * s.z(6.4) * std.f32.max(x.scale, 0.8) + s.z(16.0) < t.cell
+}
+/// Whether there is room for the names of files.
+pub fn Sheet.names_files(x: Sheet) -> bool { x.scale >= 0.5 }
+/// What is gone can only be seen in the review.
+priv fn State.chart_opens(s: State, c: Chart, file: u64, line: u64) -> Msg {
+    let f = c.graph.files[file]
+    if f.stand is .Went { return .Visit { goal: Goal { root: c.root.clone(), base: c.base.clone() }, keep: false } }
+    .Visit { goal: Goal { root: c.root.clone(), base: c.base.clone(), path: c.on_disk(file), line, col: if line > 0 { 1 } else { 0 } }, keep: false }
+}
+/// A file by its path, or two groups by theirs. For `--shots` and tests.
+pub fn State.pick_named(s: State, g: Goal, words: str) -> Pick {
+    let c = s.charts[s.chart_of(g) ?? return .Nothing]
+    let p = words.split(" ")
+    if p.len() == 2 { return .Flow { from: c.plan.groups.find_index({ x => x.path == p[0] }) ?? return .Nothing, to: c.plan.groups.find_index({ x => x.path == p[1] }) ?? return .Nothing } }
+    if c.graph.files.find_index({ f => f.path == words }) is .Some(f) { return .File(f) }
+    if c.plan.groups.find_index({ x => x.path == words }) is .Some(k) { .Group(k) } else { .Nothing }
+}
+
+// What is told beside it
+
+/// How a row of the list is meant: as it is, as something to look at, as new, as gone, or as moved.
+@derive(Copy, Eq, Show)
+pub enum Tell { Plain, Odd, New, Old, Moved }
+pub enum ChartRow { Head(str), Words(str), Line { label: str, right: str, tell: Tell, msg: Msg }, More { n: u64, msg: Msg }, Act { what: Sign, label: str, msg: Msg }, Gap }
+
+pub fn State.chart_row_h(s: State, r: ChartRow) -> f32 { s.z(match r { .Words(_) => 18.0, .Act { .. } => 34.0, .Gap => 16.0, _ => 24.0 }) }
+
+/// What a group is called beside others: its path. Of a long one the end, as far as that tells it from the others.
+pub fn Chart.name(c: Chart, k: u64) -> str {
+    let g = c.plan.groups[k]
+    let own = g.path.clone()
+    if own.is_empty() { return "Top folder" }
+    if own.len() > NAME_MOST {
+        let p = own.split("/")
+        for n in 1..p.len() {
+            let end = std.text.join([p[j].clone() for j in p.len() - n..p.len()], "/")
+            if c.plan.groups.any({ x => x.path != g.path && x.path.ends_with("/$end") }) { continue }
+            own = "…/$end"
+            break
+        }
+    }
+    if g.loose { "$own (own files)" } else { own }
+}
+/// What stands on it in the picture, where one sees what it is in.
+pub fn Chart.label(c: Chart, k: u64) -> str {
+    let g = c.plan.groups[k]
+    if g.loose { if g.path.is_empty() { "Top folder" } else { "own files" } } else { codeblood.patch.name_of(g.path) }
+}
+const NAME_MOST: u64 = 24
+/// What is chosen, in a few words.
+pub fn State.picked_name(s: State, c: Chart) -> Option<str> {
+    match c.pick {
+        .Nothing => .None
+        .Group(g) => .Some(c.name(g))
+        .File(f) => .Some(codeblood.patch.name_of(c.graph.files[f].path))
+        .Flow { from, to } => .Some("${c.name(from)} → ${c.name(to)}")
+    }
+}
+/// What is told under the name of a folder that is shut, or beside that of one that is open.
+pub fn Chart.tail(c: Chart, k: u64) -> str {
+    let g = c.plan.groups[k]
+    let (pulled, whole) = c.pulled_in(k)
+    if pulled > 0 { return if whole { "moved here" } else { "$pulled moved here" } }
+    if g.shut() { if c.uses_most(k) { return "uses ${c.plan.flows.count({ f => f.from == k && f.n > 0 })} folders" } }
+    if g.shut() { if c.is_common(k) { return "used by ${c.plan.flows.count({ f => f.to == k && f.n > 0 })} folders" } }
+    let touched = c.touched(k)
+    if touched > 0 { "$touched of ${g.files.len()} changed" } else if g.shut() { count(g.files.len(), "file") } else { "${g.files.len()}" }
+}
+/// How many of its files were changed, as long as that is shown.
+pub fn Chart.touched(c: Chart, k: u64) -> u64 { if c.marks { c.plan.groups[k].files.count({ f => !(c.graph.files[f].stand is .Same) }) } else { 0 } }
+/// Whether a folder uses so many of the others beside it that its arrows would hide the rest. They are told in words, until it is chosen.
+pub fn Chart.uses_most(c: Chart, k: u64) -> bool {
+    let n = c.plan.flows.count({ f => f.from == k && f.n > 0 })
+    n >= 10 && n * 10 >= (c.plan.groups.count({ g => g.up == c.plan.groups[k].up }) - 1) * 9
+}
+/// Whether nearly all others beside it use it, so that it is no layer of its own.
+pub fn Chart.is_common(c: Chart, k: u64) -> bool {
+    let l = c.plan.levels[c.plan.level(c.plan.groups[k].up) ?? return false]
+    if l.common is .Some(r) { l.rows[r].contains(k) } else { false }
+}
+/// A file by its name and the folder that it is in, since many have the same name.
+fn Chart.near(c: Chart, f: u64) -> str {
+    let (dir, name) = (codeblood.patch.name_of(codeblood.patch.dir_of(c.graph.files[f].path)), codeblood.patch.name_of(c.graph.files[f].path))
+    if dir.is_empty() { name } else { "$dir/$name" }
+}
+/// Whether there is something changed that is to be seen.
+pub fn Chart.changed(c: Chart) -> bool { c.graph.others > 0 || c.graph.files.any({ f => !(f.stand is .Same) }) }
+
+/// The most that is worth a look, in one line.
+pub fn Chart.brief(c: Chart) -> str {
+    let parts: Vec<str> = []
+    if !c.moves.is_empty() { parts.push(count(c.moves.len(), "move")) }
+    let here = [f for f in 0..c.graph.files.len() if c.plan.of[f] != codeblood.graph.NONE && !(c.graph.files[f].stand is .Same)].len()
+    let slips = c.graph.slips.len()
+    if c.marks && slips > 0 { parts.push("$slips new against the flow") }
+    if c.marks && here > 0 { parts.push("${count(here, "file")} changed") }
+    let odd = c.plan.flows.count({ f => f.against && f.n > 0 }) + [n for n in c.inside if n > 0].len()
+    if parts.len() < 2 && odd > 0 { parts.push("$odd against the flow") }
+    if parts.len() < 2 && !c.plan.astray.is_empty() { parts.push("${c.plan.astray.len()} maybe in the wrong folder") }
+    if parts.is_empty() { "Nothing goes against the flow" } else { std.text.join(parts, "  ·  ") }
+}
+
+/// So many of each kind are told at first.
+const TELL_MOST: u64 = 6
+pub fn State.chart_rows(s: State, c: Chart, view: u64) -> Vec<ChartRow> {
+    let out: Vec<ChartRow> = []
+    let wide = if s.view_at(view) is .Some(i) { s.chart_list(c, s.views[i]).0 } else { s.z(300.0) }
+    let fits = std.num.clamp(((wide - s.z(32.0)) / s.z(5.9)).to_u64(), 20u64, 90u64)
+    if !c.words.is_empty() {
+        c.tell_found(mut out, view)
+        return out
+    }
+    match c.pick {
+        .Nothing => s.tell_all(mut out, fits, c, view)
+        .Group(g) => s.tell_group(mut out, fits, c, view, g)
+        .File(f) => s.tell_file(mut out, fits, c, view, f)
+        .Flow { from, to } => s.tell_flow(mut out, fits, c, view, from, to)
+    }
+    out
+}
+/// `fits`: how many letters there is room for.
+fn say(mut out: Vec<ChartRow>, fits: u64, words: str) { for l in broken(words, fits) { out.push(.Words(l.clone())) } }
+priv fn Chart.ends(c: Chart, f: codeblood.graph.Flow) -> str { "${c.name(f.from)}  →  ${c.name(f.to)}" }
+/// Adds the first of `rows`, and the rest when they were asked for.
+fn tell_some(mut out: Vec<ChartRow>, c: Chart, view: u64, part: Part, move rows: Vec<ChartRow>) {
+    let more = if c.more.contains(part) || rows.len() <= TELL_MOST + 1 { 0 } else { rows.len() - TELL_MOST }
+    if more > 0 { rows.truncate(TELL_MOST) }
+    out.append_move(rows)
+    if more > 0 { out.push(.More { n: more, msg: .ChartMore { view, part } }) }
+}
+priv fn tell_by(x: codeblood.graph.Stand) -> Tell { match x { .Came => .New, .Went => .Old, .Moved => .Moved, _ => .Plain } }
+
+/// What was found, each with the folder that it is in.
+priv fn Chart.tell_found(c: Chart, mut out: Vec<ChartRow>, view: u64) {
+    let all = c.found()
+    out.push(.Head(if all.is_empty() { "Nothing has that name" } else if all.len() >= FOUND_MOST { "The first $FOUND_MOST" } else { "${all.len()} found" }))
+    for x in all { out.push(.Line { label: "${codeblood.patch.name_of(x.0)}${if x.1 { "/" } else { "" }}", right: codeblood.patch.dir_of(x.0), tell: .Plain, msg: .ChartShow { view, path: x.0.clone() } }) }
+}
+/// Which folders stand in which layer, from the first to the last.
+priv fn Chart.tell_layers(c: Chart, mut out: Vec<ChartRow>, fits: u64, view: u64) {
+    if c.plan.levels.is_empty() { return }
+    // The outermost that has more than one.
+    let k = c.plan.levels.find_index({ l => l.rows.len() > 1 }) ?? return
+    let l = c.plan.levels[k]
+    let at = if l.of == codeblood.graph.NONE { "" } else { c.plan.groups[l.of].path.clone() }
+    out.push(.Head(if at.is_empty() { "Layers" } else { "Layers in $at" }))
+    say(mut out, fits, if l.set { "In the order that you gave them." } else { "Each uses those after it, as the imports tell it. Drag a folder to another layer if you see it another way." })
+    let n: u64 = 0
+    for r in 0..l.rows.len() {
+        let what = if l.common == .Some(r) { "All" } else if l.apart && r + 1 == l.rows.len() { "–" } else {
+            n += 1
+            "$n"
+        }
+        for g in l.rows[r] { out.push(.Line { label: "$what   ${if c.plan.groups[g].loose { c.name(g) } else { c.label(g) }}", right: if l.common == .Some(r) { "used by most" } else if l.apart && r + 1 == l.rows.len() { if c.graph.lost > 0 { "no links found" } else { "no links" } } else { "" }, tell: .Plain, msg: .ChartPick { view, pick: .Group(g) } }) }
+    }
+    if l.set { out.push(.Act { what: .Undo, label: "Back to what the imports tell", msg: .ChartGuess { view, at } }) }
+    out.push(.Gap)
+}
+
+/// That some imports lead to files that weren't found, and what one of them says.
+priv fn Chart.lost_said(c: Chart) -> str { "${count(c.graph.lost, "import")} couldn't be followed, such as “${c.graph.lost_as}”" }
+priv fn State.tell_all(s: State, mut out: Vec<ChartRow>, fits: u64, c: Chart, view: u64) {
+    let p = c.plan
+    c.tell_moved(mut out, fits, view)
+    if c.marks && c.changed() { s.tell_change(mut out, fits, c, view) }
+    // What is new in it is told above.
+    let odd = [f for f in p.flows if f.against && !(c.marks && f.came == f.n)]
+    // The fewer there are of what goes the other way, the more it looks like a slip.
+    odd.sort_by { a, b => if a.n == b.n { std.Ord.cmp(a.from, b.from) } else { std.Ord.cmp(a.n, b.n) } }
+    let inner = [g for g in 0..p.groups.len() if g < c.inside.len() && c.inside[g] > 0]
+    if !p.flows.any({ f => f.against && f.n > 0 }) && inner.is_empty() {
+        out.push(.Head(if c.graph.lost > 0 { "No link that was found goes against the flow" } else { "No links go against the flow" }))
+        say(mut out, fits, if c.graph.lost > 0 { "${c.lost_said()}, so there may be some." } else { "Each layer only uses those after it." })
+        out.push(.Gap)
+    } else if !odd.is_empty() || !inner.is_empty() {
+        out.push(.Head(if odd.is_empty() { "Against the flow, inside folders" } else { "Against the flow  ·  ${odd.len() + inner.len()}" }))
+        say(mut out, fits, "A later layer that uses an earlier one. Often a sign that something is in the wrong place.${if c.graph.lost > 0 { " ${c.lost_said()}, so there may be more." } else { "" }}")
+        tell_some(mut out, c, view, .Against, [ChartRow.Line { label: c.ends(f), right: if p.between(f.to, f.from) == f.n { "${f.n} each way" } else { "${f.n} back${if p.between(f.to, f.from) > 0 { ", ${p.between(f.to, f.from)} forth" } else { "" }}" }, tell: .Odd, msg: .ChartPick { view, pick: .Flow { from: f.from, to: f.to } } } for f in odd])
+        tell_some(mut out, c, view, .Inside, [ChartRow.Line { label: "inside ${c.name(g)}", right: count(c.inside[g], "link"), tell: .Odd, msg: .ChartOpen { view, path: p.groups[g].path.clone() } } for g in inner])
+        out.push(.Gap)
+    }
+    // Others lead there too, so that in the picture they are only drawn when they are chosen.
+    let past = [f for f in p.flows if f.n > 0 && f.around && !f.against && p.passes(f) > 0]
+    if !past.is_empty() {
+        past.sort_by { a, b => if a.n == b.n { std.Ord.cmp(p.passes(b), p.passes(a)) } else { std.Ord.cmp(a.n, b.n) } }
+        out.push(.Head("Skips a layer  ·  ${past.len()}"))
+        say(mut out, fits, "Uses one further down straight away, past layers that lead there too. Press one to see it in the picture.")
+        tell_some(mut out, c, view, .Past, [ChartRow.Line { label: c.ends(f), right: "${count(f.n, "link")}, past ${p.passes(f)}", tell: .Plain, msg: .ChartPick { view, pick: .Flow { from: f.from, to: f.to } } } for f in past])
+        out.push(.Gap)
+    }
+    c.tell_layers(mut out, fits, view)
+    if !p.astray.is_empty() {
+        out.push(.Head("Maybe in the wrong folder  ·  ${p.astray.len()}"))
+        say(mut out, fits, "No file in their own folder uses them, or is used by them. Only the folder to the right does.")
+        tell_some(mut out, c, view, .Astray, [ChartRow.Line { label: c.near(a.file), right: c.name(a.group), tell: .Plain, msg: .ChartPick { view, pick: .File(a.file) } } for a in p.astray])
+        out.push(.Gap)
+    }
+    if c.marks && c.changed() { c.tell_news(mut out, view) }
+    if !p.leaned.is_empty() {
+        out.push(.Head("Most used"))
+        tell_some(mut out, c, view, .Leaned, [ChartRow.Line { label: c.near(x.0), right: "by ${x.1} files", tell: .Plain, msg: .ChartPick { view, pick: .File(x.0) } } for x in p.leaned[..std.num.min(p.leaned.len(), 40)]])
+        out.push(.Gap)
+    }
+    if p.groups.is_empty() { return }
+    out.push(.Head("To look closer"))
+    say(mut out, fits, "Scroll with ⌘, pinch, or turn the wheel of a mouse to zoom, and drag beside the folders to move the map.")
+    say(mut out, fits, "Drag a file or a folder to another folder to see what the code would be like. It is only moved in here, and can be copied as a message for Claude.")
+    say(mut out, fits, "Press a folder to open it where it stands, and its name to close it. The sign that comes at the right of a folder when you point at it shows only what that has to do with. So does a press on a file or an arrow, and one beside them shows all again. Press a file twice to open it.${if p.flows.any({ f => f.around && !f.against }) { " An arrow is left out where others lead to the same folder, until you choose one of the two." } else { "" }}")
+}
+/// What was changed, where, and first of all whether it brought something that goes the wrong way.
+priv fn State.tell_change(s: State, mut out: Vec<ChartRow>, fits: u64, c: Chart, view: u64) {
+    let p = c.plan
+    let slips = c.graph.slips
+    if !slips.is_empty() {
+        out.push(.Head("New against the flow  ·  ${slips.len()}"))
+        say(mut out, fits, if slips.len() == 1 { "This change brings a link that goes the other way than the rest." } else { "This change brings links that go the other way than the rest." })
+        tell_some(mut out, c, view, .Slips, [ChartRow.Line { label: "${c.near(x.from)}  →  ${c.near(x.to)}", right: if c.plan.of[x.from] == codeblood.graph.NONE && c.plan.of[x.to] == codeblood.graph.NONE { "elsewhere" } else { "" }, tell: .Odd, msg: .ChartSlip { view, at: x.at.clone(), from: x.from, to: x.to } } for x in slips])
+        out.push(.Gap)
+    }
+    out.push(.Head("This change"))
+    if !c.graph.about.is_empty() { say(mut out, fits, c.graph.about) }
+    let tally: Vec<u64> = Vec.filled(p.groups.len(), 0)
+    let (here, tests, rest) = (0u64, 0u64, c.graph.others)
+    for f in 0..c.graph.files.len() {
+        if c.graph.files[f].stand is .Same { continue }
+        if p.of[f] != codeblood.graph.NONE {
+            tally[p.of[f]] += 1
+            here += 1
+        } else if c.graph.files[f].is_test && !c.tests { tests += 1 } else { rest += 1 }
+    }
+    let (near, far) = codeblood.graph.reach(c.graph, c.tests)
+    say(mut out, fits, if here == 0 { "None of the changed files is in this picture." } else if near == 0 { "Nothing else uses what was changed." } else { "${count(near, "other file")} ${if near == 1 { "uses" } else { "use" }} what was changed${if far > 0 { ", and $far more through ${if near == 1 { "it" } else { "them" }}" } else { "" }}." })
+    let touched = [k for k in 0..tally.len() if tally[k] > 0]
+    touched.sort_by { a, b => if tally[a] == tally[b] { std.Ord.cmp(a, b) } else { std.Ord.cmp(tally[b], tally[a]) } }
+    tell_some(mut out, c, view, .Touched, [ChartRow.Line { label: c.name(k), right: "${tally[k]} of ${p.groups[k].files.len()}", tell: .Plain, msg: .ChartPick { view, pick: .Group(k) } } for k in touched])
+    if touched.any({ k => p.groups[k].shut() }) { out.push(.Act { what: .Changes, label: "Open all that was changed", msg: .ChartChanges(view) }) }
+    if here == 0 && tests > 0 { out.push(.Act { what: .Box, label: "Show the tests", msg: .ChartTests(view) }) }
+    if tests + rest > 0 { say(mut out, fits, "Not shown here: ${if tests > 0 { count(tests, "changed test") } else { "" }}${if tests > 0 && rest > 0 { " and " } else { "" }}${if rest > 0 { count(rest, if tests > 0 { "other file" } else { "changed file" }) } else { "" }}.") }
+    out.push(.Gap)
+}
+/// The links between folders that came or went.
+priv fn Chart.tell_news(c: Chart, mut out: Vec<ChartRow>, view: u64) {
+    let news: Vec<ChartRow> = []
+    for f in c.plan.flows {
+        // What goes against the flow is told above.
+        if f.came + f.went == 0 || f.against && f.came > 0 { continue }
+        let right = if f.came > 0 && f.came == f.n && f.went == 0 { if f.n == 1 { "first link" } else { "first ${f.n} links" } } else if f.n == 0 { "no link left" } else { "${if f.came > 0 { "+${f.came}" } else { "" }}${if f.came > 0 && f.went > 0 { " " } else { "" }}${if f.went > 0 { "−${f.went}" } else { "" }}" }
+        news.push(.Line { label: c.ends(f), right, tell: if f.came == 0 { .Old } else if f.against { .Odd } else { .New }, msg: .ChartPick { view, pick: .Flow { from: f.from, to: f.to } } })
+    }
+    if news.is_empty() { return }
+    out.push(.Head("New and removed links"))
+    tell_some(mut out, c, view, .News, news)
+    out.push(.Gap)
+}
+priv fn State.tell_group(s: State, mut out: Vec<ChartRow>, fits: u64, c: Chart, view: u64, g: u64) {
+    let x = c.plan.groups[g]
+    out.push(.Head(c.name(g)))
+    let touched = [f for f in x.files if c.marks && !(c.graph.files[f].stand is .Same)]
+    say(mut out, fits, "${count(x.files.len(), "file")}${if touched.is_empty() { "" } else { ", ${touched.len()} changed" }}")
+    c.tell_far(mut out, view)
+    if !x.loose { out.push(.Act { what: if x.open { .FoldAll } else { .Folder }, label: if x.open { "Close it" } else { "Open it" }, msg: .ChartOpen { view, path: x.path.clone() } }) }
+    c.tell_moves(mut out, view, g, s.look.graph_across)
+    if !touched.is_empty() {
+        out.push(.Gap)
+        out.push(.Head("Changed"))
+        tell_some(mut out, c, view, .Touched, [ChartRow.Line { label: c.near(f), right: "", tell: tell_by(c.graph.files[f].stand), msg: .ChartPick { view, pick: .File(f) } } for f in touched])
+    }
+    let own = c.counted(c.own(.Group(g), true))
+    // Inside an open folder the other end may stand beside that one.
+    for uses in [true, false] {
+        let all = [f for f in own if (f.from == g || c.is_within(g, f.from)) == uses]
+        out.push(.Gap)
+        out.push(.Head(if uses { if all.is_empty() { "Uses none of the others" } else { "Uses" } } else if all.is_empty() { "Used by none of the others" } else { "Used by" }))
+        c.tell_side(mut out, view, uses, !all.is_empty() && all.len() < own.len())
+        all.sort_by { a, b => std.Ord.cmp(b.n, a.n) }
+        for f in all { out.push(.Line { label: c.name(if uses { f.to } else { f.from }), right: if f.n == 0 { "no link left" } else { "${count(f.n, "link")}${if c.marks && f.came > 0 && f.came < f.n { ", ${f.came} new" } else { "" }}" }, tell: if f.against { .Odd } else if c.marks && f.came > 0 && f.came == f.n { .New } else if c.marks && f.went > 0 { .Old } else { .Plain }, msg: .ChartPick { view, pick: if f.from == g || f.to == g { .Flow { from: f.from, to: f.to } } else { .Group(if uses { f.to } else { f.from }) } } }) }
+    }
+}
+/// Whether a group stands in another, however deep.
+fn Chart.is_within(c: Chart, g: u64, other: u64) -> bool {
+    let at = c.plan.groups[g].up
+    while at != codeblood.graph.NONE {
+        if at == other { return true }
+        at = c.plan.groups[at].up
+    }
+    false
+}
+/// The ways to put a folder in another layer than the one that it is in.
+priv fn Chart.tell_moves(c: Chart, mut out: Vec<ChartRow>, view: u64, g: u64, across: bool) {
+    let l = c.plan.levels[c.plan.level(c.plan.groups[g].up) ?? return]
+    if l.rows.len() < 2 && l.rows[0].len() < 2 { return }
+    let r = l.rows.find_index({ r => r.contains(g) }) ?? return
+    let n = c.plan.told_rows(c.plan.level(c.plan.groups[g].up) ?? return).len()
+    if r > 0 && r <= n { out.push(.Act { what: if across { .Before } else { .Up }, label: "Move to layer $r", msg: .ChartMove { view, up: true } }) }
+    if r + 1 < n { out.push(.Act { what: if across { .Right } else { .Down }, label: "Move to layer ${r + 2}", msg: .ChartMove { view, up: false } }) }
+    if l.set { out.push(.Act { what: .Undo, label: "Back to what the imports tell", msg: .ChartGuess { view, at: if l.of == codeblood.graph.NONE { "" } else { c.plan.groups[l.of].path.clone() } } }) }
+}
+priv fn State.tell_file(s: State, mut out: Vec<ChartRow>, fits: u64, c: Chart, view: u64, f: u64) {
+    let x = c.graph.files[f]
+    out.push(.Head(codeblood.patch.name_of(x.path)))
+    say(mut out, fits, "In ${if codeblood.patch.dir_of(x.path).is_empty() { "the top folder" } else { codeblood.patch.dir_of(x.path) }}")
+    c.tell_far(mut out, view)
+    if c.marks { if x.stand is .Moved { say(mut out, fits, "Was ${x.old}") } else if x.stand is .Came { say(mut out, fits, "New in this change") } else if x.stand is .Went { say(mut out, fits, "Removed in this change") } }
+    if !(x.stand is .Same) { out.push(.Act { what: .Changes, label: "See changes", msg: .ChartChange { view, file: f } }) }
+    if !(x.stand is .Went) { out.push(.Act { what: .File, label: "Open the file", msg: s.chart_opens(c, f, 0) }) }
+    for a in c.plan.astray { if a.file == f { say(mut out, fits, "Only ${c.name(a.group)} uses it, and nothing beside it here does. Should it be there?") } }
+    for uses in [true, false] {
+        let all = [l for l in c.graph.links if (if uses { l.from } else { l.to }) == f && (c.tests || !c.graph.files[if uses { l.to } else { l.from }].is_test)]
+        out.push(.Gap)
+        out.push(.Head(if all.is_empty() { if uses { "Uses no other file" } else { "Used by no other file" } } else { "${if uses { "Uses" } else { "Used by" }} ${count(all.len(), "file")}" }))
+        c.tell_side(mut out, view, uses, !all.is_empty() && c.graph.links.any({ l => l.from == f }) && c.graph.links.any({ l => l.to == f }))
+        for l in all {
+            let o = if uses { l.to } else { l.from }
+            out.push(.Line { label: c.near(o), right: if c.marks && l.stand is .Came { "new link" } else if c.marks && l.stand is .Went { "removed" } else { "" }, tell: c.tell_of(l), msg: .ChartPick { view, pick: .File(o) } })
+        }
+    }
+}
+/// Whether a file has to do with what is chosen through others only.
+pub fn Chart.is_far(c: Chart, f: u64) -> bool { f < c.stream.steps.len() && c.stream.steps[f] != codeblood.graph.NONE && c.stream.steps[f] > (if c.pick is .Flow { .. } { 0 } else { 1 }) }
+/// Lights those too, or not.
+priv fn Chart.tell_far(c: Chart, mut out: Vec<ChartRow>, view: u64) {
+    let n = [f for f in 0..c.graph.files.len()].count({ f => c.is_far(f) })
+    if n > 0 { out.push(.Act { what: if c.far { .Boxed } else { .Box }, label: "${count(n, "more file")} through others", msg: .ChartFar(view) }) }
+}
+/// Lights one way only, where there are two.
+priv fn Chart.tell_side(c: Chart, mut out: Vec<ChartRow>, view: u64, uses: bool, both: bool) {
+    let on = if uses { c.side is .Out } else { c.side is .In }
+    if both { out.push(.Act { what: if on { .Boxed } else { .Box }, label: "Light only these", msg: .ChartFace { view, side: if on { .Both } else if uses { .Out } else { .In } } }) }
+}
+/// A link that came or went, as long as changes are shown.
+pub fn Chart.tell_of(c: Chart, l: codeblood.graph.Link) -> Tell { if !c.marks { .Plain } else { match l.stand { .Came => .New, .Went => .Old, _ => .Plain } } }
+/// The links of a flow.
+pub fn Chart.links_in(c: Chart, from: u64, to: u64) -> Vec<codeblood.graph.Link> { [l for l in c.graph.links if c.plan.has(from, l.from) && c.plan.has(to, l.to)] }
+priv fn State.tell_flow(s: State, mut out: Vec<ChartRow>, fits: u64, c: Chart, view: u64, from: u64, to: u64) {
+    out.push(.Head("${c.name(from)}  →  ${c.name(to)}"))
+    let (there, back) = (c.links_in(from, to), c.links_in(to, from))
+    let odd = c.plan.flows.any({ f => f.from == from && f.to == to && f.against })
+    say(mut out, fits, if odd && back.is_empty() { "${count(there.len(), "link")} against the flow. The way back leads through other folders, so they use each other in a circle." } else if odd { "${count(there.len(), "link")} against the flow, and ${back.len()} the other way." } else if !back.is_empty() { "${count(there.len(), "link")}, and ${back.len()} the other way." } else { "${count(there.len(), "link")}, and none the other way." })
+    c.tell_far(mut out, view)
+    let words = "In ${codeblood.patch.name_of(c.root)}, ${c.plan.groups[from].path} uses ${c.plan.groups[to].path} here:"
+    for l in there { if !(l.stand is .Went) { words.push("\n- ${c.on_disk(l.from)}:${l.line} uses ${c.on_disk(l.to)}") } }
+    out.push(.Act { what: .Copy, label: "Copy as a message for Claude", msg: .CopyTask(words) })
+    out.push(.Gap)
+    for l in there { out.push(.Line { label: "${codeblood.patch.name_of(c.graph.files[l.from].path)}  →  ${codeblood.patch.name_of(c.graph.files[l.to].path)}", right: if l.stand is .Went { "" } else { "line ${l.line}" }, tell: c.tell_of(l), msg: if l.stand is .Went { .Visit { goal: Goal { root: c.root.clone(), base: c.base.clone() }, keep: false } } else { s.chart_opens(c, l.from, l.line) } }) }
+}

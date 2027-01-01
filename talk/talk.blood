@@ -1,0 +1,367 @@
+/// Asks a language server where a name is made, where it is used and what it is. A server is a program that knows the language,
+/// so it doesn't mix up two things with one name. Each keeps running for the next question.
+///
+/// There are two ways to speak with them: the Language Server Protocol, and the older one of TypeScript up to 6, whose server comes
+/// with the package in every project. One question at a time; `ask` waits for the answer.
+namespace codeblood.talk
+
+@derive(Copy, Eq, Show)
+pub enum What { Made, Used, About }
+
+/// `line` and `col` from 1, the column in UTF-16 units.
+@derive(Eq, Show)
+pub struct Spot { pub path: str, pub line: u64, pub col: u64 }
+
+pub enum Answer {
+    Spots(Vec<Spot>)
+    Words(str)
+    /// No server knows it. With the name of the one to install, if there is any.
+    Nobody(str)
+}
+
+@derive(Copy, Eq, Show)
+priv enum Way { Lsp, Tsserver }
+@derive(Eq, Show)
+priv struct Program { priv way: Way, priv path: str, priv args: Vec<str>, priv name: str }
+
+/// `Lacks`: what has to be there first, as the end of a sentence.
+@derive(Eq, Show)
+priv enum Found { Runs(Program), Lacks(str) }
+
+priv struct Text { priv path: str, priv print: u64, priv version: u64 }
+
+priv linear struct Server {
+    priv root: str
+    priv kind: str
+    priv way: Way
+    priv child: std.sys.IoChild
+    priv patience: u64
+    priv heard: std.bytes.Bytes
+    priv next: u64
+    /// The files it was given, as they were then.
+    priv texts: Vec<Text>
+    /// Questions in a row that it said nothing to. It may still be reading the project, which another one would begin anew.
+    priv silent: u64
+    /// It ended, or took only a part of a message: what is said to it now is not understood.
+    priv gone: bool
+}
+
+/// The servers that are running. `close` ends them.
+pub linear struct Servers { priv all: Vec<Server> }
+pub fn Servers.new() -> Servers { Servers { all: [] } }
+pub fn Servers.close(move s: Servers) needs { std.sys.Process } {
+    let Servers { all } = move s
+    for x in move all { x.close() }
+}
+/// Ends those of one worktree.
+pub fn Servers.leave(mut s: Servers, root: str) needs { std.sys.Process } {
+    while s.all.find_index({ x => x.root == root }) is .Some(k) { if (try s.all.remove(k)).ok() is .Some(x) { x.close() } }
+}
+priv fn Server.close(move x: Server) needs { std.sys.Process } {
+    let Server { child, .. } = move x
+    child.abort()
+}
+
+/// No more than this many at once: the one that waited longest goes.
+const SERVERS_MOST: u64 = 3
+/// The first answer takes long, for the whole project is read before it.
+const PATIENCE_NS: u64 = 25_000_000_000
+const SILENT_MOST: u64 = 2
+const TEXT_MOST: u64 = 2_000_000
+
+/// `col`: from 1, in UTF-16 units. `changed`: files that may be others than when it was asked last.
+pub fn Servers.ask(mut s: Servers, root: str, path: str, line: u64, col: u64, what: What, changed: Vec<str>) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let kind = kind_of(path)
+    if kind.is_empty() { return .Nobody("") }
+    let at = s.all.find_index({ x => x.root == root && x.kind == kind })
+    if at.is_none() {
+        let p = match program_for(kind, root, path) {
+            .Runs(p) => p
+            .Lacks(missing) => return .Nobody(missing)
+        }
+        let .Some(x) = start(p, root, kind) else { return .Nobody("${p.name} did not start") }
+        if s.all.len() >= SERVERS_MOST { if (try s.all.remove(0)).ok() is .Some(old) { old.close() } }
+        s.all.push(move x)
+        at = .Some(s.all.len() - 1)
+    }
+    let i = at ?? 0
+    let out = s.all[i].question(path, line, col, what, changed)
+    if out is .Some(a) {
+        s.all[i].silent = 0
+        return a
+    }
+    s.all[i].silent += 1
+    if !s.all[i].gone && s.all[i].silent < SILENT_MOST { return .Nobody("") }
+    // The next question starts another.
+    if (try s.all.remove(i)).ok() is .Some(old) { old.close() }
+    .Nobody("")
+}
+
+/// The language of a file, as the protocol calls it, or "" for one that nobody is asked about.
+fn kind_of(path: str) -> str {
+    let name = codeblood.patch.name_of(path)
+    for x in [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"] { if name.ends_with(x) { return "typescript" } }
+    for (end, kind) in [(".py", "python"), (".rs", "rust"), (".go", "go"), (".blood", "blood")] { if name.ends_with(end) { return kind.clone() } }
+    ""
+}
+priv fn language_id(path: str) -> str {
+    if path.ends_with(".tsx") { return "typescriptreact" }
+    if path.ends_with(".jsx") { return "javascriptreact" }
+    if path.ends_with(".js") || path.ends_with(".mjs") || path.ends_with(".cjs") { return "javascript" }
+    kind_of(path)
+}
+priv fn to_install(kind: str) -> str {
+    match kind { "typescript" => "the packages of this worktree are missing", "python" => "pyright isn't installed", "rust" => "rust-analyzer isn't installed", "go" => "gopls isn't installed", _ => "" }
+}
+
+priv fn program_for(kind: str, root: str, path: str) -> Found needs { std.sys.Fs, std.sys.Env } {
+    if kind == "typescript" {
+        let node = codeblood.tools.find("node")
+        let dir = codeblood.patch.dir_of(path)
+        loop {
+            let at = if dir.is_empty() { root.clone() } else { "$root/$dir" }
+            if typescript_in(at, node) is .Some(x) { return x }
+            if dir.is_empty() { return .Lacks(to_install(kind)) }
+            dir = codeblood.patch.dir_of(dir)
+        }
+    }
+    let known: Vec<(str, Vec<str>)> = match kind {
+        "python" => [("pyright-langserver", ["--stdio"]), ("basedpyright-langserver", ["--stdio"])]
+        "rust" => [("rust-analyzer", [])]
+        "go" => [("gopls", [])]
+        "blood" => [("blood", ["lsp", "--stdio"])]
+        _ => []
+    }
+    for (name, args) in known { if codeblood.tools.find(name) is .Some(at) { return .Runs(Program { way: .Lsp, path: at, args: args.clone(), name: name.clone() }) } }
+    .Lacks(to_install(kind))
+}
+/// The TypeScript among the packages in the folder `at`, if there is one. Both its servers are scripts that `node` runs.
+fn typescript_in(at: str, node: Option<str>) -> Option<Found> needs { std.sys.Fs } {
+    let old = "$at/node_modules/typescript/lib/tsserver.js"
+    let new = "$at/node_modules/.bin/tsc"
+    let is_old = std.sys.Fs.exists(old) ?? false
+    if !is_old && !(std.sys.Fs.exists(new) ?? false) { return .None }
+    let .Some(program) = node else { return .Some(.Lacks("node was not found")) }
+    // From version 7 on it speaks the protocol. An older tsc doesn't know `--lsp`.
+    .Some(.Runs(if is_old { Program { way: .Tsserver, path: program.clone(), args: [old, "--disableAutomaticTypingAcquisition", "--suppressDiagnosticEvents"], name: "TypeScript" } } else { Program { way: .Lsp, path: new, args: ["--lsp", "--stdio"], name: "TypeScript" } }))
+}
+
+priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let c = codeblood.tools.command(p.path, root, p.args)
+    let child = (try std.sys.spawn_io(c, std.sys.SpawnOptions.piped())).ok() ?? return .None
+    let x = Server { root: root.clone(), kind: kind.clone(), way: p.way, child, heard: std.bytes.Bytes.new(), next: 1, texts: [], patience: PATIENCE_NS, silent: 0, gone: false }
+    if p.way is .Lsp {
+        let uri = quoted(uri_of(root))
+        let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"plaintext\",\"markdown\"]}}}}")
+        if begun.is_none() {
+            x.close()
+            return .None
+        }
+        x.tell("initialized", "{}")
+    }
+    .Some(move x)
+}
+
+/// None: it is of no use any more.
+priv fn Server.question(mut x: Server, path: str, line: u64, col: u64, what: What, changed: Vec<str>) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock } {
+    x.refresh(path, changed)
+    match x.way {
+        .Tsserver => {
+            let name = match what { .Made => "definition", .Used => "references", .About => "quickinfo" }
+            let raw = x.request(name, "{\"file\":${quoted("${x.root}/$path")},\"line\":$line,\"offset\":$col}") ?? return .None
+            .Some(if what is .About { .Words((try about_in_old(raw)).ok() ?? "") } else { .Spots((try spots_in_old(raw, x.root)).ok() ?? []) })
+        }
+        .Lsp => {
+            let name = match what { .Made => "definition", .Used => "references", .About => "hover" }
+            let more = if what is .Used { ",\"context\":{\"includeDeclaration\":true}" } else { "" }
+            let raw = x.request("textDocument/$name", "{\"textDocument\":{\"uri\":${quoted(uri_of("${x.root}/$path"))}},\"position\":{\"line\":${std.num.max(line, 1) - 1},\"character\":${std.num.max(col, 1) - 1}}$more}") ?? return .None
+            .Some(if what is .About { .Words((try about_in(raw)).ok() ?? "") } else { .Spots((try spots_in(raw, x.root)).ok() ?? []) })
+        }
+    }
+}
+
+/// Gives it the file, and again those that are others now.
+priv fn Server.refresh(mut x: Server, path: str, changed: Vec<str>) needs { std.sys.Fs, std.sys.Clock } {
+    let open: Vec<str> = [t.path.clone() for t in x.texts]
+    if !open.contains(path) { open.push(path.clone()) }
+    for p in open {
+        let text = std.sys.Fs.read_text("${x.root}/$p") ?? continue
+        if text.len() > TEXT_MOST { continue }
+        let print = std.hash.xxh64(std.bytes.of_str(text), 0)
+        let at = x.texts.find_index({ t => t.path == p })
+        if at is .Some(i) { if x.texts[i].print == print { continue } }
+        let file = "${x.root}/$p"
+        let version: u64 = if at is .Some(i) { x.texts[i].version + 1 } else { 1 }
+        if x.way is .Tsserver { x.tell("open", "{\"file\":${quoted(file)},\"fileContent\":${quoted(text)}}") } else if version == 1 { x.tell("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))},\"languageId\":\"${language_id(p)}\",\"version\":1,\"text\":${quoted(text)}}}") } else { x.tell("textDocument/didChange", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))},\"version\":$version},\"contentChanges\":[{\"text\":${quoted(text)}}]}") }
+        if at is .Some(i) { x.texts[i] = Text { path: p.clone(), print, version } } else { x.texts.push(Text { path: p.clone(), print, version }) }
+    }
+    // tsserver watches the folders by itself.
+    if x.way is .Lsp && !changed.is_empty() {
+        let all = ["{\"uri\":${quoted(uri_of("${x.root}/$p"))},\"type\":${if std.sys.Fs.exists("${x.root}/$p") ?? false { "2" } else { "3" }}}" for p in changed]
+        x.tell("workspace/didChangeWatchedFiles", "{\"changes\":[${std.text.join(all, ",")}]}")
+    }
+}
+
+// The words on the way
+
+priv fn quoted(s: str) -> str { std.json.encode(s) }
+
+/// Says something that needs no answer.
+priv fn Server.tell(mut x: Server, name: str, args: str) needs { std.sys.Clock } {
+    if x.way is .Tsserver { x.send("{\"seq\":0,\"type\":\"request\",\"command\":\"$name\",\"arguments\":$args}") } else { x.send("{\"jsonrpc\":\"2.0\",\"method\":\"$name\",\"params\":$args}") }
+}
+/// Asks, and waits for the answer to this very question. None: it is gone or silent.
+priv fn Server.request(mut x: Server, name: str, args: str) -> Option<str> needs { std.sys.Clock } {
+    let id = x.next
+    x.next += 1
+    if x.way is .Tsserver { x.send("{\"seq\":$id,\"type\":\"request\",\"command\":\"$name\",\"arguments\":$args}") } else { x.send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$name\",\"params\":$args}") }
+    let clock = std.time.Timer.start()
+    while !x.gone && clock.elapsed_ns() < x.patience {
+        loop {
+            let body = frame(mut x.heard) ?? break
+            match (try heard_in(body)).ok() ?? .Other {
+                .Reply(n) => if n == id { return .Some(body) }
+                // It wants something of us: we have nothing to say to that, but it waits.
+                .Asks(raw) => x.send("{\"jsonrpc\":\"2.0\",\"id\":$raw,\"result\":null}")
+                .Other => {}
+            }
+        }
+        x.listen(50_000_000)
+    }
+    .None
+}
+/// Takes in what it says within a time.
+priv fn Server.listen(mut x: Server, ns: u64) {
+    let there = try { x.child.read_stdout_within(mut x.heard, ns)? > 0 } catch {
+        std.sys.IoError { kind: .TimedOut, .. } => true
+        std.sys.IoError { .. } => false
+    }
+    if !there { x.gone = true }
+}
+priv fn Server.send(mut x: Server, body: str) needs { std.sys.Clock } {
+    let out = std.bytes.Bytes.new()
+    if x.way is .Tsserver { out.push_bytes(std.bytes.of_str("$body\n")) } else { out.push_bytes(std.bytes.of_str("Content-Length: ${body.len()}\r\n\r\n$body")) }
+    let clock = std.time.Timer.start()
+    // While it takes nothing it may be waiting for us to listen.
+    while out.len() > 0 && !x.gone && clock.elapsed_ns() < x.patience {
+        let n = (try x.child.write_some(out.view_of())).ok() ?? 0
+        if n > 0 { out.consume(n) } else { x.listen(2_000_000) }
+    }
+    if out.len() > 0 { x.gone = true }
+}
+
+/// Takes the first whole message out of what was heard. Both ways have the same lines above it.
+fn frame(mut heard: std.bytes.Bytes) -> Option<str> {
+    let raw = heard.view_of()
+    let (i, size) = (0u64, 0u64)
+    loop {
+        let end = i
+        while end < raw.len() && raw[end] != 10 { end += 1 }
+        if end >= raw.len() { return .None }
+        let row = std.text.from_utf8_lossy(raw[i..end]).trim()
+        i = end + 1
+        if row.is_empty() { if size > 0 { break } else { continue } }
+        if std.text.ascii_lower_str(row).starts_with("content-length:") { size = std.num.parse_u64(row[15..].trim()) ?? 0 }
+    }
+    if i + size > raw.len() { return .None }
+    let body = std.text.from_utf8_lossy(raw[i..i + size])
+    heard.consume(i + size)
+    .Some(body)
+}
+
+priv enum Heard { Reply(u64), Asks(str), Other }
+priv fn heard_in(body: str) -> Heard fails { std.json.Bad } {
+    let c = std.json.Cursor.new(std.bytes.of_str(body))
+    if c.opt_u64("request_seq")? is .Some(n) { return if c.str_or("type", "")? == "response" { .Reply(n) } else { .Other } }
+    let id = c.opt_field("id")? ?? return .Other
+    if c.opt_field("method")?.is_some() { return .Asks(std.text.from_utf8_lossy(id.raw()?)) }
+    if id.kind()? is .Null { .Other } else { .Reply(id.as_u64()?) }
+}
+
+/// One place, or a list of them, in one of two forms.
+fn spots_in(body: str, root: str) -> Vec<Spot> fails { std.json.Bad } {
+    let out: Vec<Spot> = []
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return out
+    match r.kind()? {
+        .Array => while r.next_elem()? is .Some(x) { if spot_in(x, root)? is .Some(s) { if !out.contains(s) { out.push(s) } } }
+        .Object => if spot_in(r, root)? is .Some(s) { out.push(s) }
+        _ => {}
+    }
+    out
+}
+priv fn spot_in(c: std.json.Cursor, root: str) -> Option<Spot> fails { std.json.Bad } {
+    let uri = c.opt_str("uri")? ?? c.opt_str("targetUri")? ?? return .None
+    let range = c.opt_field("range")? ?? c.opt_field("targetSelectionRange")? ?? return .None
+    let at = range.field("start")?
+    let path = inside(root, path_of(uri)) ?? return .None
+    .Some(Spot { path, line: at.field("line")?.as_u64()? + 1, col: at.field("character")?.as_u64()? + 1 })
+}
+/// Hints are plain words, marked words, or a list of either.
+fn about_in(body: str) -> str fails { std.json.Bad } {
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return ""
+    if !(r.kind()? is .Object) { return "" }
+    let c = r.opt_field("contents")? ?? return ""
+    plain(match c.kind()? {
+        .Array => {
+            let all: Vec<str> = []
+            while c.next_elem()? is .Some(x) { all.push(if x.kind()? is .Str { x.as_str()? } else { x.str_or("value", "")? }) }
+            std.text.join(all, "\n")
+        }
+        .Object => c.str_or("value", "")?
+        .Str => c.as_str()?
+        _ => ""
+    })
+}
+fn spots_in_old(body: str, root: str) -> Vec<Spot> fails { std.json.Bad } {
+    let out: Vec<Spot> = []
+    let b = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return out
+    let all = if b.kind()? is .Object { b.field("refs")? } else { b }
+    while all.next_elem()? is .Some(x) {
+        let at = x.field("start")?
+        if inside(root, x.field("file")?.as_str()?) is .Some(path) { out.push(Spot { path, line: at.field("line")?.as_u64()?, col: at.field("offset")?.as_u64()? }) }
+    }
+    out
+}
+fn about_in_old(body: str) -> str fails { std.json.Bad } {
+    let b = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return ""
+    let doc = b.opt_field("documentation")?
+    let more = if doc is .Some(d) { if d.kind()? is .Str { d.as_str()? } else { "" } } else { "" }
+    plain("${b.str_or("displayString", "")?}\n$more")
+}
+/// Without the fences of a code block.
+priv fn plain(s: str) -> str { std.text.join([l.clone() for l in s.split("\n") if !l.starts_with("```")], "\n").trim() }
+
+/// Only places in the worktree can be shown. Its own packages are left out as well.
+priv fn inside(root: str, path: str) -> Option<str> {
+    let i = path.find("$root/") ?? return .None
+    let p = path[i + root.len() + 1..].clone()
+    if p.starts_with("node_modules/") || p.contains("/node_modules/") { .None } else { .Some(p) }
+}
+
+fn uri_of(path: str) -> str {
+    let out = "file://"
+    let hex = "0123456789ABCDEF"
+    for b in std.bytes.of_str(path) {
+        let plain = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 47 || b == 45 || b == 46 || b == 95 || b == 126
+        if plain { out.push(std.text.from_utf8_lossy([b])) } else { out.push("%${hex[(b / 16).to_u64()..(b / 16).to_u64() + 1]}${hex[(b % 16).to_u64()..(b % 16).to_u64() + 1]}") }
+    }
+    out
+}
+fn path_of(uri: str) -> str {
+    let raw = std.bytes.of_str(uri.replace("file://", ""))
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] == 37 && i + 2 < raw.len() {
+            out.push(nibble(raw[i + 1]) * 16 + nibble(raw[i + 2]))
+            i += 3
+        } else {
+            out.push(raw[i])
+            i += 1
+        }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+priv fn nibble(b: u8) -> u8 { if b >= 97 && b <= 102 { b - 87 } else if b >= 65 && b <= 70 { b - 55 } else if b >= 48 && b <= 57 { b - 48 } else { 0 } }
+/// Whether there is a server to ask about files like this one.
+pub fn knows(path: str) -> bool { !kind_of(path).is_empty() }

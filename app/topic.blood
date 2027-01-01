@@ -1,0 +1,624 @@
+/// Pull requests and issues: the lists of them, all that is said about one, and what one says there oneself.
+namespace codeblood
+
+/// What GitHub found for `words`, beyond the pages that are here. `busy`: what it is being asked for. `cut`: there may be more open ones
+/// than GitHub answers with at once, and `cut_closed`, more closed ones.
+pub struct Hunt { pub words: str = "", pub pulls: Vec<codeblood.github.Pull> = [], pub issues: Vec<codeblood.github.Issue> = [], pub busy: Option<str> = .None, pub cut: bool = false, pub cut_closed: bool = false }
+/// `seen`: how much had been said when it was last looked at.
+pub struct Known { pub home: str, pub topic: codeblood.github.Topic, pub seen: u64 }
+
+/// The number, when it is what is said about a pull request or an issue. It has no file, so it goes by "#12".
+pub fn Goal.topic(g: Goal) -> Option<u64> { if g.shown && g.path.starts_with("#") { (try std.num.parse_u64(g.path[1..])).ok() } else { .None } }
+/// Where in `topics` one of this repository is.
+priv fn State.known(s: State, number: u64) -> Option<u64> {
+    let home = s.home(s.project)
+    s.topics.find_index({ k => k.topic.number == number && k.home == home })
+}
+pub fn State.topic(s: State, number: u64) -> Option<codeblood.github.Topic> { .Some(s.topics[s.known(number)?].topic.clone()) }
+pub fn State.topic_title(s: State, number: u64) -> str {
+    if s.topic(number) is .Some(t) { if !t.title.is_empty() { return "#$number ${t.title}" } }
+    // The list knows it before the conversation is there.
+    for i in 0..s.pull_count() { if s.pull_ix(i) is .Some(x) { if x.number == number { return "#$number ${x.title}" } } }
+    for i in 0..s.issue_count() { if s.issue_ix(i) is .Some(x) { if x.number == number { return "#$number ${x.title}" } } }
+    "#$number"
+}
+/// The pull request or the issue that a tab is about.
+pub fn View.number(v: View) -> Option<u64> { if v.goal.topic() is .Some(n) { .Some(n) } else if v.goal.base is .Ref { name, .. } { codeblood.repo.pull_number(name) } else { .None } }
+/// How much was said since one last looked.
+pub fn State.news_in(s: State, number: u64) -> u64 {
+    let k = s.topics[s.known(number) ?? return 0]
+    k.topic.count() - std.num.min(k.seen, k.topic.count())
+}
+
+// The lists
+
+/// First the open ones, then the closed, and then those that were found.
+pub fn State.pull_count(s: State) -> u64 { (if s.pulls is .Some(p) { p.all.len() } else { 0 }) + (if s.shut_pulls is .Some(p) { p.all.len() } else { 0 }) + s.hunt.pulls.len() }
+pub fn State.pull_ix(s: State, i: u64) -> Option<codeblood.github.Pull> {
+    let n = i
+    if s.pulls is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if s.shut_pulls is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if n < s.hunt.pulls.len() { .Some(s.hunt.pulls[n].clone()) } else { .None }
+}
+pub fn State.issue_count(s: State) -> u64 { (if s.issues is .Some(p) { p.all.len() } else { 0 }) + (if s.shut_issues is .Some(p) { p.all.len() } else { 0 }) + s.hunt.issues.len() }
+pub fn State.issue_ix(s: State, i: u64) -> Option<codeblood.github.Issue> {
+    let n = i
+    if s.issues is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if s.shut_issues is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if n < s.hunt.issues.len() { .Some(s.hunt.issues[n].clone()) } else { .None }
+}
+/// Whether all of the words, in small letters, are in the text.
+fn holds(text: str, words: str) -> bool {
+    let all = std.text.ascii_lower_str(text)
+    for w in words.split(" ") { if !all.contains(w) { return false } }
+    true
+}
+pub fn codeblood.github.Pull.has(p: codeblood.github.Pull, words: str) -> bool { holds("#${p.number} ${p.title} ${p.who} ${p.branch}", words) }
+pub fn codeblood.github.Issue.has(x: codeblood.github.Issue, words: str) -> bool { holds("#${x.number} ${x.title} ${x.who} ${std.text.join(x.labels, " ")}", words) }
+
+/// Looks through what is here at once, and asks GitHub or Git for the rest.
+fn State.sift_for(mut s: State, words: str) {
+    s.sift = words.clone()
+    s.side_top = 0.0
+    if s.side is .Commits { s.ask_commits(false) }
+}
+/// The first of what is left in the list.
+fn State.first_hit(s: State) -> Msg { if s.side is .Commits && !s.commits.is_empty() { .Visit { goal: Goal { root: s.root(), base: .Commit(s.commits[0].id.clone()) }, keep: false } } else { .Nothing } }
+fn State.sift_branches(mut s: State) {
+    let words = low(s.hub.words)
+    s.branches_in = [i for i in 0..s.branches.len() if words.is_empty() || holds("${s.branches[i].name} ${s.branches[i].who}", words)]
+}
+/// One question at a time: the next goes out when this one is back.
+fn State.hunt_on(mut s: State) {
+    let words = s.hub.words.trim()
+    if s.hunt.busy.is_some() || s.hunt.words == words { return }
+    if words.len() < 2 {
+        s.hunt = Hunt {}
+        return
+    }
+    s.hunt.busy = .Some(words.clone())
+    s.jobs.push(.Hunt { root: s.root(), words })
+}
+fn State.hunted(mut s: State, words: str, pulls: Vec<codeblood.github.Pull>, issues: Vec<codeblood.github.Issue>) {
+    let open = [1u64 for p in pulls if p.stand is .Open].len() + [1u64 for x in issues if x.stand is .Open].len()
+    s.hunt = Hunt { words: words.clone(), cut: open >= codeblood.github.FOUND_MOST, cut_closed: pulls.len() + issues.len() - open >= codeblood.github.FOUND_MOST, pulls: pulls.clone(), issues: issues.clone() }
+    s.thin_hunt()
+    s.hunt_on()
+}
+/// Leaves out what is in the pages, so that each stands once.
+priv fn State.thin_hunt(mut s: State) {
+    let (pulls, issues): (std.Set<u64>, std.Set<u64>) = (std.Set.new(), std.Set.new())
+    if s.pulls is .Some(l) { for x in l.all { let _ = pulls.insert(x.number) } }
+    if s.shut_pulls is .Some(l) { for x in l.all { let _ = pulls.insert(x.number) } }
+    if s.issues is .Some(l) { for x in l.all { let _ = issues.insert(x.number) } }
+    if s.shut_issues is .Some(l) { for x in l.all { let _ = issues.insert(x.number) } }
+    s.hunt.pulls = [p.clone() for p in s.hunt.pulls if !pulls.contains(p.number)]
+    s.hunt.issues = [x.clone() for x in s.hunt.issues if !issues.contains(x.number)]
+}
+/// `more`: those after the ones that are here.
+fn State.ask_commits(mut s: State, more: bool) {
+    if s.commits_busy { return }
+    s.commits_busy = true
+    s.jobs.push(.Commits { root: s.root(), words: s.sift.trim(), page: if more { s.commits_page + 1 } else { 0 } })
+}
+fn State.take_commits(mut s: State, words: str, page: u64, all: Vec<codeblood.repo.Commit>) {
+    s.commits_busy = false
+    if page == 0 { s.commits = all.clone() } else if words == s.commits_for {
+        // The same one may be found by its words and by its name.
+        let known: std.Set<str> = std.Set.new()
+        for c in s.commits { let _ = known.insert(c.id.clone()) }
+        for c in all { if !known.contains(c.id) { s.commits.push(c.clone()) } }
+    }
+    s.commits_page = page
+    s.commits_for = words.clone()
+    s.commits_of = s.root()
+    s.commits_more = all.len() >= codeblood.repo.COMMITS_PAGE
+    if s.side is .Commits && s.sift.trim() != words { s.ask_commits(false) }
+}
+/// Asks for the next page when the end of a list comes near.
+fn State.more_side(mut s: State) {
+    let left = s.side_list().len().to_f32() * s.side_row() - s.side_top - s.side_room()
+    if left > s.side_room() { return }
+    if s.side is .Commits && s.commits_more { s.ask_commits(true) }
+}
+/// A page comes behind the ones before it. The first one again takes the place of what it was. Nothing is lost when GitHub can't be
+/// reached for a while, and a page that didn't come is asked for again.
+priv fn with_pulls(move had: Option<codeblood.github.Pulls>, after: str, page: codeblood.github.Pulls) -> codeblood.github.Pulls {
+    let .Some(old) = had else { return page.clone() }
+    if !page.off.is_empty() && !old.all.is_empty() { return codeblood.github.Pulls { next: if old.next.is_empty() { after.clone() } else { old.next.clone() }, ..old } }
+    if after.is_empty() { return page.clone() }
+    let all = old.all.clone()
+    for x in page.all { if !all.any({ y => y.number == x.number }) { all.push(x.clone()) } }
+    codeblood.github.Pulls { all, ..page.clone() }
+}
+priv fn with_issues(move had: Option<codeblood.github.Issues>, after: str, page: codeblood.github.Issues) -> codeblood.github.Issues {
+    let .Some(old) = had else { return page.clone() }
+    if !page.off.is_empty() && !old.all.is_empty() { return codeblood.github.Issues { next: if old.next.is_empty() { after.clone() } else { old.next.clone() }, ..old } }
+    if after.is_empty() { return page.clone() }
+    let all = old.all.clone()
+    for x in page.all { if !all.any({ y => y.number == x.number }) { all.push(x.clone()) } }
+    codeblood.github.Issues { all, ..page.clone() }
+}
+fn State.take_pulls(mut s: State, after: str, page: codeblood.github.Pulls, closed: bool) {
+    if closed { s.shut_pulls = .Some(with_pulls(std.mem.replace(mut s.shut_pulls, .None), after, page)) } else { s.pulls = .Some(with_pulls(std.mem.replace(mut s.pulls, .None), after, page)) }
+    s.thin_hunt()
+    s.hub_hold()
+}
+fn State.take_issues(mut s: State, after: str, page: codeblood.github.Issues, closed: bool) {
+    if closed { s.shut_issues = .Some(with_issues(std.mem.replace(mut s.shut_issues, .None), after, page)) } else { s.issues = .Some(with_issues(std.mem.replace(mut s.issues, .None), after, page)) }
+    s.thin_hunt()
+    s.hub_hold()
+}
+/// The open ones are told of in other places too. The closed ones only when one looks at them.
+fn State.ask_lists(mut s: State) {
+    s.ask_pages(false)
+    if s.hub.closed { s.ask_pages(true) }
+}
+fn State.ask_pages(mut s: State, closed: bool) {
+    let root = s.root()
+    s.jobs.push(.Pulls { root: root.clone(), after: "", closed })
+    s.jobs.push(.Issues { root, after: "", closed })
+}
+
+// One of them
+
+fn State.ask_topic(mut s: State, number: u64) {
+    let root = s.root()
+    if !s.jobs.any({ j => if j is .Topic { number: n, .. } { n == number } else { false } }) { s.jobs.push(.Topic { root, number }) }
+}
+/// The numbers that are open in tabs, those in sight first.
+fn State.topics_open(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for shown in [true, false] { for v in s.views {
+        if s.layout.panes().any({ p => p.shown() == .Some(v.id) }) != shown { continue }
+        let n = s.number_of(v) ?? continue
+        if !out.contains(n) { out.push(n) }
+    } }
+    out
+}
+/// What others write is seen without asking for it: often while one looks, and now and then in the background.
+fn State.listen(mut s: State) {
+    if s.beats % (if s.focused { 30 } else { 120 }) == 0 {
+        let all = s.topics_open()
+        for k in 0..std.num.min(all.len(), 4) { s.ask_topic(all[k]) }
+    }
+    if s.beats % 120 == 0 { s.ask_link(s.project.clone()) }
+    if s.beats % 120 == 0 { s.hear_hub() }
+}
+
+fn State.take_topic(mut s: State, new: codeblood.github.Topic) {
+    let home = s.home(s.project)
+    // What was known is better than nothing while GitHub can't be reached.
+    let t = if new.off.is_empty() { new.clone() } else { s.topic(new.number) ?? new.clone() }
+    let at = s.known(t.number)
+    let head = if t.pull is .Some(p) { p.head.clone() } else { "" }
+    let in_front = if s.here() is .Some(i) { s.views[i].goal.topic() == .Some(t.number) } else { false }
+    if at is .Some(k) {
+        let old = s.topics[k].topic.clone()
+        // A new tab may wait for what is known already.
+        if old == t && !s.views.any({ v => v.loading && v.goal.topic() == .Some(t.number) }) { return }
+        if t.count() > old.count() && old.off.is_empty() { if t.latest() is .Some(x) { if !x.mine { s.say("${x.who} commented on #${t.number}") } } }
+        if old.pull is .Some(p) { if !p.head.is_empty() && !head.is_empty() && p.head != head { s.say("There are new commits in #${t.number}") } }
+        s.topics[k].topic = t.clone()
+        if in_front { s.topics[k].seen = t.count() }
+    } else { s.topics.push(Known { home, topic: t.clone(), seen: t.count() }) }
+    for i in 0..s.views.len() {
+        if s.views[i].number() != .Some(t.number) { continue }
+        let talk = s.views[i].goal.topic().is_some()
+        if talk {
+            s.views[i].loading = false
+            s.views[i].paper = paper_of(t, s.views[i].turned)
+            s.look_for(i, false)
+        }
+        let p = t.pull.clone() ?? continue
+        s.views[i].pull = .Some(p.clone())
+        // A tab that was opened by its number was compared with the main branch until now.
+        let base = codeblood.repo.Base.Ref { name: codeblood.repo.pull_ref(t.number), onto: "origin/${p.onto}" }
+        let other = s.views[i].goal.base != base
+        s.views[i].goal.base = base
+        if talk || !s.views[i].goal.path.is_empty() { continue }
+        let newer = if s.views[i].review is .Some(r) { !r.tip.is_empty() && !p.head.is_empty() && r.tip != p.head } else { false }
+        if (newer && !s.views[i].loading) || other { s.load(i) } else { s.lay(i) }
+    }
+    if s.linked(s.project) == .Some(t.number) { s.ask_shifts(s.project.clone()) }
+}
+pub fn codeblood.github.Topic.latest(t: codeblood.github.Topic) -> Option<codeblood.github.Say> {
+    let out: Option<codeblood.github.Say> = .None
+    for x in t.says { if (if out is .Some(o) { x.at > o.at } else { true }) { out = .Some(x.clone()) } }
+    for h in t.threads { for x in h.says { if (if out is .Some(o) { x.at > o.at } else { true }) { out = .Some(x.clone()) } } }
+    out
+}
+/// One has looked at it now.
+fn State.see_topic(mut s: State, number: u64) {
+    if s.known(number) is .Some(k) { s.topics[k].seen = s.topics[k].topic.count() }
+}
+/// A link of our own to a line: it leads there, and not to the browser.
+priv fn to_line(t: codeblood.github.Thread) -> str { "line:${if t.old { "-" } else { "+" }}${t.line}:${t.path}" }
+/// All of it as one text to read: what it is about, how it stands, and then what was said, in order.
+/// `open`: the solved threads that are shown all the same.
+/// How long ago, as one says it.
+fn ago_in(age: str) -> str { if age == "now" { "just now" } else if age.is_empty() { "" } else { "$age ago" } }
+fn paper_of(t: codeblood.github.Topic, open: std.Set<str> = std.Set.new()) -> Vec<codeblood.paper.Part> {
+    let out: Vec<codeblood.paper.Part> = []
+    if !t.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: t.off.clone(), how: codeblood.paper.How {} }] }] }
+    out.push(codeblood.paper.Part { kind: .Head(1), bits: [bit("${t.title} "), codeblood.paper.Bit { text: "#${t.number}", how: codeblood.paper.How { gone: true } }] })
+    out.push(codeblood.paper.Part { kind: .Tags(tags_of(t)) })
+    let stand: Vec<(codeblood.paper.Mark, Vec<codeblood.paper.Bit>)> = []
+    if t.conflict && t.stand is .Open { stand.push((.Care, [bit("It has conflicts${if t.pull is .Some(p) { " with ${p.onto}" } else { "" }}. They have to be solved before it can be merged.")])) }
+    let bad = [c.clone() for c in t.checks if c.went is .Badly]
+    let runs = [c.clone() for c in t.checks if c.went is .Running]
+    if !t.checks.is_empty() {
+        if bad.is_empty() && runs.is_empty() { stand.push((.Good, [bit(if t.checks.len() == 1 { "The check passed  " } else { "All ${t.checks.len()} checks passed  " }), checks_link(t)])) } else {
+            // Those that need somebody come first, and what went well is only counted.
+            for (mark, all, words) in [(codeblood.paper.Mark.Bad, bad.clone(), "failed"), (.Runs, runs.clone(), "is running")] { for c in all { stand.push((mark, [codeblood.paper.Bit { text: c.name.clone(), how: codeblood.paper.How { strong: c.url.is_empty() }, link: c.url.clone() }, bit(" $words")])) } }
+            let well = t.checks.len() - bad.len() - runs.len()
+            if well > 0 { stand.push((.Good, [bit("${count(well, "other check")} passed  "), checks_link(t)])) }
+        }
+    }
+    if !stand.is_empty() { out.push(codeblood.paper.Part { kind: .Stand(stand) }) }
+    out.push(codeblood.paper.Part { kind: .By { who: t.who.clone(), about: "opened it ${ago_in(t.age)}${if t.pull is .Some(p) { "  ·  ${if p.stand is .Open { "wants to merge " } else { "" }}${p.branch} into ${p.onto}" } else { "" }}" } })
+    let body = codeblood.paper.plain(t.words)
+    if body.is_empty() { out.push(codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: "No description", how: codeblood.paper.How { gone: false, slant: false } }] }) } else { out.append_move(said(t.words)) }
+    if t.more > 0 { out.push(codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: "${count(t.more, "earlier comment")} on GitHub", how: codeblood.paper.How {}, link: t.url.clone() }] }) }
+    // What is said about lines stands among the rest by when it began.
+    let k: u64 = 0
+    let lines = t.threads.clone()
+    lines.sort_by { a, b => std.Ord.cmp(a.says[0].at, b.says[0].at) }
+    for x in t.says {
+        while k < lines.len() && lines[k].says[0].at <= x.at {
+            thread_in(mut out, lines[k], open.contains(lines[k].id))
+            k += 1
+        }
+        out.push(codeblood.paper.Part { kind: .By { who: x.who.clone(), about: ago_in(x.age), did: x.verdict.clone(), mark: match x.verdict { "approved" => .Agrees, "requested changes" => .Asks, _ => .None } } })
+        out.append_move(said(x.words))
+    }
+    while k < lines.len() {
+        thread_in(mut out, lines[k], open.contains(lines[k].id))
+        k += 1
+    }
+    out
+}
+/// How it stands, what the reviews came to, and its labels.
+priv fn tags_of(t: codeblood.github.Topic) -> Vec<(codeblood.paper.Mark, str)> {
+    let draft = if t.pull is .Some(p) { p.draft } else { false }
+    let out: Vec<(codeblood.paper.Mark, str)> = [match t.stand {
+        .Merged => (.Merged, "Merged")
+        .Closed => (if t.pull.is_some() { .Shut } else { .Solved }, "Closed")
+        .Open => if t.pull.is_none() { (.Issue, "Open") } else if draft { (.Draft, "Draft") } else { (.Open, "Open") }
+    }]
+    if !t.decision.is_empty() { out.push((if t.decision == "Approved" { .Agrees } else { .Asks }, t.decision.clone())) }
+    for l in t.labels { out.push((.None, l.clone())) }
+    out
+}
+priv fn checks_link(t: codeblood.github.Topic) -> codeblood.paper.Bit { codeblood.paper.Bit { text: if t.url.is_empty() { "" } else { "See them" }, how: codeblood.paper.How {}, link: if t.url.is_empty() { "" } else { "${t.url}/checks" } } }
+priv fn bit(x: str) -> codeblood.paper.Bit { codeblood.paper.Bit { text: x.clone(), how: codeblood.paper.How {} } }
+priv fn thread_in(mut out: Vec<codeblood.paper.Part>, t: codeblood.github.Thread, open: bool) {
+    let place = "${t.path}:${if t.line == 0 { t.was } else { t.line }}"
+    let turn = "unfold:${t.id}"
+    if t.done && !open {
+        // What is settled is there for who asks for it.
+        out.push(codeblood.paper.Part { kind: .By { who: t.says[0].who.clone(), about: ago_in(t.says[0].age), did: "resolved", mark: .Good } })
+        out.push(codeblood.paper.Part { kind: .Text, bits: [bit("$place  "), codeblood.paper.Bit { text: "Show ${count(t.says.len(), "comment")}", how: codeblood.paper.How {}, link: turn }] })
+        return
+    }
+    out.push(codeblood.paper.Part { kind: .By { who: t.says[0].who.clone(), about: ago_in(t.says[0].age), did: if t.done { "resolved" } else { "" }, mark: if t.done { .Good } else { .None } } })
+    let head: Vec<codeblood.paper.Bit> = [if t.line == 0 { bit("$place, in an earlier version") } else { codeblood.paper.Bit { text: place, how: codeblood.paper.How {}, link: to_line(t) } }]
+    out.push(codeblood.paper.Part { kind: .Text, bits: head })
+    for n in 0..t.says.len() {
+        let x = t.says[n]
+        if n > 0 { out.push(codeblood.paper.Part { kind: .By { who: x.who.clone(), about: "replied ${ago_in(x.age)}" }, depth: 1 }) }
+        for p in said(x.words) { out.push(codeblood.paper.Part { depth: p.depth + (if n > 0 { 1 } else { 0 }), ..p.clone() }) }
+    }
+    out.push(codeblood.paper.Part { kind: .Deeds { thread: t.id.clone(), done: t.done, link: if t.line > 0 { to_line(t) } else { "" } } })
+}
+/// What somebody wrote, with numbers like #12 as links.
+priv fn said(words: str) -> Vec<codeblood.paper.Part> {
+    let all = codeblood.paper.read(codeblood.paper.plain(words))
+    for p in 0..all.len() {
+        let out: Vec<codeblood.paper.Bit> = []
+        for b in all[p].bits { if b.how.code || !b.link.is_empty() { out.push(b.clone()) } else { linked(mut out, b) } }
+        all[p].bits = out
+    }
+    all
+}
+priv fn linked(mut out: Vec<codeblood.paper.Bit>, b: codeblood.paper.Bit) {
+    let raw = std.bytes.of_str(b.text)
+    let (from, i) = (0u64, 0u64)
+    while i < raw.len() {
+        let z = i + 1
+        while raw[i] == '#' && z < raw.len() && raw[z] >= '0' && raw[z] <= '9' { z += 1 }
+        let alone = i == 0 || raw[i - 1] == ' ' || raw[i - 1] == '('
+        if z > i + 1 && z - i < 9 && alone && (z == raw.len() || raw[z] < 128 && !(raw[z] >= 'a' && raw[z] <= 'z')) {
+            if i > from { out.push(codeblood.paper.Bit { text: b.text[from..i].clone(), ..b.clone() }) }
+            out.push(codeblood.paper.Bit { text: b.text[i..z].clone(), how: b.how, link: b.text[i..z].clone() })
+            from = z
+        }
+        i = z
+    }
+    if from < raw.len() { out.push(codeblood.paper.Bit { text: b.text[from..].clone(), ..b.clone() }) }
+}
+/// The same for Claude.
+fn told(t: codeblood.github.Topic) -> str {
+    let out = "# ${t.title} (#${t.number})\n\n${codeblood.paper.plain(t.words)}\n"
+    for x in t.says { if !x.words.trim().is_empty() { out.push("\n**${x.who}:** ${codeblood.paper.plain(x.words)}\n") } }
+    for h in t.threads { if !h.done { for x in h.says { out.push("\n**${x.who}** on ${h.path}:${if h.line == 0 { h.was } else { h.line }}: ${codeblood.paper.plain(x.words)}\n") } } }
+    out
+}
+
+// What one writes oneself
+
+/// The words that are written now, wherever they stand: in the message of a commit, in a note, or in the file or the topic in front.
+fn State.pad(s: State) -> Option<codeblood.edit.Text> {
+    if s.verdicts { return .Some(s.remark.clone()) }
+    if s.send_held { if s.sending is .Some(x) { return .Some(x.text.clone()) } }
+    if s.drafting() { if s.draft is .Some(d) { return .Some(d.text.clone()) } }
+    if s.here() is .Some(i) { s.views[i].text.clone() } else { .None }
+}
+/// Whether a note or an answer is being written, in a pane that can be seen.
+pub fn State.drafting(s: State) -> bool { if s.draft is .Some(d) { s.in_sight(d.view) } else { false } }
+/// Whether more than one place is written at in the file in front.
+fn State.has_chosen(s: State) -> bool { if s.in_code() && s.here() is .Some(i) { if s.views[i].text is .Some(t) { t.is_many() || t.caret != t.mark } else { false } } else { false } }
+fn State.write_on(mut s: State, move step: codeblood.edit.Step) {
+    if s.ask.is_some() || step.adds() && (s.verdicts || s.send_held || s.drafting() || s.talks()) { return }
+    if s.verdicts {
+        let _ = s.remark.do(move step)
+        return
+    }
+    if s.send_held { if std.mem.replace(mut s.sending, .None) is .Some(x) {
+        let text = x.text.clone()
+        if x.busy.is_empty() { let _ = text.do(move step) }
+        s.sending = .Some(Sending { text, problem: "", ..x })
+        return
+    } }
+    if s.drafting() { if std.mem.replace(mut s.draft, .None) is .Some(d) {
+        let text = d.text.clone()
+        if !d.busy { let _ = text.do(move step) }
+        s.draft = .Some(Draft { text, ..d })
+        return
+    } }
+    if s.here() is .Some(i) {
+        if s.views[i].text.is_none() && s.talks() { s.views[i].text = .Some(codeblood.edit.Text.new("")) }
+        s.write(i, move step)
+    }
+}
+fn State.post(mut s: State, number: u64, move what: codeblood.github.Post) {
+    // Pressed twice it would be there twice.
+    if s.posting { return }
+    s.posting = true
+    s.jobs.push(.Post { root: s.root(), number, what })
+}
+/// The thread that what is written under the conversation answers.
+fn State.answering(s: State, i: u64) -> Option<codeblood.github.Thread> {
+    let id = s.views[i].answers
+    if id.is_empty() { return .None }
+    let t = s.topic(s.views[i].goal.topic()?)?
+    for x in t.threads { if x.id == id { return .Some(x.clone()) } }
+    .None
+}
+fn State.say_it(mut s: State) {
+    let i = s.here() ?? return
+    let n = s.views[i].goal.topic() ?? return
+    let words = if s.views[i].text is .Some(t) { t.text().trim() } else { "" }
+    if words.is_empty() {
+        s.say("Write something first")
+        return
+    }
+    s.post(n, if s.answering(i) is .Some(t) { .Reply { to: t.reply, words } } else { .Say(words) })
+}
+fn State.note_now(mut s: State) {
+    let d = s.draft.clone() ?? return
+    let i = s.view_at(d.view) ?? return
+    let number = s.number_of(s.views[i]) ?? return
+    let words = d.text.text().trim()
+    if words.is_empty() || s.posting { return }
+    let tip = if s.views[i].review is .Some(r) { r.tip.clone() } else { "" }
+    if d.to.is_none() { if s.views[i].review is .Some(r) { if !codeblood.github.takes(d.note, r.files) {
+        s.say("GitHub only takes comments near a change. Kept here it goes along with your review")
+        return
+    } } }
+    s.post(number, if d.to is .Some(t) { .Reply { to: t.reply, words } } else { .Remark { tip, note: codeblood.memory.Note { words, ..d.note.clone() } } })
+    s.sent_from = s.place(s.views[i].goal)
+    s.draft = .Some(Draft { busy: true, ..d })
+}
+fn State.posted(mut s: State, what: codeblood.github.Post, problem: str, topic: Option<codeblood.github.Topic>) {
+    s.posting = false
+    let place = std.mem.replace(mut s.sent_from, "")
+    let kept = ""
+    if std.mem.replace(mut s.draft, .None) is .Some(d) { if !d.busy { s.draft = .Some(d) } else if !problem.is_empty() {
+        if s.goal_of(d.view).is_some() { s.draft = .Some(Draft { busy: false, ..d }) } else if !place.is_empty() {
+            // The tab of an answer was closed since. Its words stay as a note on the line.
+            let words = d.text.text().trim()
+            // Beside a note that the line has already.
+            for n in s.memory.notes(place) { if n.path == d.note.path && n.line == d.note.line && n.old == d.note.old { words = "${n.words}\n\n$words" } }
+            s.memory.write(place, codeblood.memory.Note { words, ..d.note.clone() })
+            s.save()
+            s.lay_place(place)
+            kept = ". Your reply is kept as a note on ${codeblood.patch.name_of(d.note.path)}:${d.note.line}"
+        }
+    } }
+    // A note that was sent by itself isn't sent again with the review. Its tab may be closed since, and the note kept.
+    if problem.is_empty() && !place.is_empty() { if what is .Remark { note, .. } {
+        s.memory.write(place, codeblood.memory.Note { words: "", ..note.clone() })
+        s.save()
+        s.lay_place(place)
+    } }
+    if !problem.is_empty() {
+        s.fault("${if what is .Say(_) | .Reply { .. } | .Remark { .. } { "Your comment was not sent" } else { "GitHub did not take it" }}. $problem$kept")
+        return
+    }
+    if what is .Say(words) { for i in 0..s.views.len() { if s.views[i].goal.topic().is_some() { if s.views[i].text is .Some(t) { if t.text().trim() == words { s.views[i].text = .Some(codeblood.edit.Text.new("")) } } } } }
+    if what is .Reply { words, .. } { for i in 0..s.views.len() { if !s.views[i].answers.is_empty() { if s.views[i].text is .Some(t) { if t.text().trim() == words {
+        s.views[i].text = .Some(codeblood.edit.Text.new(""))
+        s.views[i].answers = ""
+    } } } } }
+    if topic is .Some(t) {
+        s.take_topic(t)
+        // One's own words are no news.
+        s.see_topic(t.number)
+    }
+    // An answer stands where it was written. The end of a conversation may be out of sight.
+    if what is .Reply { .. } || what is .Remark { .. } { return }
+    s.say(match what { .Say(_) | .Reply { .. } | .Remark { .. } => "Your comment is on GitHub", .Open(yes) => if yes { "Open again" } else { "Closed" }, .Settle { done, .. } => if done { "Resolved" } else { "Open again" } })
+    if what is .Open(_) { s.ask_lists() }
+}
+/// Whether something new can be written. A note that was begun is kept, an answer has to be sent or thrown away first.
+fn State.done_drafting(mut s: State) -> bool {
+    let d = s.draft.clone() ?? return true
+    if d.busy { return false }
+    if !d.text.changed() { return true }
+    if d.to.is_some() {
+        s.say("Send or cancel the reply that you are writing first")
+        return false
+    }
+    s.keep_note()
+    true
+}
+fn State.keep_note(mut s: State) { if std.mem.replace(mut s.draft, .None) is .Some(d) {
+    let place = s.place(s.goal_of(d.view) ?? return)
+    s.memory.write(place, codeblood.memory.Note { words: d.text.text().trim(), ..d.note.clone() })
+    s.save()
+    s.lay_place(place)
+} }
+/// What was written at this place before and left, and then no longer.
+fn State.left_at(mut s: State, d: Draft) -> Option<codeblood.edit.Text> {
+    let place = s.place(s.goal_of(d.view)?)
+    for k in 0..s.left_off.len() {
+        let (at, x) = s.left_off[k].clone()
+        if at == place && x.note.path == d.note.path && x.note.line == d.note.line && x.note.old == d.note.old && (if x.to is .Some(t) { t.id.clone() } else { "" }) == (if d.to is .Some(t) { t.id.clone() } else { "" }) {
+            s.left_off = [s.left_off[n].clone() for n in 0..s.left_off.len() if n != k]
+            return .Some(x.text)
+        }
+    }
+    .None
+}
+fn State.begin_reply(mut s: State, i: u64, id: str, mut c: ui.Cmds<Msg>) {
+    let all = s.threads_in(s.views[i])
+    let found = [t.clone() for t in all if t.id == id]
+    if found.is_empty() || !s.done_drafting() { return }
+    let t = found[0].clone()
+    let d = Draft { view: s.views[i].id, note: codeblood.memory.Note { path: t.path.clone(), line: t.line, old: t.old, code: "", words: "" }, new: true, text: codeblood.edit.Text.new(""), to: .Some(t.clone()) }
+    if s.left_at(d) is .Some(text) { d.text = text }
+    s.draft = .Some(d)
+    c.focus(draft_id())
+}
+fn State.follow(mut s: State, link: str, mut c: ui.Cmds<Msg>) {
+    if link.starts_with("unfold:") {
+        if s.here() is .Some(i) { on(mut s, .Unfold { view: s.views[i].id, thread: link[7..].clone() }, mut c) }
+        return
+    }
+    if link.starts_with("line:") && link.len() > 6 {
+        let rest = link[6..].clone()
+        let n = rest.find(":") ?? return
+        let i = s.here() ?? return
+        s.keep_spot()
+        s.visit(Goal { path: "", shown: false, line: 0, ..s.views[i].goal.clone() }, false, s.views[i].pull.clone())
+        if s.here() is .Some(k) { s.to_line(k, codeblood.page.Anchor { path: rest[n + 1..].clone(), old: link.byte(5) == '-', line: std.num.parse_u64(rest[0..n]) ?? 0, into: 0 }) }
+        s.type_into(mut c)
+        return
+    }
+    if link.starts_with("https://") || link.starts_with("http://") {
+        s.jobs.push(.Browse(link.clone()))
+        return
+    }
+    // From one text of the project to another.
+    if link.starts_with("#") { if (try std.num.parse_u64(link[1..])).ok() is .Some(n) {
+        s.open_topic(n)
+        s.type_into(mut c)
+        return
+    } }
+    let i = s.here() ?? return
+    if s.views[i].goal.topic().is_some() || link.is_empty() || link.starts_with("#") || link.contains(":") { return }
+    let g = s.views[i].goal.clone()
+    let dir = codeblood.patch.dir_of(g.path)
+    let path = if codeblood.picture.named(link, codeblood.picture.From { root: g.root.clone(), dir: dir.clone() }) is .Some(.File { path: p, .. }) { p.clone() } else { std.path.normalize(std.path.join(dir, link.split("#")[0])) }
+    if path.starts_with("..") || path.starts_with("/") { return }
+    s.keep_spot()
+    s.visit(Goal { path: path.clone(), shown: has_preview(path), line: 0, col: 0, ..s.views[i].goal.clone() }, false, .None)
+    s.type_into(mut c)
+}
+
+/// What a pull request is compared with. Of an issue, or while it isn't known which of them it is, the main branch.
+fn State.base_of(s: State, number: u64) -> codeblood.repo.Base {
+    let onto: Option<str> = .None
+    for k in 0..s.pull_count() { if s.pull_ix(k) is .Some(p) { if p.number == number { onto = .Some(p.onto.clone()) } } }
+    if s.topic(number) is .Some(t) { if t.pull is .Some(p) { onto = .Some(p.onto.clone()) } }
+    if onto is .Some(x) { .Ref { name: codeblood.repo.pull_ref(number), onto: "origin/$x" } } else { .Branch }
+}
+/// To the conversation with this number.
+fn State.open_topic(mut s: State, number: u64) {
+    s.keep_spot()
+    s.visit(Goal { root: s.root(), base: s.base_of(number), path: "#$number", shown: true }, false, .None)
+}
+/// The row that the box for a note or an answer stands under: the line itself, or the last of what was said there.
+pub fn State.under_line(s: State, x: View, d: Draft) -> Option<u64> {
+    let row = x.page.find(x.list, codeblood.page.Anchor { path: d.note.path.clone(), old: d.note.old, line: d.note.line, into: 0 }) ?? return .None
+    // The head of a file has two rows.
+    if x.page.rows[row].kind is .Head { return .Some(row + 1) }
+    let all = s.threads_in(x)
+    while row + 1 < x.page.rows.len() && x.page.rows[row + 1].kind is .Said {
+        row += 1
+        if d.to is .Some(t) {
+            let here = x.page.said[x.page.rows[row].a]
+            let last = row + 1 >= x.page.rows.len() || !(x.page.rows[row + 1].kind is .Said) || x.page.said[x.page.rows[row + 1].a].thread != here.thread
+            if last && here.thread < all.len() && all[here.thread].id == t.id { break }
+        }
+    }
+    .Some(row)
+}
+/// How many rows the box for a note takes, and how wide and high it is.
+/// From where to where what belongs to a line goes, from the left of the pane. Side by side that is one half.
+fn State.talk_span(s: State, x: View, right: bool) -> (f32, f32) {
+    let k = s.columns(x)
+    if k.half == 0.0 { (k.code, x.w - s.z(14.0)) } else if right { (k.half + k.code, x.w - s.z(14.0)) } else { (k.code, k.half - s.z(8.0)) }
+}
+fn State.draft_w(s: State, x: View) -> f32 {
+    if s.is_split(x) { return std.f32.min(s.z(620.0), s.columns(x).room) }
+    std.f32.max(std.f32.min(s.z(620.0), x.w - s.columns(x).code - 24.0), std.f32.min(s.z(260.0), x.w - 16.0))
+}
+fn State.draft_h(s: State, x: View, d: Draft) -> f32 { std.num.clamp(pad_rows(s, d.text, s.draft_w(x) - s.z(24.0)).len(), 3, 10).to_f32() * s.row() + s.z(88.0) }
+fn State.draft_rows(s: State, x: View) -> u64 { if s.draft is .Some(d) { if d.view == x.id { std.f32.ceil((s.draft_h(x, d) + s.z(14.0)) / s.row()).to_u64() } else { 0 } } else { 0 } }
+/// The page makes room for the box as it grows, and rolls so that one sees all of it when it comes.
+fn State.fit_draft(mut s: State) {
+    for i in 0..s.views.len() {
+        let g = s.views[i].laid ?? continue
+        let now = s.draft_rows(s.views[i])
+        if g.draft == now || !s.in_sight(s.views[i].id) { continue }
+        s.lay(i)
+        if now <= g.draft { continue }
+        let at = s.views[i].page.room(1) ?? continue
+        let (from, to) = ((at - std.num.min(at, 4)).to_f32() * s.row(), (at + now).to_f32() * s.row())
+        if to > s.views[i].top + s.views[i].h { s.scroll_to(i, std.f32.min(to - s.views[i].h, from)) }
+    }
+}
+fn State.press_said(mut s: State, i: u64, n: u64) {
+    let d = s.views[i].page.said[n].clone()
+    let all = s.threads_in(s.views[i])
+    if d.thread >= all.len() { return }
+    let t = all[d.thread].clone()
+    // Once it is dealt with it takes one row, until somebody wants to see it.
+    if d.part is .Shut || t.done && !(d.part is .Deeds) {
+        turn(mut s.views[i].turned, t.id)
+        s.lay(i)
+    }
+}
+/// Whether a conversation is in front.
+pub fn State.talks(s: State) -> bool { if s.here() is .Some(i) { s.views[i].goal.topic().is_some() } else { false } }
+/// How the checks went, in a few words; "" when there are none.
+pub fn codeblood.github.Topic.tests(t: codeblood.github.Topic) -> (str, codeblood.github.Went) {
+    let bad = [1u64 for c in t.checks if c.went is .Badly].len()
+    if bad > 0 { return ("${count(bad, "check")} failed", .Badly) }
+    if t.checks.any({ c => c.went is .Running }) { return ("Checks are running", .Running) }
+    if t.checks.is_empty() { ("", .Nothing) } else { ("Checks passed", .Well) }
+}

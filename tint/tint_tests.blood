@@ -1,0 +1,61 @@
+/// The colours of Markdown as it is written.
+namespace codeblood.tint
+
+/// Each line as its parts, with a letter for the tone of each.
+priv fn told(lines: Vec<str>, lang: str = MARKDOWN, top: bool = true) -> Vec<str> {
+    let t = start(lang, top)
+    let out: Vec<str> = []
+    let spans: Vec<syntax.Span> = []
+    for l in lines {
+        t.line(l, mut spans)
+        let all = ""
+        let at: u64 = 0
+        for x in spans {
+            assert x.start == at && x.end > at
+            at = x.end
+            let k = match x.tone { .Plain => "", .Space => "", .Punctuation => "p", .Function => "h", .Keyword => "k", .StringLit => "c", .Constant => "b", .Property => "i", .Comment => "f", .Type => "l", _ => "?" }
+            all.push(if k.is_empty() { l[x.start..x.end].clone() } else { "$k{${l[x.start..x.end]}}" })
+        }
+        assert at == l.len()
+        out.push(all)
+    }
+    out
+}
+priv fn one(l: str) -> str { told([l.clone()])[0].clone() }
+
+test "what a line begins with" {
+    for (raw, want) in [
+        ("# Å title", "p{#}h{ Å title}"), ("### With `code`", "p{###}h{ With }c{`code`}"), ("#5 is a number", "#5 is a number"), ("    # a comment", "    # a comment"),
+        ("- one", "k{-} one"), ("  12. two", "  k{12.} two"), ("- [x] done", "k{- [x]} done"), ("-5 degrees", "-5 degrees"), ("2027 was", "2027 was"),
+        ("> said", "p{>} said"), ("> - # a", "p{>} k{-} p{#}h{ a}"), ("---x", "---x"), ("* * *", "p{* * *}"), ("===", "p{===}"),
+        ("| a | `b` |", "p{|} a p{|} c{`b`} p{|}"), ("|---|:-:|", "p{|---|:-:|}"), ("[a]: https://x.se", "l{[a}p{]:}f{ https://x.se}"), ("", ""), ("   ", "   ")
+    ] { assert one(raw) == want }
+}
+
+test "what stands among the words" {
+    for (raw, want) in [
+        ("a **b** c", "a b{**b**} c"), ("an *ö* and _u_", "an i{*ö*} and i{_u_}"), ("**a `b` c**", "b{**a }c{`b`}b{ c**}"), ("**a *b***", "b{**a }i{*b*}b{**}"), ("~~no~~", "f{~~no~~}"),
+        ("snake_case_name", "snake_case_name"), ("2 * 3 * 4", "2 * 3 * 4"), ("a * b", "a * b"), ("\\*no\\*", "\\*no\\*"), ("**open", "**open"), ("`open", "`open"), ("``a ` b``", "c{``a ` b``}"),
+        ("see [this](a_(b).md).", "see p{[}l{this}p{](}f{a_(b).md}p{)}."), ("[a][b]", "p{[}l{a}p{][}f{b}p{]}"), ("[a] b", "[a] b"), ("![i](x.png)", "!p{[}l{i}p{](}f{x.png}p{)}"),
+        ("at https://x.se/a_b.", "at l{https://x.se/a_b}."), ("<https://x.se>", "l{<https://x.se>}"), ("a <br> b", "a p{<br>} b"), ("1 < 2", "1 < 2"), ("a <!-- b --> c", "a f{<!-- b -->} c")
+    ] { assert one(raw) == want }
+}
+
+test "code between fences has the colours of its language" {
+    let all = told(["```ts", "const a", "# no title", "~~~", "```", "# title"])
+    assert all[0] == "p{```}l{ts}" && all[1].starts_with("k{const}") && !all[2].contains("h{") && all[4] == "p{```}" && all[5] == "p{#}h{ title}"
+    // A longer fence holds a shorter one, and one in a quote ends with it.
+    let long = told(["````", "```", "# a", "````", "# b"])
+    assert long[1] == "```" && long[2] == "# a" && long[3] == "p{````}" && long[4] == "p{#}h{ b}"
+    let quote = told(["> ```js", "> const a", "# b"])
+    assert quote[1].starts_with("p{>}") && quote[1].contains("k{const}") && quote[2] == "p{#}h{ b}"
+    assert told(["- a", "  ```", "  # b", "  ```", "**c**"])[4] == "b{**c**}"
+    assert one("``` a `b`") != "p{```}l{ a `b`}"
+}
+
+test "settings at the top, and remarks over several lines" {
+    let all = told(["---", "name: a", "---", "# b"])
+    assert all[0] == "p{---}" && all[1] != "name: a" && all[2] == "p{---}" && all[3] == "p{#}h{ b}"
+    assert told(["---", "**a**"], MARKDOWN, false)[1] == "b{**a**}"
+    assert told(["a <!-- b", "# c", "d --> **e**"]) == ["a f{<!-- b}", "f{# c}", "f{d -->} b{**e**}"]
+}

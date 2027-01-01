@@ -1,0 +1,29 @@
+namespace codeblood.tree
+
+priv fn drawn(rows: Vec<Row>) -> str {
+    std.text.join([ "${r.depth}${r.name}${if r.file.is_some() { "" } else if r.open { "/" } else { "+" }}" for r in rows ], " ")
+}
+priv fn sorted(paths: Vec<str>) -> Vec<str> { [paths[i].clone() for i in order(paths)] }
+
+test "folders come first and lonely ones share a row" {
+    let ps = sorted(["README.md", "src/app/b.ts", "src/app/deep/x/y.ts", "src/app/A.ts", "test/a.ts", "a.txt"])
+    assert ps == ["src/app/deep/x/y.ts", "src/app/A.ts", "src/app/b.ts", "test/a.ts", "a.txt", "README.md"]
+    assert drawn(rows(ps, { _p => true })) == "0src/app/ 1deep/x/ 2y.ts 1A.ts 1b.ts 0test/ 1a.ts 0a.txt 0README.md"
+}
+
+test "a closed folder hides all that is in it" {
+    let ps = sorted(["a/b/c.ts", "a/d.ts", "e.ts"])
+    assert drawn(rows(ps, { p => p != "a" })) == "0a+ 0e.ts"
+    assert drawn(rows(ps, { p => p != "a/b" })) == "0a/ 1b+ 1d.ts 0e.ts"
+}
+
+test "an empty folder has a row, and nothing in it" {
+    let ps = sorted(["a/b.ts", "a/empty/", "c/d/", "e.ts"])
+    assert ps == ["a/empty/", "a/b.ts", "c/d/", "e.ts"]
+    assert drawn(rows(ps, { _p => true })) == "0a/ 1empty/ 1b.ts 0c/d/ 0e.ts"
+    assert drawn(rows(ps, { p => p != "a" })) == "0a+ 0c/d/ 0e.ts"
+}
+
+test "names that only begin alike are not the same folder" {
+    assert drawn(rows(sorted(["ab/x", "a/x"]), { _p => true })) == "0a/ 1x 0ab/ 1x"
+}

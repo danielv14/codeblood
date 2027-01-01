@@ -1,0 +1,18 @@
+namespace codeblood.look
+
+test "a look comes back as it was, and a strange one as the usual" {
+    let l = Look { code_font: "Menlo", code_size: 15, code_air: .Relaxed, app_size: 14 }
+    assert from_text(l.text()) == l
+    assert from_text("no") == Look {}
+    // One that an older codeblood wrote knows less.
+    assert from_text("{\"code_size\":15}") == Look { code_size: 15 }
+    assert from_text(Look { code_size: 900 }.text()).code_size == SIZE_MOST
+}
+
+test "lines stand closer or further apart at every size" {
+    assert Look {}.row() == 20.0
+    for n in SIZE_LEAST..=SIZE_MOST {
+        let rows = [Look { code_size: n, code_air: a }.row() for a in [Air.Compact, Air.Normal, Air.Relaxed]]
+        assert rows[0] < rows[1] && rows[1] < rows[2]
+    }
+}

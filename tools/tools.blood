@@ -1,0 +1,98 @@
+/// Runs the programs that this one leans on: `git` and `gh` among them. It finds them also when it was started from the
+/// Dock, where the PATH of the terminal isn't known.
+namespace codeblood.tools
+
+pub enum Answer {
+    Done(Vec<u8>)
+    /// It ended badly: what it said about that.
+    Failed(str)
+    Missing
+}
+pub fn Answer.text(a: Answer) -> Option<str> { if a is .Done(raw) { .Some(std.text.from_utf8_lossy(raw.view_of())) } else { .None } }
+
+/// More output than this ends the program.
+const OUTPUT_MOST: u64 = 200_000_000
+
+/// `input` is handed to the program; after `seconds` it is ended. `english`: what it says is read by us, whatever language
+/// the person has.
+/// `cut`: what fits is better than nothing. It is known by being `is_cut`.
+pub struct How { pub input: str = "", pub seconds: u64 = 60, pub english: bool = false, pub cut: bool = false }
+pub fn is_cut(raw: Vec<u8>) -> bool { raw.len() >= OUTPUT_MOST }
+
+/// Runs `name` in the folder `cwd` and waits.
+pub fn run(name: str, cwd: str, args: Vec<str>, how: How = How {}) -> Answer needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let .Some(program) = find(name) else { return .Missing }
+    let c = command(program, cwd, args)
+    c.timeout_ns = how.seconds * 1_000_000_000
+    if how.english {
+        let env = [x.clone() for x in c.env.clone() ?? [] if !x.starts_with("LC_ALL=")]
+        env.push("LC_ALL=C")
+        c.env = .Some(env)
+    }
+    if !how.input.is_empty() { return hand(c, how.input) }
+    let out = (try std.sys.run_bytes(c, OUTPUT_MOST)).ok() ?? return .Failed("$name could not be started, or took too long.")
+    if out.truncated && how.cut { return .Done(out.stdout.clone()) }
+    if out.truncated { return .Failed("$name had more to say than fits.") }
+    if out.status is .Code { code: 0 } { .Done(out.stdout.clone()) } else { .Failed(std.text.from_utf8_lossy(out.stderr.view_of()).trim()) }
+}
+
+/// A program with the environment that this thread has, which may know more places than the one the window was started with:
+/// `eslint` and others look for `node` themselves.
+pub fn command(path: str, cwd: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    let c = std.sys.command(path)
+    c.cwd = cwd.clone()
+    c.args = args.clone()
+    // Programs that it starts itself aren't taken from the project that is being read either.
+    c.env = .Some([if k == "PATH" { "PATH=${std.text.join([p.clone() for p in v.split(":") if p.starts_with("/")], ":")}" } else { "$k=$v" } for (k, v) in std.sys.Env.vars()])
+    c
+}
+
+/// What a program printed, whether it was content or not. Linters end badly when they find something.
+pub struct Said { pub out: str, pub err: str, pub ok: bool }
+
+/// The same for a program that reports. None: it isn't there, or took too long.
+pub fn report(name: str, cwd: str, args: Vec<str>, how: How = How {}) -> Option<Said> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let c = command(find(name) ?? return .None, cwd, args)
+    c.timeout_ns = how.seconds * 1_000_000_000
+    let out = (try std.sys.run_bytes(c, OUTPUT_MOST)).ok() ?? return .None
+    .Some(Said { out: std.text.from_utf8_lossy(out.stdout.view_of()), err: std.text.from_utf8_lossy(out.stderr.view_of()), ok: out.status is .Code { code: 0 } })
+}
+
+priv fn hand(c: std.sys.Command, input: str) -> Answer needs { std.sys.Process } {
+    try {
+        let child = std.sys.spawn_stdin(c)?
+        let _ = try child.write_all(std.bytes.of_str(input))
+        let out = std.sys.PipeChild.close(move child)?
+        if out.status is .Code { code: 0 } { .Done(std.bytes.of_str(out.stdout)) } else { .Failed(out.stderr.trim()) }
+    } catch { std.sys.IoError { .. } => .Failed("It could not be started, or took too long.") }
+}
+
+/// A name with a slash in it is the program itself.
+pub fn find(name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if name.starts_with("/") { return if std.sys.Fs.exists(name) ?? false { .Some(name.clone()) } else { .None } }
+    let places = (std.sys.Env.var("PATH") ?? "").split(":")
+    places.push("${std.sys.Env.var("HOME") ?? ""}/.local/bin")
+    places.push("/opt/homebrew/bin")
+    places.push("/usr/local/bin")
+    for p in places {
+        // Never from the project that is being read.
+        if !p.starts_with("/") { continue }
+        let file = std.path.join(p, name)
+        if std.sys.Fs.exists(file) ?? false { return .Some(file) }
+    }
+    .None
+}
+
+/// Stands before the answer, for what the settings of a shell print comes first.
+const MARK: str = "codeblood-path:"
+/// The PATH that `shell` has once it has read its settings, or "" when it doesn't say within a few seconds. Managers of versions,
+/// such as nvm, put `node` only there.
+pub fn path_of_shell(shell: str, cwd: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    // As in a window of a terminal: a login shell, and one that is talked with.
+    let x = report(shell, cwd, ["-l", "-i", "-c", "printf '\\n$MARK'; /usr/bin/printenv PATH"], How { seconds: 5 }) ?? return ""
+    path_in(x.out)
+}
+fn path_in(out: str) -> str {
+    for l in out.split("\n") { if l.starts_with("$MARK/") { return l[MARK.len()..].trim() } }
+    ""
+}

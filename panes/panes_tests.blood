@@ -1,0 +1,77 @@
+namespace codeblood.panes
+
+const ALL: Rect = Rect { x: 0.0, y: 0.0, w: 1000.0, h: 600.0 }
+
+/// "1,2* | 3*": the tabs of each pane, with a star at the one in front and brackets around the pane with the keyboard.
+fn told(l: Layout) -> str {
+    let out: Vec<str> = []
+    for p in l.panes() {
+        let one = ""
+        for i in 0..p.tabs.len() { one.push("${if i > 0 { "," } else { "" }}${p.tabs[i]}${if i == p.at { "*" } else { "" }}") }
+        out.push(if p.id == l.focus { "[$one]" } else { one })
+    }
+    std.text.join(out, " | ")
+}
+
+test "tabs are put in, moved and closed" {
+    let l = Layout.new()
+    for t in 1..=3u64 { l.put(t, l.focus, .Middle) }
+    assert told(l) == "[1,2,3*]"
+    l.put(3, l.focus, .Middle, 0)
+    assert told(l) == "[3*,1,2]"
+    l.put(3, l.focus, .Middle, 2)
+    assert told(l) == "[1,3*,2]"
+    l.close(3)
+    assert told(l) == "[1,2*]"
+    l.close(1)
+    l.close(2)
+    assert told(l) == "[]"
+}
+
+test "panes are split, filled and go away with their last tab" {
+    let l = Layout.new()
+    l.put(1, l.focus, .Middle)
+    l.put(2, l.focus, .Right)
+    assert told(l) == "1* | [2*]"
+    l.put(3, l.focus, .Down)
+    assert told(l) == "1* | 2* | [3*]"
+    let at = [r for (_, r) in l.areas(ALL)]
+    assert at[0] == Rect { x: 0.0, y: 0.0, w: 500.0, h: 600.0 }
+    assert at[2] == Rect { x: 500.0, y: 300.0, w: 500.0, h: 300.0 }
+    // Into another pane: its own goes away.
+    l.put(3, 1, .Middle)
+    assert told(l) == "[1,3*] | 2*"
+    l.close(2)
+    assert told(l) == "[1,3*]"
+    // The only tab of a pane has nowhere to go in it.
+    l.close(3)
+    l.put(1, l.focus, .Left)
+    assert told(l) == "[1*]"
+}
+
+test "edges are pulled, and something is let go near one" {
+    let l = Layout.new()
+    l.put(1, l.focus, .Middle)
+    l.put(2, l.focus, .Right)
+    let e = l.edges(ALL)[0]
+    l.pull(ALL, e.id, 300.0, 0.0)
+    assert l.edges(ALL)[0].line.x == 300.0
+    l.pull(ALL, e.id, 5.0, 0.0)
+    assert l.edges(ALL)[0].line.x == LEAST
+    let .Some((p, side, _)) = l.drop_at(ALL, 980.0, 300.0) else {
+        assert false
+        return
+    }
+    assert side is .Right && p == l.focus
+    let .Some((_, mid, _)) = l.drop_at(ALL, 600.0, 300.0) else {
+        assert false
+        return
+    }
+    assert mid is .Middle
+}
+
+test "an order from the disk that doesn't hang together is not used" {
+    assert Layout.new().is_sound()
+    assert !Layout { nodes: [], next: 1, focus: 1 }.is_sound()
+    assert !Layout { nodes: [.Pair { id: 1, down: false, share: 0.5, a: 0, b: 7 }], next: 2, focus: 1 }.is_sound()
+}

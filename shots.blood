@@ -1,0 +1,185 @@
+/// Steps for `codeblood --shots`, which goes through the window as a reader would, without one, and draws pictures of it. With real
+/// repositories, so it shows what the program really does.
+namespace codeblood
+
+/// `name=value`, or only a name. Three more are in `main.blood`: `shot=FILE`, `focus=N`,
+/// which presses Tab as many times, and `time`, which rolls through what is open.
+/// False for a step that there isn't.
+fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
+    let cut = words.split("=")
+    let what = cut[0].clone()
+    let with = if words.len() > what.len() { words[what.len() + 1..].clone() } else { "" }
+    let view = if s.here() is .Some(i) { s.views[i].id } else { 0 }
+    let (x, y) = pair(with)
+    let m: Msg = match what {
+        // `open=/path/to/repo src/a.ts:12`
+        "open" => {
+            let p = with.split(" ")
+            s.jobs.push(.Enter { cwd: p[0].clone(), words: [p[k].clone() for k in 1..p.len()] })
+            .Nothing
+        }
+        "wait" => .Nothing
+        "side" => .Side(match with { "branches" => .Branches, "files" => .Files, "problems" => .Problems, "commits" => .Commits, _ => .Changes })
+        "hub" => .Hub
+        "graph" => .Chart(match with { "uncommitted" => .Uncommitted, "commit" => .Commit("HEAD"), _ => if with.is_empty() { .Branch } else { .Commit(with) } })
+        "graph-open" => .ChartOpen { view, path: with }
+        "graph-show" => .ChartShow { view, path: with }
+        "graph-changes" => .ChartChanges(view)
+        "graph-shut" => .ChartShut(view)
+        "graph-find" => .ChartFind { view, words: with }
+        "graph-across" => .ChartAcross
+        "graph-move" => .ChartMove { view, up: with == "up" }
+        // `graph-put=src/a.ts src/core`, and by hand with `graph-grab=x,y`, `graph-over=x,y` and `graph-drop`.
+        "graph-put" => .ChartPut { view, path: with.split(" ")[0].clone(), dir: if with.split(" ").len() > 1 { with.split(" ")[1].clone() } else { "" } }
+        "graph-back" => .ChartBack { view, all: with == "all" }
+        "graph-grab" => .ChartGrab { view, x, y, clicks: 1 }
+        "graph-drop" => .ChartDrop { view, press: true }
+        "graph-press" => .ChartPress { view, x, y, clicks: 1 }
+        "graph-over" => .ChartOver { view, x, y }
+        "graph-roll" => .ChartRoll { view, dy: x }
+        // `graph-zoom=3` in the middle, and `graph-zoom=3,400,300` at a place.
+        "graph-zoom" => .ChartZoom { view, by: x, at: if with.split(",").len() == 3 { .Some(pair(with[(with.find(",") ?? 0) + 1..])) } else { .None } }
+        "graph-pan" => .ChartPan { view, dx: x, dy: y }
+        "graph-fit" => .ChartFit(view)
+        "graph-far" => .ChartFar(view)
+        "graph-face" => .ChartFace { view, side: if with == "out" { .Out } else if with == "in" { .In } else { .Both } }
+        "graph-list" => .ChartTold(view)
+        "graph-tests" => .ChartTests(view)
+        "graph-marks" => .ChartMarks(view)
+        // `graph-file=src/a.ts`, and `graph-file=src/core src/lane` for what leads from one to the other.
+        "graph-file" => .ChartPick { view, pick: if s.here() is .Some(i) { s.pick_named(s.views[i].goal, with) } else { .Nothing } }
+        "see-pull" => .SeePull(x.to_u64())
+        "hub-kind" => .HubTurn(match with { "issues" => .Issues, "branches" => .Branches, _ => .Pulls })
+        "hub-closed" => .HubClosed(with != "no")
+        "hub-find" => .HubFind(with)
+        "hub-move" => .HubMove(x.to_i64())
+        "hub-take" => .HubTake
+        "sidebar" => .ToggleSide
+        "file" => .ToFile(with)
+        "goto" => .Open { path: with, line: 0, col: 0 }
+        "scroll" => .Scroll { view, dy: x }
+        // `slide=300,200`: as much to the right, in the file at that height.
+        "slide" => .Slide { view, y, dx: x }
+        "click" => .Press { view, x, y, clicks: 1, follow: false, keep: false }
+        "double" => .Press { view, x, y, clicks: 2, follow: false, keep: false }
+        "plant" => .Plant { view, x, y, clicks: 1 }
+        "frame" => .Frame { view, x, y }
+        "every" => .Type(.Every)
+        "same" => .Type(.Next)
+        "follow" => .Press { view, x, y, clicks: 1, follow: true, keep: false }
+        "hover" => .Hover { view, x, y }
+        // `point=x,y,w,h words`: as if the pointer rested on a button there.
+        "point" => {
+            let p = with.split(" ")
+            let n = [(std.num.parse_f64(x) ?? 0.0).to_f32() for x in p[0].split(",")]
+            on(mut s, .Point { words: with[p[0].len()..].trim(), keys: "", at: ui.Rect { x: n[0], y: n[1], w: n[2], h: n[3] } }, mut c)
+            .Pointed
+        }
+        "menu" => .Menu { view, x, y }
+        // `menu-on=changed 2`: as if the other button was pressed there. `tab` is the one in front.
+        "menu-on" => {
+            let p = with.split(" ")
+            let n = if p.len() > 1 { std.num.parse_u64(p[1]) ?? 0 } else { 0 }
+            .MenuOn { x: 200.0, y: 300.0, on: match p[0] { "tab" => .Tab(view), "tree" => .Tree(n), "commit" => .Commit(n), "root" => .Root, "file" => .File(p[1].clone()), "folder" => .Folder { path: "+${p[1]}", open: true }, "staged" => .Pending { staged: true, at: n }, "loose" => .Pending { staged: false, at: n }, _ => .Changed(n) } }
+        }
+        "side-w" => .SideGrow(x)
+        "rested" => .Rested
+        "read" => .ReadOn
+        "note" => .NoteHere
+        "say" => .Type(.Put(with.replace("|", "\n")))
+        "sift" => .Sift(with)
+        "topic" => .Topic { number: x.to_u64() }
+        "answers" => .Answers { view, thread: with }
+        "send-now" => .NoteNow
+        "comment-now" => .Say
+        "press" => .Press { view, x, y, clicks: 1, follow: false, keep: false }
+        "keep" => .NoteDone
+        "type" => .Type(.Letter(with))
+        "save" => .Write
+        "columns" => .ToggleSplit
+        "since" => .ToggleSince
+        "find" => .Finder(match with { "project" => .Project, "changes" => .Changes, "trees" => .Trees, "repos" => .Repos, "branches" => .Heads, "make" => .Make, "actions" => .Actions, _ => .All })
+        "ask" => .FinderText(with)
+        "down" => .FinderMove(x.to_i64())
+        "take" => .FinderTake(.None)
+        "seek" => .Seek
+        "words" => .SeekText(with)
+        "next" => .SeekNext(true)
+        "comment" => .Comment
+        "define" => .Define
+        "refer" => .Refer
+        "ref" => .RefsTake(x.to_u64())
+        "ref-fold" => .RefsFold(x.to_u64())
+        "refs-again" => .RefsAgain
+        "ref-open" => .RefsOpen { line: x.to_u64() }
+        "back" => .Back
+        "ahead" => .Ahead
+        "split" => .Split(if with == "down" { .Down } else { .Right })
+        "pane" => .NextPane
+        "tab" => .NextTab(true)
+        "pin" => .Pin(view)
+        "drag" => {
+            on(mut s, .Grab { view, x: 0.0, y: 0.0 }, mut c)
+            .Drag { x, y }
+        }
+        "drop" => .Drop
+        "preview" => .Preview
+        "settings" => .SettingsPage(match with { "updates" => .Updates, "fonts" => .Fonts, "theme" => .Theme, _ => .General })
+        "theme" => .SetLook(codeblood.look.Look { theme: match with { "latte" => .Latte, "frappe" => .Frappe, "macchiato" => .Macchiato, "mocha" => .Mocha, _ => .Own }, ..s.look.clone() })
+        "font" => .SetLook(codeblood.look.Look { code_font: with, ..s.look.clone() })
+        "size" => .SetLook(codeblood.look.Look { app_size: x.to_u64(), code_size: y.to_u64(), ..s.look.clone() })
+        "air" => .SetLook(codeblood.look.Look { code_air: match with { "compact" => .Compact, "relaxed" => .Relaxed, _ => .Normal }, ..s.look.clone() })
+        "map" => .SetLook(codeblood.look.Look { map: with != "no", ..s.look.clone() })
+        "pull" => .Visit { goal: Goal { root: s.root(), base: s.base_of(x.to_u64()) }, keep: false }
+        "commit" => .Visit { goal: Goal { root: s.root(), base: .Commit(if x.to_u64() < s.commits.len() { s.commits[x.to_u64()].id.clone() } else { "HEAD" }) }, keep: true }
+        "uncommitted" => .Visit { goal: Goal { root: s.root(), base: .Uncommitted }, keep: true }
+        "verdicts" => .Verdicts
+        "close-tab" => .CloseTab(view)
+        "reopen" => .Reopen(with == "yes")
+        "answer" => .Answer(match with { "save" => .Save, "yes" => .Yes, _ => .No })
+        "close" => .Close
+        "commit-panel" => .Sending
+        "message" => .Type(.Put(with.replace("|", "\n")))
+        // Without a path: all of them.
+        "stage" => .Stage { path: with, on: true }
+        "unstage" => .Stage { path: with, on: false }
+        "solve" => .Solve { view, path: with, line: 2, keep: .Current }
+        "undo" => .Undo(with)
+        "undo-change" => .UndoBlock { view, file: x.to_u64(), line: y.to_u64() }
+        "put-back" => .PutBack
+        "staged" => .Part { path: with, staged: true }
+        "unstaged" => .Part { path: with, staged: false }
+        "send" => .Send(if with == "push" { .Both } else { .Commit })
+        "folder" => .Folder("+$with")
+        "new-file" => .NewFile { dir: with, folder: false }
+        "new-folder" => .NewFile { dir: with, folder: true }
+        "rename" => .Rename(with)
+        "trash" => .Trash(with)
+        "name" => .Naming(with)
+        "named" => .NamingDone
+        "beat" => .Beat
+        // `update=0.1.40 One change|Another`: as if GitHub had that version.
+        "update" => {
+            if s.version.is_empty() { s.version = "0.1.0" }
+            let p = with.split(" ")
+            .Heard(.Latest { all: [codeblood.updates.Release { version: p[0].clone(), what: with[std.num.min(p[0].len() + 1, with.len())..].clone().split("|") }], problem: "", asked: true })
+        }
+        // As if this was the Mac app in that version, and had just looked for a newer one.
+        "version" => {
+            s.version = with
+            s.lookup = .Done { at: s.clock }
+            .Nothing
+        }
+        "updated" => .Heard(.Updated { done: with.is_empty(), words: with })
+        "term" => .Term
+        "term-type" => .TermKeys(.Commit { text: with, composed: true })
+        "term-enter" => .TermKeys(.Key(vt.KeyEvent { key: .Enter }))
+        _ => return false
+    }
+    on(mut s, move m, mut c)
+    true
+}
+priv fn pair(words: str) -> (f32, f32) {
+    let p = words.split(",")
+    ((std.num.parse_f64(p[0]) ?? 0.0).to_f32(), if p.len() > 1 { (std.num.parse_f64(p[1]) ?? 0.0).to_f32() } else { 0.0 })
+}

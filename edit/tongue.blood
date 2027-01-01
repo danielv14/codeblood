@@ -1,0 +1,216 @@
+/// What is known of the languages: their comments and quotes, and how far in the lines stand. The rules are those of VS Code.
+namespace codeblood.edit
+
+/// `code`: brackets and quotes come in pairs. `curly`: what stands in brackets is further in, and with `colon` what comes after one.
+@derive(Eq)
+pub struct Tongue {
+    pub code: bool = false
+    sign: str = ""
+    /// What is around a comment, where no sign makes one of a line.
+    open: str = ""
+    close: str = ""
+    docs: bool = false
+    curly: bool = false
+    colon: bool = false
+    single: bool = true
+    ticks: bool = false
+}
+fn Tongue.quotes(g: Tongue, c: u8) -> bool { g.code && (c == '"' || c == '\'' && g.single || c == '`' && g.ticks) }
+fn ends(path: str, all: Vec<str>) -> bool { all.any { x => path.ends_with(x) } }
+pub fn tongue_of(path: str) -> Tongue {
+    if ends(path, [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]) { return Tongue { code: true, sign: "//", docs: true, curly: true, ticks: true } }
+    if ends(path, [".blood", ".go", ".java", ".kt", ".swift", ".c", ".h", ".cpp", ".cs", ".php", ".scss", ".less", ".json", ".jsonc", ".dart"]) { return Tongue { code: true, sign: "//", docs: true, curly: true } }
+    if path.ends_with(".rs") { return Tongue { code: true, sign: "//", docs: true, curly: true, single: false } }
+    if path.ends_with(".css") { return Tongue { code: true, open: "/*", close: "*/", docs: true, curly: true } }
+    if ends(path, [".py", ".yml", ".yaml"]) { return Tongue { code: true, sign: "#", colon: true } }
+    if ends(path, [".sh", ".rb", ".toml", ".conf", ".env", ".gitignore", "Dockerfile", "Makefile"]) { return Tongue { code: true, sign: "#" } }
+    if ends(path, [".sql", ".lua"]) { return Tongue { code: true, sign: "--" } }
+    if ends(path, [".html", ".vue", ".xml", ".svg"]) { return Tongue { code: true, open: "<!--", close: "-->" } }
+    if ends(path, [".md", ".mdx", ".markdown"]) { Tongue { open: "<!--", close: "-->" } } else { Tongue {} }
+}
+
+/// What one step in is made of in a text.
+fn indent_of(lines: Vec<str>) -> str {
+    for l in lines {
+        if l.starts_with("\t") { return "\t" }
+        let n = spaces_in(l)
+        if n == 2 || n == 4 { return "    "[0..n].clone() }
+    }
+    "  "
+}
+/// How many columns that is.
+fn Text.unit(t: Text) -> u64 { if t.tab == "\t" { codeblood.patch.step('\t', 0) } else { t.tab.len() } }
+/// Space that is so many columns wide, as it is written here.
+fn Text.space(t: Text, cols: u64) -> str {
+    let out = ""
+    let n = cols
+    if t.tab == "\t" { while n >= t.unit() {
+        out.push("\t")
+        n -= t.unit()
+    } }
+    for _ in 0..n { out.push(" ") }
+    out
+}
+fn lead(l: str) -> str { l[0..spaces_in(l)].clone() }
+fn wide(l: str) -> u64 { codeblood.patch.width(lead(l)) }
+/// The same space, as it is written here.
+fn Text.plain(t: Text, l: str) -> str { "${t.space(wide(l))}${l[spaces_in(l)..]}" }
+/// One step further in than some space, and one out.
+fn Text.further(t: Text, s: str) -> str { t.space((codeblood.patch.width(s) / t.unit() + 1) * t.unit()) }
+fn Text.back(t: Text, s: str) -> str { t.space((std.num.max(codeblood.patch.width(s), 1) - 1) / t.unit() * t.unit()) }
+
+// What a line says of the next one
+
+fn trim_end(l: str) -> str {
+    let n = l.len()
+    while n > 0 && kind_of(l.byte(n - 1)) == 0 { n -= 1 }
+    l[0..n].clone()
+}
+/// Whether something is opened in it and not closed again.
+priv fn leaves_open(l: str, open: u8) -> bool {
+    let yes = false
+    for i in 0..l.len() { if l.byte(i) == open { yes = true } else if closes(l.byte(i)) == open { yes = false } }
+    yes
+}
+priv fn goes_in(l: str) -> bool { leaves_open(l, '{') || leaves_open(l, '(') || leaves_open(l, '[') }
+fn goes_out(l: str) -> bool {
+    let n = spaces_in(l)
+    n < l.len() && closes(l.byte(n)) != 0
+}
+fn begins(l: str, at: u64) -> bool { at == 0 || kind_of(l.byte(at - 1)) != 1 }
+/// Where `if`, `for` or `while` stand as words with something in brackets to the end of the line, or `else`, or an arrow.
+fn holds_next(l: str) -> bool {
+    let x = trim_end(l)
+    if x.ends_with("=>") { return true }
+    if x.ends_with("else") && begins(x, x.len() - 4) { return true }
+    if !x.ends_with(")") { return false }
+    for w in ["if", "for", "while"] {
+        let i: u64 = 0
+        loop {
+            i = x.find_from(w, i) ?? break
+            let at = i + w.len()
+            while at < x.len() && kind_of(x.byte(at)) == 0 { at += 1 }
+            if begins(x, i) && at < x.len() && x.byte(at) == '(' { return true }
+            i += 1
+        }
+    }
+    false
+}
+/// A line in a comment of several, which says nothing of how far in the code is.
+priv fn is_inner(l: str) -> bool {
+    let n = spaces_in(l)
+    let x = trim_end(l[n..].clone())
+    if !x.starts_with("*") { return false }
+    if x == "*" { return l.len() == n + 1 }
+    if x.ends_with("*/") && n > 0 && l.byte(n - 1) == ' ' && (x == "*/" || !x[1..x.len() - 2].contains("/")) { return true }
+    x.starts_with("* ") && !l.contains("*/")
+}
+
+/// What a new line gets. `both`: a further one goes under it, as far out as this.
+@derive(Copy, Eq)
+enum Turn { Same, In, Both, Out }
+struct Rule { turn: Turn = .Same, add: str = "", less: u64 = 0 }
+/// What a line break between `before` and `after` does, when it does more than to go on.
+fn rule_of(g: Tongue, above: str, before: str, after: str) -> Option<Rule> {
+    if !g.code { return .None }
+    let n = spaces_in(before)
+    let (b, a) = (before[n..].clone(), after[spaces_in(after)..].clone())
+    if g.docs {
+        if b.starts_with("/**") && !b.starts_with("/**/") && !b[3..].contains("*/") { return .Some(Rule { turn: if a == "*/" { .Both } else { .Same }, add: " * " }) }
+        let over = above[spaces_in(above)..].clone()
+        if (b == "*" || b.starts_with("* ") && !b.contains("*/")) && (over.starts_with("/**") || over.starts_with("*") && !over.starts_with("*/")) { return .Some(Rule { add: "* " }) }
+        let x = trim_end(b)
+        if n > 0 && before.byte(n - 1) == ' ' && x.starts_with("*") && x.ends_with("*/") && (x == "*/" || !x[1..x.len() - 2].contains("/")) { return .Some(Rule { less: 1 }) }
+    }
+    if g.curly {
+        if (b.starts_with("case ") && b.len() > 6 && b.ends_with(":") || b == "default:") && !a.starts_with("case ") && !a.starts_with("default") { return .Some(Rule { turn: .In }) }
+        if n > 0 && !b.is_empty() && b.byte(0) != '{' && !starts_word(b, "if") && is_lone(above) { return .Some(Rule { turn: .Out }) }
+        for c in ["(", "{", "["] { if leaves_open(before, c.byte(0)) && a.starts_with(closer(c.byte(0))) { return .Some(Rule { turn: .Both }) } }
+    }
+    if g.sign == "//" && !is_blank(after) && is_noted(before) { return .Some(Rule { add: "// " }) }
+    let end = trim_end(before)
+    if g.colon && end.ends_with(":") { return .Some(Rule { turn: .In }) }
+    if end.is_empty() { return .None }
+    let last = end.byte(end.len() - 1)
+    if !opens(last) { return .None }
+    .Some(Rule { turn: if a.starts_with(closer(last)) { .Both } else { .In } })
+}
+priv fn starts_word(l: str, w: str) -> bool { l.starts_with(w) && (l.len() == w.len() || kind_of(l.byte(w.len())) != 1) }
+/// `if (..)`, `for (..)`, `while (..)` or `else` with nothing after it.
+priv fn is_lone(l: str) -> bool {
+    let x = trim_end(l[spaces_in(l)..].clone())
+    if x == "else" { return true }
+    if !x.ends_with(")") { return false }
+    for w in ["if", "for", "while", "else if", "elseif"] { if x.starts_with(w) && x[w.len()..].clone().trim().starts_with("(") { return true } }
+    false
+}
+/// Whether there is a comment in it that says something.
+priv fn is_noted(l: str) -> bool {
+    let n = spaces_in(l)
+    if l[n..].starts_with("//") && !is_blank(l[n + 2..].clone()) { return true }
+    let i: u64 = 1
+    loop {
+        i = l.find_from("//", i) ?? return false
+        let rest = l[i + 2..].clone()
+        if kind_of(l.byte(i - 1)) == 0 && spaces_in(rest) > 0 && !is_blank(rest) { return true }
+        i += 1
+    }
+}
+fn Text.bare_line(t: Text, i: u64) -> str { bare(t.tongue, t.lines[i], 0, t.lines[i].len()) }
+
+priv fn Text.row(t: Text, i: u64, n: u64, last: Option<str>) -> str {
+    if i + 1 == n { if last is .Some(x) { return x.clone() } }
+    t.lines[i].clone()
+}
+priv fn bared(g: Tongue, l: str) -> str { bare(g, l, 0, l.len()) }
+/// How far in a line should be, going by those over it: as far as the space, or with `more` one step further. `line`: which of them
+/// said so.
+struct Near { space: str = "", more: bool = false, line: Option<u64> = .None }
+/// `last`: what the line right over it has in it now. `own`: what was written by hand further in stays so.
+fn Text.near(t: Text, n: u64, last: Option<str> = .None, own: bool = true) -> Option<Near> {
+    if !t.tongue.curly { return .None }
+    let blank = for k in 0..n { if !t.row(n - 1 - k, n, last).is_empty() { break false } } else { true }
+    if blank { return .Some(Near {}) }
+    let i = n
+    loop {
+        if i == 0 { return .None }
+        i -= 1
+        let l = bared(t.tongue, t.row(i, n, last))
+        if !is_blank(l) && !is_inner(l) { break }
+    }
+    let l = bared(t.tongue, t.row(i, n, last))
+    if goes_in(l) || holds_next(l) { return .Some(Near { space: lead(t.row(i, n, last)), more: true, line: .Some(i) }) }
+    if goes_out(l) || i == 0 { return .Some(Near { space: lead(t.row(i, n, last)), line: .Some(i) }) }
+    let over = t.row(i - 1, n, last)
+    if !goes_in(over) && !goes_out(over) && holds_next(over) {
+        let k = i - 1
+        while k > 0 && holds_next(bared(t.tongue, t.row(k - 1, n, last))) { k -= 1 }
+        return .Some(Near { space: lead(t.row(k, n, last)), line: .Some(k) })
+    }
+    if own { return .Some(Near { space: lead(t.row(i, n, last)), line: .Some(i) }) }
+    for back in 0..=i {
+        let k = i - back
+        let l = bared(t.tongue, t.row(k, n, last))
+        if goes_in(l) { return .Some(Near { space: lead(t.row(k, n, last)), more: true, line: .Some(k) }) }
+        if holds_next(l) { return .Some(Near { space: lead(t.row(0, n, last)), line: .Some(0) }) }
+        if goes_out(l) { return .Some(Near { space: lead(t.row(k, n, last)), line: .Some(k) }) }
+    }
+    .Some(Near { space: lead(t.row(0, n, last)), line: .Some(0) })
+}
+/// The space that a line should have where it stands.
+fn Text.fitting(t: Text, n: u64) -> Option<str> {
+    let x = t.near(n)?
+    let out = goes_out(t.bare_line(n))
+    if x.line is .Some(k) {
+        let close = true
+        for i in k..n - 1 { if !is_blank(t.lines[i]) { close = false } }
+        if close { if rule_of(t.tongue, "", t.lines[k], "") is .Some(r) {
+            let s = lead(t.lines[k])
+            s = s[0..s.len() - std.num.min(r.less, s.len())].clone()
+            if r.turn is .In | .Both { s = t.further(s) } else if r.turn is .Out { s = t.back(s) }
+            if out { s = t.back(s) }
+            return .Some(lead("$s${r.add}"))
+        } }
+    }
+    .Some(if out { if x.more { x.space } else { t.back(x.space) } } else if x.more { t.further(x.space) } else { x.space })
+}

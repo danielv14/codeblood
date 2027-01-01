@@ -1,0 +1,88 @@
+/// The bar over a page: what fits of its buttons, and the rest behind three dots.
+namespace codeblood
+
+/// A button of a bar, or only words when `msg` is `.Nothing`. `rank`: the lowest gives way first when the pane is narrow. `tip`: what it is
+/// when its words don't say so, or when they aren't shown.
+struct Tool { key: str, label: str = "", what: Option<Sign> = .None, msg: Msg = .Nothing, how: Look_ = Look_ {}, rank: u8 = 5, tip: str = "", keys: str = "" }
+/// How much of it is shown.
+@derive(Copy, Eq)
+enum Shown { All, Sign, Gone }
+
+fn Tool.name(t: Tool) -> str { if t.tip.is_empty() { t.label.clone() } else { t.tip.clone() } }
+priv fn Tool.acts(t: Tool) -> bool { !(t.msg is .Nothing) }
+
+/// What to show of each so that it all fits in `room`. `all`: for each its rank, how wide it is, and how wide its sign is, or 0. First
+/// the words go, and only then whole buttons: behind the dots, which take `dots`.
+fn that_fits(all: Vec<(u8, f32, f32)>, room: f32, gap_: f32, dots: f32) -> Vec<Shown> {
+    let out: Vec<Shown> = [if x.1 <= x.2 { .Sign } else { .All } for x in all]
+    loop {
+        let sum: f32 = 0.0
+        for k in 0..all.len() { sum += match out[k] { .All => all[k].1 + gap_, .Sign => all[k].2 + gap_, .Gone => 0.0 } }
+        if out.contains(.Gone) { sum += dots + gap_ }
+        if sum - gap_ <= room { return out }
+        let next: Option<u64> = .None
+        for k in 0..all.len() { if out[k] is .All && all[k].2 > 0.0 && (if next is .Some(n) { all[k].0 < all[n].0 } else { true }) { next = .Some(k) } }
+        if next is .Some(k) {
+            out[k] = .Sign
+            continue
+        }
+        for k in 0..all.len() { if !(out[k] is .Gone) && (if next is .Some(n) { all[k].0 < all[n].0 } else { true }) { next = .Some(k) } }
+        out[next ?? return out] = .Gone
+    }
+}
+
+/// `w`: of the bar. `x`, `y`: where it ends at the left and below, in the window.
+fn draw_tools(mut v: ui.View<Msg>, look: Signs, s: State, x: f32, y: f32, w: f32, left: Vec<Tool>, right: Vec<Tool>) {
+    let all: Vec<Tool> = left.clone()
+    all.append_cloned(right)
+    let (box_, apart) = (s.z(24.0), s.z(8.0))
+    let font = font_of(s, 12.0, MEDIUM)
+    let sizes: Vec<(u8, f32, f32)> = []
+    for t in all {
+        let small = if t.what.is_some() { box_ } else { 0.0 }
+        let words = if t.label.is_empty() { 0.0 } else { wide(mut v, t.label, font) + (if t.acts() { s.z(18.0) } else { s.z(4.0) }) + (if t.what.is_some() { s.z(19.0) } else { 0.0 }) }
+        sizes.push((t.rank, if t.label.is_empty() { small } else { words }, small))
+    }
+    // Words begin where the name of a tab and of a file do. A button has that air in itself.
+    let bare = !left.is_empty() && !left[0].acts()
+    // Between the two sides there is always some air.
+    let how = that_fits(sizes, w - s.z(EDGE) * 2.0 - s.z(if bare { 20.0 } else { 12.0 }), apart, box_)
+    v.row("bar", ui.Box { h: px(s.bar_h()), gap: apart, align: .Center, pad: insets(s.z(EDGE)), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        if bare { v.spacer("lead", px(0.0), px(1.0)) }
+        for k in 0..all.len() {
+            if k == left.len() { v.space() }
+            draw_one(mut v, look, s, all[k], how[k])
+        }
+        if left.len() == all.len() { v.space() }
+        let rest = [Item { label: all[k].name(), right: all[k].keys.clone(), sign: all[k].what, msg: all[k].msg.clone() } for k in 0..all.len() if how[k] is .Gone && all[k].acts() && !all[k].how.off]
+        if !rest.is_empty() { icon(mut v, look, s, "rest", .More, "More", .MenuWith(Menu { x: x + w - s.z(EDGE + 250.0), y: y + 2.0, all: rest }), 14.0, 24.0) }
+    }
+}
+priv fn draw_one(mut v: ui.View<Msg>, look: Signs, s: State, t: Tool, how: Shown) {
+    if how is .Gone { return }
+    let rgb = if t.how.main { ON_ACCENT } else if t.how.on { TEXT } else { t.how.rgb }
+    if !t.acts() {
+        v.row(t.key, ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(5.0), align: .Center }) { v =>
+            if t.what is .Some(x) { sign(mut v, look, s, "i", x, 14.0, 13.0, rgb) }
+            if how is .All { word(mut v, "t", t.label, type_of(s, 12.0, MEDIUM, rgb)) }
+            let tip = if how is .All { t.tip.clone() } else { t.name() }
+            if !tip.is_empty() { hinted(mut v, s, tip) }
+        }
+        return
+    }
+    let sign_ = t.what ?? {
+        button(mut v, s, t.key, t.label, t.msg.clone(), t.how)
+        if !t.keys.is_empty() || !t.tip.is_empty() { hinted(mut v, s, t.tip, t.keys) }
+        return
+    }
+    if how is .Sign && t.how.off {
+        resting(mut v, look, s, t.key, sign_, t.name(), 13.0)
+        return
+    }
+    if how is .Sign {
+        if t.how.main || t.how.on { v.row(t.key, ui.Box { w: .Hug, h: px(s.z(24.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if t.how.main { s.ink(ACCENT) } else { s.veil(0.26) }) }) }) { v => icon(mut v, look, s, "b", sign_, t.name(), t.msg.clone(), 13.0, 24.0, t.keys, rgb) } } else { icon(mut v, look, s, t.key, sign_, t.name(), t.msg.clone(), 13.0, 24.0, t.keys, rgb) }
+        return
+    }
+    signed(mut v, look, s, t.key, sign_, t.label, t.msg.clone(), t.how)
+    if !t.keys.is_empty() || !t.tip.is_empty() { hinted(mut v, s, t.tip, t.keys) }
+}

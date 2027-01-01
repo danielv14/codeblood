@@ -1,0 +1,24 @@
+namespace codeblood.tools
+
+test "the PATH of a shell is found among what its settings print" {
+    assert path_in("Welcome\n\ncodeblood-path:/n/bin:/usr/bin\nbye") == "/n/bin:/usr/bin"
+    assert path_in("Welcome\ncodeblood-path:\n").is_empty()
+    assert path_in("").is_empty()
+}
+
+test "a shell is asked with its settings read" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-tools")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        // Bash as it is, but with settings of its own instead of those of this computer.
+        let made = try {
+            std.sys.write_text("$root/.bash_profile", "echo hello; PATH=/only/here:$$PATH")?
+            std.sys.write_text("$root/shell", "#!/bin/sh\nHOME='$root' exec /bin/bash \"$$@\"\n")?
+        }
+        assert made.is_ok()
+        assert run("chmod", root, ["+x", "$root/shell"]) is .Done(_)
+        assert path_of_shell("$root/shell", root).starts_with("/only/here:/")
+        assert path_of_shell("$root/none", root).is_empty()
+    }
+}

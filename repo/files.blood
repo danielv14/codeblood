@@ -1,0 +1,88 @@
+/// Makes files and folders in a worktree, renames them and throws them away.
+namespace codeblood.repo
+
+/// Why something can't be called that; "" when it can. A name may have folders before it.
+pub fn misnamed(path: str) -> str {
+    if path.is_empty() { return "It needs a name" }
+    if path.len() > 1000 || path.contains("\0") || path.contains("\n") { return "That can't be a name" }
+    for part in path.split("/") {
+        if part.is_empty() { return "A name can't begin or end with /" }
+        if part == "." || part == ".." { return "$part can't be a name" }
+        if std.text.ascii_lower_str(part) == ".git" { return "What is in .git belongs to Git" }
+    }
+    ""
+}
+/// Makes an empty file, or a folder, with the folders before it that aren't there. Nothing is ever written over. Why it couldn't, or "".
+pub fn make(root: str, path: str, folder: bool) -> str needs { std.sys.Fs } {
+    let wrong = misnamed(path)
+    if !wrong.is_empty() { return wrong }
+    if !is_missing(root, path) { return "$path is already there" }
+    let full = std.path.join(root, path)
+    let done = if folder { (try std.sys.Fs.make_dir_all(full)).ok().is_some() } else { (try write_anew(full, [], 0o644)).ok().is_some() }
+    if done { "" } else { "$path can't be made there" }
+}
+
+/// Whether Git is told to look past it.
+pub fn is_ignored(root: str, path: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } { !(git(root, ["check-ignore", "--", path.clone()]) ?? "").is_empty() }
+
+/// The files as `names` has them, but none that is gone from the disk. Git has those until that is staged.
+pub fn names_there(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (all, gone) = (names(root), Set.new<str>())
+    for p in listed(root, ["ls-files", "--deleted", "-z"]) { let _ = gone.insert(p.clone()) }
+    if gone.is_empty() { all } else { [p.clone() for p in all if !gone.contains(p)] }
+}
+/// The files as `names` has them, but none that is gone from the disk, and the folders with nothing in them, which end with "/".
+pub fn names_and_folders(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let all = names_there(root)
+    let empty = bare(root)
+    if empty.is_empty() { return all }
+    all.append_move(empty)
+    [all[i].clone() for i in codeblood.tree.order(all)]
+}
+/// How many folders are looked into for empty ones.
+const LOOKS_MOST: u64 = 300
+/// Git tells of no folder by itself.
+priv fn bare(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let out: Vec<str> = []
+    // Git names the uppermost folder that it has nothing of, whatever is in it.
+    let left = [x.clone() for x in (git(root, ["ls-files", "--others", "--directory", "--exclude-standard", "-z"]) ?? "").split("\0") if x.ends_with("/")]
+    let looks: u64 = 0
+    while looks < left.len() && looks < LOOKS_MOST {
+        let dir = left[looks].clone()
+        looks += 1
+        let all = (try std.sys.Fs.list(std.path.join(root, dir))).ok() ?? continue
+        if all.is_empty() { out.push(dir.clone()) }
+        // Another repository has a list of its own.
+        if all.any({ x => x.name == ".git" }) { continue }
+        for x in all { if x.kind is .Dir { left.push("$dir${x.name}/") } }
+    }
+    out
+}
+
+/// Gives a file or a folder another name, or another place in the worktree. Nothing is ever written over. Why it couldn't, or "".
+pub fn rename(root: str, from: str, to: str) -> str needs { std.sys.Fs } {
+    let wrong = misnamed(to)
+    if !wrong.is_empty() { return wrong }
+    if is_missing(root, from) { return "$from isn't there anymore" }
+    if to.starts_with("$from/") { return "A folder can't be put in itself" }
+    // On a Mac `a.ts` is there when `A.ts` is, and only its letters may be what changes.
+    let same = std.text.ascii_lower_str(from) == std.text.ascii_lower_str(to)
+    let dir = std.path.join(root, codeblood.patch.dir_of(to))
+    let there = if same { ((try std.sys.Fs.list(dir)).ok() ?? []).any({ x => x.name == codeblood.patch.name_of(to) }) } else { !is_missing(root, to) }
+    if there { return "$to is already there" }
+    let _ = (try std.sys.Fs.make_dir_all(dir)).ok()
+    if (try std.sys.Fs.rename(std.path.join(root, from), std.path.join(root, to))).ok().is_some() { "" } else { "$from can't be renamed to that" }
+}
+
+/// The Mac's own way, which asks for no leave to steer the Finder. It says "yes" when it is done.
+const TRASH: str = "ObjC.import('Foundation'); function run(a) { return $$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($$.NSURL.fileURLWithPath(a[0]), null, null) ? 'yes' : 'no' }"
+/// Puts a file or a folder in the computer's trash, where it can be taken back from. It is never deleted in another way. Why it couldn't, or "".
+pub fn trash(root: str, path: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let wrong = misnamed(path)
+    if !wrong.is_empty() { return wrong }
+    if is_missing(root, path) { return "$path isn't there anymore" }
+    let full = std.path.join(root, path)
+    let how = codeblood.tools.How { seconds: 60 }
+    if std.os.macos() { let _ = codeblood.tools.run("osascript", "/", ["-l", "JavaScript", "-e", TRASH, full], how) } else if codeblood.tools.run("gio", "/", ["trash", "--", full], how) is .Missing { return "This computer has no trash that can be used from here" }
+    if is_missing(root, path) { "" } else { "$path couldn't be put in the trash" }
+}

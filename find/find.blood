@@ -1,0 +1,179 @@
+/// Where a name is made and where it is used, so that code can be followed from one file to the next.
+///
+/// It reads the words of the code and not its meaning: two things with one name are both found. In return it works at once in
+/// every language, without installing anything, and also in a pull request that isn't checked out.
+namespace codeblood.find
+
+@derive(Eq, Show)
+pub struct Place {
+    pub path: str
+    pub line: u64
+    /// The line without the space before it.
+    pub code: str
+    /// The name is made here, as far as its line tells.
+    pub makes: bool
+    /// It is only brought in from another file.
+    pub import: bool
+    /// How much space there is before it.
+    pub lead: u64 = 0
+}
+
+/// No more than this many are listed.
+pub const PLACES_MOST: u64 = 2000
+
+/// All places with `name`: where it is made, then where it is used, then imports; within these the files near `from` first.
+/// `at` is the commit to look in, or "" for the worktree.
+pub fn places(root: str, at: str, name: str, from: str) -> Vec<Place> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if name.is_empty() { return [] }
+    let args: Vec<str> = ["-w", "-F"]
+    look_in(mut args, at, name)
+    let out = codeblood.repo.grep(root, args) ?? return []
+    sorted(places_in(out, at, name), from)
+}
+
+/// Every line of the project that holds `text`, with `whole` only as a word of its own. Capitals count when there are any in it.
+pub fn lines_with(root: str, at: str, text: str, capitals: bool = false, whole: bool = false) -> Vec<Place> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if text.trim().is_empty() { return [] }
+    let args: Vec<str> = ["-F", "--max-count=200"]
+    if !capitals && std.text.ascii_lower_str(text) == text { args.push("-i") }
+    if whole { args.push("-w") }
+    look_in(mut args, at, text)
+    places_in(codeblood.repo.grep(root, args) ?? return [], at, text)
+}
+
+priv fn look_in(mut args: Vec<str>, at: str, what: str) {
+    let index = at == codeblood.repo.INDEX
+    if at.is_empty() { args.push("--untracked") } else if index { args.push("--cached") }
+    args.push("-e")
+    args.push(what.clone())
+    if !at.is_empty() && !index { args.push(at.clone()) }
+    args.push("--")
+}
+
+/// The place of `name` in a line of a file.
+pub fn place(path: str, line: u64, code: str, name: str) -> Place {
+    let words = code.trim()
+    let lead = code.find(words) ?? 0
+    if words.len() > 400 { words = words[0..words.floor_char_boundary(400)].clone() }
+    let import = is_import(words) || is_listed(words, name)
+    Place { path: path.clone(), line, makes: !import && makes(words, name), import, code: words, lead }
+}
+
+/// Each row is path, 0, line, 0, code.
+fn places_in(out: str, at: str, name: str) -> Vec<Place> {
+    let all: Vec<Place> = []
+    for row in out.split("\n") {
+        let p = row.split("\0")
+        if p.len() < 3 { continue }
+        let path = if !at.is_empty() && p[0].starts_with("$at:") { p[0][at.len() + 1..].clone() } else { p[0].clone() }
+        if codeblood.patch.is_generated(path) { continue }
+        all.push(place(path, std.num.parse_u64(p[1]) ?? 1, p[2], name))
+        if all.len() >= PLACES_MOST { break }
+    }
+    all
+}
+
+/// Where it is made, then where it is used, then imports; within these the files near `from` first.
+pub fn sorted(all: Vec<Place>, from: str) -> Vec<Place> {
+    let order: Vec<u64> = [i for i in 0..all.len()]
+    order.sort_by { a, b => std.Ord.cmp(rank(all[a], from) * 1_000_000 + a, rank(all[b], from) * 1_000_000 + b) }
+    [all[i].clone() for i in order]
+}
+/// The places of each file together and in the order of its lines. The files come as their first places do.
+pub fn by_file(all: Vec<Place>) -> Vec<Place> {
+    let (first, order): (Map<str, u64>, Vec<u64>) = (Map.new(), [i for i in 0..all.len()])
+    for i in 0..all.len() { if !first.contains(all[i].path) { first.insert(all[i].path.clone(), i) } }
+    order.sort_by { a, b =>
+        let (x, y) = (first.lookup(all[a].path) ?? 0, first.lookup(all[b].path) ?? 0)
+        if x == y { std.Ord.cmp(all[a].line, all[b].line) } else { std.Ord.cmp(x, y) }
+    }
+    [all[i].clone() for i in order]
+}
+priv fn rank(p: Place, from: str) -> u64 {
+    let near = if p.path == from { 0u64 } else if codeblood.patch.dir_of(p.path) == codeblood.patch.dir_of(from) { 1 } else { 2 }
+    (if p.makes { 0u64 } else if p.import { 20 } else { 10 }) + near
+}
+
+/// `type Name,` in the list of an import that goes over several lines.
+priv fn is_listed(code: str, name: str) -> bool { code == "type $name," || code == "type $name" || code.starts_with("type $name as ") && !code.contains("=") }
+priv fn is_import(code: str) -> bool {
+    for x in ["import ", "from ", "use ", "#include", "require(", "export * from", "export { "] { if code.starts_with(x) { return true } }
+    code.contains(" = require(") || (code.starts_with("}") && code.contains(" from "))
+}
+
+/// The words that stand right before a name that is being made.
+const MAKERS: [str; 27] = ["function", "function*", "class", "interface", "type", "enum", "const", "let", "var", "def", "fn", "func", "struct", "trait", "impl", "mod", "module", "namespace", "service", "layer", "macro", "object", "protocol", "union", "val", "static", "record"]
+
+fn makes(code: str, name: str) -> bool {
+    let i: u64 = 0
+    loop {
+        i = code.find_from(name, i) ?? return false
+        let end = i + name.len()
+        let before = std.text.trim(code[0..i])
+        let after = std.text.trim(code[end..])
+        let whole = (i == 0 || !is_part(code.byte(i - 1))) && (end >= code.len() || !is_part(code.byte(end)))
+        if whole {
+            let n = std.text.rfind(before, " ") ?? std.u64.MAX
+            let last = if n == std.u64.MAX { before.clone() } else { before[n + 1..].clone() }
+            for x in MAKERS { if last == x { return true } }
+            // A method in a class: its name, what it takes, and the brace that opens it.
+            if after.starts_with("(") && code.ends_with("{") && !before.ends_with(".") && !before.contains("(") && !before.contains("=") {
+                let held = ["if", "for", "while", "switch", "return", "await", "catch", "else"]
+                if !held.any({ w => before == w || before.ends_with(" $w") }) { return true }
+            }
+        }
+        i = end
+    }
+}
+/// The names that a line makes.
+pub fn made_in(code: str) -> Vec<str> {
+    let line = code.trim()
+    let out: Vec<str> = []
+    if is_import(line) { return out }
+    let i: u64 = 0
+    while i < line.len() {
+        if name_at(line, i) is .Some((a, z)) {
+            let name = line[a..z].clone()
+            if !out.contains(name) && makes(line, name) { out.push(name) }
+            i = z
+        } else { i += 1 }
+    }
+    out
+}
+
+/// Every name in a line.
+pub fn names_in(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < line.len() {
+        if name_at(line, i) is .Some((a, z)) {
+            out.push(line[a..z].clone())
+            i = z
+        } else { i += 1 }
+    }
+    out
+}
+
+priv fn is_part(c: u8) -> bool { c == '_' || c == '$' || c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// The name around byte `at` of a line, as where it begins and ends. None between names, and on a plain number.
+pub fn name_at(line: str, at: u64) -> Option<(u64, u64)> {
+    if at >= line.len() || !is_part(line.byte(at)) { return .None }
+    let (a, z) = (at, at)
+    while a > 0 && is_part(line.byte(a - 1)) { a -= 1 }
+    while z < line.len() && is_part(line.byte(z)) { z += 1 }
+    let c = line.byte(a)
+    if c >= '0' && c <= '9' { .None } else { .Some((a, z)) }
+}
+
+/// Every place in a line where `name` stands on its own.
+pub fn all_in(line: str, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    loop {
+        i = line.find_from(name, i) ?? return out
+        let end = i + name.len()
+        if (i == 0 || !is_part(line.byte(i - 1))) && (end >= line.len() || !is_part(line.byte(end))) { out.push(i) }
+        i = end
+    }
+}

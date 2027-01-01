@@ -1,0 +1,309 @@
+/// The colours of everything. What is drawn asks for a `Hue`, which says what the colour is for, and the theme says which it is.
+namespace codeblood.look
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Theme { Own, Latte, Frappe, Macchiato, Mocha }
+pub const THEMES: [Theme; 5] = [.Own, .Latte, .Frappe, .Macchiato, .Mocha]
+
+pub fn Theme.label(t: Theme) -> str {
+    match t {
+        .Own => NAME
+        .Latte => "Catppuccin Latte"
+        .Frappe => "Catppuccin Frappé"
+        .Macchiato => "Catppuccin Macchiato"
+        .Mocha => "Catppuccin Mocha"
+    }
+}
+pub fn Theme.is_light(t: Theme) -> bool { t is .Latte }
+
+@derive(Copy, Eq, Show)
+pub enum Hue {
+    /// The grounds: the code, the side bars, what stands out from them, and what lies over all.
+    Back
+    Side
+    Raised
+    Over
+    /// Words, from the clearest to the faintest. `Out` is for what can't be pressed now.
+    Text
+    Body
+    Soft
+    Dim
+    Faint
+    Out
+    /// What is chosen or can be done next. Nothing else has it.
+    Accent
+    AccentOver
+    AccentDown
+    /// Words on a ground of `Accent`, `Gone` or `Amber`.
+    OnAccent
+    Added
+    Gone
+    GoneOver
+    GoneDown
+    Amber
+    Shifted
+    /// The ground of a line that came or went, and of the words in it that are others.
+    BandAdded
+    BandGone
+    WordAdded
+    WordGone
+    /// The two sides of a conflict, and the lines that Git marks them with.
+    Current
+    Incoming
+    Mark
+    Caret
+    Chosen
+    /// Places that a search found, and the words there.
+    Found
+    OnFound
+    OnFoundNow
+    /// Drawn thinly behind words that are not written again.
+    Glow
+    /// What a note says.
+    Note
+    /// A number that asks for nothing.
+    Badge
+    /// Two squares behind a picture that can be seen through.
+    Ground
+    Squares
+    Keyword
+    Written
+    Comment
+    Constant
+    Type
+    Function
+    Property
+    Operator
+    Punctuation
+    /// The faces of people, beside `Accent`, `Added` and `Amber`.
+    Pink
+    Sky
+    Clay
+    /// Greys for shapes in the graph, from 0, close to the ground, to 9, close to the words.
+    Grey(u8)
+    /// A file in the graph that others lead to.
+    Far
+}
+
+/// The colour as 0xRRGGBB.
+pub fn Theme.rgb(t: Theme, h: Hue) -> u32 {
+    match t {
+        .Own => own(h)
+        .Latte => LATTE.light(h)
+        .Frappe => FRAPPE.dark(h)
+        .Macchiato => MACCHIATO.dark(h)
+        .Mocha => MOCHA.dark(h)
+    }
+}
+/// So much of `h` over the ground of the code: 1 is all of it.
+pub fn Theme.faded(t: Theme, h: Hue, part: f32) -> u32 { mix(t.rgb(.Back), t.rgb(h), part) }
+/// How strong something that is drawn thinly has to be. The window blends as light does, where a little of a colour shows at once on
+/// a dark ground and hardly at all on a light one.
+pub fn Theme.strength(t: Theme, a: f32) -> f32 { if t.is_light() { std.f32.sqrt(a) } else { a } }
+/// What lifts a thing from the ground it lies on, whichever that is: a colour and how much of it.
+pub fn Theme.veil(t: Theme, a: f32) -> (u32, f32) {
+    match t {
+        // A tenth of white is a third of the way up to it, as light is blended.
+        .Own => (0xffffff, a * a * 0.28)
+        .Latte => (LATTE.text, a * 0.6)
+        .Frappe => (FRAPPE.text, a * a * 0.6)
+        .Macchiato => (MACCHIATO.text, a * a * 0.5)
+        .Mocha => (MOCHA.text, a * a * 0.42)
+    }
+}
+/// How much a shadow or what lies behind a question darkens.
+pub fn Theme.shade(t: Theme, a: f32) -> f32 { if t.is_light() { a * 0.45 } else { a } }
+/// The sixteen colours of a terminal.
+pub fn Theme.ansi(t: Theme) -> [u32; 16] {
+    match t {
+        .Own => [0x2a2d33, 0xf07178, 0x56c08d, 0xe3b566, 0x86b1ff, 0xb79cf5, 0x7fc8d8, 0xc9cdd4, 0x6f757f, 0xff8b92, 0x7ad6a8, 0xf2cb85, 0xa3c4ff, 0xccb6ff, 0x9fdbe8, 0xffffff]
+        .Latte => LATTE.ansi
+        .Frappe => FRAPPE.ansi
+        .Macchiato => MACCHIATO.ansi
+        .Mocha => MOCHA.ansi
+    }
+}
+
+priv fn mix(from: u32, to: u32, part: f32) -> u32 {
+    let out = 0u32
+    for at in [65536u32, 256, 1] {
+        let (a, b) = ((from / at % 256).to_f32(), (to / at % 256).to_f32())
+        out += std.f32.round(a + (b - a) * part).to_u32() * at
+    }
+    out
+}
+
+priv fn own(h: Hue) -> u32 {
+    match h {
+        .Back => 0x0e0f11
+        .Side => 0x0a0b0c
+        .Raised => 0x16181b
+        .Over => 0x1b1d21
+        .Text => 0xe4e6ea
+        .Body => 0xd3d6dc
+        .Soft => 0xc9cdd4
+        .Dim => 0xa8aeb8
+        .Faint => 0x828892
+        .Out => 0x565b64
+        .Accent | .Caret | .Chosen => 0x8aa4ff
+        .AccentOver => 0xa3b7ff
+        .AccentDown => 0x7590f0
+        .OnAccent => 0x0c0e14
+        .Added => 0x56c08d
+        .Gone => 0xf07178
+        .GoneOver => 0xff8f95
+        .GoneDown => 0xd95f67
+        .Amber | .Glow => 0xe3b566
+        .Shifted => 0xcf8be8
+        .BandAdded => 0x11211a
+        .BandGone => 0x27161a
+        .WordAdded => 0x1d4a35
+        .WordGone => 0x5a2830
+        .Current => 0x131f38
+        .Incoming => 0x271a38
+        .Mark => 0x24272d
+        .Found => 0x574a2c
+        .OnFound => 0xffffff
+        .OnFoundNow => 0x14110a
+        .Note => 0xd6deff
+        .Badge => 0x3c4048
+        .Ground => 0x5d626b
+        .Squares => 0x6f747e
+        .Keyword => 0xb79cf5
+        .Written => 0x9ccf8f
+        .Comment => 0x868d99
+        .Constant => 0xe8a877
+        .Type | .Sky => 0x7fc8d8
+        .Function => 0x86b1ff
+        .Property => 0xc7d3ea
+        .Operator | .Punctuation => 0xa4abb6
+        .Pink => 0xd08ae0
+        .Clay => 0xe8937a
+        .Grey(k) => OWN_GREYS[std.num.min(k.to_u64(), 9)]
+        .Far => 0x6c7390
+    }
+}
+priv const OWN_GREYS: [u32; 10] = [0x2a2f37, 0x2d3138, 0x3c4047, 0x454a52, 0x4a515c, 0x5c626c, 0x7d838e, 0x959ba6, 0xaab0ba, 0xc4c9d2]
+/// The same for the others: how far each is from the ground to the words.
+priv const GREYS: [f32; 10] = [0.14, 0.16, 0.24, 0.28, 0.32, 0.42, 0.55, 0.66, 0.75, 0.85]
+
+// Catppuccin
+
+/// The colours as Catppuccin publishes them, by their own names: https://github.com/catppuccin/palette (MIT, see licenses).
+priv struct Flavour {
+    priv rosewater: u32
+    priv pink: u32
+    priv mauve: u32
+    priv red: u32
+    priv peach: u32
+    priv yellow: u32
+    priv green: u32
+    priv teal: u32
+    priv sky: u32
+    priv blue: u32
+    priv lavender: u32
+    priv text: u32
+    priv subtext1: u32
+    priv subtext0: u32
+    priv overlay2: u32
+    priv overlay0: u32
+    priv surface2: u32
+    priv surface1: u32
+    priv surface0: u32
+    priv base: u32
+    priv mantle: u32
+    priv crust: u32
+    priv ansi: [u32; 16]
+}
+priv const LATTE: Flavour = Flavour {
+    rosewater: 0xdc8a78, pink: 0xea76cb, mauve: 0x8839ef, red: 0xd20f39, peach: 0xfe640b, yellow: 0xdf8e1d, green: 0x40a02b, teal: 0x179299, sky: 0x04a5e5, blue: 0x1e66f5, lavender: 0x7287fd, text: 0x4c4f69, subtext1: 0x5c5f77, subtext0: 0x6c6f85, overlay2: 0x7c7f93, overlay0: 0x9ca0b0, surface2: 0xacb0be, surface1: 0xbcc0cc, surface0: 0xccd0da, base: 0xeff1f5, mantle: 0xe6e9ef, crust: 0xdce0e8
+    ansi: [0x5c5f77, 0xd20f39, 0x40a02b, 0xdf8e1d, 0x1e66f5, 0xea76cb, 0x179299, 0xacb0be, 0x6c6f85, 0xde293e, 0x49af3d, 0xeea02d, 0x456eff, 0xfe85d8, 0x2d9fa8, 0xbcc0cc]
+}
+priv const FRAPPE: Flavour = Flavour {
+    rosewater: 0xf2d5cf, pink: 0xf4b8e4, mauve: 0xca9ee6, red: 0xe78284, peach: 0xef9f76, yellow: 0xe5c890, green: 0xa6d189, teal: 0x81c8be, sky: 0x99d1db, blue: 0x8caaee, lavender: 0xbabbf1, text: 0xc6d0f5, subtext1: 0xb5bfe2, subtext0: 0xa5adce, overlay2: 0x949cbb, overlay0: 0x737994, surface2: 0x626880, surface1: 0x51576d, surface0: 0x414559, base: 0x303446, mantle: 0x292c3c, crust: 0x232634
+    ansi: [0x51576d, 0xe78284, 0xa6d189, 0xe5c890, 0x8caaee, 0xf4b8e4, 0x81c8be, 0xa5adce, 0x626880, 0xe67172, 0x8ec772, 0xd9ba73, 0x7b9ef0, 0xf2a4db, 0x5abfb5, 0xb5bfe2]
+}
+priv const MACCHIATO: Flavour = Flavour {
+    rosewater: 0xf4dbd6, pink: 0xf5bde6, mauve: 0xc6a0f6, red: 0xed8796, peach: 0xf5a97f, yellow: 0xeed49f, green: 0xa6da95, teal: 0x8bd5ca, sky: 0x91d7e3, blue: 0x8aadf4, lavender: 0xb7bdf8, text: 0xcad3f5, subtext1: 0xb8c0e0, subtext0: 0xa5adcb, overlay2: 0x939ab7, overlay0: 0x6e738d, surface2: 0x5b6078, surface1: 0x494d64, surface0: 0x363a4f, base: 0x24273a, mantle: 0x1e2030, crust: 0x181926
+    ansi: [0x494d64, 0xed8796, 0xa6da95, 0xeed49f, 0x8aadf4, 0xf5bde6, 0x8bd5ca, 0xa5adcb, 0x5b6078, 0xec7486, 0x8ccf7f, 0xe1c682, 0x78a1f6, 0xf2a9dd, 0x63cbc0, 0xb8c0e0]
+}
+priv const MOCHA: Flavour = Flavour {
+    rosewater: 0xf5e0dc, pink: 0xf5c2e7, mauve: 0xcba6f7, red: 0xf38ba8, peach: 0xfab387, yellow: 0xf9e2af, green: 0xa6e3a1, teal: 0x94e2d5, sky: 0x89dceb, blue: 0x89b4fa, lavender: 0xb4befe, text: 0xcdd6f4, subtext1: 0xbac2de, subtext0: 0xa6adc8, overlay2: 0x9399b2, overlay0: 0x6c7086, surface2: 0x585b70, surface1: 0x45475a, surface0: 0x313244, base: 0x1e1e2e, mantle: 0x181825, crust: 0x11111b
+    ansi: [0x45475a, 0xf38ba8, 0xa6e3a1, 0xf9e2af, 0x89b4fa, 0xf5c2e7, 0x94e2d5, 0xa6adc8, 0x585b70, 0xf37799, 0x89d88b, 0xebd391, 0x74a8fc, 0xf2aede, 0x6bd7ca, 0xbac2de]
+}
+
+/// What is for what follows Catppuccin's guide: https://github.com/catppuccin/catppuccin/blob/main/docs/style-guide.md
+priv fn Flavour.dark(f: Flavour, h: Hue) -> u32 {
+    match h {
+        .Back => f.base
+        .Side => f.mantle
+        .Raised => mix(f.base, f.surface0, 0.3)
+        .Over => mix(f.base, f.surface0, 0.7)
+        .Text | .Body | .OnFound | .Note => f.text
+        .Soft => f.subtext1
+        .Dim => f.subtext0
+        // The guide has overlay 1 for what is faint and for the numbers of lines. On the lighter of these grounds that can't be read.
+        .Faint | .Comment | .Punctuation | .Chosen => f.overlay2
+        .Out => f.overlay0
+        .Accent | .Function => f.blue
+        .AccentOver => mix(f.blue, f.text, 0.35)
+        .AccentDown => mix(f.blue, f.base, 0.2)
+        .OnAccent | .OnFoundNow => f.crust
+        .Added | .Written => f.green
+        .Gone => f.red
+        .GoneOver => mix(f.red, f.text, 0.35)
+        .GoneDown => mix(f.red, f.base, 0.2)
+        .Amber | .Type | .Glow => f.yellow
+        .Shifted | .Keyword => f.mauve
+        .BandAdded => mix(f.base, f.green, 0.12)
+        .BandGone => mix(f.base, f.red, 0.14)
+        .WordAdded => mix(f.base, f.green, 0.26)
+        .WordGone => mix(f.base, f.red, 0.3)
+        .Current => mix(f.base, f.blue, 0.18)
+        .Incoming => mix(f.base, f.mauve, 0.18)
+        .Mark => f.surface0
+        .Caret => f.rosewater
+        .Found => mix(f.base, f.yellow, 0.24)
+        .Badge => f.surface1
+        .Ground => f.surface2
+        .Squares => f.overlay0
+        .Constant | .Clay => f.peach
+        .Property => f.lavender
+        .Operator | .Sky => f.sky
+        .Pink => f.pink
+        .Grey(k) => mix(f.base, f.text, GREYS[std.num.min(k.to_u64(), 9)])
+        .Far => mix(f.base, f.lavender, 0.5)
+    }
+}
+/// Most of Latte's colours are too light for words on its light grounds. There they are darkened as little as it takes, so they keep
+/// their hue.
+priv fn Flavour.light(f: Flavour, h: Hue) -> u32 {
+    match h {
+        .Side => f.crust
+        .Raised | .Over => f.mantle
+        .Body | .Soft => mix(f.text, f.subtext1, 0.4)
+        .Dim => f.subtext1
+        .Faint | .Comment | .Punctuation => mix(0, f.subtext0, 0.93)
+        .Accent | .Function => mix(0, f.blue, 0.92)
+        .AccentOver => mix(0, f.blue, 0.84)
+        .AccentDown => mix(0, f.blue, 0.74)
+        .OnAccent | .OnFoundNow => f.base
+        .Added | .Written => mix(0, f.green, 0.75)
+        .GoneOver => mix(0, f.red, 0.88)
+        .GoneDown => mix(0, f.red, 0.76)
+        .Amber | .Type => mix(0, f.yellow, 0.65)
+        .Constant | .Clay => mix(0, f.peach, 0.7)
+        .Property => mix(0, f.lavender, 0.72)
+        .Operator | .Sky => mix(0, f.sky, 0.68)
+        .Pink => mix(0, f.pink, 0.66)
+        .Glow => f.yellow
+        .Chosen => f.overlay0
+        .WordGone => mix(f.base, f.red, 0.26)
+        .Badge => f.surface0
+        .Ground => f.surface0
+        .Squares => f.surface1
+        // It is a bar, which the guide's own colour is too light for.
+        .Caret => mix(0, f.rosewater, 0.8)
+        _ => f.dark(h)
+    }
+}

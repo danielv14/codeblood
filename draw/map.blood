@@ -1,0 +1,64 @@
+/// The map of a file: every line as strokes in the colours of the code, and on it what is chosen wherever it stands.
+namespace codeblood
+
+fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>) {
+    let m = s.map_of(x) ?? return
+    let all = m.w - s.z(6.0)
+    let left = m.left + s.z(6.0)
+    let end = m.top + m.h
+    v.stack("map", ui.Box { w: px(x.w), h: px(x.h), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+        v.decorative()
+        box(mut v, m.left, m.top, m.w + RULER, m.h, s.ink(BACK))
+        let first = (m.roll / m.row).to_u64() + 2
+        for n in first..std.num.min(first + (m.h / m.row).to_u64() + 1, x.page.rows.len()) {
+            let r = x.page.rows[n]
+            let l = if r.b != codeblood.patch.NONE { r.b } else { r.a }
+            if !(r.kind is .Line) || l == codeblood.patch.NONE { continue }
+            let y = m.top + (n - 2).to_f32() * m.row - m.roll
+            if y >= m.top && y + m.row <= end { draw_strokes(mut v, s, x.list[r.file].lines[l], left, y, all, m) }
+        }
+        for p in same {
+            let y = m.top + (p.row - std.num.min(p.row, 2)).to_f32() * m.row - m.roll
+            if y < m.top || y + m.row > end { continue }
+            // The whole line is lit a little, since a short name alone is easily missed.
+            box(mut v, m.left, y - 0.5, m.w, m.row, s.ink(AMBER, 0.05))
+            let w = std.f32.max(p.cols.to_f32() * m.letter, 4.0)
+            box(mut v, left + std.f32.min(p.col.to_f32() * m.letter, all - w), y - 0.5, w, m.row, s.ink(AMBER))
+        }
+        // Where all of the file is in sight there is nowhere else to go.
+        let fits = x.top == 0.0 && x.page.rows.len().to_f32() * s.row() <= x.h
+        let (id, sweeps, from) = (x.id, s.sweep.is_some(), m.from)
+        v.col("at", ui.Box { w: px(m.left + m.w), h: px(end), pad: corner(m.left, m.top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+            v.stack("all", ui.Box { w: px(m.w), h: px(m.h) }) { v => if !fits { v.col("in", ui.Box { w: px(m.w), h: px(std.f32.min(from + m.long, m.h)), pad: corner(0.0, from) }) { v => v.rect("seen", ui.Box { w: px(m.w), h: px(std.f32.min(m.long, m.h - from)), style: v.style(ui.Style { bg: .Some(s.veil(if sweeps { 0.32 } else { 0.2 })), hover_bg: .Some(s.veil(0.3)) }) }) } } }
+            v.cursor(.Default)
+            v.on_input { move e => roll_input(e, id, m.left, m.top, sweeps) }
+        }
+    }
+}
+/// One line of the code. What stands between two spaces in it is one stroke with its neighbours of the same colour.
+priv fn draw_strokes(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, left: f32, y: f32, all: f32, m: Mini) {
+    let (b, col) = (0u64, 0u64)
+    for r in ln.runs {
+        let stop = std.num.min(r.end.to_u64(), ln.text.len())
+        let from = col
+        while b < stop {
+            col += codeblood.patch.step(ln.text.byte(b), col)
+            b += 1
+        }
+        let at = from.to_f32() * m.letter
+        if at >= all { return }
+        if !(r.tone is .Space) { box(mut v, left + at, y, std.f32.min((col - from).to_f32() * m.letter, all - at), m.row * 0.5, s.ink(tone(r.tone), 0.5)) }
+    }
+}
+/// What the pointer does on something that a page is rolled with, which stands `left` and `top` in the pane.
+fn roll_input(e: ui.InputEvent, id: u64, left: f32, top: f32, sweeps: bool) -> ui.Reply<Msg> {
+    let (x, y) = (left + e.x, top + e.y)
+    match e.kind {
+        .Down { button: .Right, .. } => .Send(.Menu { view: id, x, y })
+        .Down { button: .Left, clicks } => .Send(.Press { view: id, x, y, clicks, follow: false, keep: false })
+        .Move if sweeps => .Send(.Sweep { view: id, x, y })
+        .Up { button: .Left } | .Cancel if sweeps => .Send(.Release)
+        .Wheel { dy, .. } => .Send(.Scroll { view: id, dy })
+        _ => .Pass
+    }
+}

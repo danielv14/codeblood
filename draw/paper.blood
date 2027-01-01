@@ -1,0 +1,310 @@
+/// A Markdown file as it is meant to look.
+namespace codeblood
+
+/// Lines longer than this are hard to read.
+pub const PAPER_W: f32 = 760.0
+
+fn draw_paper(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
+    let x = s.views[i]
+    let id = x.id
+    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        // The keyboard has its place here as well.
+        unseen(mut v, s, "keys", s.title(x), .Front(id))
+        if x.gone { draw_nothing(mut v, look, s, x) }
+        if x.list.is_empty() || x.paper.is_empty() { return }
+        v.col("over", ui.Box { h: .Fill }) { v =>
+            v.row("head", ui.Box { h: px(s.row() * 2.0), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
+                sign(mut v, look, s, "i", file_sign(x.goal.path), 14.0, 13.0, FAINT)
+                word(mut v, "n", codeblood.patch.name_of(x.goal.path), type_of(s, 13.0, HALF, TEXT))
+                line(mut v, "d", codeblood.patch.dir_of(x.goal.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                draw_version(mut v, look, s, x)
+                if s.changed_here(x) is .Some(c) {
+                    counts(mut v, s, c.added, c.gone)
+                    signed(mut v, look, s, "diff", .Changes, "See changes", .ToFile(x.goal.path.clone()), Look_ { quiet: true })
+                }
+                sides_of(mut v, s, true)
+            }
+            let w = std.f32.min(s.z(PAPER_W), x.w - s.z(56.0))
+            draw_sheet(mut v, look, s, x, w)
+        }
+    }
+}
+fn draw_sheet(mut v: ui.View<Msg>, look: Signs, s: State, x: View, w: f32) {
+    v.scroll("page", ui.Box { h: .Fill, pad: insets(std.f32.floor((x.w - w) * 0.5)) }) { v =>
+        v.col("sheet", ui.Box { w: px(w), gap: s.z(4.0) }) { v =>
+            gap(mut v, "top", s.z(if x.goal.topic().is_some() { 4.0 } else { 20.0 }))
+            let k: u64 = 0
+            while k < x.paper.len() {
+                if x.paper[k].quote == 0 {
+                    draw_part(mut v, look, s, x, x.paper[k], k, w)
+                    k += 1
+                    continue
+                }
+                // What is quoted stands beside one line, all of it.
+                let end = k
+                while end < x.paper.len() && x.paper[end].quote > 0 { end += 1 }
+                let least = indent_of(x.paper[k])
+                for p in x.paper[k..end] { least = std.num.min(least, indent_of(p)) }
+                let (left, edge) = (least.to_f32() * s.z(22.0), s.z(16.0))
+                v.row_ix(k, ui.Box { pad: corner(left, s.z(4.0)) }) { v =>
+                    v.rect("bar", ui.Box { w: px(s.z(3.0)), h: .Fill, style: v.style(ui.Style { radius: 1.5, bg: .Some(s.veil(0.4)) }) })
+                    v.col("q", ui.Box { w: px(w - left - s.z(3.0)), gap: s.z(4.0), pad: ui.Insets { left: edge - s.z(3.0), top: 0.0, right: 0.0, bottom: 0.0 } }) { v => for n in k..end { draw_part(mut v, look, s, x, codeblood.paper.Part { depth: x.paper[n].depth - least, quote: x.paper[n].quote - 1, ..x.paper[n].clone() }, n, w - left - edge, true) } }
+                }
+                k = end
+            }
+            gap(mut v, "end", s.z(80.0))
+        }
+    }
+}
+
+/// How far in it begins, its mark counted in.
+priv fn indent_of(p: codeblood.paper.Part) -> u64 { p.depth - (if p.kind is .Item(_) { std.num.min(p.depth, 1) } else { 0 }) }
+priv fn draw_part(mut v: ui.View<Msg>, look: Signs, s: State, x: View, p: codeblood.paper.Part, k: u64, w: f32, dim: bool = false) {
+    let body: codeblood.look.Hue = if dim { DIM } else { BODY }
+    let left = p.depth.to_f32() * s.z(22.0) + p.quote.to_f32() * s.z(16.0)
+    let room = w - left
+    match p.kind {
+        .Head(n) => {
+            let size: f32 = match n { 1 => if w < s.z(480.0) { 19.0 } else if x.goal.topic().is_some() { 23.0 } else { 26.0 }, 2 => 20.0, 3 => 16.5, _ => 14.5 }
+            v.col_ix(k, ui.Box { pad: ui.Insets { left, top: s.z(if n < 3 { 22.0 } else { 14.0 }), right: 0.0, bottom: s.z(6.0) } }) { v => flow(mut v, s, "t", p.bits, room, size, HALF, TEXT) }
+        }
+        .By { who, about, mark, did } => v.col_ix(k, ui.Box { gap: s.z(14.0), pad: ui.Insets { left, top: s.z(if p.depth > 0 { 8.0 } else { 18.0 }), right: 0.0, bottom: 0.0 } }) { v =>
+            if p.depth == 0 { v.rect("r", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(0.24)) }) }) }
+            v.row("w", ui.Box { h: px(s.z(20.0)), gap: s.z(8.0), align: .Center }) { v =>
+                draw_face(mut v, s, who)
+                word(mut v, "n", who, type_of(s, 13.0, HALF, TEXT))
+                if !did.is_empty() {
+                    let (what, rgb) = looks(mark)
+                    v.row("did", ui.Box { w: .Hug, gap: s.z(4.0), align: .Center }) { v =>
+                        if !(mark is .None) { sign(mut v, look, s, "i", what, 14.0, 13.0, rgb) }
+                        word(mut v, "t", did, type_of(s, 13.0, MEDIUM, if mark is .None { DIM } else { rgb }))
+                    }
+                }
+                line(mut v, "a", about, .Fill, type_of(s, 13.0, REGULAR, FAINT))
+            }
+        }
+        .Text => v.row_ix(k, ui.Box { pad: ui.Insets { left, top: s.z(4.0), right: 0.0, bottom: s.z(6.0) } }) { v => flow(mut v, s, "t", p.bits, room, 14.5, REGULAR, body) }
+        .Item(mark) => v.row_ix(k, ui.Box { pad: ui.Insets { left: left - s.z(22.0), top: s.z(2.0), right: 0.0, bottom: s.z(2.0) } }) { v =>
+            if mark == "☐" || mark == "☑" {
+                let done = mark == "☑"
+                v.row("m", ui.Box { w: px(s.z(22.0)), h: px(std.f32.round(14.5 * s.look.scale() * 1.55)), align: .Center }) { v => sign(mut v, look, s, "b", if done { .Boxed } else { .Box }, 16.0, 16.0, if done { ADDED } else { DIM }) }
+                v.describe_label(if done { "Done" } else { "Not done" })
+            } else { v.row("m", ui.Box { w: px(s.z(22.0)), h: px(std.f32.round(14.5 * s.look.scale() * 1.55)), align: .Center }) { v => line(mut v, "w", mark, .Fill, type_of(s, 14.5, REGULAR, DIM)) } }
+            flow(mut v, s, "t", p.bits, room, 14.5, REGULAR, body)
+        }
+        .Code(lines) => {
+            let row = s.row()
+            let room = std.num.max(((room - s.z(28.0)) / s.cell).to_u64(), 10)
+            let rows: Vec<(u64, u64, u64)> = []
+            for n in 0..lines.len() { for c in 0..codeblood.page.cuts(lines[n].text, lines[n].cols, room).len() {
+                let (a, z) = codeblood.page.part_of(lines[n].text, lines[n].cols, room, c)
+                rows.push((n, a, z))
+            } }
+            v.col_ix(k, ui.Box { pad: ui.Insets { left, top: s.z(8.0), right: 0.0, bottom: s.z(12.0) } }) { v =>
+                v.stack("c", ui.Box { h: px(rows.len().to_f32() * row + s.z(24.0)), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(RAISED)), clip_children: true }) }) { v => for n in 0..rows.len() { write_runs(mut v, s, lines[rows[n].0], rows[n].1, rows[n].2, s.z(14.0), s.z(12.0) + n.to_f32() * row) } }
+            }
+        }
+        .Stand(rows) => v.col_ix(k, ui.Box { pad: ui.Insets { left, top: s.z(8.0), right: 0.0, bottom: s.z(4.0) } }) { v => v.col("in", ui.Box { pad: insets(s.z(14.0), s.z(8.0)), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(RAISED)), border_w: 1.0, border: .Some(s.veil(0.24)) }) }) { v =>
+            for n in 0..rows.len() {
+                let (mark, bits) = rows[n]
+                let (what, rgb) = looks(mark)
+                v.row_ix(n, ui.Box { gap: s.z(8.0), pad: insets(0.0, s.z(2.0)) }) { v =>
+                    sign(mut v, look, s, "i", what, 21.0, if mark is .None { 6.0 } else { 14.0 }, rgb)
+                    flow(mut v, s, "t", bits, room - s.z(60.0), 13.5, REGULAR, TEXT)
+                }
+            }
+        } }
+        .Tags(all) => {
+            // As many beside each other as there is room for.
+            let rows: Vec<Vec<u64>> = [[]]
+            let long: f32 = 0.0
+            for n in 0..all.len() {
+                let own = wide(mut v, all[n].1, font_of(s, 12.0)) + s.z(if all[n].0 is .None { 20.0 } else { 39.0 })
+                if long > 0.0 && long + own > room {
+                    rows.push([])
+                    long = 0.0
+                }
+                long += own
+                rows[rows.len() - 1].push(n)
+            }
+            v.col_ix(k, ui.Box { gap: s.z(6.0), pad: ui.Insets { left, top: s.z(2.0), right: 0.0, bottom: s.z(8.0) } }) { v => for r in 0..rows.len() { v.row_ix(r, ui.Box { h: px(s.z(20.0)), gap: s.z(6.0), align: .Center }) { v => for n in rows[r] {
+                let (what, rgb) = looks(all[n].0)
+                if all[n].0 is .None { chip(mut v, s, "t$n", all[n].1, DIM) } else { badge(mut v, look, s, "t$n", what, all[n].1, rgb) }
+            } } } }
+        }
+        .Deeds { thread, done, link } => v.row_ix(k, ui.Box { h: px(s.z(36.0)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left, top: s.z(2.0), right: 0.0, bottom: s.z(8.0) } }) { v =>
+            let number = x.number() ?? return
+            signed(mut v, look, s, "reply", .Talk, "Reply", .Answers { view: x.id, thread: thread.clone() }, Look_ { on: x.answers == thread })
+            signed(mut v, look, s, "settle", if done { .Undo } else { .Check }, if done { "Open again" } else { "Resolve" }, .Settle { number, thread: thread.clone(), done: !done }, Look_ { off: s.posting })
+            if !link.is_empty() { if room > s.z(380.0) { signed(mut v, look, s, "code", .After, "Show in the code", .Follow(link.clone()), Look_ { quiet: true }) } else { icon(mut v, look, s, "code", .After, "Show in the code", .Follow(link.clone())) } }
+            if done { button(mut v, s, "hide", "Hide", .Unfold { view: x.id, thread: thread.clone() }, Look_ { quiet: true }) }
+        }
+        .Rule => v.col_ix(k, ui.Box { pad: insets(0.0, s.z(18.0)) }) { v => v.rect("r", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(0.3)) }) }) }
+        .Table { rows } => {
+            let n = if rows.is_empty() { 1 } else { std.num.max(rows[0].len(), 1) }
+            let cell = std.f32.floor(room / n.to_f32())
+            v.col_ix(k, ui.Box { pad: ui.Insets { left, top: s.z(8.0), right: 0.0, bottom: s.z(12.0) } }) { v =>
+                for r in 0..rows.len() {
+                    v.row_ix(r, ui.Box { pad: insets(0.0, s.z(6.0)) }) { v => for c in 0..rows[r].len() { v.col_ix(c, ui.Box { w: px(cell), pad: ui.Insets { left: 0.0, top: 0.0, right: s.z(12.0), bottom: 0.0 } }) { v => flow(mut v, s, "t", rows[r][c], cell - s.z(12.0), 13.5, if r == 0 { MEDIUM } else { REGULAR }, if r == 0 { TEXT } else { BODY }) } } }
+                    v.rect("l$r", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(if r == 0 { 0.36 } else { 0.2 })) }) })
+                }
+            }
+        }
+    }
+}
+/// The sign of a mark and its colour.
+priv fn looks(m: codeblood.paper.Mark) -> (Sign, codeblood.look.Hue) {
+    match m {
+        .Good => (.Check, ADDED)
+        .Bad => (.Alert, GONE)
+        .Care => (.Warning, AMBER)
+        .Runs => (.Clock, AMBER)
+        .Open => (.Pull, ADDED)
+        .Draft => (.Draft, DIM)
+        .Merged => (.Merged, ACCENT)
+        .Shut => (.Shut, GONE)
+        .Issue => (.Issue, ADDED)
+        .Solved => (.Check, ACCENT)
+        .Asks => (.Revise, GONE)
+        .Agrees => (.Agree, ADDED)
+        .None => (.Dot, FAINT)
+    }
+}
+priv fn face_rgb(who: str) -> codeblood.look.Hue {
+    let all: [codeblood.look.Hue; 6] = [ACCENT, ADDED, AMBER, .Pink, .Sky, .Clay]
+    all[std.hash.xxh64(std.bytes.of_str(who), 0) % 6]
+}
+priv fn initial(who: str) -> str {
+    let out = ""
+    for c in who.chars() {
+        out.push_char(c)
+        break
+    }
+    std.text.ascii_upper_str(out)
+}
+/// The same where rows are painted, `n` large. The letter is centred by its own height, without the room a line has under it.
+fn paint_face(mut v: ui.View<Msg>, s: State, who: str, x: f32, y: f32, n: f32) {
+    box(mut v, x, y, n, n, s.ink(face_rgb(who)), n * 0.5)
+    let font = ui.Font.aligned(std.f32.round(n * 0.55), HALF, .Center)
+    let _ = v.paint_text(initial(who), ui.PaintText { at: ui.Rect { x, y, w: n, h: n }, color: s.ink(ON_ACCENT), font, trim_cap: true })
+}
+/// The first letter of a name in a colour of its own, so that one sees who goes on and who is another.
+fn draw_face(mut v: ui.View<Msg>, s: State, who: str, size: f32 = 20.0) {
+    let n = s.z(size)
+    v.col("face", ui.Box { w: px(n), h: px(n) }) { v =>
+        v.decorative()
+        paint_face(mut v, s, who, 0.0, 0.0, n)
+    }
+}
+/// `picture`: what stands there instead of the words, and how large.
+priv struct Put { priv x: f32, priv y: f32, priv w: f32, priv text: str, priv how: codeblood.paper.How, priv link: str, priv picture: Option<Hung> = .None, priv h: f32 = 0.0 }
+/// Words with looks of their own, broken into lines. The toolkit only breaks text that looks the same all through.
+priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.Bit>, w: f32, size: f32, face: u8, rgb: codeblood.look.Hue) {
+    let high = std.f32.round(size * s.look.scale() * 1.55)
+    let all: Vec<Put> = []
+    let (x, y) = (0.0f32, 0.0f32)
+    // How high the row is with its pictures. They stand beside each other while there is room, and words go under them.
+    let (tall, hung) = (high, false)
+    for b in bits {
+        let shown: Option<Hung> = if b.picture is .Some(p) { s.picture(p) } else { .None }
+        if shown is .Some(p) { if p.why.is_empty() && !p.mute {
+            let own = if b.wide > 0 { Size { w: b.wide.to_f32(), h: p.size.h * b.wide.to_f32() / p.size.w } } else { p.size }
+            let fit = fitted(own, w, 1_000_000.0)
+            let small = fit.h <= high
+            if x > 0.0 && (x + fit.w > w || !small && !hung) {
+                x = 0.0
+                y += tall
+                tall = high
+            }
+            all.push(Put { x, y: if small { y + std.f32.round((high - fit.h) * 0.5) } else { y }, w: fit.w, h: fit.h, text: b.text.clone(), how: b.how, link: b.link.clone(), picture: shown.clone() })
+            x += fit.w + s.z(8.0)
+            if !small {
+                hung = true
+                tall = std.f32.max(tall, fit.h + s.z(8.0))
+            }
+            continue
+        } }
+        if hung {
+            if b.text.trim().is_empty() { continue }
+            x = 0.0
+            y += tall
+            tall = high
+            hung = false
+        }
+        let font = font_of(s, if b.how.code { size * 0.9 } else { size }, if b.how.code { MONO } else if b.how.strong && face == REGULAR { HALF } else { face })
+        // A word and the space after it stay together.
+        let words: Vec<str> = if b.how.code && v.measure_text(b.text, font) < w { [b.text.clone()] } else { b.text.split(" ") }
+        for k in 0..words.len() {
+            if words[k] == "\n" {
+                x = 0.0
+                y += high
+                continue
+            }
+            let part = if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
+            if part.is_empty() { continue }
+            // The ground under code reaches a little beyond its letters.
+            let rim: f32 = if b.how.code { 3.0 } else { 0.0 }
+            let bare = v.measure_text(words[k], font) + rim * 2.0
+            if x > 0.0 && x + bare > w {
+                x = 0.0
+                y += high
+            }
+            // An address can be longer than a line. It goes on in the next one.
+            while x == 0.0 && v.measure_text(part, font) + rim * 2.0 > w && part.len() > 1 {
+                let n = fitting(mut v, part, font, w - rim * 2.0)
+                if n >= part.len() { break }
+                all.push(Put { x: rim, y, w: v.measure_text(part[..n].clone(), font), text: part[..n].clone(), how: b.how, link: b.link.clone() })
+                part = part[n..].clone()
+                y += high
+            }
+            let long = v.measure_text(part, font)
+            all.push(Put { x: x + rim, y, w: long, text: part, how: b.how, link: b.link.clone() })
+            x += long + rim * 2.0
+        }
+    }
+    v.stack(key, ui.Box { w: px(w), h: px(y + tall) }) { v =>
+        for p in all {
+            if p.picture.is_some() { continue }
+            if p.how.code { box(mut v, p.x - 3.0, p.y + 2.0, p.w + 6.0, high - 4.0, s.veil(0.2), 3.0) }
+            if !p.link.is_empty() { box(mut v, p.x, p.y + high - 3.0, p.w, 1.0, s.ink(ACCENT, 0.3)) }
+        }
+        for p in all {
+            if p.picture.is_some() { continue }
+            let font = font_of(s, if p.how.code { size * 0.9 } else { size }, if p.how.code { MONO } else if p.how.strong && face == REGULAR { HALF } else { face })
+            let h = std.f32.ceil(font.size_pt * 1.4)
+            let color = if !p.link.is_empty() { ACCENT } else if p.how.gone { FAINT } else if p.how.slant || p.how.strong { TEXT } else { rgb }
+            let _ = v.paint_text(p.text, ui.PaintText { at: ui.Rect { x: p.x, y: p.y + std.f32.round((high - h) * 0.5), w: p.w + 4.0, h }, color: s.ink(color), font })
+        }
+        // Behind the words: the toolkit paints nothing in a stack after the parts in it.
+        for k in 0..all.len() { if all[k].picture is .Some(x) { draw_hung(mut v, s, "picture", k, x, all[k].text, all[k].x, all[k].y, Size { w: all[k].w, h: all[k].h }, false) } }
+        for k in 0..all.len() { if !all[k].link.is_empty() && !is_next(all, k) {
+            let p = all[k]
+            // All its words on the line are one place for the keyboard.
+            let (end, words) = (k, p.text.clone())
+            while end + 1 < all.len() && is_next(all, end + 1) {
+                end += 1
+                words = "$words ${all[end].text}"
+            }
+            let to = all[end].x + all[end].w
+            v.col_at("link", k, ui.Box { w: px(to), h: px(p.y + (if p.picture.is_some() { p.h } else { high })), pad: corner(p.x, p.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => unseen(mut v, s, "b", words, .Follow(p.link.clone()), 3.0, 0.12) }
+        } }
+    }
+}
+
+/// Whether it goes on with the link before it, on the same line.
+priv fn is_next(all: Vec<Put>, k: u64) -> bool { k > 0 && all[k].picture.is_none() && all[k - 1].picture.is_none() && all[k - 1].link == all[k].link && all[k - 1].y == all[k].y }
+
+/// How many bytes of a word go in a line that is `w` wide: at least one letter.
+priv fn fitting(mut v: ui.View<Msg>, words: str, font: ui.Font, w: f32) -> u64 {
+    // Halving is quick, also for an address of thousands of letters.
+    let (low_, high) = (0u64, words.len())
+    while low_ + 1 < high {
+        let mid = (low_ + high) / 2
+        if v.measure_text(words[..words.floor_char_boundary(mid)].clone(), font) <= w { low_ = mid } else { high = mid }
+    }
+    let n = words.floor_char_boundary(low_)
+    if n > 0 { return n }
+    n = 1
+    while n < words.len() && !words.is_char_boundary(n) { n += 1 }
+    n
+}

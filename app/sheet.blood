@@ -1,0 +1,401 @@
+/// Where everything of the graph stands on its page: layers under each other, or beside each other when it goes across, and what is in a folder inside of it.
+namespace codeblood
+
+/// A box of the picture. `cell`: how wide each of its files is that are listed in it, in `cols` columns. `low` and `high`: where lines can meet it without
+/// crossing its name, along the side that they come to.
+@derive(Copy)
+pub struct Stall { pub group: u64, pub deep: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub cols: u64 = 0, pub cell: f32 = 0.0, pub low: f32 = 0.0, pub high: f32 = 0.0 }
+/// One layer of a folder, with all that stands in it. `level` and `row`: which one that is in the plan.
+@derive(Copy)
+pub struct Band { pub level: u64, pub row: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+/// The room of each folder that is open, by its place among the levels of the plan.
+@derive(Copy)
+pub struct Area { pub level: u64, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+/// `stalls`: a folder before what is in it. `scale`: how large it is beside its natural size. `head`: how high a name is there, `pad`: the air around files, and `cell_h`: how high a file is.
+pub struct Sheet { pub stalls: Vec<Stall> = [], pub bands: Vec<Band> = [], pub areas: Vec<Area> = [], pub w: f32 = 0.0, pub h: f32 = 0.0, pub scale: f32 = 1.0, pub across: bool = false, pub wide_: f32 = 1.0, pub head: f32, pub pad: f32, pub cell_h: f32 }
+
+pub fn Sheet.stall(x: Sheet, group: u64) -> Option<u64> { x.stalls.find_index({ t => t.group == group }) }
+/// All of it so many times as large, from its corner.
+pub fn Sheet.scaled(x: Sheet, z: f32) -> Sheet {
+    let out = x.clone()
+    for t in mut out.stalls { t = Stall { x: t.x * z, y: t.y * z, w: t.w * z, h: t.h * z, cell: t.cell * z, low: t.low * z, high: t.high * z, ..t } }
+    for b in mut out.bands { b = Band { x: b.x * z, y: b.y * z, w: b.w * z, h: b.h * z, ..b } }
+    for a in mut out.areas { a = Area { x: a.x * z, y: a.y * z, w: a.w * z, h: a.h * z, ..a } }
+    out.w *= z
+    out.h *= z
+    out.scale *= z
+    out.head *= z
+    out.pad *= z
+    out.cell_h *= z
+    out
+}
+priv fn Sheet.take(mut x: Sheet, inner: Sheet, dx: f32, dy: f32) {
+    for t in inner.stalls { x.stalls.push(Stall { x: t.x + dx, y: t.y + dy, low: t.low + (if x.across { dy } else { dx }), high: t.high + (if x.across { dy } else { dx }), ..t }) }
+    for b in inner.bands { x.bands.push(Band { x: b.x + dx, y: b.y + dy, ..b }) }
+    for a in inner.areas { x.areas.push(Area { x: a.x + dx, y: a.y + dy, ..a }) }
+}
+
+pub fn State.chart_head(s: State) -> f32 { s.z(52.0) }
+/// What the colours mean stands under the picture.
+pub fn State.chart_foot(s: State, v: View) -> f32 { s.z(if v.w < s.z(1060.0) { 48.0 } else { 30.0 }) }
+/// Where there is no room for the list beside it, that stands under it, as one line until it is opened or something is chosen.
+pub fn State.chart_low(s: State, v: View) -> bool { v.w < s.z(760.0) }
+pub fn Chart.is_told(c: Chart) -> bool { c.listed || !(c.pick is .Nothing) || !c.words.is_empty() }
+/// How wide and high the list is, and the room for the folders.
+pub fn State.chart_list(s: State, c: Chart, v: View) -> (f32, f32) { s.list_by(c.is_told(), v) }
+priv fn State.list_by(s: State, told: bool, v: View) -> (f32, f32) {
+    let high = v.h - s.chart_head()
+    if !s.chart_low(v) { return (std.f32.min(s.z(320.0), std.f32.round(v.w * 0.36)), high) }
+    (v.w, if told { std.f32.round(high * 0.48) } else { s.z(38.0) })
+}
+pub fn State.chart_room(s: State, c: Chart, v: View) -> (f32, f32) { s.room_by(c.is_told(), v) }
+priv fn State.room_by(s: State, told: bool, v: View) -> (f32, f32) {
+    let high = v.h - s.chart_head() - s.chart_foot(v)
+    let (w, h) = s.list_by(told, v)
+    if s.chart_low(v) { (v.w, std.f32.max(high - h, 0.0)) } else { (v.w - w, std.f32.max(high, 0.0)) }
+}
+
+const SIDE_AIR: f32 = 34.0
+/// How far from each other lines go past a layer.
+pub const WAY_AIR: f32 = 9.0
+const NUMBER_H: f32 = 14.0
+/// The sign at the right of a name that lights only what has to do with it.
+pub const AIM_W: f32 = 26.0
+/// The sign at its left that opens or closes it.
+pub const TURN_W: f32 = 24.0
+const SHUT_H: f32 = 54.0
+/// The largest scale, and the smallest at which names can still be read, which it begins with at least.
+const ZOOM_MOST: f32 = 2.2
+const ZOOM_READ: f32 = 0.55
+const ZOOM_ACROSS: f32 = 0.9
+const ZOOM_LEAST: f32 = 0.06
+
+/// The folders as they stand now, from the corner of the whole map.
+pub fn State.sheet(s: State, c: Chart, v: View) -> Sheet {
+    let x = s.whole_sheet(c, v)
+    x.scaled(s.scale_of(c, v, x))
+}
+/// All of it in its natural size.
+pub fn State.whole_sheet(s: State, c: Chart, v: View) -> Sheet {
+    let out = Sheet { across: s.look.graph_across, wide_: if s.chart_low(v) { 1.0 } else { 1.6 }, head: s.z(30.0), pad: s.z(9.0), cell_h: s.z(21.0) }
+    if c.plan.levels.is_empty() { return out }
+    s.level_sheet(c, 0, if s.chart_low(v) { 1.0 } else { 1.6 }, out)
+}
+/// The scale at which all of it is in sight, and how large it is now.
+pub fn State.fits_at(s: State, c: Chart, v: View, x: Sheet) -> f32 {
+    let (w, high) = s.chart_room(c, v)
+    std.f32.clamp(std.f32.min(w / std.f32.max(x.w, 1.0), high / std.f32.max(x.h, 1.0)), ZOOM_LEAST, 1.0)
+}
+pub fn State.scale_of(s: State, c: Chart, v: View, x: Sheet) -> f32 {
+    let fit = s.fits_at(c, v, x)
+    // Beside each other the layers would be far too small to read, and so they go on to the side.
+    if c.zoom <= 0.0 { std.f32.max(fit, if x.across { ZOOM_ACROSS } else { ZOOM_READ }) } else { std.f32.clamp(c.zoom, fit, ZOOM_MOST) }
+}
+
+/// How wide a name is at most, in points. Nothing is measured here, so that it can be known without a window.
+priv fn name_w(name: str) -> f32 { name.len().to_f32() * 8.8 }
+/// How large a box is that no other stands in, and in how many columns its files stand.
+priv fn State.leaf(s: State, c: Chart, k: u64, from: Sheet) -> Stall {
+    let g = c.plan.groups[k]
+    let name = s.z(std.f32.min(name_w(c.label(k)), 260.0) + TURN_W + AIM_W + 10.0)
+    // What it says under its name: how much was changed, and how much goes the wrong way in it.
+    let odd = if k < c.inside.len() && g.shut() { c.inside[k] } else { 0 }
+    let under = if odd > 0 { s.z(("${c.tail(k)}$odd back".len()).to_f32() * 6.2 + 46.0) } else { 0.0 }
+    if g.shut() || g.holds() { return Stall { group: k, deep: g.deep, x: 0.0, y: 0.0, w: std.f32.max(std.f32.max(name, under), s.z(136.0)), h: s.z(SHUT_H) } }
+    let (most, n) = (0u64, g.files.len())
+    for f in g.files { most = std.num.max(most, codeblood.patch.name_of(c.graph.files[f].path).len()) }
+    let cell = s.z(std.f32.clamp(most.to_f32() * 6.3 + 22.0, 92.0, 220.0))
+    // Few stand under each other, and many so that they are a little wider than high.
+    let cols = if n <= 8 { 1 } else { std.num.clamp(std.f32.round(std.f32.sqrt(n.to_f32() * from.cell_h * 1.5 / cell)).to_u64(), 1u64, n) }
+    let w = std.f32.max(cols.to_f32() * cell + from.pad * 2.0, name + s.z(24.0))
+    Stall { group: k, deep: g.deep, x: 0.0, y: 0.0, w, h: from.head + ((n + cols - 1) / cols).to_f32() * from.cell_h + from.pad, cols, cell: (w - from.pad * 2.0) / cols.to_f32() }
+}
+/// How many lines that lead to different places go past each layer.
+priv fn Chart.passing(c: Chart, level: u64) -> Vec<u64> {
+    let rows = c.plan.levels[level].rows
+    let deep: Map<u64, u64> = Map.new()
+    for r in 0..rows.len() { for g in rows[r] { deep.insert(g, r) } }
+    let clear = c.clear_odd()
+    let out: Vec<u64> = []
+    let drawn: Vec<(u64, u64, u64, bool)> = []
+    for f in c.plan.flows {
+        let from = deep.get_cloned(f.from) ?? continue
+        if if f.against { clear.contains((f.from, f.to)) } else { c.rests(f) } { drawn.push((from, deep.get_cloned(f.to) ?? 0, f.to, f.against)) }
+    }
+    for r in 0..rows.len() {
+        let to: Vec<(u64, bool)> = []
+        for (a, b, end, odd) in drawn { if std.num.min(a, b) < r && std.num.max(a, b) > r && !to.contains((end, odd)) { to.push((end, odd)) } }
+        out.push(to.len())
+    }
+    out
+}
+/// How many lines meet a box at the side that most of them come to.
+priv fn Chart.met(c: Chart, g: u64) -> u64 {
+    let clear = c.clear_odd()
+    let (head, foot): (u64, u64) = (0, 0)
+    for f in c.plan.flows { if f.from == g || f.to == g { if if f.against { clear.contains((f.from, f.to)) } else { c.rests(f) || clear.contains((f.to, f.from)) } { if (f.to == g) != f.against { head += 1 } else { foot += 1 } } } }
+    std.num.max(head, foot)
+}
+/// One folder with its layers, from its own corner. `wide_`: how much wider than high it is to be. `from`: what is the same for all.
+priv fn State.level_sheet(s: State, c: Chart, level: u64, wide_: f32, from: Sheet) -> Sheet {
+    let l = c.plan.levels[level]
+    let out = from.clone()
+    let across = from.across
+    let passing = c.passing(level)
+    let top = l.of == codeblood.graph.NONE
+    // What stands in it, each with what is in that.
+    let (boxes, inners): (Map<u64, Stall>, Map<u64, Sheet>) = (Map.new(), Map.new())
+    let (room, widest) = (0.0f32, 0.0f32)
+    for r in l.rows { for g in r {
+        let t = s.leaf(c, g, from)
+        // Each line that comes to its side has a place of its own there.
+        if across { t.h = std.f32.max(t.h, (c.met(g).to_f32() + 1.0) * s.z(13.0)) }
+        if c.plan.groups[g].holds() { if c.plan.level(g) is .Some(n) {
+            let inner = s.level_sheet(c, n, 1.4, from)
+            t.w = std.f32.max(inner.w, t.w)
+            t.h = inner.h + from.head
+            inners.insert(g, inner)
+        } }
+        room += (t.w + s.z(24.0)) * (t.h + s.z(40.0))
+        widest = std.f32.max(widest, if across { t.h } else { t.w })
+        boxes.insert(g, t)
+    } }
+    // As far to the side as makes the whole as wide as it is to be, or as what is widest needs.
+    let aside = std.f32.max(widest, std.f32.max(std.f32.sqrt(room * 1.25 * (if across { 1.0 / wide_ } else { wide_ })), s.z(if across { 300.0 } else if top { 400.0 + 340.0 * from.wide_ } else { 420.0 + 180.0 * (from.wide_ - 1.0) })))
+    let (gap, next, side) = (s.z(if across { 32.0 } else { 20.0 }), s.z(if across { 62.0 } else if top { 46.0 } else { 40.0 }), s.z(SIDE_AIR))
+    // Each line of boxes, with where it begins and how far it goes, in the way that the picture goes.
+    let lines: Vec<(Vec<u64>, f32, f32, f32, f32)> = []
+    let layers: Vec<(f32, f32)> = []
+    let (at, most) = (s.z(16.0), 0.0f32)
+    for r in 0..l.rows.len() {
+        let row = l.rows[r]
+        // The words over those that are no layer need their room.
+        if !across && (l.common == .Some(r) || l.apart && r + 1 == l.rows.len()) { at += s.z(24.0) }
+        let begin = at
+        let i: u64 = 0
+        let open = gap + std.f32.clamp(passing[r].to_f32() * s.z(WAY_AIR) * 2.0 / std.num.max(row.len(), 2).to_f32() + s.z(8.0) - gap, 0.0, s.z(40.0))
+        while i < row.len() {
+            let (sum, thick, k) = (0.0f32, 0.0f32, i)
+            while k < row.len() {
+                let t = boxes.get_view(row[k]) ?? break
+                let (long, deep) = if across { (t.h, t.w) } else { (t.w, t.h) }
+                if k > i && sum + open + long > aside { break }
+                sum += long + (if k > i { open } else { 0.0 })
+                thick = std.f32.max(thick, deep)
+                k += 1
+            }
+            if k == i { break }
+            lines.push(([row[q] for q in i..k], at, thick, sum, open))
+            most = std.f32.max(most, sum)
+            at += thick + (if k < row.len() { s.z(18.0) } else { 0.0 })
+            i = k
+        }
+        layers.push((begin, at))
+        at += next
+    }
+    // Lines between two that stand last go under them.
+    let last = if l.rows.is_empty() { [] } else { l.rows[l.rows.len() - 1].clone() }
+    let clear = c.clear_odd()
+    let under = c.plan.flows.any({ f => last.contains(f.from) && last.contains(f.to) && (c.rests(f) || c.marks && f.came + f.went > 0 || clear.contains((f.from, f.to)) || clear.contains((f.to, f.from))) })
+    let end = at - next + s.z(if under { 34.0 } else { 16.0 })
+    out.w = if across { end } else { most + side * 2.0 }
+    out.h = if across { most + side * 2.0 + s.z(NUMBER_H) } else { end }
+    // It may have to be wider for its own name.
+    if !top { out.w = std.f32.max(out.w, s.leaf(c, l.of, from).w + s.z(40.0)) }
+    let full = if across { out.h } else { out.w }
+    out.areas.push(Area { level, x: 0.0, y: 0.0, w: out.w, h: out.h })
+    for r in 0..layers.len() {
+        let (a, b) = (layers[r].0 - s.z(9.0), layers[r].1 + s.z(9.0))
+        out.bands.push(if across { Band { level, row: r, x: a, y: s.z(5.0), w: b - a, h: full - s.z(10.0) } } else { Band { level, row: r, x: s.z(5.0), y: a, w: full - s.z(10.0), h: b - a } })
+    }
+    for (row, begin, _, sum, open) in lines {
+        // Beside each other, the layers have their numbers above what is in them.
+        let along = std.f32.round(if across { (full - s.z(NUMBER_H) - sum) * 0.5 + s.z(NUMBER_H) } else { (full - sum) * 0.5 })
+        for g in row {
+            let t = boxes.get_cloned(g) ?? s.leaf(c, g, from)
+            t.x = if across { begin } else { along }
+            t.y = if across { along } else { begin }
+            let long = if across { t.h } else { t.w }
+            t.low = along
+            t.high = along + long
+            if inners.get_view(g) is .Some(inner) {
+                // Lines go past its name.
+                if across { t.low = along + from.head } else {
+                    let (low, high) = (along + std.f32.min(s.z(name_w(c.label(g)) + TURN_W + 12.0), long * 0.6), along + long - s.z(AIM_W + 70.0))
+                    t.low = low
+                    t.high = std.f32.max(high, low + s.z(24.0))
+                }
+                out.stalls.push(t)
+                out.take(inner, t.x + std.f32.round((t.w - inner.w) * 0.5), t.y + from.head)
+            } else { out.stalls.push(t) }
+            along += long + open
+        }
+    }
+    out
+}
+
+/// Where a file is, as a place in the middle of it, when it is listed.
+pub fn State.spot_of(s: State, c: Chart, x: Sheet, file: u64) -> Option<(f32, f32)> {
+    let g = c.plan.of[file]
+    if g == codeblood.graph.NONE || !c.plan.groups[g].lists() { return .None }
+    let t = x.stalls[x.stall(g) ?? return .None]
+    let k = c.plan.groups[g].files.find_index({ f => f == file }) ?? return .None
+    .Some((t.x + x.pad + ((k % t.cols).to_f32() + 0.5) * t.cell, t.y + x.head + ((k / t.cols).to_f32() + 0.5) * x.cell_h))
+}
+/// The room that something takes on the map: left, top, right and bottom. Of a file that isn't in sight it is the folder that has it.
+fn State.place_of(s: State, c: Chart, x: Sheet, pick: Pick) -> Option<(f32, f32, f32, f32)> {
+    match pick {
+        .Nothing => .None
+        .Group(g) => {
+            let t = x.stalls[x.stall(g) ?? return .None]
+            .Some((t.x, t.y, t.x + t.w, t.y + t.h))
+        }
+        .File(f) => {
+            let (mid, y) = s.spot_of(c, x, f) ?? return if c.plan.of[f] == codeblood.graph.NONE { .None } else { s.place_of(c, x, .Group(c.plan.of[f])) }
+            .Some((mid - s.z(60.0) * x.scale, y - x.cell_h * 0.5 - x.head, mid + s.z(60.0) * x.scale, y + x.cell_h * 0.5))
+        }
+        .Flow { from, to } => {
+            let (a, b) = (x.stalls[x.stall(from) ?? return .None], x.stalls[x.stall(to) ?? return .None])
+            .Some((std.f32.min(a.x, b.x), std.f32.min(a.y, b.y), std.f32.max(a.x + a.w, b.x + b.w), std.f32.max(a.y + a.h, b.y + b.h)))
+        }
+    }
+}
+
+// What of it is in sight
+
+/// Whether a small map shows where one is. In a narrow pane it would be in the way.
+pub fn State.has_small(s: State, c: Chart, v: View) -> bool { !s.sees_all(c, v) && s.chart_room(c, v).0 >= s.z(520.0) && s.chart_room(c, v).1 >= s.z(300.0) }
+pub const SMALL_W: f32 = 150.0
+pub const SMALL_H: f32 = 110.0
+/// Whether all of the map is in sight.
+pub fn State.sees_all(s: State, c: Chart, v: View) -> bool {
+    let x = s.sheet(c, v)
+    let (w, high) = s.chart_room(c, v)
+    x.w <= w + 1.0 && x.h <= high + 1.0
+}
+/// Whether "Whole map" would show more than is seen now.
+pub fn State.can_fit(s: State, c: Chart, v: View) -> bool { !s.sees_all(c, v) }
+/// What is out of sight at the left and the top, which is less than nothing where there is air.
+pub fn State.corner(s: State, c: Chart, v: View, x: Sheet) -> (f32, f32) {
+    let (w, high) = s.chart_room(c, v)
+    // Until it is moved it stands in the middle, and where there is no room for all of it, it begins at the beginning, or where the first change is.
+    let m = c.mid ?? {
+        let (x0, y0) = (if x.w > w && x.across { 0.0 } else { (x.w - w) * 0.5 }, if x.h > high && !x.across { 0.0 } else { (x.h - high) * 0.5 })
+        let (long, room) = if x.across { (x.w, w) } else { (x.h, high) }
+        if long <= room || !c.marks { return (x0, y0) }
+        let first = long
+        for t in x.stalls { if !c.plan.groups[t.group].holds() && c.touched(t.group) > 0 { first = std.f32.min(first, if x.across { t.x + t.w } else { t.y + t.h }) } }
+        let by = if first < long { std.f32.clamp(first + s.z(24.0) - room, 0.0, long - room) } else { 0.0 }
+        return if x.across { (by, y0) } else { (x0, by) }
+    }
+    let at = (m.0 * x.scale - w * 0.5, m.1 * x.scale - high * 0.5)
+    if c.under && c.drag.is_some() { at } else { s.settled(c, v, x, at.0, at.1) }
+}
+/// The nearest to it that the corner can be: with no more air around the map than there has to be, and some of it always in sight.
+priv fn State.settled(s: State, c: Chart, v: View, x: Sheet, to_x: f32, to_y: f32) -> (f32, f32) {
+    let (w, high) = s.chart_room(c, v)
+    // With all of it in sight there is nowhere to go.
+    if x.w <= w + 1.0 && x.h <= high + 1.0 { return ((x.w - w) * 0.5, (x.h - high) * 0.5) }
+    // What the small map lies over can be pulled out from under it.
+    let (more_w, more_h) = if s.has_small(c, v) { (s.z(SMALL_W + 20.0), s.z(SMALL_H + 20.0)) } else { (0.0f32, 0.0f32) }
+    let (left, top) = (std.f32.clamp(to_x, std.f32.min(x.w - w, 0.0), std.f32.max(x.w - w, 0.0) + more_w), std.f32.clamp(to_y, std.f32.min(x.h - high, 0.0), std.f32.max(x.h - high, 0.0) + more_h))
+    // The shortest way to where enough of a folder is seen.
+    let best: Option<(f32, f32)> = .None
+    for t in x.stalls {
+        let (on_x, on_y) = (std.f32.min(s.z(SEEN_LEAST), std.f32.min(t.w, w)), std.f32.min(s.z(SEEN_LEAST), std.f32.min(t.h, high)))
+        let (dx, dy) = (std.f32.clamp(left, t.x + on_x - w, t.x + t.w - on_x) - left, std.f32.clamp(top, t.y + on_y - high, t.y + t.h - on_y) - top)
+        if dx == 0.0 && dy == 0.0 { return (left, top) }
+        if best is .Some(b) { if dx.abs() + dy.abs() >= b.0.abs() + b.1.abs() { continue } }
+        best = .Some((dx, dy))
+    }
+    let by = best ?? (0.0, 0.0)
+    (left + by.0, top + by.1)
+}
+/// How much of a folder is in sight at least.
+const SEEN_LEAST: f32 = 60.0
+/// The corner of the picture goes to a place on the map. What is in the middle then is kept, so that it stays there when the pane gets another size.
+fn State.chart_place(mut s: State, i: u64, k: u64, left: f32, top: f32) {
+    let x = s.sheet(s.charts[k], s.views[i])
+    let (w, high) = s.chart_room(s.charts[k], s.views[i])
+    let at = s.settled(s.charts[k], s.views[i], x, left, top)
+    s.charts[k].under = false
+    s.charts[k].mid = .Some(((at.0 + w * 0.5) / x.scale, (at.1 + high * 0.5) / x.scale))
+}
+/// Rolls so that the name of a folder that came open lies under the pointer, which is at a place from the corner of the picture. `part`: how far along the folder it was.
+fn State.chart_under(mut s: State, i: u64, k: u64, dir: str, x: f32, y: f32, part: f32) {
+    let to = s.sheet(s.charts[k], s.views[i])
+    let t = to.stalls[to.stall(s.charts[k].plan.find(dir, false) ?? return) ?? return]
+    let (w, high) = s.chart_room(s.charts[k], s.views[i])
+    s.charts[k].under = true
+    s.charts[k].mid = .Some(((t.x + t.w * part - x + w * 0.5) / to.scale, (t.y + to.head * 0.5 - y + high * 0.5) / to.scale))
+}
+/// The part of the map that is in sight, as left, top, right and bottom on all of it in its natural size.
+pub fn State.chart_part(s: State, c: Chart, v: View) -> (f32, f32, f32, f32) {
+    let x = s.sheet(c, v)
+    let (left, top) = s.corner(c, v, x)
+    let (w, high) = s.chart_room(c, v)
+    (std.f32.max(left, 0.0) / x.scale, std.f32.max(top, 0.0) / x.scale, std.f32.min(left + w, x.w) / x.scale, std.f32.min(top + high, x.h) / x.scale)
+}
+/// How far to roll so that what is from `a` to `b` is in sight, and no further than it has to. Of what is too large the beginning is, unless some of it is already.
+fn into_sight(a: f32, b: f32, now: f32, room: f32) -> f32 {
+    if a >= now && b <= now + room || b - a > room && a < now + room * 0.7 && b > now + room * 0.3 { return now }
+    if b - a > room { a } else { a - (room - b + a) * 0.5 }
+}
+
+// What is at a place
+
+/// Which part of a box the pointer is on: its name, the sign that lights only its own, or the rest of it.
+@derive(Copy, Eq, Show)
+pub enum On { Body, Head, Aim }
+/// What is at a place on the page. `x` and `y` count from the corner of the picture.
+fn State.chart_at(s: State, c: Chart, v: View, x: f32, y: f32) -> (Pick, On) {
+    let sheet = s.sheet(c, v)
+    let (left, top) = s.corner(c, v, sheet)
+    let (w, high) = s.chart_room(c, v)
+    if x < 0.0 || y < 0.0 || x >= w || y >= high { return (.Nothing, .Body) }
+    // Names that stay at the edge lie over the rest.
+    for u in c.stuck(sheet, left, top, w) {
+        let t = sheet.stalls[sheet.stall(u.group) ?? continue]
+        if x + left >= t.x && x + left < t.x + t.w && y + top >= u.y && y + top < u.y + sheet.head { return (.Group(t.group), if t.aimed(s, sheet, x + left, left + w) { .Aim } else { .Head }) }
+    }
+    s.picked_at(c, sheet, x + left, y + top, left + w)
+}
+/// What is at a place on the map, when the page ends at `right`.
+priv fn State.picked_at(s: State, c: Chart, sheet: Sheet, x: f32, y: f32, right: f32) -> (Pick, On) {
+    for n in 0..sheet.stalls.len() {
+        // What stands in another comes after it, and is what one sees.
+        let t = sheet.stalls[sheet.stalls.len() - 1 - n]
+        if x < t.x || y < t.y || x >= t.x + t.w || y >= t.y + t.h { continue }
+        let g = c.plan.groups[t.group]
+        if g.shut() || y < t.y + sheet.head { return (.Group(t.group), if t.aimed(s, sheet, x, if g.shut() { t.x + t.w } else { right }) && (!g.shut() || y < t.y + sheet.head) { .Aim } else { .Head }) }
+        // Between the boxes in a folder there can be a line.
+        if g.holds() { break }
+        let (left, top) = (x - t.x - sheet.pad, y - t.y - sheet.head)
+        if left >= 0.0 && left < t.cols.to_f32() * t.cell && top >= 0.0 {
+            let k = (top / sheet.cell_h).to_u64() * t.cols + (left / t.cell).to_u64()
+            if k < g.files.len() { return (.File(g.files[k]), .Body) }
+        }
+        return (.Nothing, .Body)
+    }
+    (s.way_at(c, sheet, x, y), .Body)
+}
+/// The name of an open folder that stays at the top of the page while its beginning is out of sight. Of folders in each other it is one line with all of their names.
+pub struct Stuck { pub group: u64, pub y: f32, pub name: str }
+/// Those at the edge of a page that begins at a place on the map and is so wide.
+pub fn Chart.stuck(c: Chart, x: Sheet, left: f32, top: f32, w: f32) -> Vec<Stuck> {
+    let all = [t for t in x.stalls if c.plan.groups[t.group].open && t.h >= x.head * 2.5 && t.y < top && t.y + t.h - x.head * 1.2 > top && t.x < left + w && t.x + t.w > left]
+    let out: Vec<Stuck> = []
+    for t in all {
+        if all.any({ o => c.plan.groups[o.group].up == t.group }) { continue }
+        let (name, up) = (c.label(t.group), c.plan.groups[t.group].up)
+        while up != codeblood.graph.NONE {
+            name = "${c.label(up)} / $name"
+            up = c.plan.groups[up].up
+        }
+        out.push(Stuck { group: t.group, y: top, name })
+    }
+    out
+}
+/// Whether a place is on its sign at the right, which is there when there is room for it. `right`: where the page ends.
+pub fn Stall.has_aim(t: Stall, s: State, x: Sheet) -> bool { x.scale >= 0.5 }
+fn Stall.aimed(t: Stall, s: State, x: Sheet, at: f32, right: f32) -> bool { t.has_aim(s, x) && at >= std.f32.min(t.x + t.w, right) - s.z(AIM_W) * x.scale }

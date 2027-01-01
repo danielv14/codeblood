@@ -1,0 +1,110 @@
+/// The terminal, under the panes or in its tab. It is the same one in both, so the keyboard stays in it.
+namespace codeblood
+
+priv fn draw_term(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: State) {
+    let r = s.term_room()
+    let head = s.term_head()
+    let tab = s.term_docked()
+    v.col("term", ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("all", ui.Box { w: px(r.w), h: px(r.h) }) { v =>
+            v.col("in", ui.Box { w: px(r.w), h: px(r.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true, blocks_input: true }) }) { v =>
+                if !tab { box(mut v, 0.0, 0.0, r.w, 1.0, s.veil(0.24)) }
+                if !tab { v.row("head", ui.Box { h: px(head), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: codeblood.term.PAD, top: 0.0, right: s.z(8.0), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
+                    sign(mut v, look, s, "i", .Terminal, 14.0, 13.0, DIM)
+                    word(mut v, "t", "Terminal", type_of(s, 12.0, MEDIUM, if s.term_held { TEXT } else { DIM }))
+                    line(mut v, "r", "in ${s.branch(s.project)}", .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                    icon(mut v, look, s, "c", .Erase, "Clear the terminal", .TermClear, 13.0, 22.0, if std.os.macos() { "⌘K" } else { "Ctrl ⇧K" })
+                    icon(mut v, look, s, "h", .Tall, if s.term_was > 0.0 { "Make the terminal smaller" } else { "Make the terminal larger" }, .TermTall, 13.0, 22.0)
+                    icon(mut v, look, s, "m", .Window, "Move the terminal to a tab", .TermMove, 13.0, 22.0)
+                    icon(mut v, look, s, "x", .Close, "Hide the terminal", .TermHide, 11.0, 22.0, key("J"))
+                } }
+                v.stack("keys", ui.Box { h: .Fill }) { v =>
+                    let i = terms.find(s.project) ?? return
+                    ui.terminal.view_pane(terms.all[i].pane, mut v)
+                    unseen(mut v, s, "b", "Terminal", .TermHeld(true))
+                    let (m, size, held) = (terms.all[i].pane.metrics, terms.all[i].pane.snap.size, s.term_held)
+                    v.on_input { move e => term_input(e, m, size, held) }
+                }
+            }
+            if tab { return }
+            v.col("edge", ui.Box { w: px(r.w), h: px(6.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+                v.stack("grip", ui.Box { w: px(r.w), h: px(6.0), style: v.style(ui.Style { hover_bg: .Some(s.ink(ACCENT, 0.12)) }) }) { _v => }
+                v.on_input { move e => match e.kind {
+                    .Down { button: .Left, .. } => .Take
+                    .Move if e.y < 0.0 || e.y > 6.0 => .Send(.TermGrow(e.rect.y + e.y))
+                    _ => .Pass
+                } }
+                v.cursor(.ResizeNS)
+            }
+        }
+    }
+}
+
+priv fn mods_of(m: ui.Mods) -> vt.KeyMods {
+    // The key that commands are given with is Ctrl on other computers than a Mac.
+    let mac = std.os.macos()
+    vt.KeyMods { shift: m.shift, alt: m.opt, ctrl: if mac { m.ctrl } else { m.cmd }, super_key: if mac { m.cmd } else { m.ctrl } }
+}
+priv fn named(k: ui.KeyIn) -> Option<vt.Key> {
+    match k {
+        .Tab => .Some(.Tab)
+        .Enter => .Some(.Enter)
+        .Escape => .Some(.Escape)
+        .Backspace => .Some(.Backspace)
+        .Space => .Some(.Char(32))
+        .Insert => .Some(.Insert)
+        .Delete => .Some(.Delete)
+        .Home => .Some(.Home)
+        .End => .Some(.End)
+        .PageUp => .Some(.PageUp)
+        .PageDown => .Some(.PageDown)
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Up => .Some(.Up)
+        .Down => .Some(.Down)
+        .F { n } => .Some(.F(n))
+        .Char { ch } => .Some(.Char(ch))
+        .Hotkey { .. } => .None
+    }
+}
+priv fn button_of(b: ui.Button) -> vt.MouseButton { match b { .Left => .Left, .Right => .Right, .Middle => .Middle } }
+priv fn press_of(key: vt.Key, mods: vt.KeyMods, repeat: bool, text: str = "") -> ui.Reply<Msg> { .Send(.TermKeys(.Key(vt.KeyEvent { key, mods, action: if repeat { .Repeat } else { .Press }, text: text.clone() }))) }
+priv fn term_input(e: ui.InputEvent, m: ui.terminal.CellMetrics, size: vt.GridSize, held: bool) -> ui.Reply<Msg> {
+    let mods = mods_of(e.mods)
+    let (col, row) = m.hit_cell(e.x, e.y, size)
+    match e.kind {
+        .Down { button: b, clicks } => .Send(.TermKeys(.PointerDown { button: button_of(b), col, row, x_pt: e.x, y_pt: e.y, clicks: if clicks % 3 == 1 { .Single } else if clicks % 3 == 2 { .Double } else { .Triple }, mods }))
+        .Move => .Send(.TermKeys(.PointerMove { col, row, x_pt: e.x, y_pt: e.y, mods }))
+        .Up { button: b } => .Send(.TermKeys(.PointerUp { button: button_of(b), col, row, x_pt: e.x, y_pt: e.y, mods }))
+        .Wheel { dy, .. } => .Send(.TermWheel { dy, col, row, x: e.x, y: e.y, mods })
+        .Focus => .Send(.TermHeld(true))
+        .Blur => .Send(.TermHeld(false))
+        .Text { text } => .Send(.TermKeys(.Commit { text: text.clone(), composed: false }))
+        .Composing { text, caret } => .Send(.TermKeys(.Preedit { text: text.clone(), cursor: caret }))
+        .Key { key, repeat } if held => typed(key, mods, repeat, std.os.macos())
+        _ => .Pass
+    }
+}
+/// A key that writes nothing by itself. On a Mac some do what they do in other terminals there.
+fn typed(key: ui.KeyIn, mods: vt.KeyMods, repeat: bool, mac: bool) -> ui.Reply<Msg> {
+    let edit = if mac { mods.super_key && !mods.ctrl && !mods.alt && !mods.shift } else { mods.ctrl && mods.shift }
+    let ch = if key is .Char { ch } { if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch } } else { 0u32 }
+    if edit { match ch {
+        'c' => return .Send(.TermKeys(.Copy))
+        'v' => return .Send(.TermKeys(.Paste("")))
+        'f' => return .Send(.TermKeys(.OpenFind))
+        'k' => return .Send(.TermClear)
+        _ => {}
+    } }
+    let ctrl = vt.KeyMods { ctrl: true }
+    if mac && edit { return match key { .Left => press_of(.Char('a'), ctrl, repeat), .Right => press_of(.Char('e'), ctrl, repeat), .Backspace => press_of(.Char('u'), ctrl, repeat), _ => .Pass } }
+    // Option goes by words. Shells know these letters for that, but not the arrows with Option.
+    if mac && mods.alt && !mods.ctrl && !mods.shift && !mods.super_key {
+        let word: u32 = match key { .Left => 'b', .Right => 'f', .Delete => 'd', _ => 0 }
+        if word != 0 { return press_of(.Char(word), vt.KeyMods { alt: true }, repeat) }
+    }
+    // With Option it writes a sign of its own, which comes as text.
+    if mac && mods.alt && !mods.ctrl && ch != 0 { return .Pass }
+    let k = named(key) ?? return .Pass
+    press_of(k, mods, repeat, if key is .Space && !mods.ctrl && !mods.alt { " " } else { "" })
+}

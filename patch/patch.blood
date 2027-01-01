@@ -1,0 +1,596 @@
+/// Turns the text `git diff` prints into files that are ready to be shown: numbered lines, their colours, which removed line
+/// became which added one, and what changed inside it. All the slow work happens here, off the window's thread, so that
+/// drawing only has to look things up.
+///
+/// The way in is `parse`, `untracked` or `whole`. The way on is `FileDiff.reveal`, which fills in lines the diff left out.
+namespace codeblood.patch
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Same, Gone, Added }
+
+@derive(Eq, Show)
+pub enum Status { Modified, Added, Deleted, Renamed(str) }
+
+/// `Mark`: a line that Git wrote between the two sides.
+@derive(Copy, Eq, Show)
+pub enum Clash { No, Mark, Ours, Theirs }
+
+/// Part of a line in one colour: it ends before byte `end`.
+@derive(Copy, Eq, Show)
+pub struct Run { pub end: u32, pub tone: syntax.Tone }
+
+/// No line, or no number.
+pub const NONE: u64 = 0xffff_ffff
+
+@derive(Eq, Show)
+pub struct Line {
+    pub kind: Kind
+    /// Numbers in the old and the new file, from 1; 0 where the line isn't in it.
+    pub old: u64
+    pub new: u64
+    pub text: str
+    /// How many letters wide it is.
+    pub cols: u64
+    pub runs: Vec<Run> = []
+    /// The line of `FileDiff.lines` on the other side that this one replaces, or `NONE`.
+    pub mate: u64 = NONE
+    /// The bytes that differ from the mate; empty when there is nothing to point at.
+    pub from: u64 = 0
+    pub to: u64 = 0
+    /// It came with `reveal` and is not in the diff.
+    pub extra: bool = false
+    /// Which side of a merge it is from, where nobody has chosen yet.
+    pub clash: Clash = .No
+}
+
+/// Lines `from` to `to` of `FileDiff.lines`. `hidden` lines of the file come before it and are not shown.
+@derive(Eq, Show)
+pub struct Hunk { pub from: u64, pub to: u64, pub hidden: u64, pub about: str }
+
+@derive(Eq)
+pub struct FileDiff {
+    pub path: str
+    pub status: Status
+    pub binary: bool = false
+    /// It may be a text, but is too long to be read here.
+    pub large: bool = false
+    pub lines: Vec<Line> = []
+    pub hunks: Vec<Hunk> = []
+    pub added: u64 = 0
+    pub gone: u64 = 0
+    /// Changes when the content of the diff does.
+    pub print: u64 = 0
+    /// Lines of the file may follow after the last hunk.
+    pub tail: bool = false
+    /// Git shows no single difference for it: both sides of a merge have changed it.
+    pub conflict: bool = false
+    /// It has the marks in it that Git leaves where both sides changed the same lines.
+    pub clashes: bool = false
+    /// Where the colouring stood after each line, of a file by itself: writing in it then colours only what is new.
+    priv states: Vec<codeblood.tint.Tint> = []
+}
+
+/// Longer lines are cut: they are not written to be read.
+pub const COLS_MOST: u64 = 2000
+
+/// Reads the output of `git diff` with prefixes `a/` and `b/`.
+pub fn parse(out: str) -> Vec<FileDiff> {
+    let files: Vec<FileDiff> = []
+    let rows = out.split("\n")
+    // What follows the last line break is no line. With it the last file would get another `print` when one came after it.
+    if rows[rows.len() - 1].is_empty() { rows.truncate(rows.len() - 1) }
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].starts_with("diff --cc ") || rows[i].starts_with("diff --combined ") {
+            let from = i
+            let row = rows[i]
+            i += 1
+            while i < rows.len() && !rows[i].starts_with("diff --") { i += 1 }
+            files.push(FileDiff { path: unquote(row[(if row.starts_with("diff --cc ") { 10 } else { 16 })..].clone()), status: .Modified, conflict: true, print: print_of(rows, from, i) })
+            continue
+        }
+        if !rows[i].starts_with("diff --git ") {
+            i += 1
+            continue
+        }
+        let start = i
+        let f = FileDiff { path: path_in_header(rows[i]), status: .Modified, tail: true }
+        i += 1
+        while i < rows.len() && !rows[i].starts_with("diff --") {
+            let r = rows[i]
+            if r.starts_with("@@ ") {
+                i = read_hunk(mut f, rows, i)
+                continue
+            }
+            if r.starts_with("new file") { f.status = .Added } else if r.starts_with("deleted file") { f.status = .Deleted }
+            if r.starts_with("rename from ") { f.status = .Renamed(unquote(r[12..].clone())) }
+            if r.starts_with("rename to ") { f.path = unquote(r[10..].clone()) }
+            if r.starts_with("Binary files ") { f.binary = true }
+            if r.starts_with("+++ ") || r.starts_with("--- ") {
+                let p = unquote(before_tab(r[4..].clone()))
+                if p != "/dev/null" && p.len() > 2 { f.path = p[2..].clone() }
+            }
+            i += 1
+        }
+        f.print = print_of(rows, start, i)
+        // Three lines follow a change, unless the file ends before that.
+        if !(f.status is .Modified) && !(f.status is .Renamed(_)) || !f.lines.is_empty() && same_at_end(f) < 3 { f.tail = false }
+        finish(mut f)
+        files.push(move f)
+    }
+    files
+}
+
+/// A file that Git doesn't know yet: all of it is new. Without a text it is binary.
+pub fn untracked(path: str, text: Option<str>) -> FileDiff {
+    let f = of_text(path, text, .Added)
+    f.added = f.lines.len()
+    f
+}
+
+/// What became of `old`. None when nothing did.
+pub fn between(path: str, old: str, new: str) -> Option<FileDiff> {
+    if old == new { return .None }
+    let words = std.text.from_utf8_lossy(diff.format_unified(old, new, "a/$path", "b/$path", 3).view_of())
+    let all = parse("diff --git a/$path b/$path\n$words")
+    if all.is_empty() { return .None }
+    let f = all[0].clone()
+    f.settle(new)
+    .Some(f)
+}
+
+priv fn same_at_end(f: FileDiff) -> u64 {
+    let n: u64 = 0
+    while n < f.lines.len() && f.lines[f.lines.len() - 1 - n].kind is .Same { n += 1 }
+    n
+}
+
+/// A file as it is, with nothing marked as changed.
+pub fn whole(path: str, text: Option<str>) -> FileDiff { of_text(path, text, .Same) }
+
+/// The same as `whole` of these rows, for a file that is `whole` already. It costs what was changed, and not the whole file.
+pub fn FileDiff.rewrite(mut f: FileDiff, rows: Vec<str>) {
+    let n = if rows[rows.len() - 1].is_empty() { rows.len() - 1 } else { rows.len() }
+    let old = f.lines.len()
+    if n == 0 || old == 0 || f.states.len() != old {
+        f = whole(f.path, .Some(std.text.join(rows, "\n")))
+        return
+    }
+    let least = std.num.min(n, old)
+    let (a, back) = (0u64, 0u64)
+    while a < least && f.lines[a].text == rows[a] { a += 1 }
+    while back < least - a && f.lines[old - 1 - back].text == rows[n - 1 - back] { back += 1 }
+    if n == old { for i in a..n - back { f.lines[i] = line_of(.Same, i + 1, i + 1, rows[i]) } } else {
+        let (lines, states): (Vec<Line>, Vec<codeblood.tint.Tint>) = ([], [])
+        let k: u64 = 0
+        for l in move std.mem.replace(mut f.lines, []) {
+            if k == a { for i in a..n - back { lines.push(line_of(.Same, i + 1, i + 1, rows[i])) } }
+            if k < a || k >= old - back {
+                let no = lines.len() + 1
+                lines.push(Line { old: no, new: no, ..move l })
+            }
+            k += 1
+        }
+        for i in lines.len()..n { lines.push(line_of(.Same, i + 1, i + 1, rows[i])) }
+        for i in 0..a { states.push(f.states[i].clone()) }
+        for _ in a..n - back { states.push(codeblood.tint.start("", false)) }
+        for i in old - back..old { states.push(f.states[i].clone()) }
+        f.lines = lines
+        f.states = states
+        f.hunks[0].to = n
+    }
+    find_clashes(mut f)
+    let now = if a == 0 { codeblood.tint.start(language(f.path), true) } else { f.states[a - 1].clone() }
+    let spans: Vec<syntax.Span> = []
+    for i in a..n {
+        now.line(f.lines[i].text, mut spans)
+        f.lines[i].runs = runs_of(spans)
+        let was = f.states[i].clone()
+        f.states[i] = now.clone()
+        // From here on all is as it was.
+        if i >= n - back && was == now { return }
+    }
+}
+
+priv fn of_text(path: str, text: Option<str>, kind: Kind) -> FileDiff {
+    let f = FileDiff { path: path.clone(), status: if kind is .Added { .Added } else { .Modified } }
+    let .Some(t) = text else {
+        f.binary = true
+        return f
+    }
+    f.print = std.hash.xxh64(std.bytes.of_str(t), 0)
+    let n: u64 = 0
+    for l in lines_of(t) {
+        n += 1
+        f.lines.push(line_of(kind, if kind is .Added { 0 } else { n }, n, l))
+    }
+    if n > 0 { f.hunks.push(Hunk { from: 0, to: n, hidden: 0, about: "" }) }
+    finish(mut f)
+    f
+}
+
+/// Shows the lines before hunk `at` that the diff left out, or those after the last when `at` is the number of hunks.
+/// `text` is the file as it is now.
+pub fn FileDiff.reveal(mut f: FileDiff, at: u64, text: str) {
+    if at > f.hunks.len() || f.hunks.is_empty() { return }
+    let all = lines_of(text)
+    let more: Vec<Line> = []
+    if at == f.hunks.len() {
+        if !f.tail { return }
+        let (old, new) = after_hunk(f, at - 1)
+        for n in new..std.num.max(all.len() + 1, new) { more.push(Line { extra: true, ..line_of(.Same, old + n - new, n, all[n - 1]) }) }
+        f.tail = false
+        f.lines.append_move(move more)
+        f.hunks[at - 1].to = f.lines.len()
+    } else {
+        let h = f.hunks[at].clone()
+        if h.hidden == 0 { return }
+        let (old, new) = if at == 0 { (1u64, 1u64) } else { after_hunk(f, at - 1) }
+        for n in new..new + h.hidden {
+            // The file was changed since the diff was read. The next reading puts it right.
+            if n > all.len() { return }
+            more.push(Line { extra: true, ..line_of(.Same, old + n - new, n, all[n - 1]) })
+        }
+        let k = more.len()
+        let lines: Vec<Line> = []
+        for l in move std.mem.replace(mut f.lines, []) {
+            if lines.len() == h.from { lines.append_move(std.mem.replace(mut more, [])) }
+            lines.push(move l)
+        }
+        f.lines = lines
+        f.hunks[at].hidden = 0
+        f.hunks[at].about = ""
+        for i in at..f.hunks.len() {
+            f.hunks[i].to += k
+            if i > at { f.hunks[i].from += k }
+        }
+    }
+    finish(mut f)
+    f.settle(text)
+}
+
+/// Made by a tool and not meant to be read line by line.
+pub fn is_generated(path: str) -> bool {
+    let name = name_of(path)
+    for x in ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "Cargo.lock", "composer.lock", "Gemfile.lock", "poetry.lock", "uv.lock", "go.sum", "flake.lock", "package.lock"] { if name == x { return true } }
+    for x in [".min.js", ".min.css", ".map", ".snap", ".generated.ts", ".gen.ts", ".pb.go", ".d.ts.map"] { if name.ends_with(x) { return true } }
+    let in_root = "/$path"
+    in_root.contains("/dist/") || in_root.contains("/__snapshots__/") || in_root.contains("/__generated__/") || in_root.contains("/node_modules/")
+}
+
+pub fn name_of(path: str) -> str {
+    let n = std.text.rfind(path, "/") ?? return path.clone()
+    path[n + 1..].clone()
+}
+/// The folder, without a slash at its end; "" for the top.
+pub fn dir_of(path: str) -> str {
+    let n = std.text.rfind(path, "/") ?? return ""
+    path[0..n].clone()
+}
+
+// Reading
+
+priv fn read_hunk(mut f: FileDiff, rows: Vec<str>, at: u64) -> u64 {
+    let (old, old_n, new, new_n, about) = hunk_header(rows[at])
+    let (o, n) = (old, new)
+    let (o_end, n_end) = (old + old_n, new + new_n)
+    let (_, before) = if f.hunks.is_empty() { (1u64, 1u64) } else { after_hunk(f, f.hunks.len() - 1) }
+    let h = Hunk { from: f.lines.len(), to: 0, hidden: 0, about }
+    // An empty side is numbered by the line before it.
+    let first = if new_n == 0 { new + 1 } else { new }
+    if first > before && !(f.status is .Deleted) { h.hidden = first - before }
+    let i = at + 1
+    while i < rows.len() && (o < o_end || n < n_end || rows[i].starts_with("\\")) {
+        let r = rows[i]
+        i += 1
+        if r.starts_with("\\") { continue }
+        let words = if r.is_empty() { "" } else { r[1..].clone() }
+        if r.starts_with("+") {
+            f.lines.push(line_of(.Added, 0, n, words))
+            f.added += 1
+            n += 1
+        } else if r.starts_with("-") {
+            f.lines.push(line_of(.Gone, o, 0, words))
+            f.gone += 1
+            o += 1
+        } else {
+            f.lines.push(line_of(.Same, o, n, words))
+            o += 1
+            n += 1
+        }
+    }
+    h.to = f.lines.len()
+    f.hunks.push(h)
+    i
+}
+
+/// The numbers in the old and the new file of the line that follows hunk `at`.
+priv fn after_hunk(f: FileDiff, at: u64) -> (u64, u64) {
+    let (old, new) = (0u64, 0u64)
+    for i in f.hunks[at].from..f.hunks[at].to {
+        old = std.num.max(old, f.lines[i].old)
+        new = std.num.max(new, f.lines[i].new)
+    }
+    if new == 0 { new = f.hunks[at].hidden + (if at > 0 { after_hunk(f, at - 1).1 - 1 } else { 0 }) }
+    if old == 0 { old = f.hunks[at].hidden + (if at > 0 { after_hunk(f, at - 1).0 - 1 } else { 0 }) }
+    (old + 1, new + 1)
+}
+
+/// "@@ -12,7 +12,9 @@ fn main()" as its four numbers and its words.
+priv fn hunk_header(row: str) -> (u64, u64, u64, u64, str) {
+    let end = row.find_from(" @@", 3) ?? row.len()
+    let sides = row[3..end].clone().split(" ")
+    let (a, an) = span_in(if sides.len() > 0 { sides[0] } else { "" })
+    let (b, bn) = span_in(if sides.len() > 1 { sides[1] } else { "" })
+    let about = if end + 3 < row.len() { row[end + 3..].clone().trim() } else { "" }
+    // Git gives no more than 80 letters of it.
+    if about.len() >= 78 { about.push("…") }
+    (a, an, b, bn, about)
+}
+priv fn span_in(s: str) -> (u64, u64) {
+    if s.len() < 2 { return (0, 0) }
+    let parts = s[1..].clone().split(",")
+    (std.num.parse_u64(parts[0]) ?? 0, if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? 0 } else { 1 })
+}
+
+/// "diff --git a/x b/x": both halves are the same but for a rename, which has lines of its own.
+priv fn path_in_header(row: str) -> str {
+    let rest = row[11..].clone()
+    let half = rest.floor_char_boundary(rest.len() / 2)
+    if half < 3 { return rest }
+    if rest.starts_with("\"") {
+        let name = unquote(rest[0..half].clone())
+        return if name.starts_with("a/") { name[2..].clone() } else { name }
+    }
+    rest[2..half].clone()
+}
+priv fn before_tab(s: str) -> str {
+    let n = s.find("\t") ?? return s.clone()
+    s[0..n].clone()
+}
+/// Git puts names with quotes, tabs or backslashes in them between quotes.
+priv fn unquote(s: str) -> str {
+    if s.len() < 2 || !s.starts_with("\"") || !s.ends_with("\"") { return s.clone() }
+    let out = ""
+    let parts = s[1..s.len() - 1].clone().split("\\")
+    out.push(parts[0])
+    let i: u64 = 1
+    while i < parts.len() {
+        let p = parts[i]
+        if p.is_empty() {
+            // Two of them stand for one, and what follows is meant as it is.
+            out.push("\\")
+            if i + 1 < parts.len() { out.push(parts[i + 1]) }
+            i += 2
+            continue
+        }
+        if p.starts_with("t") { out.push("\t") } else if p.starts_with("n") { out.push("\n") } else if p.starts_with("\"") { out.push("\"") }
+        out.push(p[1..].clone())
+        i += 1
+    }
+    out
+}
+
+priv fn lines_of(text: str) -> Vec<str> {
+    if text.is_empty() { return [] }
+    let all = text.split("\n")
+    if text.ends_with("\n") { let _ = all.pop() ?? "" }
+    all
+}
+
+priv fn line_of(kind: Kind, old: u64, new: u64, raw: str) -> Line {
+    let t = if raw.ends_with("\r") { raw[0..raw.len() - 1].clone() } else { raw.clone() }
+    let cols = width(t)
+    if cols > COLS_MOST {
+        t = "${t[0..byte_at(t, COLS_MOST)]} …"
+        cols = COLS_MOST + 2
+    }
+    Line { kind, old, new, text: t, cols }
+}
+/// A tab goes to the next column that this divides.
+priv const TAB: u64 = 4
+/// How far the letter that begins with `c` goes from column `col`.
+pub fn step(c: u8, col: u64) -> u64 { if c == '\t' { TAB - col % TAB } else if c & 0xc0 == 0x80 { 0 } else { 1 } }
+
+/// How many columns a line takes.
+pub fn width(s: str) -> u64 { between_cols(s, 0, s.len()) }
+/// How many columns there are from byte `a` of a line to byte `b`.
+pub fn between_cols(s: str, a: u64, b: u64) -> u64 {
+    let (col, from) = (0u64, 0u64)
+    for i in 0..std.num.min(b, s.len()) {
+        if i == a { from = col }
+        col += step(s.byte(i), col)
+    }
+    if a >= b { 0 } else { col - from }
+}
+/// The byte of a line that stands `more` columns after byte `a`.
+pub fn byte_at(s: str, more: u64, a: u64 = 0) -> u64 {
+    let (col, from) = (0u64, 0u64)
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if i == a { from = col }
+        if i >= a && c & 0xc0 != 0x80 && col + step(c, col) > from + more { return i }
+        col += step(c, col)
+    }
+    s.len()
+}
+
+priv fn print_of(rows: Vec<str>, from: u64, to: u64) -> u64 {
+    let h = std.hash.Xxh64.new(0)
+    for i in from..to {
+        // It names the blobs, and an unchanged diff can have a new one.
+        if rows[i].starts_with("index ") { continue }
+        h.update(std.bytes.of_str(rows[i]))
+        h.update(std.bytes.of_str("\n"))
+    }
+    h.finish()
+}
+
+// What drawing needs
+
+/// Finds the sides of a merge in lines that Git has marked, and tells them apart from the mark for it in a text about Git: there
+/// all three marks follow on each other.
+priv fn find_clashes(mut f: FileDiff) {
+    f.clashes = false
+    let n = f.lines.len()
+    let i: u64 = 0
+    while i < n {
+        if f.lines[i].clash != .No { f.lines[i].clash = .No }
+        if !f.lines[i].text.starts_with("<<<<<<< ") {
+            i += 1
+            continue
+        }
+        let mid = i + 1
+        while mid < n && f.lines[mid].text != "=======" && !f.lines[mid].text.starts_with("<<<<<<< ") { mid += 1 }
+        let end = mid + 1
+        while end < n && !f.lines[end].text.starts_with(">>>>>>> ") && !f.lines[end].text.starts_with("<<<<<<< ") { end += 1 }
+        if end >= n || f.lines[mid].text != "=======" || !f.lines[end].text.starts_with(">>>>>>> ") {
+            i += 1
+            continue
+        }
+        // With `diff3` the lines that both began from stand between the two.
+        let base = false
+        for k in i..end + 1 {
+            if k > i && k < mid && f.lines[k].text.starts_with("||||||| ") { base = true }
+            f.lines[k].clash = if k == i || k == mid || k == end || base && k < mid { .Mark } else if k < mid { .Ours } else { .Theirs }
+        }
+        f.clashes = true
+        i = end + 1
+    }
+}
+
+priv fn finish(mut f: FileDiff) {
+    colour(mut f)
+    find_clashes(mut f)
+    pair(mut f)
+}
+
+priv fn language(path: str) -> str {
+    let name = name_of(path)
+    if name == "Dockerfile" || name == "Makefile" || name.starts_with(".env") { return "sh" }
+    let n = std.text.rfind(name, ".") ?? return "generic"
+    let end = name[n + 1..].clone()
+    match end {
+        "txt" | "log" | "csv" | "svg" => ""
+        "md" | "mdx" | "markdown" => codeblood.tint.MARKDOWN.clone()
+        "css" | "scss" | "less" | "php" | "go" | "java" | "rb" | "lua" | "html" | "vue" | "conf" | "ini" | "xml" | "cs" | "dart" => "generic"
+        _ => end.clone()
+    }
+}
+
+/// The old and the new side are each read on their own, so that a comment opened on one doesn't colour the other.
+priv fn colour(mut f: FileDiff) {
+    let lang = language(f.path)
+    let own = f.hunks.len() == 1 && f.lines.len() > 0 && !f.tail && f.lines.all({ l => l.kind is .Same })
+    f.states = []
+    let spans: Vec<syntax.Span> = []
+    for h in 0..f.hunks.len() {
+        let top = f.hunks[h].hidden == 0 && h == 0
+        let (was, now) = (codeblood.tint.start(lang, top), codeblood.tint.start(lang, top))
+        for i in f.hunks[h].from..f.hunks[h].to {
+            f.colour_line(i, mut was, mut now, mut spans)
+            if own { f.states.push(now.clone()) }
+        }
+    }
+}
+
+/// Whether a part of it begins further down in the file, so that it may begin in the middle of something.
+pub fn FileDiff.begins_late(f: FileDiff) -> bool { f.hunks.any({ h => h.hidden > 0 }) && !language(f.path).is_empty() }
+
+/// Colours it anew with `text`, the new file. What the diff leaves out is the same in both files, so this one text is enough.
+pub fn FileDiff.settle(mut f: FileDiff, text: str) {
+    // Most files have nothing that goes on over several lines.
+    if !["/*", "`", "\"\"\"", "'''", "<!--", "<<", "~~~"].any({ x => text.contains(x) }) && !text.starts_with("---") { return }
+    let all = lines_of(text)
+    let lang = language(f.path)
+    let (was, now) = (codeblood.tint.start(lang, true), codeblood.tint.start(lang, true))
+    let next: u64 = 1
+    let spans: Vec<syntax.Span> = []
+    for h in f.hunks {
+        let same = was == now
+        for n in next..next + h.hidden {
+            if n > all.len() { return }
+            if !same { was.line(all[n - 1], mut spans) }
+            now.line(all[n - 1], mut spans)
+        }
+        if same { was = now.clone() }
+        next += h.hidden
+        for i in h.from..h.to {
+            f.colour_line(i, mut was, mut now, mut spans)
+            if f.lines[i].new > 0 { next = f.lines[i].new + 1 }
+        }
+    }
+}
+priv fn FileDiff.colour_line(mut f: FileDiff, i: u64, mut was: codeblood.tint.Tint, mut now: codeblood.tint.Tint, mut spans: Vec<syntax.Span>) {
+    let t = f.lines[i].text.clone()
+    match f.lines[i].kind {
+        .Gone => was.line(t, mut spans)
+        .Added => now.line(t, mut spans)
+        .Same => {
+            let one = was == now
+            if !one { was.line(t, mut spans) }
+            now.line(t, mut spans)
+            if one { was = now.clone() }
+        }
+    }
+    f.lines[i].runs = runs_of(spans)
+}
+
+priv fn runs_of(spans: Vec<syntax.Span>) -> Vec<Run> {
+    let runs: Vec<Run> = []
+    for s in spans {
+        let last = runs.len()
+        if last > 0 && (runs[last - 1].tone == s.tone || s.tone is .Space) { runs[last - 1].end = s.end.to_u32() } else { runs.push(Run { end: s.end.to_u32(), tone: s.tone }) }
+    }
+    runs
+}
+
+/// Within a change, the first removed line belongs to the first added one, and so on.
+priv fn pair(mut f: FileDiff) {
+    for l in 0..f.lines.len() { f.lines[l].mate = NONE }
+    for h in 0..f.hunks.len() {
+        let (i, end) = (f.hunks[h].from, f.hunks[h].to)
+        while i < end {
+            if !(f.lines[i].kind is .Gone) {
+                i += 1
+                continue
+            }
+            let a = i
+            while i < end && f.lines[i].kind is .Gone { i += 1 }
+            let b = i
+            while i < end && f.lines[i].kind is .Added { i += 1 }
+            for k in 0..std.num.min(b - a, i - b) {
+                let (x, y) = (f.lines[a + k].text.clone(), f.lines[b + k].text.clone())
+                let (from, x_to, y_to) = differs(x, y)
+                f.lines[a + k].mate = b + k
+                f.lines[b + k].mate = a + k
+                f.lines[a + k].from = from
+                f.lines[a + k].to = x_to
+                f.lines[b + k].from = from
+                f.lines[b + k].to = y_to
+            }
+        }
+    }
+}
+
+/// Where two lines begin to differ, and where that ends in each, in whole words. Nothing when they have too little in common
+/// for it to help.
+priv fn differs(a: str, b: str) -> (u64, u64, u64) {
+    let least = std.num.min(a.len(), b.len())
+    let from: u64 = 0
+    while from < least && a.byte(from) == b.byte(from) { from += 1 }
+    let back: u64 = 0
+    while back < least - from && a.byte(a.len() - 1 - back) == b.byte(b.len() - 1 - back) { back += 1 }
+    // Out to the edges of the words.
+    while from > 0 && (is_word(a, from - 1) && (is_word(a, from) || is_word(b, from)) || !a.is_char_boundary(from)) { from -= 1 }
+    while back > 0 && (is_word(a, a.len() - back) && (ends_word(a, a.len() - back) || ends_word(b, b.len() - back)) || !a.is_char_boundary(a.len() - back)) { back -= 1 }
+    let same = std.text.trim(a[0..from]).len() + std.text.trim(a[a.len() - back..]).len()
+    if same * 4 < std.num.max(std.text.trim(a).len(), std.text.trim(b).len()) { return (0, 0, 0) }
+    (from, a.len() - back, b.len() - back)
+}
+priv fn ends_word(s: str, end: u64) -> bool { end > 0 && is_word(s, end - 1) }
+priv fn is_word(s: str, i: u64) -> bool {
+    if i >= s.len() { return false }
+    let c = s.byte(i)
+    c >= 128 || c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}

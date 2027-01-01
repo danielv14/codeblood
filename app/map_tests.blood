@@ -1,0 +1,79 @@
+namespace codeblood
+
+/// A file of `rows` lines in a wide pane. Every tenth has the name `lane` in it.
+priv fn long_file(rows: u64) -> State {
+    let s = State { project: "/r", w: 1400.0, h: 900.0 }
+    let body = ""
+    for n in 0..rows { body.push(if n % 10 == 0 { "  let lane = $n\n" } else { "  other;\n" }) }
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "a.ts" }, keep: true })
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "a.ts", asked: 9, text: .Some(body), exact: true }))
+    s
+}
+priv fn seen(s: State) -> View { if s.here() is .Some(i) { s.views[i].clone() } else { View { id: 0, goal: Goal { root: "" } } } }
+priv fn small(s: State) -> Mini { s.map_of(seen(s)) ?? Mini { left: 0.0, top: 0.0, w: 0.0, h: 0.0, row: 1.0, letter: 1.0, roll: 0.0, from: 0.0, long: 0.0, pull: 0.0 } }
+priv fn press_at(mut s: State, x: f32, y: f32, clicks: u32 = 1) { hear(mut s, .Press { view: seen(s).id, x, y, clicks, follow: false, keep: false }) }
+
+test "a file has a map, and a review, a narrow pane and one who doesn't want it have none" {
+    let s = long_file(300)
+    let v = seen(s)
+    assert s.map_w(v) > 0.0 && s.columns(v).room < v.w - s.columns(v).code - s.map_w(v)
+    assert s.map_w(View { w: 300.0, ..v.clone() }) == 0.0
+    assert s.map_w(View { goal: Goal { root: "/r" }, ..v.clone() }) == 0.0
+    hear(mut s, .SetLook(codeblood.look.Look { map: false, ..s.look.clone() }))
+    assert s.map_w(seen(s)) == 0.0
+}
+
+test "the map tells every place where the same stands, also those out of sight" {
+    let s = long_file(300)
+    assert s.same_spots(seen(s)).is_empty()
+    let k = s.columns(seen(s))
+    press_at(mut s, k.code + s.cell * 7.0, s.row() * 2.5, 2)
+    let all = s.same_spots(seen(s))
+    assert all.len() == 30
+    // Under the two rows with the name of the file.
+    assert all[1] == Spot { row: 12, col: 6, cols: 4 }
+}
+
+test "a press on the map goes there, and the part in sight follows the pointer" {
+    for rows in [100u64, 3000] {
+        let s = long_file(rows)
+        let m = small(s)
+        press_at(mut s, m.left + 9.0, m.top + 150.0)
+        let line = (m.roll + 150.0) / m.row
+        let mid = (seen(s).top + (seen(s).h - m.top) * 0.5) / s.row()
+        assert std.f32.abs(line - mid) < 1.0
+        // Then it is held where it was taken, however far the map itself rolls meanwhile.
+        let was = small(s).from
+        hear(mut s, .Sweep { view: seen(s).id, x: m.left, y: m.top + 190.0 })
+        assert std.f32.abs(small(s).from - was - 40.0) < 1.0
+        hear(mut s, .Release)
+        assert s.sweep.is_none()
+    }
+}
+
+test "at the end of a long file the map shows its last lines" {
+    let s = long_file(3000)
+    hear(mut s, .Scroll { view: seen(s).id, dy: 1.0e9 })
+    let m = small(s)
+    assert m.roll > 0.0 && std.f32.abs(m.from + m.long - m.h) < 1.0
+    assert 3000.0 * m.row - m.roll < m.h
+}
+
+test "the other button hides the map" {
+    let s = long_file(100)
+    hear(mut s, .Menu { view: seen(s).id, x: small(s).left + 5.0, y: 200.0 })
+    hear(mut s, .MenuTake(0))
+    assert !s.look.map && s.map_of(seen(s)).is_none()
+}
+
+test "the strip of a file begins under its name, and a press on a mark goes to its row" {
+    let s = long_file(3000)
+    let v = seen(s)
+    assert s.strip_y(v, 2) == s.row() * 2.0 && s.strip_y(v, 0) == s.row() * 2.0
+    let y = s.strip_y(v, 1502)
+    press_at(mut s, v.w - 3.0, y)
+    let head = s.row() * 2.0
+    assert std.f32.abs(1502.0 * s.row() - seen(s).top - head - (v.h - head) * 0.5) < 2.0
+    // A review has no name that stays there, so its strip is as high as the pane.
+    assert View { goal: Goal { root: "/r" }, ..v.clone() }.strip_rows() == 0
+}

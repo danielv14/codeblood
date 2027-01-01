@@ -1,0 +1,751 @@
+/// Which files of a repository use which, now and before a change. From that `plan` makes a picture of how the code is built:
+/// folders in rows, each above those that it uses, so that what goes the other way stands out.
+///
+/// What a file uses is read from its imports. Blood has none, so there the names tell.
+namespace codeblood.graph
+
+/// How a file or a link stands to what it is compared with.
+@derive(Copy, Eq, Show)
+pub enum Stand { Same, Came, Went, Edited, Moved }
+
+/// `old`: what it was called before it was moved.
+@derive(Eq, Show)
+pub struct File { pub path: str, pub is_test: bool = false, pub stand: Stand = .Same, pub old: str = "" }
+
+/// The file `from` uses the file `to`, both by their places in `Graph.files`, and says so first on `line`.
+@derive(Copy, Eq, Show)
+pub struct Link { pub from: u64, pub to: u64, pub line: u64, pub stand: Stand = .Same, pub by: By = .Way }
+/// How an import names its file: by the way there from its own, by a name that says where the file lies wherever it is used, by a package and the place in that,
+/// whose folder has a path of so many bytes, or by what the file calls itself, which says nothing of where it lies.
+@derive(Copy, Eq, Show)
+pub enum By { Way, Name, Pack(u64), Own }
+
+@derive(Eq)
+pub struct Graph {
+    /// In the order of their paths.
+    pub files: Vec<File> = []
+    pub links: Vec<Link> = []
+    /// How many changed files aren't code, or are in a language whose imports aren't read.
+    pub others: u64 = 0
+    /// How many imports of its own files couldn't be followed, and what the first of them says.
+    pub lost: u64 = 0
+    pub lost_as: str = ""
+    /// The new links that go against the flow, at whichever level that is.
+    pub slips: Vec<Slip> = []
+    /// Of a commit: its words.
+    pub about: str = ""
+    /// What it is compared with, as `Review.against`, and that review's `sign`.
+    pub against: str = ""
+    pub sign: u64 = 0
+}
+
+/// Of a file: none.
+pub const NONE: u64 = 0xffff_ffff
+
+/// A file that was changed, and what it was called before when that was something else.
+@derive(Eq, Show)
+pub struct Change { pub path: str, pub stand: Stand, pub old: str = "" }
+
+/// A line that tells what its file uses.
+@derive(Eq, Show)
+pub struct Row { pub path: str, pub line: u64, pub code: str }
+
+@derive(Copy, Eq, Show)
+enum Tongue { Script, Python, C, Blood }
+fn tongue(path: str) -> Option<Tongue> {
+    let name = codeblood.patch.name_of(path)
+    let end = name[(std.text.rfind(name, ".") ?? return .None)..].clone()
+    for (t, ends) in TONGUES { for e in ends.split(" ") { if e == end { return .Some(t) } } }
+    .None
+}
+const TONGUES: [(Tongue, str); 4] = [(.Script, ".ts .tsx .js .jsx .mjs .cjs .mts .cts .vue .svelte"), (.Python, ".py .pyi"), (.C, ".c .h .cc .cpp .cxx .hh .hpp .m .mm"), (.Blood, ".blood")]
+/// What `git grep` finds the lines by.
+priv fn Tongue.pattern(t: Tongue) -> str {
+    match t {
+        .Script => "(from|import|require)[[:space:]]*\\(?[[:space:]]*['\"]"
+        .Python => "^[[:space:]]*(from[[:space:]]+[.A-Za-z0-9_]+[[:space:]]+import|import[[:space:]]+[A-Za-z_])"
+        .C => "^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*\""
+        .Blood => "[A-Za-z]"
+    }
+}
+
+/// The code of a worktree or a commit, and what `base` changed in it. None when that still has the sign `known`.
+pub fn read(root: str, base: codeblood.repo.Base, known: u64 = 0) -> Option<Graph> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let r = codeblood.repo.read(root, base, known) ?? return .None
+    let commit = !r.to.is_empty() && r.to != codeblood.repo.INDEX
+    let now = if commit { codeblood.repo.listed(root, ["ls-tree", "-r", "--name-only", "-z", r.to.clone()]) } else if r.to == codeblood.repo.INDEX { codeblood.repo.names(root) } else { codeblood.repo.names_there(root) }
+    let changes = [match f.status {
+        .Added => Change { path: f.path.clone(), stand: .Came }
+        .Deleted => Change { path: f.path.clone(), stand: .Went }
+        .Modified => Change { path: f.path.clone(), stand: .Edited }
+        .Renamed(old) => Change { path: f.path.clone(), stand: .Moved, old: old.clone() }
+    } for f in r.files]
+    if r.to.is_empty() { changes = paired(changes, r.files) }
+    let old = [if f.old.is_empty() { f.path.clone() } else { f.old.clone() } for f in changes if !(f.stand is .Came)]
+    let rows = rows_of(root, r.to, [], now)
+    let changed: std.Set<str> = std.Set.new()
+    for f in changes { let _ = changed.insert(f.path.clone()) }
+    // Of all the rest the lines are the same before and after.
+    let was = [x.clone() for x in rows if !changed.contains(x.path)]
+    if !old.is_empty() && !r.is_unborn() { was.append_move(rows_of(root, r.from, old, old)) }
+    let out = of_rows(now, rows, was, changes)
+    out.against = r.against.clone()
+    out.sign = r.sign
+    if base is .Commit(id) { out.about = (codeblood.repo.listed(root, ["log", "-1", "--format=%s%x00", id.clone()]).get_cloned(0) ?? "").trim() }
+    out.slips = slips(out)
+    .Some(out)
+}
+
+/// Git sees no move to a file that it has not been told of. One that went and one that came are the same when they have the same name and at least half of the lines.
+fn paired(changes: Vec<Change>, files: Vec<codeblood.patch.FileDiff>) -> Vec<Change> {
+    let went: Map<str, Vec<u64>> = Map.new()
+    for i in 0..changes.len() { if changes[i].stand is .Went && !files[i].lines.is_empty() {
+        let name = codeblood.patch.name_of(changes[i].path)
+        let at = went.lookup(name) ?? []
+        at.push(i)
+        went.insert(name, at)
+    } }
+    let (out, taken) = (changes.clone(), Set.new<u64>())
+    for i in 0..changes.len() { if changes[i].stand is .Came {
+        let here = went.lookup(codeblood.patch.name_of(changes[i].path)) ?? continue
+        let (best, most): (u64, u64) = (codeblood.patch.NONE, 0)
+        for j in here { if !taken.contains(j) {
+            let same = alike(files[j], files[i])
+            if same > most && same * 2 >= std.num.max(files[i].lines.len(), files[j].lines.len()) {
+                best = j
+                most = same
+            }
+        } }
+        if best == codeblood.patch.NONE { continue }
+        let _ = taken.insert(best)
+        out[i] = Change { path: changes[i].path.clone(), stand: .Moved, old: changes[best].path.clone() }
+    } }
+    [out[i].clone() for i in 0..out.len() if !taken.contains(i)]
+}
+/// How many lines of `a` are in `b` too.
+priv fn alike(a: codeblood.patch.FileDiff, b: codeblood.patch.FileDiff) -> u64 {
+    let (left, out): (Map<str, u64>, u64) = (Map.new(), 0)
+    for l in a.lines { left.insert(l.text.clone(), (left.lookup(l.text) ?? 0) + 1) }
+    for l in b.lines {
+        let n = left.lookup(l.text) ?? 0
+        if n == 0 { continue }
+        out += 1
+        left.insert(l.text.clone(), n - 1)
+    }
+    out
+}
+
+/// `only`: these files, or all when there are none. `names`: to know which languages there are.
+priv fn rows_of(root: str, at: str, only: Vec<str>, names: Vec<str>) -> Vec<Row> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let out: Vec<Row> = []
+    for (t, ends) in TONGUES {
+        let own = [p.clone() for p in only if tongue(p) == .Some(t)]
+        if t is .Script {
+            // All of their lines, since what they say of an import can stand on many.
+            let told = [":(literal)$p" for p in only if is_told(p)]
+            if only.is_empty() && names.any({ p => tongue(p) == .Some(t) }) { told = ["*package.json", "*tsconfig*.json", "*jsconfig*.json", ":(exclude,glob)**/node_modules/**"] }
+            if !told.is_empty() { found(mut out, root, at, "[^[:space:]]", told) }
+        }
+        if !names.any({ p => tongue(p) == .Some(t) }) { continue }
+        found(mut out, root, at, t.pattern(), if only.is_empty() { ["*$e" for e in ends.split(" ")] } else { [":(literal)$p" for p in own] })
+    }
+    out
+}
+/// Whether a file tells where the imports of others lead.
+priv fn is_told(path: str) -> bool { !"/$path".contains("/node_modules/") && (path.ends_with("package.json") || path.ends_with(".json") && (path.contains("tsconfig") || path.contains("jsconfig"))) }
+priv fn found(mut out: Vec<Row>, root: str, at: str, pattern: str, places: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let index = at == codeblood.repo.INDEX
+    let args: Vec<str> = ["-E"]
+    if at.is_empty() { args.push("--untracked") } else if index { args.push("--cached") }
+    args.push("-e")
+    args.push(pattern.clone())
+    if !at.is_empty() && !index { args.push(at.clone()) }
+    args.push("--")
+    args.append_cloned(places)
+    for l in (codeblood.repo.grep(root, args) ?? return).split("\n") {
+        let p = l.split("\0")
+        if p.len() < 3 { continue }
+        let path = if !at.is_empty() && p[0].starts_with("$at:") { p[0][at.len() + 1..].clone() } else { p[0].clone() }
+        out.push(Row { path, line: std.num.parse_u64(p[1]) ?? 1, code: p[2].clone() })
+    }
+}
+
+/// `rows` of the files as they are in `now`, and `was` of those that were there before `changes`.
+pub fn of_rows(now: Vec<str>, rows: Vec<Row>, was: Vec<Row>, changes: Vec<Change>) -> Graph {
+    let out = Graph {}
+    let stands: Map<str, Stand> = Map.new()
+    let olds: Map<str, str> = Map.new()
+    let paths = [p.clone() for p in now if is_code(p)]
+    for f in changes {
+        if !is_code(f.path) { out.others += 1 }
+        stands.insert(f.path.clone(), f.stand)
+        olds.insert(f.path.clone(), f.old.clone())
+        if f.stand is .Went && is_code(f.path) && !paths.contains(f.path) { paths.push(f.path.clone()) }
+    }
+    paths.sort()
+    let (known, before): (Map<str, u64>, Map<str, u64>) = (Map.new(), Map.new())
+    for i in 0..paths.len() {
+        let stand = stands.lookup(paths[i]) ?? .Same
+        out.files.push(File { path: paths[i].clone(), is_test: codeblood.order.kind_by(paths[i]) is .Tests, stand, old: olds.lookup(paths[i]) ?? "" })
+        if !(stand is .Went) { known.insert(paths[i].clone(), i) }
+        if !(stand is .Came) { before.insert(paths[i].clone(), i) }
+    }
+    let lost = Lost {}
+    // What is there but isn't drawn, such as types and what is generated, was found all the same.
+    let others: Map<str, u64> = Map.new()
+    for p in now { if !is_code(p) { others.insert(p.clone(), 0) } }
+    out.links = linked(rows, known, others, mut lost)
+    out.lost = lost.n
+    out.lost_as = lost.such.clone()
+    if changes.is_empty() { return out }
+    // A file that got another name is the same one, and so are the links to it.
+    for f in changes { if !f.old.is_empty() { if known.lookup(f.path) is .Some(i) {
+        let _ = before.remove(f.path)
+        before.insert(f.old.clone(), i)
+    } } }
+    let old = linked(was, before, Map.new(), mut lost)
+    let (here, there): (std.Set<u64>, std.Set<u64>) = (std.Set.new(), std.Set.new())
+    for l in out.links { let _ = here.insert(l.from * (NONE + 1) + l.to) }
+    for l in old { let _ = there.insert(l.from * (NONE + 1) + l.to) }
+    for l in mut out.links { if !there.contains(l.from * (NONE + 1) + l.to) { l.stand = .Came } }
+    for l in old { if !here.contains(l.from * (NONE + 1) + l.to) { out.links.push(Link { stand: .Went, ..l }) } }
+    out
+}
+/// What lies in a folder such as `.github` serves the tools around the code.
+fn is_code(path: str) -> bool { tongue(path).is_some() && !path.starts_with(".") && !path.contains("/.") && !codeblood.patch.is_generated(path) && !path.ends_with(".d.ts") && !path.ends_with(".min.js") }
+
+/// Imports that lead into the repository, but not to a file that is known: how many, and what the first of them says.
+struct Lost { n: u64 = 0, such: str = "" }
+priv fn Lost.take(mut x: Lost, said: str) {
+    x.n += 1
+    if x.such.is_empty() { x.such = said.clone() }
+}
+/// Each pair of files once.
+priv fn linked(rows: Vec<Row>, known: Map<str, u64>, others: Map<str, u64>, mut lost: Lost) -> Vec<Link> {
+    let out: Vec<Link> = []
+    let seen: std.Set<u64> = std.Set.new()
+    let names = names_made(rows, known)
+    let (packs, stems, shorts) = (packages(rows), stems_of(known), shorts_of(rows))
+    // Which namespaces a file speaks of. A method is only taken for one of theirs, since many have one of the same name.
+    let (none, kin): (std.Set<str>, std.Set<str>) = (std.Set.new(), std.Set.new())
+    for r in rows { if r.path.ends_with(".blood") { for f in names.told(r, none) { if names.homes.lookup(f) is .Some(space) { let _ = kin.insert("${r.path} $space") } } } }
+    for r in rows {
+        let from = known.lookup(r.path) ?? continue
+        let found = match tongue(r.path) ?? continue {
+            .Script => told_script(r, known, others, packs, stems, shorts, mut lost)
+            .Python => [(i, if r.code.trim().starts_with("from .") { By.Way } else { By.Name }) for i in told_python(r, known)]
+            .C => told_c(r, known)
+            .Blood => [(i, By.Own) for i in names.told(r, kin)]
+        }
+        for (to, by) in found { if to != from && seen.insert(from * (NONE + 1) + to) { out.push(Link { from, to, line: r.line, by }) } }
+    }
+    out
+}
+
+// From what an import says to the file that it means
+
+/// `dir` and what comes after it, with "." and ".." done away with. None when it leads out of the repository.
+pub fn joined(dir: str, more: str) -> Option<str> {
+    let out: Vec<str> = if dir.is_empty() { [] } else { dir.split("/") }
+    for p in more.split("/") {
+        if p.is_empty() || p == "." { continue }
+        if p == ".." { if out.is_empty() { return .None } else { out.truncate(out.len() - 1) } } else { out.push(p.clone()) }
+    }
+    .Some(std.text.join(out, "/"))
+}
+/// A folder and all that it lies in, the nearest first and "" last.
+priv fn above(dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = dir.clone()
+    while !at.is_empty() {
+        out.push(at.clone())
+        at = codeblood.patch.dir_of(at)
+    }
+    out.push("")
+    out
+}
+priv fn in_dir(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
+
+priv fn script_file(at: str, known: Map<str, u64>) -> Option<u64> {
+    if known.lookup(at) is .Some(i) { return .Some(i) }
+    // What is imported may be called as it is after it was built.
+    for (built, source) in [(".js", ".ts"), (".js", ".tsx"), (".jsx", ".tsx"), (".mjs", ".mts"), (".cjs", ".cts")] { if at.ends_with(built) { if known.lookup("${at[..at.len() - built.len()]}$source") is .Some(i) { return .Some(i) } } }
+    for e in [".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".vue", ".svelte"] { if known.lookup("$at$e") is .Some(i) { return .Some(i) } }
+    for e in ["index.ts", "index.tsx", "index.js", "index.jsx", "index.mjs"] { if known.lookup(in_dir(at, e)) is .Some(i) { return .Some(i) } }
+    .None
+}
+/// Whether a path ends as a file that can be imported for its code, and not as a picture or a style.
+priv fn script_end(path: str) -> bool { [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx"].any({ e => path.ends_with(e) }) }
+
+/// A package of the repository itself. `ways`: which file it gives for what is asked of it, as its package.json says, with "" for the package alone.
+struct Pack { dir: str, ways: Vec<(str, str)> = [] }
+/// By name.
+priv fn packages(rows: Vec<Row>) -> Map<str, Pack> {
+    let out: Map<str, Pack> = Map.new()
+    let (at, name, pack, part): (str, str, Pack, str) = ("", "", Pack { dir: "" }, "")
+    for r in rows {
+        if codeblood.patch.name_of(r.path) != "package.json" { continue }
+        if r.path != at {
+            if !name.is_empty() && !out.contains(name) { out.insert(name.clone(), pack) }
+            at = r.path.clone()
+            name = ""
+            part = ""
+            pack = Pack { dir: codeblood.patch.dir_of(r.path) }
+        }
+        // `"key": "value"`, or `"key": {`, as often as it stands on the line.
+        let p = r.code.split("\"")
+        for k in 0..p.len() {
+            if k % 2 == 0 || k + 1 >= p.len() || !p[k + 1].trim().starts_with(":") { continue }
+            let (key, rest) = (p[k].clone(), p[k + 1].trim())
+            let value = if rest == ":" && k + 2 < p.len() { p[k + 2].clone() } else { "" }
+            if key == "name" {
+                if name.is_empty() { name = value }
+                continue
+            }
+            if key.starts_with(".") { part = if key.starts_with("./") { key[2..].clone() } else { "" } }
+            // What stands under one of `imports` is not for others.
+            if key.starts_with("#") { part = key.clone() }
+            if value.is_empty() || !key.starts_with(".") && !["main", "module", "source", "import", "require", "default"].any({ x => x == key }) { continue }
+            pack.ways.push((if key is "main" | "module" | "source" { "" } else { part.clone() }, value))
+        }
+    }
+    if !name.is_empty() && !out.contains(name) { out.insert(name.clone(), pack) }
+    out
+}
+/// The files right in each `src`, by that folder and their name in small letters without its end.
+priv fn stems_of(known: Map<str, u64>) -> Map<str, u64> {
+    let out: Map<str, u64> = Map.new()
+    for path in known.keys_view() {
+        let dir = codeblood.patch.dir_of(path)
+        if codeblood.patch.name_of(dir) != "src" || !script_end(path) { continue }
+        let name = codeblood.patch.name_of(path)
+        let end = std.text.rfind(name, ".") ?? continue
+        let low = std.text.ascii_lower_str(name[..end].clone())
+        out.insert("$dir/$low", known.lookup(path) ?? continue)
+    }
+    out
+}
+/// What the `*` of a pattern stands for in `what`, and "" when they are the same without one.
+priv fn starred(pattern: str, what: str) -> Option<str> {
+    let cut = pattern.find("*") ?? return if pattern == what { .Some("") } else { .None }
+    let end = pattern[cut + 1..].clone()
+    if what.len() < cut + end.len() || !what.starts_with(pattern[..cut]) || !what.ends_with(end) { return .None }
+    .Some(what[cut..what.len() - end.len()].clone())
+}
+/// The file at a path in `dir`, or the one that it is built from.
+priv fn source_file(at: str, dir: str, known: Map<str, u64>, stems: Map<str, u64>) -> Option<u64> {
+    if script_file(at, known) is .Some(i) { return .Some(i) }
+    // What is built isn't there. It is made from a file in `src` with the same path, or the same name.
+    for built in above(at) {
+        if built.len() <= dir.len() { break }
+        let name = codeblood.patch.name_of(built)
+        if !["build", "dist", "lib", "out"].any({ x => x == name }) { continue }
+        let src = in_dir(codeblood.patch.dir_of(built), "src")
+        let own = if at.ends_with(".d.ts") { "${at[built.len()..at.len() - 5]}.js" } else { at[built.len()..].clone() }
+        if script_file(joined(src, own) ?? continue, known) is .Some(i) { return .Some(i) }
+        let low = std.text.ascii_lower_str(codeblood.patch.name_of(at))
+        for end in [std.text.rfind(low, ".") ?? low.len(), low.find(".") ?? low.len()] { if stems.lookup("$src/${low[..end]}") is .Some(i) { return .Some(i) } }
+    }
+    .None
+}
+priv fn Pack.leads(x: Pack, inner: str, known: Map<str, u64>, stems: Map<str, u64>) -> Option<u64> {
+    for more in ["src", ""] { if script_file(joined(x.dir, in_dir(more, inner)) ?? continue, known) is .Some(i) { return .Some(i) } }
+    for (part, file) in x.ways {
+        // `"./addons/*": "./examples/*"`
+        let to = file.replace("*", starred(part, inner) ?? continue)
+        if source_file(joined(x.dir, to) ?? continue, x.dir, known, stems) is .Some(i) { return .Some(i) }
+    }
+    .None
+}
+
+/// What a tsconfig.json says of imports. `paths`: the files that a pattern can stand for, from `base`, or from `dir` when there is none.
+struct Config { dir: str, base: Option<str> = .None, paths: Option<Vec<(str, Vec<str>)>> = .None, extends: Vec<str> = [], parts: Vec<str> = [] }
+/// The short names that imports can have, by the folder whose files may use them: those of tsconfig.json, and `imports` in package.json.
+/// `others`: the packages that come from elsewhere, as the files package.json tell.
+struct Shorts { configs: Map<str, Config>, packs: Map<str, Pack>, others: std.Set<str> }
+priv fn shorts_of(rows: Vec<Row>) -> Shorts {
+    let lines: Map<str, Vec<str>> = Map.new()
+    for r in rows { if is_told(r.path) { lines.push_entry(r.path.clone(), r.code.clone()) } }
+    let out = Shorts { configs: Map.new(), packs: Map.new(), others: std.Set.new() }
+    let all: Map<str, Config> = Map.new()
+    for path in lines.keys_view() {
+        let (name, dir, text) = (codeblood.patch.name_of(path), codeblood.patch.dir_of(path), std.text.join(lines.get_view(path) ?? continue, "\n"))
+        if name != "package.json" {
+            all.insert(path.clone(), config_of(dir, text))
+            continue
+        }
+        let pack = Pack { dir: dir.clone() }
+        if text.contains("\"imports\"") || text.contains("ependencies\"") { if (try std.json.Value.parse(text)).ok() is .Some(v) {
+            if v.get_view("imports") is .Some(x) { if x is .Object { keys, values } { for k in 0..keys.len() { own_files(keys[k], values[k], mut pack.ways) } } }
+            for kind in ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"] { if v.get_view(kind) is .Some(x) { if x is .Object { keys, .. } { for k in 0..keys.len() {
+                // `@types/a__b` has the types of `@a/b`.
+                let name = if keys[k].starts_with("@types/") { keys[k][7..].clone() } else { keys[k].clone() }
+                let _ = out.others.insert(if name != keys[k] && name.contains("__") { "@${name.replace("__", "/")}" } else { name })
+            } } } }
+        } }
+        out.packs.insert(dir, pack)
+    }
+    for name in ["tsconfig.json", "jsconfig.json", "tsconfig.base.json"] { for path in all.keys_view() {
+        let dir = codeblood.patch.dir_of(path)
+        if codeblood.patch.name_of(path) != name || out.configs.contains(dir) { continue }
+        let seen: std.Set<str> = std.Set.new()
+        out.configs.insert(dir, settled(path, all, mut seen))
+    } }
+    out
+}
+/// The files of the package that a value in `imports` names, whatever they are for.
+priv fn own_files(part: str, v: std.json.Value, mut out: Vec<(str, str)>) {
+    match v {
+        .Str(x) => if x.starts_with("./") { out.push((part.clone(), x.clone())) }
+        .List { items } => for i in 0..items.len() { own_files(part, items[i], mut out) }
+        .Object { values, .. } => for i in 0..values.len() { own_files(part, values[i], mut out) }
+        _ => {}
+    }
+}
+/// What a value says when it is a text, or a list of them.
+priv fn texts_in(v: std.json.Value) -> Vec<str> {
+    match v {
+        .Str(x) => [x.clone()]
+        .List { items } => [items[i].as_str() ?? "" for i in 0..items.len()]
+        _ => []
+    }
+}
+/// One that can't be read says nothing.
+priv fn config_of(dir: str, text: str) -> Config {
+    let out = Config { dir: dir.clone() }
+    let v = (try std.json.Value.parse(strict(text))).ok() ?? return out
+    if v.get_view("extends") is .Some(x) { out.extends = texts_in(x) }
+    if v.get_view("references") is .Some(x) { if x is .List { items } { for i in 0..items.len() { if items[i].get_view("path") is .Some(p) { out.parts.append_move(texts_in(p)) } } } }
+    let o = v.get_view("compilerOptions") ?? return out
+    if o.get_view("baseUrl") is .Some(x) { for at in texts_in(x) { out.base = joined(dir, at) } }
+    if o.get_view("paths") is .Some(x) { if x is .Object { keys, values } { out.paths = .Some([(keys[k].clone(), texts_in(values[k])) for k in 0..keys.len()]) } }
+    out
+}
+/// JSON without the comments and the commas before an end that a tsconfig.json may have.
+priv fn strict(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    // Where a comma stands in `out` that nothing has come after.
+    let comma: Option<u64> = .None
+    let (i, n): (u64, u64) = (0, text.len())
+    while i < n {
+        let from = i
+        let c = text.byte(i)
+        i += 1
+        // Outside a text it can only be the mark that some editors begin a file with.
+        if c > 127 { continue }
+        if c == '/' && i < n && (text.byte(i) == '/' || text.byte(i) == '*') {
+            i = if text.byte(i) == '/' { text.find_from("\n", i) ?? n } else { (text.find_from("*/", i + 1) ?? n - 2) + 2 }
+            continue
+        }
+        if c == '"' {
+            while i < n && text.byte(i) != '"' { i += if text.byte(i) == '\\' { 2 } else { 1 } }
+            i = std.num.min(i + 1, n)
+        }
+        if c == ']' || c == '}' { if comma is .Some(at) { out.truncate(at) } }
+        if c == ',' { comma = .Some(out.len()) } else if c > ' ' { comma = .None }
+        out.push_str(text[from..i])
+    }
+    (try out.to_str()).ok() ?? ""
+}
+/// A tsconfig.json with what it takes from others. `seen`: those that were read for it, since they can go in a ring.
+priv fn settled(path: str, all: Map<str, Config>, mut seen: std.Set<str>) -> Config {
+    let own = all.lookup(path) ?? return Config { dir: "" }
+    if seen.len() > 30 || !seen.insert(path.clone()) { return own }
+    let out = Config { dir: own.dir.clone() }
+    for x in own.extends {
+        if !x.starts_with(".") { continue }
+        let to = joined(own.dir, x) ?? continue
+        let more = settled(if all.contains(to) { to } else { "$to.json" }, all, mut seen)
+        if more.base.is_some() { out.base = more.base.clone() }
+        if more.paths.is_some() {
+            out.dir = more.dir.clone()
+            out.paths = more.paths.clone()
+        }
+    }
+    if own.base.is_some() { out.base = own.base.clone() }
+    if own.paths.is_some() {
+        out.dir = own.dir.clone()
+        out.paths = own.paths.clone()
+    }
+    // One that only names others beside it, such as tsconfig.app.json.
+    if out.paths.is_none() && out.base.is_none() { for x in own.parts {
+        let to = joined(own.dir, x) ?? continue
+        if !all.contains(to) || codeblood.patch.dir_of(to) != own.dir { continue }
+        let more = settled(to, all, mut seen)
+        if more.paths.is_some() || more.base.is_some() { return more }
+    } }
+    out
+}
+/// The file that an import in `dir` means by a short name. When there is none, what it was looked for as if it ought to be there.
+priv fn Shorts.leads(x: Shorts, dir: str, what: str, known: Map<str, u64>) -> (Option<u64>, Option<str>) {
+    let missing: Option<str> = .None
+    // Such a name says just where its file is, so one that is only called the same is another.
+    let stems: Map<str, u64> = Map.new()
+    for a in above(dir) {
+        let c = x.configs.get_view(a) ?? continue
+        let home = if c.base is .Some(base) { base.clone() } else { c.dir.clone() }
+        // The one that says the most before its `*` counts, and one without before all.
+        let (best, far): (Option<u64>, u64) = (.None, 0)
+        let paths = c.paths ?? []
+        for k in 0..paths.len() {
+            let own = paths[k].0.find("*") ?? NONE
+            if starred(paths[k].0, what).is_some() && (best.is_none() || own > far) {
+                best = .Some(k)
+                far = own
+            }
+        }
+        if best is .Some(k) {
+            let inner = starred(paths[k].0, what) ?? ""
+            for file in paths[k].1 {
+                let at = joined(home, file.clone().replace("*", inner)) ?? continue
+                if source_file(at, "", known, stems) is .Some(i) { return (.Some(i), .None) }
+                // `*` and `@*` match every package too, and types are no code.
+                if missing.is_none() && far > 1 && !"/$at".contains("/node_modules/") && !at.ends_with(".d.ts") { missing = .Some(codeblood.patch.name_of(at)) }
+            }
+        }
+        if c.base.is_some() { if script_file(joined(home, what) ?? break, known) is .Some(i) { return (.Some(i), .None) } }
+        break
+    }
+    if what.starts_with("#") { for a in above(dir) {
+        let pack = x.packs.get_view(a) ?? continue
+        if pack.leads(what, known, stems) is .Some(i) { return (.Some(i), .None) }
+        for k in 0..pack.ways.len() { if missing.is_none() && !pack.ways[k].1.ends_with(".d.ts") && starred(pack.ways[k].0, what) is .Some(inner) { missing = .Some(codeblood.patch.name_of(pack.ways[k].1.replace("*", inner))) } }
+        break
+    } }
+    (.None, missing)
+}
+/// Whether an import that led nowhere looks as if it means a file of the repository: it has a mark of a short name, or names no package that is known.
+priv fn Shorts.is_own(x: Shorts, what: str) -> bool {
+    if ["@/", "~/", "#/"].any({ m => what.starts_with(m) }) { return true }
+    if x.others.is_empty() || !what.contains("/") || what.contains(":") || what.starts_with("#") || what.starts_with("/") { return false }
+    let p = what.split("/")
+    // Node's own, and what SvelteKit makes.
+    if ["fs", "path", "stream", "timers", "util", "dns", "readline", "assert", "inspector", "$$app", "$$env"].any({ n => n == p[0] }) { return false }
+    !x.others.contains(if what.starts_with("@") { "${p[0]}/${p[1]}" } else { p[0].clone() })
+}
+/// Whether what is imported is no code, such as a picture or a style.
+priv fn is_thing(path: str) -> bool { [".css", ".scss", ".sass", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".json", ".html", ".md", ".mdx", ".txt", ".graphql", ".gql", ".wasm", ".woff", ".woff2", ".mp3", ".mp4", ".node", ".d.ts"].any({ e => path.ends_with(e) }) }
+priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: Map<str, Pack>, stems: Map<str, u64>, shorts: Shorts, mut lost: Lost) -> Vec<(u64, By)> {
+    let out: Vec<(u64, By)> = []
+    let code = r.code.trim()
+    if code.starts_with("//") || code.starts_with("*") || code.starts_with("/*") { return out }
+    for said in quoted(code) {
+        // What a loader is told with comes after the name.
+        let what = said.split("?")[0].clone()
+        // A name that is put together is no import.
+        if what.contains("$${") { continue }
+        let dir = codeblood.patch.dir_of(r.path)
+        if what.starts_with(".") {
+            let at = joined(dir, what) ?? continue
+            if script_file(at, known) is .Some(i) { out.push((i, .Way)) } else if !is_thing(at) && !(codeblood.order.kind_by(r.path) is .Tests) && script_file(at, others).is_none() && !["$at.d.ts", "$at/index.d.ts", if at.ends_with(".js") { "${at[..at.len() - 3]}.d.ts" } else { at.clone() }].any({ x => others.contains(x) }) { lost.take(said) }
+            continue
+        }
+        let (named, missing) = shorts.leads(dir, what, known)
+        if named is .Some(i) {
+            out.push((i, .Name))
+            continue
+        }
+        let short = ["@/", "~/", "#/"].any({ x => what.starts_with(x) })
+        let rest = if short { what[2..].clone() } else { what.clone() }
+        if short || what.contains("/") && !what.starts_with("@") {
+            let hit: Option<u64> = .None
+            for a in above(dir) { for more in ["src", "", "app"] { if hit.is_none() && (short || more != "app") { hit = script_file(in_dir(a, in_dir(more, rest)), known) } } }
+            if hit is .Some(i) {
+                out.push((i, .Name))
+                continue
+            }
+        }
+        let p = what.split("/")
+        let n: u64 = if what.starts_with("@") { 2 } else { 1 }
+        if p.len() >= n { if packs.get_view(std.text.join([p[k].clone() for k in 0..n], "/")) is .Some(home) {
+            let inner = std.text.join([p[k].clone() for k in n..p.len()], "/")
+            if home.leads(inner, known, stems) is .Some(i) {
+                out.push((i, .Pack(home.dir.len())))
+                continue
+            }
+            // One from elsewhere can have the name of one in here that gives nothing.
+            if !home.ways.is_empty() || !shorts.others.contains(std.text.join([p[k].clone() for k in 0..n], "/")) { missing = .Some(inner) }
+        } }
+        if missing.is_none() && shorts.is_own(what) { missing = .Some(what.clone()) }
+        if missing is .Some(x) { if !is_thing(x) {
+            lost.take(said)
+        } }
+    }
+    out
+}
+/// What stands in quotes right after `from`, `import` or `require`.
+fn quoted(code: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in ["from", "import", "require"] {
+        let i: u64 = 0
+        loop {
+            i = code.find_from(word, i) ?? break
+            let k = i + word.len()
+            i = k
+            while k < code.len() && (code.byte(k) == ' ' || code.byte(k) == '(') { k += 1 }
+            if k >= code.len() || code.byte(k) != '"' && code.byte(k) != '\'' { continue }
+            let mark: str = if code.byte(k) == '"' { "\"" } else { "'" }
+            let end = code.find_from(mark, k + 1) ?? continue
+            if end > k + 1 { out.push(code[k + 1..end].clone()) }
+        }
+    }
+    out
+}
+
+priv fn python_file(at: str, known: Map<str, u64>) -> Option<u64> {
+    for x in ["$at.py", "$at/__init__.py", "$at.pyi"] { if known.lookup(x) is .Some(i) { return .Some(i) } }
+    .None
+}
+priv fn told_python(r: Row, known: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let code = r.code.split("#")[0].trim()
+    let dir = codeblood.patch.dir_of(r.path)
+    let from = code.starts_with("from ")
+    if !from && !code.starts_with("import ") { return out }
+    let cut = code.split(" import ")
+    let (modules, names): (Vec<str>, Vec<str>) = if from { ([cut[0][5..].trim()], if cut.len() > 1 { cut[1].replace("(", "").replace(")", "").split(",") } else { [] }) } else { (code[6..].clone().split(","), []) }
+    for m in modules {
+        let name = m.trim().split(" ")[0].clone()
+        let dots: u64 = 0
+        while dots < name.len() && name.byte(dots) == '.' { dots += 1 }
+        let way = name[dots..].clone().replace(".", "/")
+        let homes: Vec<str> = if dots > 0 { [joined(dir, std.text.join([".." for _ in 1..dots], "/")) ?? continue] } else { above(dir) }
+        for h in homes {
+            let at = if way.is_empty() { h.clone() } else { in_dir(h, way) }
+            let hit = false
+            // A module of the package is meant rather than the package.
+            for n in names { if python_file(in_dir(at, n.trim().split(" ")[0]), known) is .Some(i) {
+                out.push(i)
+                hit = true
+            } }
+            if !hit { if python_file(at, known) is .Some(i) {
+                out.push(i)
+                hit = true
+            } }
+            if hit { break }
+        }
+    }
+    out
+}
+
+priv fn told_c(r: Row, known: Map<str, u64>) -> Vec<(u64, By)> {
+    let p = r.code.split("\"")
+    if p.len() < 2 { return [] }
+    let dir = codeblood.patch.dir_of(r.path)
+    for a in above(dir) { for more in ["", "include", "src"] { if known.lookup(joined(in_dir(a, more), p[1]) ?? continue) is .Some(i) { return [(i, if more.is_empty() && a == dir { By.Way } else { By.Name })] } } }
+    []
+}
+
+// Blood: names
+
+/// Who makes what. `spaces` and `homes`: the namespace of each file, by its path and by its place. `all`: by the whole name. `ways`: methods by the last part of theirs, as far as only one file makes one.
+struct Names { spaces: Map<str, str>, homes: Map<u64, str>, all: Map<str, u64>, ways: Map<str, u64> }
+const MAKERS: [str; 8] = ["fn ", "struct ", "enum ", "const ", "service ", "layer ", "trait ", "test "]
+priv fn names_made(rows: Vec<Row>, known: Map<str, u64>) -> Names {
+    let out = Names { spaces: Map.new(), homes: Map.new(), all: Map.new(), ways: Map.new() }
+    for r in rows {
+        if !r.path.ends_with(".blood") { continue }
+        let i = known.lookup(r.path) ?? continue
+        if r.code.starts_with("namespace ") {
+            if !out.spaces.contains(r.path) {
+                out.spaces.insert(r.path.clone(), r.code[10..].trim())
+                out.homes.insert(i, r.code[10..].trim())
+            }
+            continue
+        }
+        let rest = r.code.clone()
+        for x in ["pub ", "priv ", "shareable ", "extern ", "linear "] { if rest.starts_with(x) { rest = rest[x.len()..].clone() } }
+        for x in MAKERS { if x != "test " && rest.starts_with(x) {
+            let (_, z) = codeblood.find.name_at(rest, x.len()) ?? break
+            let name = rest[x.len()..z].clone()
+            // A method, as `State.row`.
+            if z + 1 < rest.len() && rest.byte(z) == '.' { if codeblood.find.name_at(rest, z + 1) is .Some((a, e)) {
+                let way = rest[a..e].clone()
+                let was = out.ways.lookup(way)
+                out.ways.insert(way, if was.is_none() || was == .Some(i) { i } else { NONE })
+                break
+            } }
+            out.all.insert("${out.spaces.lookup(r.path) ?? ""}.$name", i)
+            break
+        } }
+    }
+    out
+}
+/// A line without what it says in quotes, except for the code that stands in `${}` there.
+fn unquoted(code: str) -> str {
+    let (out, from): (str, u64) = ("", 0)
+    // How many braces are open in each `${}` that one is in.
+    let (said, deep): (bool, Vec<u64>) = (false, [])
+    let i: u64 = 0
+    while i < code.len() {
+        let c = code.byte(i)
+        if said {
+            if c == '\\' { i += 1 } else if c == '"' {
+                said = false
+                from = i + 1
+            } else if c == '$' && i + 1 < code.len() && code.byte(i + 1) == '{' {
+                deep.push(0)
+                said = false
+                i += 1
+                from = i
+            }
+        } else if c == '"' {
+            out.push(code[from..i])
+            out.push(" ")
+            said = true
+        } else if !deep.is_empty() && c == '{' { deep[deep.len() - 1] += 1 } else if !deep.is_empty() && c == '}' { if deep[deep.len() - 1] > 0 { deep[deep.len() - 1] -= 1 } else {
+            out.push(code[from..i])
+            deep.truncate(deep.len() - 1)
+            said = true
+        } }
+        i += 1
+    }
+    if !said { out.push(code[std.num.min(from, code.len())..]) }
+    out
+}
+/// The file that makes a method, when the one that calls it speaks of its namespace.
+priv fn Names.way(n: Names, r: Row, name: str, kin: std.Set<str>) -> Option<u64> {
+    let f = n.ways.lookup(name) ?? return .None
+    let space = n.homes.lookup(f) ?? return .None
+    if kin.contains("${r.path} $space") || n.spaces.lookup(r.path) == .Some(space.clone()) { .Some(f) } else { .None }
+}
+priv fn Names.told(n: Names, r: Row, kin: std.Set<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let code = unquoted(r.code.trim())
+    if code.starts_with("//") || code.starts_with("namespace ") { return out }
+    let space = n.spaces.lookup(r.path) ?? return out
+    let i: u64 = 0
+    while i < code.len() {
+        // The rest is a remark.
+        if code.byte(i) == '/' && i + 1 < code.len() && code.byte(i + 1) == '/' { break }
+        let (a, z) = codeblood.find.name_at(code, i) ?? {
+            i += 1
+            continue
+        }
+        i = z
+        let first = code[a..z].clone()
+        let calls = z < code.len() && code.byte(z) == '('
+        if a > 0 && code.byte(a - 1) == '.' {
+            if calls { if n.way(r, first, kin) is .Some(f) { out.push(f) } }
+            continue
+        }
+        // A name alone may be one of a few letters that stands for something here. One that is called, or begins large, doesn't.
+        if calls || first.byte(0) >= 'A' && first.byte(0) <= 'Z' { if n.all.lookup("$space.$first") is .Some(f) { out.push(f) } }
+        // `codeblood.find.places`: as many parts as lead to one.
+        let (whole, last, hit) = (first, "", NONE)
+        while i + 1 < code.len() && code.byte(i) == '.' {
+            let (b, e) = codeblood.find.name_at(code, i + 1) ?? break
+            whole = "$whole.${code[b..e]}"
+            last = code[b..e].clone()
+            i = e
+            if n.all.lookup(whole) is .Some(f) {
+                // A namespace may be called as something in the one above it, so the longest counts.
+                hit = f
+            }
+        }
+        if hit != NONE { out.push(hit) }
+        // `s.roll()`: a method.
+        if hit == NONE && !last.is_empty() && i < code.len() && code.byte(i) == '(' { if n.way(r, last, kin) is .Some(f) { out.push(f) } }
+    }
+    out
+}

@@ -1,0 +1,75 @@
+/// The worktrees that Claude Code works in, as far as it was started in a terminal here.
+namespace codeblood
+
+/// `term`: the worktree of its terminal, which is known by it. `root`: the one it works in.
+pub struct Claude { pub term: str, pub root: str, pub does: codeblood.agent.Does }
+
+fn State.agent_heard(mut s: State, h: codeblood.agent.Heard) {
+    if !s.shells.contains(h.term) { s.shells.push(h.term.clone()) }
+    if s.writes_in == h.term { s.write_command(true) }
+    let left: Vec<Claude> = [x.clone() for x in s.claudes if x.term != h.term]
+    if h.does is .Some(does) { left.push(Claude { term: h.term.clone(), root: s.worktree_of(h.at) ?? h.term.clone(), does }) }
+    s.claudes = left
+}
+/// Opens the terminal with a command written in it, for the user to start.
+fn State.type_command(mut s: State, command: str, mut c: ui.Cmds<Msg>) {
+    if !s.term_held { s.term_turn(mut c) }
+    s.command = command.clone()
+    s.writes_in = s.project.clone()
+    s.writes_at = s.beats
+    s.write_command(s.shells.contains(s.project))
+}
+/// Writes it in the terminal that it was asked for in, as soon as that one is `ready`.
+fn State.write_command(mut s: State, ready: bool) {
+    if s.writes_in.is_empty() || !ready { return }
+    if s.writes_in == s.project && s.term { s.term_in.push(.Keys(.Paste(s.command.clone()))) }
+    s.writes_in = ""
+}
+/// The worktree that a folder is in. One can lie inside another.
+priv fn State.worktree_of(s: State, at: str) -> Option<str> {
+    let best = ""
+    for t in s.trees { if (at == t.root || at.starts_with("${t.root}/")) && t.root.len() > best.len() { best = t.root.clone() } }
+    if best.is_empty() { .None } else { .Some(best) }
+}
+/// What is most pressing of what is done in a worktree.
+pub fn State.claude_in(s: State, root: str) -> Option<codeblood.agent.Does> {
+    let out: Option<codeblood.agent.Does> = .None
+    for x in s.claudes { if x.root == root { out = .Some(if out is .Some(o) { std.num.max(o, x.does) } else { x.does }) } }
+    out
+}
+pub fn State.claude_works(s: State) -> bool { s.claudes.any({ x => x.does is .Works }) }
+fn State.seen_claude(mut s: State, root: str) { s.claudes = [x.clone() for x in s.claudes if x.root != root || !(x.does is .Done)] }
+
+/// Nothing is told when a question is answered, and older ones don't tell that they were interrupted. The keys do.
+fn State.answered(mut s: State, e: vt.KeyEvent) {
+    let stops = e.key is .Escape
+    let goes = e.key is .Enter
+    if !stops && !goes { return }
+    let left: Vec<Claude> = []
+    for x in s.claudes {
+        if x.term != s.project || x.does is .Done { left.push(x.clone()) } else if goes { left.push(Claude { does: .Works, ..x.clone() }) }
+    }
+    s.claudes = left
+}
+
+/// Shows only what is new, where a part was read before.
+fn State.show_fresh(mut s: State, i: u64) {
+    let g = s.views[i].goal.clone()
+    if s.fresh != g.root || g.base != (Goal { root: g.root.clone() }).base { return }
+    s.fresh = ""
+    let place = s.place(g)
+    let (read, new) = (false, false)
+    if s.views[i].review is .Some(r) { for f in r.files { match s.memory.reading(place, f) {
+        .Unread => new = true
+        .Read => read = true
+        .ChangedSince => {
+            read = true
+            new = true
+        }
+    } } }
+    if read && new {
+        s.views[i].since = true
+        s.views[i].top = 0.0
+        s.choose(i)
+    }
+}

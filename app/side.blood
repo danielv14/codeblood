@@ -1,0 +1,270 @@
+/// The rows of the side bar, whatever is listed in it. All are equally high.
+namespace codeblood
+
+pub enum SideRow {
+    /// A worktree, by its place among all.
+    Tree(u64)
+    /// A pull request whose branch no worktree here is on, by its place among all.
+    Pull(u64)
+    /// A small heading.
+    Label(str)
+    Folder { depth: u64, name: str, path: str, open: bool }
+    /// A changed file: its place in the list of the review.
+    Changed { depth: u64, name: str, dir: str, file: u64 }
+    File { depth: u64, name: str, path: str }
+    /// Where the name of a new one is written, or another one for what is there.
+    Naming { depth: u64, folder: bool }
+    Commit(u64)
+    /// A file with problems, and one of these by its place in the report.
+    Bad { name: str, dir: str, count: u64 }
+    Problem(u64)
+    Word(str)
+    /// The head of what is staged or of what isn't, and a file in it by its place there.
+    Pile { staged: bool, count: u64 }
+    Pending { staged: bool, at: u64 }
+    /// Something to press.
+    Deed { label: str, msg: Msg }
+}
+
+fn State.lay_names(mut s: State) { s.name_rows = codeblood.tree.rows(s.names, { p => s.folders.contains("+$p") }) }
+
+/// Opens the folders down to the file in front, and rolls to it, when another file comes there.
+fn State.unfold_here(mut s: State) {
+    let i = s.here() ?? return
+    let path = s.views[i].goal.path.clone()
+    if !(s.side is .Files) || s.views[i].goal.is_talk() || path.is_empty() || s.names_of != s.project { return }
+    for p in s.name_rows { if p.file.is_some() && p.path == path { return } }
+    let at = ""
+    for part in codeblood.patch.dir_of(path).split("/") {
+        if part.is_empty() { continue }
+        at = if at.is_empty() { part.clone() } else { "$at/$part" }
+        let _ = s.folders.insert("+$at")
+    }
+    s.lay_names()
+    if s.name_rows.find_index({ r => r.file.is_some() && r.path == path }) is .Some(k) { s.side_top = std.f32.clamp(seen_row(k, s.side_top, s.side_room() - s.side_row(), s.side_row()), 0.0, s.side_most()) }
+}
+
+pub fn State.side_list(s: State) -> Vec<SideRow> {
+    let out: Vec<SideRow> = []
+    let root = s.root()
+    if root.is_empty() { return out }
+    match s.side {
+        .Branches => return s.branch_list()
+        .Changes => {
+            if s.lists_parts() { return s.send_list() }
+            // Beside the list of pull requests they would be taken for the changes of one of these.
+            let over = if s.hub_here() { "In ${s.branch(root)}" } else { "" }
+            let i = s.review_here() ?? {
+                let base: codeblood.repo.Base = if s.here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }
+                return [.Word("No changes are open here"), .Deed { label: "Show the changes", msg: .Visit { goal: Goal { root, base }, keep: false } }]
+            }
+            let v = s.views[i]
+            if v.list.is_empty() {
+                let r = v.review ?? return [.Word(READING)]
+                out.push(.Word(if !r.problem.is_empty() { "The changes can't be shown" } else if !r.files.is_empty() { "Nothing new since you read it" } else { "No changes" }))
+                return out
+            }
+            if v.groups.len() == v.list.len() {
+                // One group needs no name.
+                if v.groups.all({ g => g == v.groups[0] }) && !over.is_empty() { out.push(.Label(over.clone())) }
+                let one = v.groups.all({ g => g == v.groups[0] })
+                for f in 0..v.list.len() {
+                    if !one && (f == 0 || v.groups[f] != v.groups[f - 1]) { out.push(.Label(if f == 0 && !over.is_empty() { "$over  ·  ${v.groups[f].label()}" } else { v.groups[f].label() })) }
+                    out.push(.Changed { depth: 0, name: codeblood.patch.name_of(v.list[f].path), dir: codeblood.patch.dir_of(v.list[f].path), file: f })
+                }
+                return out
+            }
+            for r in codeblood.tree.rows([f.path.clone() for f in v.list], { p => !s.folders.contains(p) }) { out.push(if r.file is .Some(f) { .Changed { depth: r.depth, name: r.name.clone(), dir: "", file: f } } else { .Folder { depth: r.depth, name: r.name.clone(), path: r.path.clone(), open: r.open } }) }
+        }
+        // Closed at first: there are many. The sign before a path keeps them apart from those of the changes.
+        .Files => {
+            let new = s.naming_row()
+            if s.names_of == root { for k in 0..s.name_rows.len() {
+                if new is .Some((at, depth, folder)) { if at == k { out.push(.Naming { depth, folder }) } }
+                if s.naming is .Some(n) { if n.was == s.name_rows[k].path { continue } }
+                let r = s.name_rows[k]
+                out.push(if r.file.is_some() { .File { depth: r.depth, name: r.name.clone(), path: r.path.clone() } } else { .Folder { depth: r.depth, name: r.name.clone(), path: "+${r.path}", open: r.open } })
+            } }
+            if new is .Some((at, depth, folder)) { if s.names_of != root || s.name_rows.is_empty() || at >= s.name_rows.len() { out.push(.Naming { depth, folder }) } }
+        }
+        .Commits => if s.commits_of == root {
+            if s.commits.is_empty() { return [.Word(if s.commits_busy { "Searching" } else if s.commits_for.is_empty() { "Nothing is committed yet" } else { "None with these words, by that name or number" })] }
+            let before = false
+            for i in 0..s.commits.len() {
+                // Those of the branch are what one looks for.
+                if s.commits_for.is_empty() {
+                    if i == 0 && s.unpushed(0) { out.push(.Label("Not pushed")) } else if !s.commits[i].pushed && (i == 0 || s.unpushed(i - 1) && !s.unpushed(i)) { out.push(.Label("On this branch")) }
+                    // What was merged in lies among those of the branch.
+                    if s.commits[i].pushed && !before {
+                        before = true
+                        out.push(.Label("Earlier"))
+                    }
+                }
+                out.push(.Commit(i))
+            }
+            if s.commits_more { out.push(.Word("Reading more…")) }
+        }
+        .Problems => {
+            let c_ = s.report(root)
+            // The tab says the name of it already.
+            if c_ is .Some(c) { if c.report is .Some(r) { if !r.problems.is_empty() { out.push(.Label(told_problems(r))) } } }
+            if !s.memory.trusts(root) {
+                out.push(.Word("Somebody else wrote this branch"))
+                out.push(.Word("Its lint and type checks can run any code"))
+                out.push(.Deed { label: "Trust it and run them", msg: .Trust })
+                return out
+            }
+            let c = s.report(root) ?? {
+                out.push(.Word("Nothing is checked yet"))
+                return out
+            }
+            let r = c.report ?? {
+                out.push(.Word("Checking"))
+                return out
+            }
+            if !r.lacks.is_empty() {
+                out.push(.Word(r.lacks.clone()))
+                if !r.cure.is_empty() { out.push(.Deed { label: "Run ${r.cure} in the terminal", msg: .InTerminal(r.cure.clone()) }) }
+            }
+            if !r.slow.is_empty() { out.push(if c.busy { .Word("Checking") } else { .Deed { label: "Give ${std.text.join(r.slow, " and ")} more time", msg: .Trust } }) }
+            if r.problems.is_empty() && r.lacks.is_empty() { out.push(.Word(if r.idle { "No changed files to check" } else if r.tools.is_empty() { "This project has no checks for these files" } else { "No problems in ${std.text.join(r.tools, ", ")}" })) }
+            for i in 0..r.problems.len() {
+                let p = r.problems[i]
+                if i == 0 || r.problems[i - 1].path != p.path { out.push(.Bad { name: codeblood.patch.name_of(p.path), dir: codeblood.patch.dir_of(p.path), count: [1u64 for x in r.problems if x.path == p.path].len() }) }
+                out.push(.Problem(i))
+            }
+            if r.problems.any({ p => p.grave is .Form }) { out.push(.Deed { label: "Fix with Prettier and ESLint", msg: .Fix }) }
+        }
+    }
+    out
+}
+
+/// "2 errors, 1 warning, 3 files to format"
+pub fn told_problems(r: codeblood.checks.Report) -> str {
+    let wrong = [1u64 for p in r.problems if p.grave is .Wrong].len()
+    let careful = [1u64 for p in r.problems if p.grave is .Careful].len()
+    let form = [1u64 for p in r.problems if p.grave is .Form].len()
+    let out: Vec<str> = []
+    if wrong > 0 { out.push(count(wrong, "error")) }
+    if careful > 0 { out.push(count(careful, "warning")) }
+    if form > 0 { out.push("${count(form, "file")} to format") }
+    std.text.join(out, ", ")
+}
+/// The newest commits are those that the server lacks.
+pub fn State.unpushed(s: State, n: u64) -> bool {
+    if !s.commits_for.is_empty() { return false }
+    let x = s.sending.clone() ?? return false
+    if x.root != s.project { return false }
+    if x.now is .Some(now) { n < now.ahead } else { false }
+}
+/// How many errors and warnings there are in the worktree.
+pub fn State.trouble(s: State) -> u64 {
+    let c = s.report(s.root()) ?? return 0
+    if c.report is .Some(r) { [1u64 for p in r.problems if !(p.grave is .Form)].len() } else { 0 }
+}
+
+/// What stands where something is being read.
+pub const READING: str = "Reading…"
+
+fn low(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
+
+/// How high the field is that looks through the list, where there is one.
+pub fn State.sifts(s: State) -> bool { s.side is .Commits }
+pub fn State.sift_h(s: State) -> f32 { if s.sifts() { s.z(40.0) } else { 0.0 } }
+
+/// How many worktrees are counted each time. The others take turns.
+pub const TREES_MOST: u64 = 6
+/// The pull requests that are open, as far as they were read.
+pub fn State.branch_pulls(s: State) -> Vec<codeblood.github.Pull> { if s.pulls is .Some(p) { p.all.clone() } else { [] } }
+/// That of a branch.
+pub fn State.pull_for(s: State, branch: str) -> Option<codeblood.github.Pull> {
+    if s.pulls is .Some(p) { for x in p.all { if (if x.fork { "pr-${x.number}" } else { x.branch.clone() }) == branch { return .Some(x.clone()) } } }
+    .None
+}
+/// All that there is code to read in: what waits for one's review, the worktrees here with their pull requests, and the other pull
+/// requests. Each stands once.
+priv fn State.branch_list(s: State) -> Vec<SideRow> {
+    let (asks, mine, rest) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
+    let all = s.branch_pulls()
+    for i in 0..all.len() {
+        let p = all[i]
+        if s.trees.any({ t => t.name == (if p.fork { "pr-${p.number}" } else { p.branch.clone() }) }) { continue }
+        if p.wanted { asks.push(i) } else if p.mine { mine.push(i) } else { rest.push(i) }
+    }
+    let out: Vec<SideRow> = []
+    pulls_under(mut out, "Waiting for your review", asks)
+    out.push(.Label("On this computer"))
+    for i in 0..s.trees.len() { out.push(.Tree(i)) }
+    pulls_under(mut out, "Your pull requests", mine)
+    pulls_under(mut out, "Other pull requests", rest)
+    let off = if s.pulls is .Some(p) { p.off.clone() } else { ASKING.clone() }
+    if !off.is_empty() {
+        out.push(.Label("Pull requests"))
+        out.push(.Word(off.clone()))
+        if off.contains("gh auth login") { out.push(.Deed { label: "Sign in from the terminal", msg: .SignIn }) } else if off == codeblood.github.NO_ANSWER { out.push(.Deed { label: "Try again", msg: .Fetch }) }
+    } else if s.pulls is .Some(p) { if p.total > p.all.len() { out.push(.Deed { label: "All ${p.total} pull requests", msg: .Hub }) } }
+    out
+}
+priv fn pulls_under(mut out: Vec<SideRow>, name: str, all: Vec<u64>) {
+    if all.is_empty() { return }
+    out.push(.Label(name.clone()))
+    for i in all { out.push(.Pull(i)) }
+}
+/// Whether the worktrees are in sight.
+pub fn State.shows_trees(s: State) -> bool { s.side_open() && s.side is .Branches }
+/// The head of the panel: what it shows, and what can be done with all of it.
+pub fn State.side_head_h(s: State) -> f32 { s.z(40.0) }
+pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => "Commits", .Problems => "Problems" } }
+/// Whose changes these are, when they aren't those of the worktree.
+pub fn State.changes_of(s: State) -> str {
+    let i = s.review_here() ?? return ""
+    if s.views[i].number() is .Some(n) { return "in #$n" }
+    if s.views[i].goal.base is .Commit(id) { "in ${codeblood.repo.brief(id)}" } else { "" }
+}
+/// How far the list can be rolled.
+pub fn State.side_most(s: State) -> f32 { std.f32.max(s.side_list().len().to_f32() * s.side_row() - s.side_room(), 0.0) }
+/// The thumb beside the list, as high as the part of it that is in sight.
+pub fn State.side_thumb(s: State) -> f32 {
+    let (room, most) = (s.side_room(), s.side_most())
+    std.f32.max(room * room / (most + room), 28.0)
+}
+/// Rolls the list so that its thumb begins at `y`.
+fn State.roll_side_to(mut s: State, y: f32) {
+    let most = s.side_most()
+    s.side_top = std.f32.clamp(y / std.f32.max(s.side_room() - s.side_thumb(), 1.0), 0.0, 1.0) * most
+    s.more_side()
+}
+/// The room for the rows.
+pub fn State.side_room(s: State) -> f32 { std.f32.max(s.h - s.top_h() - s.side_head_h() - s.sift_h() - s.send_h() - s.work_h(), s.side_row()) }
+
+/// How far a list is rolled so that row `at` is in sight.
+pub fn seen_row(at: u64, top: f32, room: f32, row: f32) -> f32 {
+    seen_at(at.to_f32() * row, row, top, room)
+}
+/// The same for what is `high` and begins at `y`.
+fn seen_at(y: f32, high: f32, top: f32, room: f32) -> f32 { if y < top { y } else if y + high > top + room { y + high - room } else { top } }
+
+/// The latest made first.
+fn newest(all: Vec<codeblood.repo.Worktree>) -> Vec<codeblood.repo.Worktree> {
+    let out = all.clone()
+    out.sort_by({ a, b => b.born.cmp(a.born) })
+    out
+}
+
+/// The worktrees whose changes are counted each time: when there are too many, the main one, the open one, new ones and those that one
+/// was in last. They keep the order that they have among all, so that none moves when another is opened.
+pub fn State.trees_shown(s: State) -> Vec<u64> {
+    let roots: Vec<str> = [s.project.clone()]
+    if !s.trees.is_empty() { roots.push(s.trees[0].root.clone()) }
+    for x in s.claudes { roots.push(x.root.clone()) }
+    for k in 0..s.came.len() { roots.push(s.came[s.came.len() - 1 - k].clone()) }
+    for k in 0..s.desks.len() { roots.push(s.desks[s.desks.len() - 1 - k].root.clone()) }
+    for t in newest(s.trees) { roots.push(t.root.clone()) }
+    let out: Vec<u64> = []
+    for r in roots {
+        if out.len() == TREES_MOST { break }
+        for i in 0..s.trees.len() { if s.trees[i].root == r && !out.contains(i) { out.push(i) } }
+    }
+    out.sort()
+    out
+}

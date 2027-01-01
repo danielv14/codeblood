@@ -1,0 +1,26 @@
+namespace codeblood.find
+
+test "a line that makes a name is told from one that uses it" {
+    for x in ["export const readBranch = async () => {", "function readBranch(a) {", "async readBranch(path) {", "pub fn readBranch(p: str) {", "def readBranch(self):", "interface readBranch {", "private static readBranch(x: string): string {"] { assert makes(x, "readBranch") }
+    for x in ["const b = readBranch(p)", "if (readBranch(p)) {", "await readBranch(p, {", "x.readBranch(p)", "return readBranch(p) {", "readBranches(x) {", "const readBranchOf = 1"] { assert !makes(x, "readBranch") }
+}
+
+test "places come made, used, imported, and the near ones first" {
+    let out = "z/far.ts\x004\x00  readBranch(p)\na/x.ts\x001\x00import { readBranch } from \"./y\"\na/x.ts\x009\x00  readBranch(q)\na/y.ts\x003\x00export const readBranch = 1\n"
+    let ps = sorted(places_in(out, "", "readBranch"), "a/x.ts")
+    assert ["${p.path}:${p.line}" for p in ps] == ["a/y.ts:3", "a/x.ts:9", "z/far.ts:4", "a/x.ts:1"]
+    assert ps[0].makes && ps[3].import && ps[1].code == "readBranch(q)" && ps[1].lead == 2
+    // For a list by file.
+    assert ["${p.path}:${p.line}" for p in by_file(ps)] == ["a/y.ts:3", "a/x.ts:1", "a/x.ts:9", "z/far.ts:4"]
+    assert places_in("abc:a.ts\x001\x00x\n", "abc", "x")[0].path == "a.ts"
+}
+
+test "the name under the pointer" {
+    assert name_at("a.readBranch(1)", 4) == .Some((2, 12)) && name_at("a.b", 1).is_none() && name_at("12px", 0).is_none()
+    assert all_in("id, idx, id", "id") == [0, 9]
+}
+
+test "a name in the list of an import isn't made there" {
+    assert place("a.ts", 2, "  type Container,", "Container").import && !place("a.ts", 2, "  type Container,", "Container").makes
+    assert place("a.ts", 2, "type Container = {", "Container").makes && place("a.ts", 2, "type Container<T> = {", "Container").makes
+}

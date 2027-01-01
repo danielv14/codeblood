@@ -1,0 +1,4 @@
+/codeblood
+/out/
+*.png
+!/assets/**/*.png

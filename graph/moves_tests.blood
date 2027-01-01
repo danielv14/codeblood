@@ -1,0 +1,175 @@
+namespace codeblood.graph
+
+priv fn shift(from: str, to: str) -> Shift { Shift { from: from.clone(), to: to.clone() } }
+priv fn paths_in(g: Graph) -> Vec<str> { [f.path.clone() for f in g.files] }
+priv fn said_of(g: Graph, links: Vec<u64>) -> Vec<str> { ["${g.files[g.links[i].from].path} ${g.files[g.links[i].to].path}" for i in links] }
+/// Each move in turn, as the reader makes them.
+priv fn added(moves: Vec<Shift>) -> Vec<Shift> {
+    let out: Vec<Shift> = []
+    for s in moves { out = add_shift(out, s) }
+    out
+}
+/// A repository where anything uses anything.
+priv fn wild(mut r: std.rand.Rng, n: u64) -> Graph {
+    let names = ["a", "b", "c"]
+    let out = Graph {}
+    let seen: std.Set<str> = std.Set.new()
+    for _ in 0..n {
+        let path = ""
+        for _ in 0..r.below(4) { path = "$path${names[r.below(3)]}/" }
+        path = "$path${["x.ts", "y.ts", "z.ts"][r.below(3)]}"
+        if seen.insert(path.clone()) { out.files.push(File { path, is_test: r.below(9) == 0 }) }
+    }
+    for i in 0..n * 2 { out.links.push(Link { from: r.below(out.files.len()), to: r.below(out.files.len()), line: i + 1 }) }
+    out.links = [l for l in out.links if l.from != l.to]
+    out
+}
+
+test "a folder that is moved in thought takes its files along, and the rest stays as it was" {
+    let g = layers()
+    let h = shifted(g, [shift("src/lane", "src/core/lane"), shift("src/core/lane/up.ts", "up.ts")])
+    assert paths_in(h) == [match f.path { "src/lane/up.ts" => "up.ts", "src/lane/down.ts" => "src/core/lane/down.ts", _ => f.path.clone() } for f in g.files]
+    assert h.links == g.links && shifted(g, []) == g
+    // A new link is no longer one against the flow when its ends have come to lie together.
+    for l in mut g.links { if g.files[l.from].path == "src/core/json.ts" { l.stand = .Came } }
+    assert slips(g).len() == 1 && shifted(g, [shift("src/core/json.ts", "src/lane/json.ts")]).slips.is_empty()
+}
+
+test "only a move that leads somewhere else, and to where nothing has the name, can be made" {
+    let g = graph([row("a/x.ts", ""), row("a/in/y.ts", ""), row("b/x.ts", ""), row("ab/z.ts", ""), row("c/in/x.ts", "")])
+    assert shift_to(g, [], "a/x.ts", "") == .Some(shift("a/x.ts", "x.ts")) && shift_to(g, [], "a", "ab") == .Some(shift("a", "ab/a"))
+    for (path, dir) in [("a/x.ts", "a"), ("a", ""), ("a", "a"), ("a", "a/in"), ("a/x.ts", "b"), ("a/in", "c"), ("gone.ts", "b"), ("", "a"), ("ab", "b/x.ts")] { assert shift_to(g, [], path, dir) is .None }
+    // What the moves before left or filled is what counts.
+    let moves: Vec<Shift> = [shift("b/x.ts", "x.ts")]
+    assert shift_to(g, moves, "a/x.ts", "b") == .Some(shift("a/x.ts", "b/x.ts")) && shift_to(g, moves, "a/x.ts", "") is .None && shift_to(g, moves, "b/x.ts", "ab") is .None
+}
+
+test "what is moved twice is moved once, and back again not at all" {
+    assert added([shift("a/x", "b/x"), shift("b/x", "c/x")]) == [shift("a/x", "c/x")]
+    assert added([shift("a/x", "b/x"), shift("b/x", "a/x")]).is_empty()
+    // What was put in a folder meanwhile goes on with it, and stays in it when it goes back.
+    assert added([shift("b", "c/b"), shift("a/x", "c/b/x"), shift("c/b", "d/b")]) == [shift("a/x", "b/x"), shift("b", "d/b")]
+    assert added([shift("b", "c/b"), shift("a/x", "c/b/x"), shift("c/b", "b")]) == [shift("a/x", "b/x")]
+    // Home is where the folder is now.
+    assert added([shift("a/x", "b/x"), shift("a", "c/a"), shift("b/x", "c/a/x")]) == [shift("a", "c/a")]
+    // Another has taken its place, so it has to leave before that.
+    assert added([shift("b", "c/b"), shift("z/b", "b"), shift("c/b", "d/b")]) == [shift("b", "d/b"), shift("z/b", "b")]
+    // Two that change places need a third.
+    assert added([shift("a/x", "c/x"), shift("b/x", "a/x"), shift("c/x", "b/x")]).len() == 3
+}
+
+test "however much is moved about, the tidied moves and the told ones give the same picture as all in turn" {
+    let r = std.rand.seeded(7)
+    let (made, kept): (u64, u64) = (0, 0)
+    for _ in 0..150 {
+        let g = wild(mut r, 9)
+        let (all, tidy): (Vec<Shift>, Vec<Shift>) = ([], [])
+        for _ in 0..14 {
+            // Something that is in the picture now, into a folder that is, or the top.
+            let now = paths_in(shifted(g, all))
+            let (what, dir) = (now[r.below(now.len())].clone(), codeblood.patch.dir_of(now[r.below(now.len())]))
+            for _ in 0..r.below(3) { if !codeblood.patch.dir_of(what).is_empty() { what = codeblood.patch.dir_of(what) } }
+            let one = shift_to(g, tidy, what, dir) ?? continue
+            all.push(one.clone())
+            tidy = add_shift(tidy, one)
+            let then = paths_in(shifted(g, all))
+            assert paths_in(shifted(g, tidy)) == then
+            let net = net_moves(g, tidy)
+            for i in 0..then.len() {
+                let (to, best): (str, u64) = (g.files[i].path.clone(), 0)
+                for s in net { if is_at(g.files[i].path, s.from) && s.from.len() > best {
+                    to = carried(g.files[i].path, s)
+                    best = s.from.len()
+                } }
+                assert to == then[i]
+            }
+        }
+        made += all.len()
+        kept += tidy.len()
+    }
+    assert made > 800 && kept * 6 < made * 5
+}
+
+test "a link goes against the flow where the picture says so" {
+    let r = std.rand.seeded(3)
+    let odd: u64 = 0
+    for k in 0..60 {
+        let g = wild(mut r, 25)
+        g.files.sort_by { a, b => std.Ord.cmp(a.path, b.path) }
+        let dirs: std.Set<str> = std.Set.new()
+        let _ = dirs.insert("")
+        for f in g.files {
+            let dir = codeblood.patch.dir_of(f.path)
+            while !dir.is_empty() && dirs.insert(dir.clone()) { dir = codeblood.patch.dir_of(dir) }
+        }
+        let (tests, orders): (bool, Vec<Order>) = (k % 2 == 0, if k % 3 == 0 { [Order { at: "", rows: [["c"], ["a", ""], ["b"]] }] } else { [] })
+        let p = plan(g, dirs.items_view().to_vec(), tests, orders)
+        let up = uphill(g, paths_in(g), dirs, orders, tests)
+        for i in 0..g.links.len() {
+            let (a, b) = (p.of[g.links[i].from], p.of[g.links[i].to])
+            let told = a != NONE && b != NONE && a != b && {
+                let (x, y) = p.meet(a, b)
+                p.flows.any({ f => f.from == x && f.to == y && f.against })
+            }
+            assert up[i] == told
+            if told { odd += 1 }
+        }
+    }
+    assert odd > 100
+}
+
+test "an agent is told what to move, which imports that bends, and what it is for" {
+    let g = layers()
+    for i in 0..g.links.len() { g.links[i].line = i + 1 }
+    let moves: Vec<Shift> = [shift("src/core/json.ts", "src/lane/json.ts"), shift("src/lane", "src/kit/lane"), shift("src/kit/lane/up.ts", "src/lane/up.ts")]
+    let news = moves_said(g, [moves[0].clone()], [], false)
+    assert news.files == 1 && news.imports == 2 && said_of(g, news.better) == ["src/core/json.ts src/lane/down.ts"]
+    // The one that uses it there stays behind.
+    assert said_of(g, news.worse) == ["src/core/exec.ts src/core/json.ts"]
+    // Two that go along with each other keep their import.
+    assert moves_said(g, [shift("src/core", "src/lane/core")], [], false).imports == 6
+    let worse = moves_said(g, [shift("src/core/only.ts", "src/only.ts")], [], false)
+    // Two in `lane` lead up to the files beside it now, so the one that led down from there is the odd one.
+    assert said_of(g, worse.worse) == ["src/cli.ts src/lane/up.ts"]
+    assert moves_text("shop", g, [shift("src/core/only.ts", "src/only.ts")], worse).contains("## What it makes worse\n\nThis import will")
+    let text = moves_text("shop", g, moves, moves_said(g, moves, [], false))
+    assert text.starts_with("# Move code in `shop`\n\nMove these files and folders (2 code files in all).")
+    assert text.contains("\n- `src/core/json.ts` → `src/kit/lane/json.ts`\n- `src/lane/` → `src/kit/lane/`\n- `src/lane/up.ts` stays where it is\n")
+    assert text.contains("\n- `src/core/json.ts:9` uses `src/lane/down.ts`\n") && text.contains("\n- `src/lane/down.ts`: 2\n")
+    assert moves_text("shop", g, [], MoveNews {}) == ""
+}
+
+test "however large the repository is, what the agent is told stays short" {
+    let g = Graph {}
+    for i in 0..10000 { g.files.push(File { path: "src/p${i / 500}/m${i / 20 % 25}/f$i.ts" }) }
+    for i in 0..40000 { g.links.push(Link { from: i % 10000, to: (i * 7 + i / 10000 * 31 + 1) % 10000, line: 1 }) }
+    let moves: Vec<Shift> = [shift("src/p$k", "src/p19/p$k") for k in 0..10]
+    let news = moves_said(g, moves, [], false)
+    let text = moves_text("large", g, moves, news)
+    assert news.files == 5000 && text.len() < 8000 && text.contains(" more files\n")
+}
+
+test "an import by a short name changes only when what it names is moved, and one by its package only when that leaves the package" {
+    let g = graph([
+        row("tsconfig.json", "{ \"compilerOptions\": { \"paths\": { \"@db/*\": [\"src/db/*\"] } } }"), row("kit/package.json", "{ \"name\": \"@x/kit\" }")
+        row("src/web/a.ts", "import '@db/pay'; import '../log'; import '@x/kit/b'"), row("src/db/pay.ts", "import '@db/more'"), row("src/db/more.ts", ""), row("src/log.ts", ""), row("kit/b.ts", ""), row("kit/c.ts", "")
+        row("py/app/a.py", "from .b import c"), row("py/app/b.py", ""), row("py/c.py", "import app.b")
+    ])
+    for (from, to, many) in [("src/web", "web", 1u64), ("src/db", "db", 2), ("src/db/pay.ts", "src/pay.ts", 1), ("src/log.ts", "src/web/log.ts", 1), ("kit", "packs/kit", 0), ("kit/b.ts", "src/b.ts", 1), ("py/app", "py/core", 1)] {
+        assert moves_said(g, [shift(from, to)], [], false).imports == many
+    }
+}
+
+test "what an agent is told of layers names those that are in none, and ends once for all of it" {
+    let rows: Vec<Row> = [row("src/index.ts", "import './web/a'; import './util/u'"), row("src/web/a.ts", "import '../db/d'; import '../util/u'"), row("src/core/c.ts", "import '../db/d'; import '../util/u'"), row("src/db/d.ts", "import '../util/u'; import '../web/a'"), row("src/util/u.ts", "")]
+    let g = graph(rows)
+    let orders: Vec<Order> = [Order { at: "src", rows: [["src"], ["src/web", "src/core"], ["src/db"]] }]
+    assert commons(g, "src", orders) == ["src/util"]
+    let odd = all_odd(g, orders, false)
+    let text = "${layers_text("shop", g, orders, 0, odd, true)}${end_text(false)}"
+    assert text.contains("1. the files right in `src`\n2. `src/web`, `src/core`\n3. `src/db`\n\n`src/util` is in no layer: all may use it, and it may use none of the layers.\n")
+    assert text.contains("`src/db/d.ts:1` uses `src/web/a.ts`") && text.ends_with("## When it is done\n\nBehaviour must not change. Then run the project's own checks.\n")
+    let moves: Vec<Shift> = [shift("src/web", "src/core/web")]
+    let both = moves_text("shop", g, moves, moves_said(g, moves, orders, false), true)
+    assert !both.contains("only move") && !both.contains("When it is done") && end_text(true).contains(" Update the imports")
+}

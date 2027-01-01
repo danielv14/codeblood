@@ -1,0 +1,3535 @@
+/// The window without a screen, over a real repository in a folder of its own: what keys, the pointer and the disk do to it.
+namespace codeblood
+
+struct Rig { w: ui.Scene<Msg>, s: State, home: str, clip: str = "", looks: u64 = 0 }
+
+priv fn sh(dir: str, line: str) needs { std.sys.Process } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null; $line"]
+    c.cwd = dir.clone()
+    let out = try { std.sys.Process.run_status(c)?.status is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+    assert out
+}
+/// `main`, and the worktree `fix` with two changed files, one new one, and one that isn't touched.
+priv fn project(top: str) needs { std.sys.Process } {
+    sh(top, "git init -q -b main main && cd main && mkdir src && printf 'export const lane = 1;\\nexport const other = 2;\\n' > src/a.ts && printf 'import { lane } from \"./a\";\\n\\nlane;\\n' > src/b.ts && printf 'lane;\\n' > src/c.ts && printf '# Title\\n\\nWords.\\n' > README.md && git add . && git commit -qm first && git worktree add -q ../fix -b fix && cd ../fix && printf 'export const lane = 1;\\nexport const other = 3;\\n' > src/a.ts && printf 'import { lane } from \"./a\";\\n\\nlane + 1;\\n' > src/b.ts && git commit -qam second && echo 'const n = lane;' > src/n.ts")
+}
+
+priv fn on_disk(dir: str, name: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text("$dir/$name")).ok() ?? "" }
+priv fn rig(home: str) -> Rig needs { pty.PtySys, std.os.Libc } {
+    let r = Rig { w: ui.Scene.open<Msg>(1024, 1280.0, 800.0), s: State {}, home: home.clone() }
+    r.show()
+    r
+}
+priv fn Rig.show(mut r: Rig) needs { pty.PtySys, std.os.Libc } {
+    let look = Signs.new()
+    defer look.close()
+    let terms = codeblood.term.Terms.new()
+    defer terms.close()
+    r.w.invalidate()
+    let _ = r.w.step_with(r.s, mut ui.FakeShell {}, ui.OutlineText { advance: 7.0 }, { s, mut v => draw(mut v, look, terms, s) })
+}
+/// What the threads and the window do in `main.blood`, until nothing is left to do.
+priv fn Rig.settle(mut r: Rig) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let servers = codeblood.talk.Servers.new()
+    for _ in 0..20 {
+        if !r.s.copied.is_empty() { r.clip = std.mem.replace(mut r.s.copied, "") }
+        if r.s.jobs.is_empty() { break }
+        for j in std.mem.replace(mut r.s.jobs, []) {
+            if j is .Check { .. } { r.looks += 1 }
+            if work(j, r.home, mut servers) is .Some(n) { r.tell(.Heard(n)) }
+        }
+    }
+    servers.close()
+    r.show()
+}
+priv fn Rig.tell(mut r: Rig, move m: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    on(mut r.s, move m, mut c)
+}
+priv fn Rig.turn(mut r: Rig, ev: ui.Input) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let look = Signs.new()
+    defer look.close()
+    let terms = codeblood.term.Terms.new()
+    defer terms.close()
+    r.w.input_with(mut r.s, ev, { s, mut v => draw(mut v, look, terms, s) }, { mut s, move m, move c =>
+        on(mut s, move m, mut c)
+        move c
+    })
+    r.show()
+    r.settle()
+}
+priv fn Rig.hit(mut r: Rig, key: ui.KeyIn, mods: ui.Mods = ui.Mods {}) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } { r.turn(.Key { key, mods }) }
+priv fn Rig.cmd(mut r: Rig, ch: u32, shift: bool = false) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } { r.hit(.Char { ch }, ui.Mods { cmd: true, shift }) }
+priv fn Rig.type_(mut r: Rig, text: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } { r.turn(.Commit { text: text.clone() }) }
+priv fn Rig.open(mut r: Rig, cwd: str, words: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    r.s.jobs.push(.Enter { cwd: cwd.clone(), words: words.clone() })
+    r.settle()
+    // In the window the message does this itself.
+    r.turn(.Focus { id: code_id(r.front().id) })
+}
+priv fn Rig.front(r: Rig) -> View { if r.s.here() is .Some(i) { r.s.views[i].clone() } else { View { id: 0, goal: Goal { root: "" } } } }
+/// Whether a review is read at the next beat.
+priv fn Rig.asks(mut r: Rig) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    r.tell(.Beat)
+    let out = r.s.jobs.any({ j => j is .Read { .. } })
+    r.settle()
+    out
+}
+priv fn Rig.files(r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in r.s.side_list() { if x is .File { path, .. } { out.push(path.clone()) } }
+    out
+}
+priv fn Rig.names(r: Rig) -> Vec<str> { [f.path.clone() for f in r.front().list] }
+
+test "a folder opens as a review, and the palette goes to another worktree, a file and an action" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix/src", [])
+        assert r.names() == ["src/a.ts", "src/b.ts", "src/n.ts"]
+        assert r.s.trees.len() == 2 && r.s.branch(r.s.root()) == "fix"
+        assert r.looks == 1
+
+        r.cmd('p')
+        r.type_("readme")
+        r.hit(.Enter)
+        assert r.front().goal.path == "README.md" && r.s.finder.is_none()
+        r.cmd('p')
+        r.type_("side by side")
+        r.hit(.Enter)
+        assert r.s.look.split
+        r.cmd('e')
+        r.type_("main")
+        r.hit(.Enter)
+        assert r.s.root() == "$top/main" && r.front().review.is_some()
+        r.open(top, ["fix/src/c.ts:1"])
+        assert r.s.root() == "$top/fix" && r.front().goal.path == "src/c.ts"
+        r.open("$top/main", ["fix"])
+        assert r.front().goal.path.is_empty() && r.s.root() == "$top/fix"
+        r.open("$top/main", ["nowhere"])
+        assert r.s.toast == "Nothing here is called nowhere"
+        t.close()?
+    }
+}
+
+test "what was read is closed, and opens again when somebody changes it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.type_("r")
+        r.type_("r")
+        assert r.s.progress(r.front()) == (2, 3)
+        sh("$top/fix", "printf 'export const lane = 9;\\nexport const other = 3;\\n' > src/a.ts")
+        r.tell(.Beat)
+        r.settle()
+        assert r.s.progress(r.front()) == (1, 3)
+        // Only the line that came after it was read.
+        r.type_("u")
+        assert r.names() == ["src/a.ts", "src/n.ts"]
+        assert r.front().list[0].added == 1 && r.front().list[0].gone == 1
+        // The next window knows it too.
+        let again = rig("$top/own")
+        again.s.memory = codeblood.memory.Memory.from_text(codeblood.own.read("$top/own", .Memory))
+        again.open("$top/fix", [])
+        assert again.s.progress(again.front()) == (1, 3)
+        t.close()?
+    }
+}
+
+test "lines that the diff left out are shown in the order that was there, also where only what is new is shown" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "seq 40 | sed 's/.*/lane; \\/\\/ &/' > src/a_long.ts && git add src/a_long.ts && git commit -qm long && git -C ../main merge -q --ff-only fix && sed -i 's/ 20$/ twenty/' src/a_long.ts && echo 'export const lane = 5;' > src/a.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let names = r.names()
+        // What it makes comes before those that use it.
+        assert names[0] == "src/a.ts" && names.contains("src/a_long.ts")
+        assert r.front().groups.len() == names.len()
+        r.open_fold("src/a_long.ts")
+        assert r.names() == names && r.hidden("src/a_long.ts") == 0
+        // Choosing the files again keeps the lines.
+        r.type_("u")
+        assert r.hidden("src/a_long.ts") == 0
+        r.type_("u")
+        r.tell(.Beat)
+        r.settle()
+        assert r.hidden("src/a_long.ts") == 0
+        // A file that was never read is whole where only what is new is shown, and can be opened there as well.
+        let again = rig("$top/own")
+        again.open("$top/fix", [])
+        again.type_("u")
+        assert again.hidden("src/a_long.ts") == 16
+        again.open_fold("src/a_long.ts")
+        assert again.hidden("src/a_long.ts") == 0
+        t.close()?
+    }
+}
+/// What a click on the row over the first part of a file asks for.
+priv fn Rig.open_fold(mut r: Rig, path: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let v = r.front()
+    for f in v.list { if f.path == path { r.s.jobs.push(.Fill { view: v.id, root: v.goal.root.clone(), at: "", path: path.clone(), hunk: 0, print: f.print }) } }
+    r.settle()
+}
+priv fn Rig.hidden(r: Rig, path: str) -> u64 {
+    for f in r.front().list { if f.path == path { return f.hunks[0].hidden } }
+    1000
+}
+
+test "a file is written in and saved, but not over what somebody else wrote" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.type_("// ")
+        assert r.front().is_dirty()
+        r.cmd('s')
+        assert !r.front().is_dirty() && on_disk("$top/fix", "src/c.ts") == "// lane;\n"
+        r.type_("x")
+        sh("$top/fix", "chmod 755 src/c.ts; echo theirs > src/c.ts")
+        r.tell(.Beat)
+        r.settle()
+        assert r.front().is_dirty() && r.front().torn
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "theirs\n" && r.front().is_dirty()
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "// xlane;\n" && !r.front().is_dirty()
+        sh("$top/fix", "test -x src/c.ts && echo yes > ran")
+        assert on_disk("$top/fix", "ran") == "yes\n"
+        // What isn't saved asks before it goes, and nothing can be written in the meantime.
+        r.type_("y")
+        r.cmd('w')
+        r.type_("z")
+        assert r.front().goal.path == "src/c.ts" && asks(r.s).contains("Save c.ts?") && !(if r.front().text is .Some(t) { t.text().contains("z") } else { true })
+        r.hit(.Escape)
+        assert r.s.ask.is_none()
+        assert r.front().is_dirty()
+        r.type_("z")
+        r.tell(.Leave)
+        assert !r.s.ending && !r.s.leaving && asks(r.s).contains("Save c.ts?")
+        // It is saved first, and then the window goes on closing.
+        r.tell(.Answer(.Save))
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts").contains("z")
+        assert r.s.leaving
+        r.s.leaving = false
+        // So does a tab, and the key for the button to press is Enter.
+        r.type_("w")
+        r.cmd('w')
+        r.hit(.Enter)
+        assert on_disk("$top/fix", "src/c.ts").contains("w") && !r.s.views.any({ v => v.goal.path == "src/c.ts" })
+        t.close()?
+    }
+}
+
+test "a name is followed to where it is made, and back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1:2"])
+        r.hit(.F { n: 12 })
+        assert r.front().goal.path == "src/a.ts"
+        r.cmd('[')
+        assert r.front().goal.path == "src/c.ts"
+        r.hit(.F { n: 12 }, ui.Mods { shift: true })
+        r.turn(.Focus { id: refs_id() })
+        let .Some(f) = r.s.refs.clone() else {
+            t.close()?
+            assert false
+            return
+        }
+        assert f.all.len() == 5 && f.files() == 4 && f.all[0].path == "src/a.ts" && f.all[0].makes && f.all[2].import && f.all[3].path == f.all[2].path
+        // The box lies over the code, shows where the name is made, and leaves it to be opened.
+        assert f.open && f.at == 0 && r.front().goal.path == "src/c.ts"
+        // With more of them than there is room for, the wheel rolls the list, also where a row is under the pointer.
+        let many = f.clone()
+        for _ in 0..60 {
+            many.all.push(f.all[1].clone())
+            many.rows.push(.Place(many.all.len() - 1))
+        }
+        r.s.refs = .Some(many)
+        r.show()
+        r.turn(.Wheel { x: 200.0, y: 240.0, dy: 12.0 })
+        assert (if r.s.refs is .Some(now) { now.top == 12.0 } else { false })
+        r.s.refs = .Some(f.clone())
+        r.show()
+        r.hit(.Down)
+        assert (if r.s.refs is .Some(x) { x.at == 1 && (if x.file is .Some(d) { d.path == x.all[1].path } else { false }) } else { false })
+        r.hit(.Enter)
+        assert r.front().goal.path == f.all[1].path && !r.s.refs_open()
+        // `F4` goes on from there, and a double click in the list opens as well.
+        r.hit(.F { n: 4 })
+        assert r.front().goal.path == f.all[2].path
+        // The caret is at the name, in `import { lane }`.
+        assert (if r.front().text is .Some(t) { t.caret.at == 9 } else { false })
+        // The list is still there, with the one that is open chosen.
+        r.tell(.RefsAgain)
+        r.settle()
+        assert r.s.refs_open() && (if r.s.refs is .Some(x) { x.at == 2 && x.file.is_some() } else { false })
+        // A click on another one shows that, and the keys go on from there.
+        let (b, row) = (r.s.refs_box(), r.s.side_row())
+        let y = b.y + r.s.refs_head_h(f) + row * 1.5
+        r.turn(.Down { x: b.x + 120.0, y })
+        r.turn(.Up { x: b.x + 120.0, y })
+        assert (if r.s.refs is .Some(x) { x.open && x.at == 0 } else { false })
+        r.hit(.Down)
+        assert (if r.s.refs is .Some(x) { x.at == 1 } else { false })
+        let fold = b.y + r.s.refs_head_h(f) + r.s.refs_y(f, 4) + r.s.refs_gap(f, 4) + row * 0.5
+        // A file stands apart from what is over it, but not the first one.
+        assert r.s.refs_gap(f, 0) == 0.0 && r.s.refs_gap(f, 4) > 0.0 && r.s.refs_y(f, 2) == row * 2.0 && r.s.refs_y(f, 3) > row * 3.0
+        // Its file is folded together and out again, and the keys go past it meanwhile.
+        r.turn(.Down { x: b.x + 120.0, y: fold })
+        r.turn(.Up { x: b.x + 120.0, y: fold })
+        assert (if r.s.refs is .Some(x) { x.shut.contains("src/b.ts") && x.rows.len() == f.rows.len() - 2 } else { false })
+        r.hit(.Down)
+        assert (if r.s.refs is .Some(x) { x.at == 4 } else { false })
+        r.turn(.Down { x: b.x + 120.0, y: fold })
+        r.turn(.Up { x: b.x + 120.0, y: fold })
+        assert (if r.s.refs is .Some(x) { x.shut.is_empty() } else { false })
+        // A press on nothing leaves the keys with the box: under the list, on the code, and over both.
+        for (x, y) in [(b.x + 120.0, b.y + b.h - 20.0), (b.x + b.w - 60.0, b.y + b.h - 20.0), (b.x + b.w * 0.6, b.y + 20.0)] {
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+            r.hit(.Up)
+        }
+        assert (if r.s.refs is .Some(x) { x.at == 1 } else { false })
+        r.turn(.Down { x: b.x + 120.0, y: b.y + b.h - 20.0 })
+        // Closed again it is as easy to come back to.
+        r.hit(.Escape)
+        assert !r.s.refs_open() && r.s.refs_kept().is_some()
+        // One that changed their mind while it was looking gets no box.
+        r.tell(.Refer)
+        r.tell(.Close)
+        r.settle()
+        assert !r.s.refs_open() && r.s.busy.is_empty()
+        t.close()?
+    }
+}
+
+test "tabs go into panes and are there the next time" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.open("$top/fix", ["README.md"])
+        r.cmd('v', true)
+        assert r.front().goal.shown && r.front().paper.len() == 2
+        // From its strip to the right half of the window.
+        let id = r.front().id
+        r.tell(.Grab { view: id, x: 500.0, y: r.s.stage().y + 10.0 })
+        r.tell(.Drag { x: 1270.0, y: 400.0 })
+        r.tell(.Drop)
+        r.settle()
+        let areas = r.s.layout.areas(r.s.stage())
+        assert areas.len() == 2 && areas[1].0.tabs == [id] && areas[1].1.w == areas[0].1.w
+        let text = r.s.desk_text()
+        // The pointer tells what can be pulled, and that a tab is held.
+        let (tab, line) = (areas[0].1.x + 50.0, areas[1].1.x)
+        // At the very top of it.
+        let high = areas[0].1.y + 5.0
+        r.turn(.Move { x: line - 0.5, y: 400.0 })
+        assert r.w.cursor() == .ResizeEW
+        r.turn(.Move { x: tab, y: high })
+        assert r.w.cursor() == .Default
+        r.turn(.Down { x: tab, y: high })
+        assert r.w.cursor() == .Pointer
+        r.turn(.Move { x: tab, y: 400.0 })
+        assert r.w.cursor() == .Pointer
+        r.turn(.Move { x: tab, y: high })
+        r.turn(.Up { x: tab, y: high })
+        assert r.w.cursor() == .Default
+        r.tell(.Term)
+        r.show()
+        r.turn(.Move { x: line + 50.0, y: r.s.term_room().y + 2.0 })
+        assert r.w.cursor() == .ResizeNS
+
+        let next = rig("$top/own")
+        assert next.s.come_back(text)
+        next.settle()
+        assert next.s.desk_text() == text && next.s.layout.areas(next.s.stage()).len() == 2
+        assert next.front().paper.len() == 2
+        for _ in 0..3 { next.cmd('w') }
+        assert next.s.here().is_none() && next.s.layout.areas(next.s.stage()).len() == 1
+        next.show()
+        assert !next.s.come_back("{") && next.s.here().is_none()
+        t.close()?
+    }
+}
+
+test "the same line stays at the top when the lines move apart" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "seq 1 300 > src/long.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/long.ts"])
+        r.tell(.Scroll { view: r.front().id, dy: 100.0 * r.s.row() })
+        r.tell(.SetLook(codeblood.look.Look { code_air: .Relaxed }))
+        assert r.s.row() == 23.0 && r.front().top == 2300.0
+        r.tell(.SetLook(codeblood.look.Look { code_air: .Compact }))
+        assert r.s.row() == 18.0 && r.front().top == 1800.0
+        t.close()?
+    }
+}
+
+test "notes go to the clipboard, with the lines they are about" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        for row in 0..v.page.rows.len() { if v.page.rows[row].kind is .Line { if v.list[0].lines[v.page.rows[row].a].text == "export const other = 3;" {
+            r.tell(.Hover { view: v.id, x: 200.0, y: row.to_f32() * r.s.row() + 2.0 })
+            break
+        } } }
+        r.type_("c")
+        r.type_("Why three?")
+        // An agent writes above it meanwhile.
+        sh("$top/fix", "sed -i '1i // new' src/a.ts")
+        r.tell(.Beat)
+        r.settle()
+        assert r.s.draft.is_some()
+        r.hit(.Enter)
+        assert r.s.memory.notes(r.s.root()).len() == 1 && r.s.draft.is_none()
+        r.cmd('c', true)
+        assert r.clip.contains("src/a.ts:3") && r.clip.contains("Why three?")
+        t.close()?
+    }
+}
+
+priv fn Rig.listed(r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in r.s.side_list() { match x {
+        .Changed { name, .. } => out.push(name.clone())
+        .Word(w) => out.push(w.clone())
+        .Deed { label, .. } => out.push(label.clone())
+        _ => {}
+    } }
+    out
+}
+test "what is changed is listed without a tab of its own" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/main", ["README.md"])
+        assert r.listed() == ["No changes"]
+        let tabs = r.s.layout.focused().tabs
+        r.type_("x")
+        r.tell(.Write)
+        r.settle()
+        assert r.listed() == ["README.md"] && r.s.layout.focused().tabs == tabs
+        // So is what somebody else writes.
+        sh("$top/main", "echo 1 > new.ts")
+        r.tell(.Beat)
+        r.settle()
+        assert r.listed() == ["new.ts", "README.md"]
+        // The worktree that one is in already opens nothing more.
+        r.tell(.Project("$top/main"))
+        r.settle()
+        assert r.s.layout.focused().tabs == tabs && r.front().goal.path == "README.md"
+        // A file of the list does, at its place, and without that tab the list is there as before.
+        r.tell(.ToFile("README.md"))
+        r.settle()
+        assert r.front().goal == Goal { root: "$top/main" } && r.front().list[r.s.file_at_top(r.s.here() ?? 0)].path == "README.md"
+        r.tell(.CloseTab(r.front().id))
+        r.settle()
+        assert r.listed() == ["new.ts", "README.md"] && r.s.layout.focused().tabs == tabs
+        r.tell(.CloseTab(tabs[0]))
+        r.settle()
+        assert r.s.here().is_none() && r.listed() == ["new.ts", "README.md"]
+        // It isn't there as a tab the next time.
+        let next = rig("$top/own")
+        assert next.s.come_back(r.s.desk_text()) && next.s.here().is_none()
+        t.close()?
+    }
+}
+
+test "over the list stands what can be committed, and a change is taken back and put there again" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["README.md"])
+        // Two files are in a commit, and one isn't in Git.
+        assert r.s.work_told() == "1 file to commit" && r.s.parts_of("src/n.ts") == (false, true) && r.s.parts_of("src/a.ts") == (false, false)
+        r.type_("x")
+        r.tell(.Undo("README.md"))
+        assert r.s.toast == "README.md is not saved"
+        r.tell(.Write)
+        r.settle()
+        assert r.s.work_told() == "2 files to commit"
+        r.tell(.Undo("README.md"))
+        r.settle()
+        assert on_disk("$top/fix", "README.md") == "# Title\n\nWords.\n" && r.s.regrets() && r.s.work_told() == "1 file to commit"
+        assert (if r.front().text is .Some(x) { x.lines[0] == "# Title" } else { false })
+        r.tell(.PutBack)
+        r.settle()
+        assert on_disk("$top/fix", "README.md") == "x# Title\n\nWords.\n" && !r.s.regrets() && r.s.regret.is_none()
+
+        // One line of the review, also when it is committed.
+        r.tell(.ToFile("src/a.ts"))
+        r.settle()
+        let v = r.front()
+        let f = v.list.find_index({ f => f.path == "src/a.ts" }) ?? 9
+        let l = v.list[f].lines.find_index({ l => l.kind is .Gone }) ?? 9
+        r.tell(.UndoBlock { view: v.id, file: f, line: l })
+        r.settle()
+        assert on_disk("$top/fix", "src/a.ts").contains("other = 2") && !r.names().contains("src/a.ts")
+        // From the list it is staged, and nothing is written yet.
+        r.click(r.s.side_list().find_index({ x => if x is .Changed { name, .. } { name == "n.ts" } else { false } }) ?? 99, "turn")
+        assert r.s.parts_of("src/n.ts") == (true, false) && r.s.writes() && !r.s.send_held
+        // The message doesn't change the list under it.
+        let all = r.files()
+        r.tell(.Sending)
+        r.settle()
+        assert r.s.send_held && r.files() == all
+        // With nothing to commit it is gone.
+        r.hit(.Escape)
+        sh("$top/fix", "git add . && git -c user.name=t -c user.email=t@t commit -qm all")
+        r.tell(.Beat)
+        r.settle()
+        assert !r.s.writes() && r.s.side is .Changes
+        t.close()?
+    }
+}
+
+priv fn Rig.note_at(mut r: Rig, code: str, words: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let v = r.front()
+    for row in 0..v.page.rows.len() { if v.page.rows[row].kind is .Line { if v.list[v.page.rows[row].file].lines[v.page.rows[row].a].text == code {
+        r.tell(.Hover { view: v.id, x: 200.0, y: row.to_f32() * r.s.row() + 2.0 - v.top })
+        break
+    } } }
+    r.type_("c")
+    r.type_(words)
+}
+
+test "a note that is being written is kept when another review takes its tab" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.note_at("export const other = 3;", "Why three?")
+        assert r.s.draft.is_some()
+        r.tell(.Visit { goal: Goal { root: "$top/fix", base: .Uncommitted }, keep: false })
+        r.settle()
+        let kept = r.s.memory.notes("$top/fix")
+        assert r.s.draft.is_none() && kept.len() == 1 && kept[0].words == "Why three?"
+        t.close()?
+    }
+}
+
+test "a note that is being written is kept when the next one begins in another worktree" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/main", "echo x >> src/c.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.note_at("export const other = 3;", "Why three?")
+        r.tell(.Project("$top/main"))
+        r.settle()
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.note_at("x", "And this?")
+        r.hit(.Enter)
+        let kept = r.s.memory.notes("$top/fix")
+        assert kept.len() == 1 && kept[0].words == "Why three?"
+        assert r.s.memory.notes("$top/main").len() == 1
+        t.close()?
+    }
+}
+
+test "a check that took too long isn't started again by itself" {
+    let s = State {}
+    s.views.push(View { id: 1, goal: Goal { root: "/a" }, review: .Some(codeblood.repo.Review { root: "/a", base: .Branch, against: "main", files: [], sign: 1 }) })
+    s.check("/a", false)
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Heard(.Checked { root: "/a", sign: 1, report: codeblood.checks.Report { slow: ["TypeScript"] } }), mut c)
+    s.jobs = []
+    if s.views[0].review is .Some(r) { s.views[0].review = .Some(codeblood.repo.Review { sign: 2, ..r.clone() }) }
+    s.check("/a", false)
+    assert s.jobs.len() == 1 && (if s.jobs[0] is .Check { rest, asked, .. } { rest == ["TypeScript"] && !asked } else { false })
+    on(mut s, .Heard(.Checked { root: "/a", sign: 2, report: codeblood.checks.Report { slow: ["TypeScript"] } }), mut c)
+    s.jobs = []
+    s.check("/a", true)
+    assert s.jobs.any({ j => if j is .Check { rest, asked, .. } { rest.is_empty() && asked } else { false } })
+}
+
+test "the list of problems says what was looked at" {
+    let r = codeblood.checks.Report {}
+    for g in [codeblood.checks.Grave.Wrong, .Wrong, .Careful, .Form] { r.problems.push(codeblood.checks.Problem { path: "a.ts", line: 1, col: 1, grave: g, words: "", by: "" }) }
+    assert told_problems(r) == "2 errors, 1 warning, 1 file to format"
+    let s = State { side: .Problems, project: "/a" }
+    for (idle, words) in [(true, "No changed files to check"), (false, "This project has no checks for these files")] {
+        s.checked = [Checked { root: "/a", sign: 1, busy: false, report: .Some(codeblood.checks.Report { idle }) }]
+        let rows = s.side_list()
+        assert rows.len() == 1 && (if rows[0] is .Word(w) { w == words } else { false })
+    }
+}
+
+test "the branch of somebody else is switched to, and its checks wait for a yes" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh(top, "git clone -q --bare main server.git && git -C server.git update-ref refs/pull/7/head refs/heads/fix && git -C server.git branch -m fix theirs && git -C main remote add origin ../server.git && git -C main fetch -q origin")
+        let r = rig("$top/own")
+        r.open("$top/main", ["pr", "7"])
+        // The file that isn't committed is no part of it.
+        assert r.names() == ["src/a.ts", "src/b.ts"] && r.looks == 0
+        r.tell(.Visit { goal: Goal { root: "$top/main", base: .Ref { name: "origin/theirs", onto: "" } }, keep: true })
+        r.settle()
+        r.tell(.Switch { name: "theirs", from: "origin/theirs" })
+        r.settle()
+        r.tell(.Visit { goal: Goal { root: "$top/main" }, keep: true })
+        r.settle()
+        assert r.s.branch("$top/main") == "theirs" && r.names().len() == 2
+        assert r.looks == 0
+        r.tell(.Trust)
+        r.settle()
+        assert r.looks == 1
+        t.close()?
+    }
+}
+
+priv fn Rig.panel(r: Rig) -> Sending { if r.s.sending is .Some(x) { x.clone() } else { Sending { root: "" } } }
+/// Presses row `k` of the list at the side, or the button in it.
+priv fn Rig.click(mut r: Rig, k: u64, button: str = "") needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let row = ui.key("window").child("side").child("list").index(k)
+    let at = r.w.rect_of(if button.is_empty() { row } else if button == "all" { row.child(button) } else { row.child("turns").child(button) })
+    assert at.is_some()
+    if at is .Some(b) {
+        let (x, y) = (b.x + (if button.is_empty() { 20.0 } else { b.w * 0.5 }), b.y + b.h * 0.5)
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+    }
+}
+
+test "git is asked again when something changed, when another view comes in sight, and now and then" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        // Nobody tells of changes yet.
+        assert r.asks() && r.asks()
+        r.tell(.Stir(.Watched("$top/fix")))
+        assert r.asks() && !r.asks()
+        r.tell(.Stir(.Moved("$top/fix")))
+        assert r.asks() && !r.asks()
+        // One that is being read as it changes is read once more.
+        let i = r.s.here() ?? 9
+        r.tell(.Stir(.Moved("$top/fix")))
+        r.s.views[i].loading = true
+        assert !r.asks()
+        r.s.views[i].loading = false
+        assert r.asks() && !r.asks()
+        r.tell(.Resized { w: r.s.w, h: r.s.h, focused: false })
+        r.tell(.Resized { w: r.s.w, h: r.s.h, focused: true })
+        r.settle()
+        assert r.asks()
+        let n: u64 = 1
+        while !r.asks() { n += 1 }
+        assert n == ASK_BEATS
+        r.s.asked_for = []
+        assert r.asks() && !r.asks()
+        r.tell(.Stir(.Blind))
+        assert r.asks() && r.asks()
+        t.close()?
+    }
+}
+
+test "a page is laid anew only when its pane has room for more or fewer letters" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let i = r.s.here() ?? 9
+        let rows = r.s.views[i].page.rows.len()
+        assert rows > 0
+        // An empty page tells whether another one was made.
+        r.s.views[i].page = codeblood.page.Page {}
+        r.tell(.Resized { w: r.s.w, h: r.s.h - 100.0, focused: true })
+        assert r.s.views[i].page.rows.is_empty()
+        r.tell(.Resized { w: r.s.w - 300.0, h: r.s.h, focused: true })
+        assert r.s.views[i].page.rows.len() >= rows
+        // Away and back: a note may have been written meanwhile.
+        r.s.views[i].page = codeblood.page.Page {}
+        r.open("$top/main", [])
+        r.open("$top/fix", [])
+        assert r.front().page.rows.len() >= rows
+        t.close()?
+    }
+}
+
+test "folders of the files open and close, and each worktree has its own" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.files() == ["README.md"]
+        r.tell(.Folder("+src"))
+        assert r.files() == ["src/a.ts", "src/b.ts", "src/c.ts", "src/n.ts", "README.md"]
+        r.open("$top/main", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.files() == ["README.md"]
+        r.open("$top/fix", [])
+        r.settle()
+        assert r.files().contains("src/n.ts")
+        r.tell(.CloseFolders)
+        assert r.files() == ["README.md"]
+        t.close()?
+    }
+}
+
+test "files are staged and committed in the side bar, and what isn't staged stays" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "git config user.name t && git config user.email t@t && echo more >> README.md && echo '// more' >> src/n.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.ToggleSide)
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.writes() && r.s.side_shown && r.s.send_held
+        r.turn(.Focus { id: send_id() })
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.panel().problem.starts_with("Write")
+        r.type_("Say more")
+        r.hit(.Enter)
+        r.type_("and why")
+        assert r.panel().text.text() == "Say more\nand why" && r.panel().problem.is_empty()
+
+        // What isn't committed stands in its two parts. Under the head: the folder first, then what stands beside it.
+        assert [p.path.clone() for p in (r.panel().now ?? codeblood.repo.Standing { branch: "" }).loose] == ["src/n.ts", "README.md"]
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Uncommitted }, keep: false })
+        r.settle()
+        r.click(2, "turn")
+        assert r.panel().takes() == (["README.md"], false) && r.s.send_held
+        r.click(1)
+        assert r.front().goal.base is .Staged && r.names() == ["README.md"] && !r.s.send_held
+        // The code has the keyboard now, and its letters are no part of the message.
+        r.type_("j")
+        assert r.panel().text.text() == "Say more\nand why"
+        r.click(3)
+        assert r.front().goal.base is .Unstaged && r.front().list[r.s.file_at_top(r.s.here() ?? 9)].path == "src/n.ts"
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.send_held
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.toast == "Committed" && r.panel().text.text().is_empty()
+        sh("$top/fix", "test \"$(git log -1 --format=%B | head -2 | tr '\\n' '|')\" = 'Say more|and why|' && test \"$(git status --porcelain)\" = '?? src/n.ts'")
+        // What was read before the parts is there again, and at last the panel is as it was.
+        assert r.front().goal.base is .Uncommitted && r.names() == ["src/n.ts"]
+        r.hit(.Escape)
+        r.hit(.Escape)
+        assert !r.s.send_held && !r.s.side_shown
+
+        // With nothing staged it is all of it. The words are there again after it was closed, or was left for another worktree, and
+        // the branch of somebody else runs no hooks.
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.send_held
+        r.type_("Later")
+        assert r.panel().text.text() == "Later"
+        r.tell(.Project("$top/main"))
+        r.settle()
+        r.tell(.Sending)
+        assert r.panel().text.text().is_empty()
+        r.tell(.Project("$top/fix"))
+        r.settle()
+        r.tell(.Sending)
+        r.settle()
+        assert r.panel().text.text() == "Later" && r.panel().takes() == (["src/n.ts"], true)
+        r.s.memory.set_trust(r.s.root(), false)
+        r.tell(.Send(.Commit))
+        r.settle()
+        assert r.panel().text.text() == "Later" && r.panel().problem.contains("hooks")
+        // Asked for before Git has staged it, it waits for that.
+        r.s.memory.set_trust(r.s.root(), true)
+        r.tell(.Stage { path: "src/n.ts", on: true })
+        r.tell(.Send(.Commit))
+        assert r.panel().busy.is_empty()
+        r.settle()
+        sh("$top/fix", "test \"$(git log -1 --format=%s)\" = Later && test -z \"$(git status --porcelain)\"")
+        t.close()?
+    }
+}
+
+test "the settings go away with Escape, wherever the keyboard was, and give it back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        for _ in 0..2 {
+            r.cmd(',')
+            assert r.s.settings.is_some()
+            if r.w.rect_of(ui.key("window").child("settings").child("panel").child("in").child("pages").child("Fonts and sizes")) is .Some(b) {
+                r.turn(.Down { x: b.x + 10.0, y: b.y + 10.0 })
+                r.turn(.Up { x: b.x + 10.0, y: b.y + 10.0 })
+            }
+            assert r.s.settings == .Some(.Fonts)
+            r.hit(.Escape)
+            assert r.s.settings.is_none()
+        }
+        r.cmd(',')
+        assert r.s.settings.is_some()
+        r.cmd(',')
+        assert r.s.settings.is_none()
+        r.type_("z")
+        assert r.front().is_dirty()
+        t.close()?
+    }
+}
+
+test "the panel tells whose changes it shows, and the number at the left is that of the branch" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let all = r.s.changed
+        assert all == r.names().len() && all > 0 && r.s.changes_of().is_empty()
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Commit("HEAD") }, keep: true })
+        r.settle()
+        assert r.s.changes_of() == "in HEAD" && r.s.changed == all
+        // The sign at the left goes back to them, and the panel stays.
+        r.tell(.Project(r.s.project.clone()))
+        r.settle()
+        assert r.s.side_shown && r.s.changes_of().is_empty() && r.s.lists_changes()
+        t.close()?
+    }
+}
+
+test "what is staged is told as a part of all that can be committed" {
+    let p: fn(str) -> codeblood.repo.Pending = { path => codeblood.repo.Pending { path: path.clone(), sign: "M" } }
+    let x = Sending { root: "/r", text: codeblood.edit.Text.new("") }
+    assert x.open() == 0
+    x.now = .Some(codeblood.repo.Standing { branch: "b", staged: [p("a")], loose: [p("a"), p("b"), p("c")] })
+    assert x.open() == 3 && x.takes() == (["a"], false)
+}
+
+test "what isn't committed is new or changed, and so is the folder that has it" {
+    let p: fn(str, str) -> codeblood.repo.Pending = { path, sign => codeblood.repo.Pending { path: path.clone(), sign: sign.clone() } }
+    let now = codeblood.repo.Standing { branch: "b", staged: [p("a/new", "A"), p("b/old", "M")], loose: [p("a/new", "M"), p("a/in/loose", "A"), p("b/new", "A"), p("c/gone", "D")] }
+    let s = State { project: "/w", sending: .Some(Sending { root: "/w", now: .Some(now) }) }
+    assert [s.pending_in(x) for x in ["a/new", "a/in/loose", "b/old", "b/committed"]] == [.New, .New, .Changed, .Nothing]
+    assert [s.pending_in(x, true) for x in ["a", "a/in", "b", "c", "d", "a/i"]] == [.New, .New, .Changed, .Changed, .Nothing, .Nothing]
+    s.project = "/other"
+    assert s.pending_in("a/new") is .Nothing
+}
+
+test "the list of files hears what isn't committed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.s.pending_in("src/n.ts") is .New && r.s.pending_in("README.md") is .Nothing
+        t.close()?
+    }
+}
+
+test "what Git said before something was staged is old" {
+    let one: Vec<codeblood.repo.Pending> = [codeblood.repo.Pending { path: "a", sign: "M" }]
+    let before = codeblood.repo.Standing { branch: "b", loose: one.clone() }
+    let s = State { sending: .Some(Sending { root: "/w", now: .Some(before.clone()) }) }
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Stage { path: "", on: true }, mut c)
+    on(mut s, .Heard(.Staged { root: "/w", now: codeblood.repo.Standing { branch: "b", staged: one.clone() }, problem: "" }), mut c)
+    on(mut s, .Heard(.Standing { root: "/w", turns: 0, now: before.clone() }), mut c)
+    // Asked for after it was, but read before.
+    on(mut s, .Heard(.Standing { root: "/w", turns: 1, now: before }), mut c)
+    assert if s.sending is .Some(x) { x.takes() == (["a"], false) } else { false }
+}
+
+test "the message of a commit gives back the keyboard and the side bar, and marks nothing" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let top_at = r.front().top
+        r.hit(.Enter, ui.Mods { cmd: true })
+        r.cmd('b')
+        assert !r.s.send_held && !r.s.side_shown
+        r.type_("n")
+        assert r.front().top > top_at
+        r.cmd('b')
+
+        // What was read of the whole branch is no less read for a look at a part of it.
+        r.type_("r")
+        let read = r.s.progress(r.front())
+        r.tell(.Sending)
+        r.settle()
+        r.tell(.Part { path: "src/n.ts", staged: false })
+        r.settle()
+        assert r.s.views.len() == 1 && r.front().goal.is_part()
+        r.tell(.ReadOn)
+        r.settle()
+        // Its files open as they are on the disk, to be written in.
+        r.tell(.Open { path: "src/n.ts", line: 1, col: 0 })
+        r.settle()
+        assert r.front().text.is_some()
+        r.tell(.CloseTab(r.front().id))
+        r.tell(.Visit { goal: Goal { root: r.s.root() }, keep: false })
+        r.settle()
+        assert r.s.progress(r.front()) == read
+
+        // A commit that fails while one is at it in another worktree is told.
+        r.tell(.Sending)
+        r.tell(.Project("$top/main"))
+        r.tell(.Sending)
+        r.settle()
+        r.tell(.Heard(.Sent { root: "$top/fix", committed: false, pushed: false, problem: "lint failed" }))
+        assert r.s.toast.contains("lint failed") && r.panel().problem.is_empty()
+        t.close()?
+    }
+}
+
+test "who types on while it is saved has more than the disk, and nothing old comes back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["README.md"])
+        r.tell(.Type(.Put("x")))
+        // Read before it was written, and heard after.
+        r.tell(.Beat)
+        let old: Vec<Job> = [j.clone() for j in std.mem.replace(mut r.s.jobs, []) if j is .Text { .. }]
+        r.tell(.Write)
+        r.tell(.Type(.Put("y")))
+        r.settle()
+        assert r.front().is_dirty()
+        r.tell(.Write)
+        r.settle()
+        assert !r.front().is_dirty() && !old.is_empty()
+        for j in old { if j is .Text { root, at, path, asked } { r.tell(.Heard(.Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: .Some("old"), exact: true })) } }
+        assert (if r.front().text is .Some(x) { x.lines[0].starts_with("xy") } else { false })
+        t.close()?
+    }
+}
+
+test "both panes with a file follow the disk, and so does a review that was put away while it was read" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Beat)
+        r.tell(.Visit { goal: Goal { root: "$top/main" }, keep: false })
+        r.settle()
+        r.tell(.Visit { goal: Goal { root: "$top/fix" }, keep: false })
+        sh("$top/fix", "echo x > late.ts")
+        r.tell(.Beat)
+        r.settle()
+        r.tell(.Beat)
+        r.settle()
+        assert r.names().contains("late.ts")
+        r.open("$top/fix", ["README.md"])
+        r.tell(.Split(.Right))
+        r.settle()
+        sh("$top/fix", "echo more >> README.md")
+        r.tell(.Beat)
+        r.settle()
+        let all = [v.disk for v in r.s.views if v.goal.path == "README.md"]
+        assert all.len() == 2 && all[0] == all[1] && all[0] == print_of("# Title\n\nWords.\nmore\n")
+        t.close()?
+    }
+}
+
+test "a pull request and the browser don't wait for a push" {
+    let push = Job.Branches { root: "/a", fetch: true }.lane()
+    assert !(Job.Browse("https://github.com").lane() == push)
+    assert !(Job.Read { root: "/a", base: .Ref { name: codeblood.repo.pull_ref(3), onto: "" }, known: 0, pull: 3 }.lane() == push)
+}
+
+test "pull requests of another repository don't reach this one" {
+    let s = State { project: "/b" }
+    s.views.push(View { id: 1, goal: Goal { root: "/b", base: .Ref { name: codeblood.repo.pull_ref(3), onto: "" } } })
+    s.layout.put(1, 1, .Middle, 0)
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { off: "x" } }), mut c)
+    assert s.pulls.is_none()
+    on(mut s, .Heard(.Pulls { root: "/b", after: "", page: codeblood.github.Pulls { off: "x" } }), mut c)
+    assert s.pulls.is_some()
+}
+
+test "an answer about a repository is for all its worktrees, and one about a worktree only for that one" {
+    let s = State { project: "/b/fix" }
+    s.homes.insert("/b/fix", "/b")
+    assert s.wants(.Topic { root: "/b", topic: codeblood.github.Topic { number: 3 } })
+    assert !s.wants(.Topic { root: "/a", topic: codeblood.github.Topic { number: 3 } })
+    assert s.wants(.Names { root: "/b/fix", all: [] })
+    assert !s.wants(.Names { root: "/b", all: [] })
+    assert !s.wants(.Commits { root: "/b", words: "", page: 0, all: [] })
+    assert s.wants(.Fixed(""))
+}
+
+test "the search on a page goes from hit to hit, and the palette to a line and a name" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        r.cmd('f')
+        r.type_("const")
+        assert if r.s.seek is .Some(x) { x.hits.len() == 2 && x.at == 0 } else { false }
+        r.hit(.Enter)
+        assert (if r.front().text is .Some(x) { x.caret.line == 1 && x.chosen() == "const" } else { false })
+        r.hit(.Enter)
+        assert if r.s.seek is .Some(x) { x.at == 0 } else { false }
+        r.hit(.Escape)
+        assert r.s.seek.is_none()
+        r.cmd('/')
+        assert if r.front().text is .Some(x) { x.lines[0].starts_with("// export") } else { false }
+        r.cmd('/')
+        r.cmd('o', true)
+        r.type_("other")
+        r.hit(.Enter)
+        assert if r.front().text is .Some(x) { x.caret.line == 1 } else { false }
+        r.tell(.ToNumber)
+        r.tell(.FinderText(":1"))
+        r.tell(.FinderTake(.None))
+        r.settle()
+        assert if r.front().text is .Some(x) { x.caret.line == 0 } else { false }
+        t.close()?
+    }
+}
+
+test "each worktree keeps its own tabs, also those that aren't saved, and from one time to the next" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.open("$top/fix", ["src/b.ts:3"])
+        r.type_("x")
+        let ids = [v.id for v in r.s.views]
+        // The other worktree begins with its review and nothing of this one.
+        r.tell(.Project("$top/main"))
+        r.settle()
+        assert r.s.views.len() == 1 && r.front().goal == (Goal { root: "$top/main" }) && r.s.desks.len() == 1
+        r.open("$top/main", ["README.md"])
+        // It isn't seen here, but the window knows of it.
+        r.tell(.Leave)
+        assert !r.s.ending && asks(r.s).contains("b.ts in fix")
+        r.tell(.Answer(.No))
+        // The palette has the one that was left first.
+        r.cmd('e')
+        r.hit(.Enter)
+        assert r.s.root() == "$top/fix" && [v.id for v in r.s.views] == ids
+        assert r.front().is_dirty() && r.front().goal.path == "src/b.ts"
+        // A file that is written as one goes away is written all the same.
+        r.tell(.Write)
+        r.tell(.Project("$top/main"))
+        r.settle()
+        assert r.front().goal.path == "README.md"
+        r.tell(.Project("$top/fix"))
+        r.settle()
+        assert !r.front().is_dirty() && !r.front().torn
+
+        let text = r.s.desk_text()
+        let next = rig("$top/own")
+        assert next.s.come_back(text)
+        next.settle()
+        assert next.s.root() == "$top/fix" && next.s.views.len() == 2 && next.front().goal.path == "src/b.ts" && next.s.desk_text() == text
+        next.tell(.Project("$top/main"))
+        next.settle()
+        assert next.s.views.len() == 2 && next.front().goal.path == "README.md" && !next.front().list.is_empty()
+        // One that is deleted takes its tabs along.
+        sh("$top/main", "git worktree remove --force ../fix")
+        next.s.look_around()
+        next.settle()
+        assert next.s.desks.is_empty()
+        t.close()?
+    }
+}
+
+priv fn topic(number: u64, at: str, done: bool) -> codeblood.github.Topic {
+    let p = codeblood.github.Pull { number, title: "T", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: false }
+    let x = codeblood.github.Say { who: "bo", words: "See #7", at: at.clone() }
+    codeblood.github.Topic { number, title: "T", who: "ada", pull: .Some(p), says: [x.clone()], threads: [codeblood.github.Thread { id: "T1", path: "a.ts", line: 2, old: false, done, reply: 5, says: [x.clone()] }] }
+}
+
+test "what is said about a pull request stands in the worktree that it is checked out in, where the lines are now" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    assert s.jobs.any({ j => j is .Link { .. } })
+    on(mut s, .Heard(.Link { root: "/r", number: 12 }), mut c)
+    assert s.number_of(s.views[0]) == .Some(12) && s.jobs.any({ j => j is .Topic { number: 12, .. } })
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    // Until it is known where the line is now it isn't shown at a wrong one.
+    assert s.threads_in(s.views[0])[0].line == 0
+    assert s.jobs.any({ j => if j is .Shifts { head, paths, .. } { head == "h" && paths == ["a.ts"] } else { false } })
+    on(mut s, .Heard(.Shifts { root: "/r", head: "h", all: [codeblood.repo.Shift { path: "a.ts", at: 1, gone: 0, new: 3 }] }), mut c)
+    assert s.threads_in(s.views[0])[0].line == 5 && s.theirs(s.views[0])
+    // One can answer there.
+    s.begin_reply(0, "T1", mut c)
+    on(mut s, .Type(.Put("Yes")), mut c)
+    on(mut s, .NoteNow, mut c)
+    assert s.jobs.any({ j => if j is .Post { number, what, .. } { number == 12 && what is .Reply { to: 5, .. } } else { false } })
+    on(mut s, .Heard(.Link { root: "/r", number: 0 }), mut c)
+    assert s.number_of(s.views[0]).is_none() && s.threads_in(s.views[0]).is_empty()
+}
+
+priv fn State.ways_out(s: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in s.hub_rows() { if r is .Deed { label, .. } { out.push(label.clone()) } }
+    out
+}
+test "trouble with GitHub comes with a way out of it" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    s.pulls = .Some(codeblood.github.Pulls { off: codeblood.github.NO_ANSWER.clone() })
+    s.issues = .Some(codeblood.github.Issues { off: codeblood.github.NO_ANSWER.clone() })
+    assert s.ways_out() == ["Try again"]
+    s.pulls = .Some(codeblood.github.Pulls { off: "Sign in first: gh auth login" })
+    s.issues = .Some(codeblood.github.Issues { off: "Sign in first: gh auth login" })
+    assert s.ways_out() == ["Sign in from the terminal"]
+    // The command waits for the shell, and is there for the user to start.
+    on(mut s, .SignIn, mut c)
+    assert s.term && s.command == "gh auth login" && s.writes_in == "/r"
+    s.write_command(true)
+    assert s.writes_in.is_empty() && s.term_in.any({ x => if x is .Keys(.Paste(w)) { w == "gh auth login" } else { false } })
+    // A review that couldn't be read is asked for again.
+    let i = s.review_here() ?? 0
+    s.views[i].loading = false
+    s.jobs = []
+    on(mut s, .Again(s.views[i].id), mut c)
+    assert s.views[i].loading && s.jobs.any({ j => j is .Read { .. } })
+}
+
+test "what others say on GitHub is news until it is looked at" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.views[0].loading && s.jobs.any({ j => j is .Topic { number: 12, .. } })
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    assert !s.views[0].loading && s.title(s.views[0]) == "#12 T" && s.views[0].paper.any({ p => p.bits.any({ b => b.link == "#7" }) })
+    // It is a pull request, so its code is what is compared.
+    assert s.views[0].goal.base == .Ref { name: codeblood.repo.pull_ref(12), onto: "origin/main" }
+    on(mut s, .Follow("line:+2:a.ts"), mut c)
+    assert s.views.len() == 1 && s.views[0].goal.path.is_empty() && s.views[0].want.is_some()
+    let more = topic(12, "1", false)
+    more.says.push(codeblood.github.Say { who: "cy", words: "Hi", at: "2" })
+    on(mut s, .Heard(.Topic { root: "/r", topic: more }), mut c)
+    assert s.toast == "cy commented on #12" && s.news_in(12) == 1
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.views.len() == 1 && s.news_in(12) == 0
+    // Without an answer from GitHub, what was known stays.
+    on(mut s, .Heard(.Topic { root: "/r", topic: codeblood.github.Topic { number: 12, off: "x" } }), mut c)
+    assert if s.topic(12) is .Some(t) { t.off.is_empty() } else { false }
+}
+
+test "a comment is sent once and stays until it is there" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Topic { number: 12 }, mut c)
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    on(mut s, .Type(.Put("Hello")), mut c)
+    on(mut s, .Say, mut c)
+    on(mut s, .Say, mut c)
+    assert [1u64 for j in s.jobs if j is .Post { .. }].len() == 1
+    on(mut s, .Heard(.Posted { root: "/r", what: .Say("Hello"), problem: "no net", topic: .None }), mut c)
+    assert s.toast == "Your comment was not sent. no net" && s.views[0].is_dirty()
+    on(mut s, .Heard(.Posted { root: "/r", what: .Say("Hello"), problem: "", topic: .None }), mut c)
+    assert !s.views[0].is_dirty()
+}
+
+test "a note on its way to GitHub is kept when its tab is closed" {
+    for problem in ["no net", ""] {
+        let c = ui.Cmds.new<Msg>()
+        let s = State { project: "/r", side: .Files }
+        on(mut s, .Topic { number: 12 }, mut c)
+        on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+        on(mut s, .Follow("line:+2:a.ts"), mut c)
+        let id = s.views[0].id
+        let place = s.place(s.views[0].goal)
+        let note = codeblood.memory.Note { path: "a.ts", line: 2, old: false, code: "", words: "" }
+        s.draft = .Some(Draft { view: id, note: note.clone(), new: true, text: codeblood.edit.Text.new("Why?") })
+        on(mut s, .NoteNow, mut c)
+        assert s.posting && s.jobs.any({ j => j is .Post { .. } })
+        on(mut s, .CloseTab(id), mut c)
+        assert s.memory.notes(place).len() == 1 && s.memory.notes(place)[0].words == "Why?"
+        on(mut s, .Heard(.Posted { root: "/r", what: .Remark { tip: "", note: codeblood.memory.Note { words: "Why?", ..note.clone() } }, problem: problem.clone(), topic: .None }), mut c)
+        // What GitHub didn't take goes along with the review. What it took isn't sent a second time.
+        assert s.memory.notes(place).len() == (if problem.is_empty() { 0 } else { 1 })
+    }
+}
+
+test "an answer that GitHub didn't take stays as a note when its tab is closed" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    on(mut s, .Topic { number: 12 }, mut c)
+    let said = topic(12, "1", false)
+    on(mut s, .Heard(.Topic { root: "/r", topic: said.clone() }), mut c)
+    on(mut s, .Follow("line:+2:a.ts"), mut c)
+    let id = s.views[0].id
+    let place = s.place(s.views[0].goal)
+    s.draft = .Some(Draft { view: id, note: codeblood.memory.Note { path: "a.ts", line: 2, old: false, code: "", words: "" }, new: true, text: codeblood.edit.Text.new("Because."), to: .Some(said.threads[0].clone()) })
+    on(mut s, .NoteNow, mut c)
+    assert s.posting && s.jobs.any({ j => j is .Post { .. } })
+    on(mut s, .CloseTab(id), mut c)
+    on(mut s, .Heard(.Posted { root: "/r", what: .Reply { to: 5, words: "Because." }, problem: "no net", topic: .None }), mut c)
+    assert s.draft.is_none() && s.memory.notes(place).len() == 1 && s.memory.notes(place)[0].words == "Because."
+    assert s.toast == "Your comment was not sent. no net. Your reply is kept as a note on a.ts:2"
+}
+
+test "a page of a list that GitHub didn't give is asked for again" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    let first = codeblood.github.Issues { all: [codeblood.github.Issue { number: 1, title: "One", who: "ada", url: "", updated: "" }], total: 2, next: "N" }
+    on(mut s, .Heard(.Issues { root: "/r", after: "", page: first }), mut c)
+    // The list asked for the page, and forgot where it begins meanwhile.
+    s.issues = .Some(codeblood.github.Issues { next: "", ..s.issues.clone() ?? codeblood.github.Issues {} })
+    on(mut s, .Heard(.Issues { root: "/r", after: "N", page: codeblood.github.Issues { off: "no net" } }), mut c)
+    assert if s.issues is .Some(p) { p.next == "N" && p.all.len() == 1 } else { false }
+    let pulls = codeblood.github.Pulls { all: [codeblood.github.Pull { number: 3, title: "T", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: false }], total: 2, next: "N" }
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: pulls }), mut c)
+    s.pulls = .Some(codeblood.github.Pulls { next: "", ..s.pulls.clone() ?? codeblood.github.Pulls {} })
+    on(mut s, .Heard(.Pulls { root: "/r", after: "N", page: codeblood.github.Pulls { off: "no net" } }), mut c)
+    assert if s.pulls is .Some(p) { p.next == "N" && p.all.len() == 1 } else { false }
+}
+
+priv fn listed(number: u64, wanted: bool, mine: bool) -> codeblood.github.Pull { codeblood.github.Pull { number, title: "P$number", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted, mine } }
+test "the hub stays open beside what is opened from it" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: false }, mut c)
+    on(mut s, .Hub, mut c)
+    assert s.hub_here() && s.views.len() == 2 && s.jobs.any({ j => j is .Pulls { .. } }) && s.jobs.any({ j => j is .Issues { .. } })
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, true, false), listed(9, false, false), listed(7, false, true)], total: 3 } }), mut c)
+    let heads: Vec<str> = []
+    for r in s.hub_rows() { if r is .Head(x) { heads.push(x.clone()) } }
+    assert heads == ["Waiting for your review", "Yours", "Others"] && s.asked_of_me() == 1
+    // The first press shows where one is, and the next leads to the second one in the order that they stand in.
+    assert !s.hub.keyed
+    on(mut s, .HubMove(1), mut c)
+    assert s.hub.keyed && s.hub.at == 0
+    on(mut s, .HubMove(1), mut c)
+    on(mut s, .HubTake, mut c)
+    assert s.views.len() == 3 && s.talks() && s.views[s.here() ?? 0].number() == .Some(7)
+    // Its code is in the same tab. Another one gets its own, and that of the worktree is left alone.
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(7) }, keep: false }, mut c)
+    assert s.views.len() == 3 && !s.talks() && s.views[s.here() ?? 0].number() == .Some(7)
+    on(mut s, .Hub, mut c)
+    on(mut s, .Topic { number: 9 }, mut c)
+    assert s.views.len() == 4 && s.views.any({ v => v.goal.is_hub() }) && s.views.any({ v => v.goal == Goal { root: "/r" } })
+    // What is known about one is there at once the next time.
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(9, "1", false) }), mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(9) }, keep: false }, mut c)
+    on(mut s, .Topic { number: 9 }, mut c)
+    let i = s.here() ?? 0
+    assert s.talks() && !s.views[i].loading && !s.views[i].paper.is_empty()
+}
+test "the hub shows those that are open or those that are closed" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Hub, mut c)
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, true, false)], total: 1 } }), mut c)
+    s.jobs = []
+    on(mut s, .HubClosed(true), mut c)
+    // Nothing of the open ones is taken for an answer about the closed.
+    assert s.hub_waits() && s.hub_count(.Pulls) == "" && s.jobs.any({ j => if j is .Pulls { closed, .. } { closed } else { false } }) && s.jobs.any({ j => if j is .Issues { closed, .. } { closed } else { false } })
+    let done = [codeblood.github.Pull { stand: .Merged, ..listed(4, false, true) }, codeblood.github.Pull { stand: .Closed, ..listed(3, false, false) }]
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: done.to_vec(), total: 70, next: "N" }, closed: true }), mut c)
+    assert numbers(s) == [4, 3] && s.hub_count(.Pulls) == "70" && !s.hub_rows().any({ r => r is .Head(_) })
+    // The side bar tells only of the open ones.
+    assert s.branch_pulls().len() == 1 && s.asked_of_me() == 1
+    s.jobs = []
+    on(mut s, .HubRoll { dy: 10.0, x: 0.0, y: 0.0 }, mut c)
+    assert s.jobs.any({ j => if j is .Pulls { after, closed, .. } { closed && after == "N" } else { false } })
+    on(mut s, .Heard(.Pulls { root: "/r", after: "N", page: codeblood.github.Pulls { all: [codeblood.github.Pull { stand: .Merged, ..listed(2, false, false) }], total: 70 }, closed: true }), mut c)
+    assert numbers(s) == [4, 3, 2]
+    on(mut s, .HubClosed(false), mut c)
+    assert numbers(s) == [5] && s.hub_count(.Pulls) == "1"
+}
+test "a search leads on to the closed ones that have the words" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Hub, mut c)
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, false, false)], total: 1 } }), mut c)
+    on(mut s, .HubFind("P4"), mut c)
+    on(mut s, .Heard(.Hunt { root: "/r", words: "P4", pulls: [codeblood.github.Pull { stand: .Merged, ..listed(4, false, false) }], issues: [] }), mut c)
+    assert numbers(s).is_empty() && s.hub_rows().any({ r => if r is .Deed { label, .. } { label == "Show closed matches (1)" } else { false } })
+    // Enter goes on to them, and then opens the first.
+    on(mut s, .HubTake, mut c)
+    assert s.hub.closed && s.hub.words == "P4" && s.hub_here()
+    // The page that comes now has the same one in it.
+    on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [codeblood.github.Pull { stand: .Merged, ..listed(4, false, false) }], total: 1 }, closed: true }), mut c)
+    assert numbers(s) == [4]
+    on(mut s, .HubTake, mut c)
+    assert s.views[s.here() ?? 0].number() == .Some(4)
+}
+priv fn numbers(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for r in s.hub_rows() { if r is .Pull(i) { if s.pull_ix(i) is .Some(p) { out.push(p.number) } } }
+    out
+}
+test "the panel goes away beside pages that have no use for it, and comes back with the code" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let (code, wide) = (r.front().id, r.s.side_w())
+        assert wide > 0.0
+        for page in [Msg.Hub, .Chart(.Branch), .Topic { number: 12 }] {
+            r.tell(page.clone())
+            r.settle()
+            r.show()
+            assert r.s.side_w() == 0.0 && r.front().x == r.s.rail_w()
+            // Its button leads to them, also when they are what the panel had last.
+            r.cmd('2')
+            r.settle()
+            assert r.front().id == code && r.s.side_w() == wide && r.front().x == r.s.left_w()
+        }
+        // Asked for there it stands beside the page, until one has been somewhere else.
+        r.tell(.Hub)
+        r.cmd('1')
+        assert r.s.hub_here() && r.s.side is .Files && r.s.side_w() == wide
+        r.cmd('b')
+        assert r.s.side_w() == 0.0 && r.s.side_shown
+        r.cmd('b')
+        assert r.s.side_w() == wide
+        r.tell(.ToFile("src/b.ts"))
+        r.settle()
+        assert !r.s.hub_here() && r.s.side_w() == wide
+        r.tell(.Hub)
+        assert r.s.side_w() == 0.0
+        // A message is written in it, and then it goes again.
+        r.hit(.Enter, ui.Mods { cmd: true })
+        assert r.s.writes() && r.s.side_w() == wide
+        r.hit(.Escape)
+        assert r.s.side_w() == 0.0
+        // Code in another pane still has use for it.
+        r.tell(.Split(.Right))
+        r.tell(.ToFile("src/b.ts"))
+        r.tell(.NextPane)
+        assert r.s.layout.panes().len() == 2 && r.s.hub_here() && r.s.side_w() == wide
+        // One that was hidden stays so.
+        r.cmd('b')
+        r.tell(.NextPane)
+        assert r.s.side_w() == 0.0 && !r.s.side_shown
+        t.close()?
+    }
+}
+test "the wheel rolls the hub where an entry is under the pointer" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("")
+        r.s.project = "/r"
+        r.tell(.Hub)
+        r.tell(.Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(n, false, false) for n in 1..40], total: 39 } }))
+        r.s.jobs = []
+        r.show()
+        r.turn(.Wheel { x: 760.0, y: 300.0, dy: 12.0 })
+        assert r.s.hub.top == 12.0
+    }
+}
+/// The conversation in front, and its code at the commit `tip` behind it, closed or not.
+priv fn read_pull(mut s: State, mut c: ui.Cmds<Msg>) {
+    on(mut s, .Topic { number: 12 }, mut c)
+    on(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }), mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(12) }, keep: false }, mut c)
+    let f = codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -2,1 +2,1 @@\n-x\n+y\n")
+    on(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: s.base_of(12), against: "main", files: f, tip: "h" })), mut c)
+}
+test "the code of a pull request knows what was heard while its conversation was in front" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    read_pull(mut s, mut c)
+    // It can be reviewed at once.
+    assert s.views.len() == 1 && s.pull_here().is_some() && !s.views[0].loading
+    on(mut s, .Topic { number: 12 }, mut c)
+    let more = topic(12, "1", false)
+    more.pull = .Some(codeblood.github.Pull { head: "h2", ..more.pull ?? listed(12, false, false) })
+    on(mut s, .Heard(.Topic { root: "/r", topic: more }), mut c)
+    s.jobs = []
+    on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(12) }, keep: false }, mut c)
+    assert s.views[0].loading && s.jobs.any({ j => j is .Read { .. } })
+    assert if s.pull_here() is .Some(p) { p.head == "h2" } else { false }
+}
+test "a conversation is come back to where it was left" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let c = ui.Cmds.new<Msg>()
+        let r = rig("/tmp/none")
+        r.s.project = "/r"
+        r.s.side = .Files
+        on(mut r.s, .Resized { w: 1280.0, h: 800.0, focused: true }, mut c)
+        on(mut r.s, .Topic { number: 12 }, mut c)
+        let long = topic(12, "1", false)
+        long.words = std.text.join(["Words $k" for k in 0..80], "\n\n")
+        on(mut r.s, .Heard(.Topic { root: "/r", topic: long }), mut c)
+        r.show()
+        let page = ui.key("window").child("stage").index(r.s.views[0].id).child("code").child("over").child("page")
+        let _ = r.w.eph.scroll_by(page, 300.0, 1000.0, 0)
+        r.show()
+        assert r.w.scroll_of(page) == 300.0
+        on(mut r.s, .Visit { goal: Goal { root: "/r", base: r.s.base_of(12) }, keep: false }, mut c)
+        r.show()
+        r.show()
+        assert r.s.views.len() == 1 && !r.s.talks()
+        on(mut r.s, .Topic { number: 12 }, mut c)
+        r.show()
+        let back = ui.key("window").child("stage").index(r.s.views[0].id).child("code").child("over").child("page")
+        assert r.s.talks() && r.w.scroll_of(back) == 300.0
+    }
+}
+test "an answer that is being written keeps its tab" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files }
+    read_pull(mut s, mut c)
+    s.begin_reply(0, "T1", mut c)
+    on(mut s, .Type(.Put("Because")), mut c)
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.views.len() == 2 && s.draft.is_some()
+}
+test "another repository asks for its own lists and branches, and a shorter list stays in sight" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/a" }
+    on(mut s, .Hub, mut c)
+    s.branches = [codeblood.repo.Branch { name: "x", who: "ada", age: "1d" }]
+    on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { all: [listed(k, false, false) for k in 1..=40], total: 40 } }), mut c)
+    on(mut s, .HubRoll { dy: 9000.0, x: 0.0, y: 0.0 }, mut c)
+    assert s.hub.top > 500.0
+    on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { all: [listed(1, false, false)], total: 1 } }), mut c)
+    assert s.hub.top == 0.0
+    on(mut s, .Visit { goal: hub_goal("/b"), keep: false }, mut c)
+    s.jobs = []
+    on(mut s, .Visit { goal: hub_goal("/a"), keep: false }, mut c)
+    assert s.views[0].pinned && s.jobs.any({ j => if j is .Branches { root, .. } { root == "/a" } else { false } }) && s.jobs.any({ j => if j is .Pulls { root, .. } { root == "/a" } else { false } })
+}
+test "the hub comes back with the other tabs, and asks again" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    on(mut s, .Hub, mut c)
+    let back = State {}
+    assert back.come_back(s.desk_text())
+    assert back.hub_here() && !back.views[0].loading && back.jobs.any({ j => j is .Pulls { .. } })
+}
+
+test "a list is looked through here first and then on GitHub" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    let page = codeblood.github.Issues { all: [codeblood.github.Issue { number: k, title: "Lane $k", who: "ada", url: "", updated: "" } for k in 1..=30], total: 30 }
+    on(mut s, .Heard(.Issues { root: "/r", after: "", page }), mut c)
+    on(mut s, .HubTurn(.Issues), mut c)
+    assert [1u64 for r in s.hub_rows() if r is .Issue(_)].len() == 30 && s.hub_count(.Issues) == "30"
+    on(mut s, .HubFind("lane 30"), mut c)
+    assert [1u64 for r in s.hub_rows() if r is .Issue(_)].len() == 1 && s.hub_count(.Issues) == "1"
+    on(mut s, .HubFind("lane 3"), mut c)
+    assert [1u64 for j in s.jobs if j is .Hunt { .. }].len() == 1
+    on(mut s, .Heard(.Hunt { root: "/r", words: "lane 30", pulls: [], issues: [] }), mut c)
+    // What was typed since is asked for now.
+    assert s.hunt.busy == .Some("lane 3")
+}
+
+priv fn in_menu(s: State) -> Vec<str> { if s.menu is .Some(m) { [x.label.clone() for x in m.all] } else { [] } }
+/// How high up the row of a changed file stands.
+priv fn row_y(s: State, path: str) -> f32 {
+    let i = s.review_here() ?? return 0.0
+    let k = s.side_list().find_index({ x => if x is .Changed { file, .. } { s.views[i].list[file].path == path } else { false } }) ?? 99
+    s.top_h() + s.side_head_h() + s.send_h() + s.work_h() + k.to_f32() * s.side_row() + 10.0
+}
+
+test "the other button shows what can be done with a row, and a button in a row has its own hint" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo more >> src/a.ts && git add src/a.ts && echo more >> src/a.ts && printf 'x\\n' >> src/b.ts && git add src/b.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        // Staged in part, all of it, and nothing of it.
+        for (path, staged, loose) in [("src/a.ts", true, true), ("src/b.ts", true, false), ("src/n.ts", false, true)] {
+            assert r.s.parts_of(path) == (staged, loose)
+            let y = row_y(r.s, path)
+            r.turn(.Move { x: r.s.rail_w() + 60.0, y })
+            // The pointer of the tests has only one button.
+            let file = r.s.views[r.s.review_here() ?? 0].list.find_index({ f => f.path == path }) ?? 99
+            r.tell(.MenuOn { x: 60.0, y, on: .Changed(file) })
+            let all = in_menu(r.s)
+            assert all.contains("Stage") == loose && all.contains("Unstage") == staged && all.contains("Undo changes") == loose && all.contains("Copy path")
+            r.tell(.Close)
+            // The arrow of the last one keeps its words however the pointer moves on it.
+            if loose {
+                let told: Vec<str> = []
+                for k in 0..30 {
+                    r.turn(.Move { x: r.s.left_w() - 134.0 + k.to_f32() * 4.0, y })
+                    let words = if r.s.hint is .Some(h) { h.words.clone() } else { "" }
+                    if told.is_empty() || told[told.len() - 1] != words { told.push(words) }
+                }
+                assert told.len() == 4 && told[1] == "Undo the changes in $path" && told[2] == "Stage $path" && told[0] == told[3]
+            }
+        }
+        // Escape takes it away, and another press of the same button moves it to what is there.
+        r.tell(.MenuOn { x: 60.0, y: row_y(r.s, "src/a.ts"), on: .Changed(0) })
+        r.hit(.Escape)
+        assert r.s.menu.is_none()
+        for path in ["src/b.ts", "src/n.ts"] { assert if r.s.thing_at(r.s.rail_w() + 60.0, row_y(r.s, path)) is .Some(.Changed(f)) { r.s.views[r.s.review_here() ?? 0].list[f].path == path } else { false } }
+        assert r.s.thing_at(r.s.stage().x + 40.0, r.s.stage().y + 10.0) is .Some(.Tab(_))
+        assert r.s.thing_at(20.0, row_y(r.s, "src/b.ts")).is_none()
+        // The worktrees have a list of their own, under its heading.
+        r.tell(.Side(.Branches))
+        r.settle()
+        let all = r.s.side_list()
+        let k = all.find_index({ x => x is .Tree(_) }) ?? 99
+        let y = r.s.h - r.s.side_room() + (k.to_f32() + 0.5) * r.s.side_row()
+        assert r.s.thing_at(r.s.rail_w() + 60.0, y) == .Some(.Tree(0)) && r.s.thing_at(r.s.rail_w() + 60.0, y - r.s.side_row()).is_none()
+        r.tell(.MenuAt { x: r.s.rail_w() + 60.0, y })
+        assert in_menu(r.s).contains("Copy branch name")
+        // One is there already.
+        for i in 0..r.s.trees.len() {
+            r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Tree(i) })
+            assert in_menu(r.s).contains("Go to worktree") == (r.s.trees[i].root != r.s.project)
+        }
+        r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "src", open: false } })
+        assert in_menu(r.s) == ["Open folder", "Copy path", "Open in VS Code"]
+        t.close()?
+    }
+}
+
+test "a file and a folder are made where the other button was pressed, and nothing is written over" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo '*.log' > .gitignore")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "+src", open: false } })
+        assert in_menu(r.s) == ["Open folder", "New file", "New folder", "Rename", "Move to Trash", "Copy path", "Open in VS Code"]
+        // The closed folder opens, and the name is written first in it.
+        r.tell(.MenuTake(1))
+        r.settle()
+        assert r.s.side_list()[0] is .Folder { .. } && r.s.side_list()[1] is .Naming { depth: 1, folder: false }
+        // In the window the message does this itself.
+        r.turn(.Focus { id: naming_id() })
+        r.type_("a.ts")
+        r.hit(.Enter)
+        assert r.s.toast == "src/a.ts is already there" && r.s.naming.is_some() && on_disk("$top/fix", "src/a.ts").contains("lane")
+        r.tell(.Naming("deep/new.ts"))
+        r.hit(.Enter)
+        assert r.s.naming.is_none() && r.front().goal.path == "src/deep/new.ts" && r.files().contains("src/deep/new.ts")
+        assert !codeblood.repo.is_missing("$top/fix", "src/deep/new.ts")
+        // One goes on in it at once.
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.type_("x")
+        assert r.front().is_dirty()
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/deep/new.ts") == "x"
+
+        // Below the last row it is the project itself, and an empty folder stays in the list.
+        let below = r.s.h - 20.0
+        assert r.s.thing_at(r.s.rail_w() + 60.0, below) == .Some(.Root)
+        r.tell(.MenuAt { x: r.s.rail_w() + 60.0, y: below })
+        assert in_menu(r.s) == ["New file", "New folder"]
+        r.tell(.MenuTake(1))
+        r.show()
+        r.turn(.Focus { id: naming_id() })
+        r.type_("docs/drafts")
+        r.hit(.Enter)
+        assert r.s.side_list()[0] is .Folder { path: "+docs/drafts", .. }
+        r.open("$top/main", [])
+        r.open("$top/fix", [])
+        r.settle()
+        assert r.s.side_list().any({ x => x is .Folder { path: "+docs/drafts", .. } })
+        // In the palette there are only files.
+        r.cmd('p')
+        r.type_("drafts")
+        assert if r.s.finder is .Some(f) { !f.all.any({ x => x.group == "Files" }) } else { false }
+        r.hit(.Escape)
+
+        // Escape makes nothing, and a name can't lead out of the project.
+        r.tell(.NewFile { dir: "", folder: false })
+        r.settle()
+        r.turn(.Focus { id: naming_id() })
+        r.type_("../out.ts")
+        r.hit(.Enter)
+        assert r.s.toast == ".. can't be a name" && codeblood.repo.is_missing(top, "out.ts")
+        r.hit(.Escape)
+        assert r.s.naming.is_none()
+        r.type_("j")
+        assert !r.s.side_list().any({ x => x is .Naming { .. } })
+        r.tell(.NewFile { dir: "", folder: false })
+        r.settle()
+        r.turn(.Focus { id: naming_id() })
+        r.type_("a.log")
+        r.hit(.Enter)
+        assert r.s.toast.contains("Git ignores it") && r.front().goal.path == "a.log" && !r.files().contains("a.log")
+        t.close()?
+    }
+}
+
+test "a renamed file keeps its tab and what isn't saved, and one in the trash is gone from both" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        r.open("$top/fix", ["src/a.ts"])
+        r.type_("x")
+        r.tell(.Rename("src/a.ts"))
+        r.show()
+        assert r.s.side_list().any({ x => x is .Naming { depth: 1, folder: false } }) && !r.files().contains("src/a.ts")
+        r.tell(.Naming("b.ts"))
+        r.tell(.NamingDone)
+        r.settle()
+        assert r.s.toast == "src/b.ts is already there" && on_disk("$top/fix", "src/b.ts").contains("+ 1")
+        r.tell(.Naming("lib/z.ts"))
+        r.tell(.NamingDone)
+        r.settle()
+        assert r.s.naming.is_none() && r.front().goal.path == "src/lib/z.ts" && r.front().is_dirty() && r.files().contains("src/lib/z.ts") && !r.files().contains("src/a.ts")
+        // It is saved under its new name, and the old one doesn't come back.
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/lib/z.ts").starts_with("x") && codeblood.repo.is_missing("$top/fix", "src/a.ts")
+        // With its folder, which stays open.
+        r.tell(.Rename("src"))
+        r.tell(.Naming("code"))
+        r.tell(.NamingDone)
+        r.settle()
+        assert r.front().goal.path == "code/lib/z.ts" && r.files().contains("code/lib/z.ts") && r.files().contains("code/b.ts")
+        assert codeblood.repo.rename("$top/fix", "code", "code/in") == "A folder can't be put in itself"
+        assert codeblood.repo.rename("$top/fix", "code/b.ts", "code/B.ts") == "" && codeblood.repo.rename("$top/fix", "code/B.ts", "../b.ts") != ""
+
+        r.tell(.Trash("code"))
+        assert if r.s.ask is .Some(a) { a.name == "Move code to the Trash?" && a.more.starts_with("4 files in it go along") } else { false }
+        r.tell(.Answer(.No))
+        assert r.s.jobs.is_empty()
+        r.tell(.Trash("code"))
+        r.tell(.Answer(.Yes))
+        // What the trash of the computer does.
+        assert r.s.jobs.len() == 1 && r.s.jobs[0] is .Trash { path: "code", .. }
+        r.s.jobs = []
+        sh(top, "mv fix/code gone")
+        r.tell(.Heard(.Trashed { root: "$top/fix", path: "code", problem: "" }))
+        r.settle()
+        assert r.files() == ["README.md"] && !r.s.views.any({ v => v.goal.path.starts_with("code/") })
+        t.close()?
+    }
+}
+
+test "the side bar is as wide as it is drawn, and a conflict has to be solved before a commit" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "git rm -q --cached src/n.ts 2>/dev/null; rm src/n.ts; git checkout -q -b other HEAD~1 && printf 'export const lane = 1;\\nexport const other = 4;\\n' > src/a.ts && git commit -qam third && ! git merge -q fix")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        assert r.s.work_told() == "1 conflict to solve" && (if r.s.sending is .Some(x) { x.clashes() } else { false })
+        let (w, x) = (r.s.side_w(), r.s.left_w())
+        r.turn(.Move { x, y: 400.0 })
+        r.turn(.Down { x, y: 400.0 })
+        r.turn(.Move { x: x + 100.0, y: 400.0 })
+        r.turn(.Up { x: x + 100.0, y: 400.0 })
+        assert std.f32.abs(r.s.side_w() - w - 100.0) < 3.0
+        // Never so wide that the code has no room, nor so narrow that no name fits.
+        r.tell(.SideGrow(5000.0))
+        assert r.s.side_w() <= r.s.w * 0.6
+        r.tell(.SideGrow(3.0))
+        assert r.s.side_w() >= 200.0
+        t.close()?
+    }
+}
+
+test "a branch is made by name, and a worktree is removed when nothing would be lost" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Finder(.Heads))
+        r.settle()
+        // Wherever Git says that it is, a branch in another worktree is never switched to.
+        for i in 0..r.s.heads.len() { if r.s.heads[i].name == "main" { r.s.heads[i].at = "" } }
+        assert r.s.head_items().any({ x => x.label == "main" && x.msg is .Project(_) })
+        r.tell(.FinderText("my idea"))
+        let all: Vec<str> = if r.s.finder is .Some(f) { [x.label.clone() for x in f.all] } else { [] }
+        assert all == ["New branch “my-idea”"]
+        assert r.s.new_heads("main").is_empty() && r.s.new_heads(" ").is_empty()
+
+        // What others wrote isn't trusted more for having a new name.
+        r.s.memory.set_trust(r.s.root(), false)
+        r.tell(.FinderTake(.None))
+        r.settle()
+        sh("$top/fix", "test \"$(git branch --show-current)\" = my-idea && test -f src/n.ts")
+        assert !r.s.memory.trusts(r.s.root()) && r.s.toast.starts_with("Made my-idea")
+
+        // The repository itself stays, and so does one with work in it.
+        r.tell(.DropTree("$top/main"))
+        assert r.s.ask.is_none()
+        let here = r.s.trees.find_index({ x => x.root == r.s.root() }) ?? 9
+        r.s.trees[here].loose = 1
+        r.tell(.DropTree(r.s.root()))
+        assert if r.s.ask is .Some(a) { a.yes == "See changes" && a.more.starts_with("1 file in it isn't") } else { false }
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert r.front().goal.base is .Uncommitted
+        // What was counted may be old. Git knows.
+        r.s.trees[here].loose = 0
+        r.tell(.DropTree(r.s.root()))
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert on_disk("$top/fix", "src/n.ts") != "" && r.s.toast.contains("isn't committed")
+        sh("$top/fix", "git add . && git commit -qm all")
+        let root = r.s.trees[1].root.clone()
+        r.s.trees[1].loose = 0
+        r.tell(.DropTree(root))
+        r.tell(.Answer(.Yes))
+        r.settle()
+        r.settle()
+        assert on_disk("$top/fix", "src/n.ts") == "" && r.s.trees.len() == 1
+        sh("$top/main", "git rev-parse -q --verify my-idea >/dev/null")
+        t.close()?
+    }
+}
+
+test "a click in the side bar goes to another worktree" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        for k in 0..2 {
+            let to = r.s.trees[1 - k].root.clone()
+            r.tell(.Side(.Branches))
+            let y = r.s.top_h() + r.s.side_head_h() + (2 - k).to_f32() * r.s.side_row() + 10.0
+            let x = r.s.rail_w() + 60.0
+            r.turn(.Move { x, y })
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+            assert r.s.project == to && r.s.side is .Changes
+        }
+        // The open one leads back from what else was read in it.
+        r.tell(.Side(.Commits))
+        r.tell(.Visit { goal: Goal { root: r.s.project.clone(), path: "README.md" }, keep: false })
+        r.tell(.Project(r.s.project.clone()))
+        assert r.s.side is .Changes && r.front().goal.path.is_empty()
+        t.close()?
+    }
+}
+
+test "a worktree stands with its pull request, and those of others for themselves" {
+    let s = State { project: "/r", w: 1200.0, h: 800.0, side: .Branches, trees: [codeblood.repo.Worktree { root: "/r", name: "main", main: true }, codeblood.repo.Worktree { root: "/r/a", name: "a", main: false }, codeblood.repo.Worktree { root: "/r/b", name: "pr-4", main: false }] }
+    assert s.side_list().any({ r => r is .Word(_) })
+    let p = codeblood.github.Pull { number: 1, title: "T", who: "ada", branch: "a", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: true }
+    s.pulls = .Some(codeblood.github.Pulls { all: [p.clone(), codeblood.github.Pull { number: 2, branch: "x", wanted: false, ..p.clone() }, codeblood.github.Pull { number: 3, branch: "y", ..p.clone() }, codeblood.github.Pull { number: 4, branch: "main", fork: true, ..p.clone() }], total: 9 })
+    let told = [match r { .Label(w) => w.clone(), .Tree(i) => "tree $i", .Pull(i) => "pull $i", .Deed { label, .. } => label.clone(), _ => "?" } for r in s.side_list()]
+    assert told == ["Waiting for your review", "pull 2", "On this computer", "tree 0", "tree 1", "tree 2", "Other pull requests", "pull 1", "All 9 pull requests"]
+    assert s.pull_for("main").is_none() && (if s.pull_for("pr-4") is .Some(x) { x.number == 4 } else { false })
+    // Its code is opened at once, and its files are listed beside it.
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .SeePull(3), mut c)
+    assert s.side is .Changes && s.views[s.here() ?? 9].goal.base == .Ref { name: codeblood.repo.pull_ref(3), onto: "origin/main" }
+}
+
+test "the terminal takes the room under the panes, and each worktree has its own" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let all = r.s.stage().h
+        r.tell(.Term)
+        assert r.s.term && r.s.term_held && r.s.stage().h == all - r.s.term_room().h
+        // It is dragged no further than leaves room for both.
+        r.tell(.TermGrow(-500.0))
+        assert r.s.stage().h >= 120.0
+        r.tell(.Project("$top/main"))
+        assert !r.s.term && !r.s.term_held && r.s.stage().h == all
+        r.tell(.Project("$top/fix"))
+        assert r.s.term && !r.s.term_held
+        // The palette gives the keyboard back to it.
+        r.tell(.Term)
+        r.tell(.Finder(.All))
+        r.tell(.TermHeld(false))
+        r.tell(.Close)
+        assert r.s.term_held
+        // What it wants pasted goes to it and not into the page.
+        r.tell(.Pasted("ls"))
+        assert r.s.term_in.len() == 1
+        // A file that a program in it wrote about is opened.
+        r.tell(.TermWish(.Open { path: "src/b.ts", line: 3, col: 1 }))
+        r.settle()
+        assert r.front().goal.path == "src/b.ts" && !r.s.term_held
+        r.tell(.TermWish(.Ended("$top/fix")))
+        assert !r.s.term && r.s.stage().h == all
+        // Programs in a terminal hold the window once.
+        r.tell(.Leave)
+        assert r.s.leaving && !r.s.ending
+        r.tell(.LeaveNow(["bun"]))
+        assert !r.s.ending && asks(r.s).contains("bun still runs")
+        r.tell(.Answer(.Yes))
+        assert r.s.ending
+        t.close()?
+    }
+}
+
+test "Option goes by words in a terminal on a Mac, and still writes its signs" {
+    let alt = vt.KeyMods { alt: true }
+    assert sent(.Left, alt, true) == "\u{1b}b" && sent(.Right, alt, true) == "\u{1b}f"
+    assert sent(.Backspace, alt, true) == "\u{1b}\u{7f}" && sent(.Delete, alt, true) == "\u{1b}d"
+    assert typed(.Char { ch: '7' }, alt, false, true) is .Pass
+    assert sent(.Left, vt.KeyMods {}, true) == "\u{1b}[D" && sent(.Left, alt, false) == "\u{1b}[1;3D"
+}
+/// What a program in the terminal gets for a key.
+priv fn sent(key: ui.KeyIn, mods: vt.KeyMods, mac: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    if typed(key, mods, false, mac) is .Send(m) { if m is .TermKeys(x) { if x is .Key(ev) { vt.encode_key_into(ev, vt.KeyEncodeConfig { option_as_alt: codeblood.term.option_as_alt(mac) }, mut out) } } }
+    out.to_str() ?? "?"
+}
+
+test "the terminal can be a tab beside the code, and stays the same one" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let (all, view) = (r.s.stage(), r.front().id)
+        r.tell(.Term)
+        r.tell(.TermMove)
+        r.show()
+        // The code has all of the height again, and is still what is read.
+        assert r.s.term_docked() && r.s.term_seen() && r.s.term_held && r.s.stage().h == all.h
+        assert r.s.layout.panes().len() == 2 && r.front().id == view && r.s.review_here().is_some()
+        assert r.s.term_room().x > all.x + all.w * 0.4 && r.s.view_at(view) is .Some(i) && r.s.views[i].w < all.w * 0.6
+        // A file opens beside it and not over it.
+        r.tell(.TermWish(.Open { path: "src/b.ts", line: 3, col: 1 }))
+        r.settle()
+        assert r.front().goal.path == "src/b.ts" && r.s.term_seen() && !r.s.term_held
+        // From pane to pane, and back.
+        r.tell(.NextPane)
+        assert r.s.term_held
+        r.tell(.NextPane)
+        assert !r.s.term_held && r.front().goal.path == "src/b.ts"
+        // Among the tabs of the code it is before them or behind them.
+        let pane = r.s.layout.focus
+        r.s.layout.put(TERM_TAB, pane, .Middle)
+        r.tell(.Front(TERM_TAB))
+        assert r.s.layout.panes().len() == 1 && r.s.term_seen() && r.front().goal.root == "$top/fix"
+        r.tell(.Front(view))
+        assert !r.s.term_seen() && !r.s.term_held && r.s.term && r.front().id == view
+        r.tell(.Term)
+        assert r.s.term_seen() && r.s.term_held
+        // Each worktree has its own, and it isn't there at the next start.
+        r.tell(.Project("$top/main"))
+        assert !r.s.term && !r.s.term_docked()
+        assert !r.s.desk_text().contains("$TERM_TAB")
+        r.tell(.Project("$top/fix"))
+        assert r.s.term && r.s.term_docked()
+        // Closed it opens where it was, until it is put back.
+        r.tell(.CloseTab(TERM_TAB))
+        assert !r.s.term && !r.s.term_docked()
+        r.tell(.Term)
+        assert r.s.term_docked()
+        r.tell(.TermMove)
+        assert r.s.term && !r.s.term_docked() && r.s.term_held && r.s.stage().h < all.h
+        t.close()?
+    }
+}
+
+test "of many worktrees the side bar has those that one was in last" {
+    let s = State { project: "/w9" }
+    s.trees = [codeblood.repo.Worktree { root: "/w$k", name: "w$k", main: k == 0 } for k in 0..12]
+    for r in ["/w3", "/w7", "/w11"] { s.desks.push(Desk { root: r.clone(), home: "/w0", layout: codeblood.panes.Layout.new(), views: [] }) }
+    assert s.trees_shown() == [0, 1, 3, 7, 9, 11]
+}
+
+test "a worktree that another program makes comes by itself, and is new until one has been there" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.settle()
+        assert r.s.came.is_empty()
+        sh("$top/main", "git worktree add -q .claude/worktrees/fox -b claude/fox fix")
+        for _ in 0..30 { r.tell(.Beat) }
+        r.settle()
+        let fox = "$top/main/.claude/worktrees/fox"
+        assert r.s.came == [fox.clone()]
+        r.tell(.Project(fox.clone()))
+        r.settle()
+        assert r.s.came.is_empty() && r.front().goal.root == fox && r.names() == ["src/a.ts", "src/b.ts"]
+        // A review is asked for in its terminal.
+        r.tell(.AskReview)
+        assert r.s.term_held && r.s.term_in.is_empty()
+        r.tell(.Agent(codeblood.agent.Heard { term: fox.clone(), at: fox.clone(), does: .None }))
+        assert r.s.term_in.len() == 1
+        t.close()?
+    }
+}
+
+test "of worktrees that one hasn't been in the latest are seen" {
+    let s = State { project: "/w1" }
+    s.trees = [codeblood.repo.Worktree { root: "/w$k", name: "w$k", main: k == 0, born: k.to_i64() } for k in 0..12]
+    assert s.trees_shown() == [0, 1, 8, 9, 10, 11]
+}
+
+test "what Claude does is on its worktree, and one that is done leads to what is new" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.type_("r")
+        let read = r.names()[0].clone()
+        r.open("$top/main", [])
+        // It was started in one worktree, and went to work in the other.
+        r.tell(.Agent(codeblood.agent.Heard { term: "$top/main", at: "$top/fix/src", does: .Some(.Waits) }))
+        assert r.s.claude_in("$top/fix") == .Some(.Waits) && r.s.claude_in("$top/main").is_none()
+        // The answer is typed into its terminal.
+        r.tell(.TermKeys(.Key(vt.KeyEvent { key: .Enter })))
+        assert r.s.claude_in("$top/fix") == .Some(.Works)
+        r.tell(.Agent(codeblood.agent.Heard { term: "$top/main", at: "$top/fix", does: .Some(.Done) }))
+        r.tell(.Project("$top/fix"))
+        r.settle()
+        assert r.s.claude_in("$top/fix").is_none() && r.front().goal.root == "$top/fix" && r.front().since
+        assert !r.names().contains(read) && !r.names().is_empty()
+        t.close()?
+    }
+}
+
+test "the updater of the app is run for the folder that the app is in, and its last line is what is said" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let app = codeblood.updates.app_of("$top/My apps/Codeblood.app/Contents/MacOS/codeblood")
+        assert app == "$top/My apps/Codeblood.app" && codeblood.updates.app_of("$top/codeblood").is_empty()
+        assert !codeblood.updates.update("").0 && !codeblood.updates.update(app).0
+        sh(top, r#"mkdir -p "My apps/Codeblood.app/Contents/Resources" && cd "My apps/Codeblood.app/Contents/Resources" && printf '#!/bin/sh\necho Fetching\necho "$1 $2"\n' > get.sh && chmod +x get.sh"#)
+        assert codeblood.updates.update(app) == (true, "--to $top/My apps")
+        sh(top, r#"cd "My apps/Codeblood.app/Contents/Resources" && printf '#!/bin/sh\necho noise >&2\necho No release >&2\nexit 1\n' > get.sh"#)
+        assert codeblood.updates.update(app) == (false, "No release")
+        t.close()?
+    }
+}
+
+test "the app is opened again when the window that was is gone, and not before" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, r#"printf '#!/bin/sh\necho "$1" > "%s/opened"\n' "$PWD" > open && chmod +x open && { sleep 1 > /dev/null 2>&1 & echo $! > pid; }"#)
+        let pid = std.num.parse_u64((std.sys.Fs.read_text("$top/pid") ?? "").trim()) ?? 0
+        let env = (try std.sys.EnvMap.set(std.sys.Env.snapshot(), "PATH", "$top:/usr/bin:/bin")).ok() ?? std.sys.Env.snapshot()
+        provide { std.sys.Env.Fixed(env.clone()) } { codeblood.updates.open_again("/a b/Codeblood.app", pid) }
+        assert pid > 0 && !(std.sys.Fs.exists("$top/opened") ?? true)
+        sh(top, "for i in $(seq 100); do [ -s opened ] && exit 0; sleep 0.1; done; exit 1")
+        assert (std.sys.Fs.read_text("$top/opened") ?? "") == "/a b/Codeblood.app\n"
+        // An update that gave it its next name has taken this one away.
+        sh(top, "rm opened && mkdir Codeblood.app")
+        provide { std.sys.Env.Fixed(env) } { codeblood.updates.open_again("$top/Codeblood.app", pid) }
+        sh(top, "for i in $(seq 100); do [ -s opened ] && exit 0; sleep 0.1; done; exit 1")
+        assert (std.sys.Fs.read_text("$top/opened") ?? "") == "$top/Codeblood.app\n"
+        t.close()?
+    }
+}
+
+priv fn hear(mut s: State, move m: Msg) {
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, move m, mut c)
+}
+/// What a beat keeps of the size of the window.
+priv fn sizes(mut s: State) -> Vec<str> {
+    s.jobs.clear()
+    hear(mut s, .Beat)
+    let out: Vec<str> = []
+    for j in s.jobs { if j is .SaveSize(x) { out.push(x.clone()) } }
+    out
+}
+test "the size of the window is kept when it is let go, and not that of a full screen" {
+    let s = State { w: 1360.0, h: 860.0, size: .Some(codeblood.own.USUAL) }
+    assert sizes(mut s).is_empty() && sizes(mut s).is_empty()
+    hear(mut s, .Resized { w: 1500.0, h: 900.0, focused: true })
+    assert sizes(mut s).is_empty()
+    hear(mut s, .Resized { w: 1600.0, h: 1000.0, focused: true })
+    assert sizes(mut s).is_empty()
+    assert sizes(mut s) == [codeblood.own.Size { w: 1600.0, h: 1000.0 }.text()]
+    assert sizes(mut s).is_empty()
+    s.full = true
+    hear(mut s, .Resized { w: 1920.0, h: 1200.0, focused: true })
+    assert sizes(mut s).is_empty() && sizes(mut s).is_empty() && s.new_size().is_none()
+}
+priv fn latest(asked: bool, versions: Vec<str>) -> Msg { .Heard(.Latest { all: [codeblood.updates.Release { version: x.clone(), what: ["Change $x"] } for x in versions], problem: "", asked }) }
+priv fn State.offers(s: State, version: str, step: OfferStep, shown: bool) -> bool { if s.offer is .Some(o) { o.version == version && o.step == step && o.shown == shown } else { false } }
+
+test "the app looks for a new version at the start and then every third hour, and only when it is one" {
+    let s = State { clock: 5 }
+    hear(mut s, .Beat)
+    assert !s.jobs.any({ j => j is .Latest { .. } })
+    s.version = "0.1.38"
+    hear(mut s, .Beat)
+    hear(mut s, .Beat)
+    assert [1u64 for j in s.jobs if j is .Latest { asked: false }].len() == 1
+    s.clock += LOOK_NS
+    hear(mut s, .Beat)
+    assert [1u64 for j in s.jobs if j is .Latest { .. }].len() == 2
+    // Without a network it says nothing, and tries again sooner.
+    hear(mut s, .Heard(.Latest { all: [], problem: "no net", asked: false }))
+    assert s.toast.is_empty() && s.look_at == s.clock + LOOK_SOON_NS
+    hear(mut s, .Heard(.Latest { all: [], problem: "no net", asked: true }))
+    assert s.toast == "no net"
+}
+
+test "a new version is offered once, with all that came since this one" {
+    let s = State { version: "0.1.38" }
+    let high = s.stage().h
+    hear(mut s, latest(false, ["0.1.38", "0.1.34"]))
+    assert s.offer.is_none() && s.toast.is_empty()
+    hear(mut s, latest(true, ["0.1.38", "0.1.34"]))
+    assert s.offer.is_none() && s.toast.contains("0.1.38 is the latest")
+    hear(mut s, latest(false, ["0.1.41", "0.1.40", "0.1.38"]))
+    assert s.offers("0.1.41", .Found, true) && (if s.offer is .Some(o) { o.what == ["Change 0.1.41", "Change 0.1.40"] } else { false })
+    // It stands under the panes and not over them. Later is later, until somebody asks or there is a newer one.
+    assert s.stage().h == high - s.offer_h() && s.offer_h() > 0.0
+    hear(mut s, .UpdateLater)
+    assert s.stage().h == high
+    hear(mut s, latest(false, ["0.1.41"]))
+    assert s.offers("0.1.41", .Found, false)
+    hear(mut s, latest(true, ["0.1.41"]))
+    assert s.offers("0.1.41", .Found, true)
+    hear(mut s, .UpdateLater)
+    hear(mut s, latest(false, ["0.1.42"]))
+    assert s.offers("0.1.42", .Found, true)
+    hear(mut s, .Update)
+    hear(mut s, .Update)
+    assert s.offers("0.1.42", .Fetching, true) && [1u64 for j in s.jobs if j is .Update].len() == 1
+    hear(mut s, .Restart)
+    assert !s.leaving && s.toast.contains("yet")
+    hear(mut s, .Heard(.Updated { done: false, words: "No net" }))
+    assert s.offers("0.1.42", .Found, true) && (if s.offer is .Some(o) { o.problem == "No net" } else { false })
+    hear(mut s, .Update)
+    hear(mut s, .Heard(.Updated { done: true, words: "" }))
+    // It is in place, and isn't fetched again.
+    hear(mut s, latest(false, ["0.1.42"]))
+    assert s.offers("0.1.42", .Ready, true)
+    hear(mut s, .Restart)
+    assert s.leaving && s.again
+}
+
+test "the page for updates says how a check went, and nothing else says it too" {
+    let s = State { version: "0.1.38", clock: 5 }
+    hear(mut s, .LookForUpdate)
+    hear(mut s, .LookForUpdate)
+    assert s.settings == .Some(.Updates) && s.lookup is .Busy
+    assert [1u64 for j in s.jobs if j is .Latest { asked: true }].len() == 1
+    hear(mut s, latest(true, ["0.1.38"]))
+    assert s.lookup == .Done { at: 5 } && s.offer.is_none() && s.toast.is_empty()
+    hear(mut s, .LookForUpdate)
+    hear(mut s, .Heard(.Latest { all: [], problem: "no net", asked: true }))
+    assert s.lookup == .Failed { why: "no net" } && s.toast.is_empty()
+    // The box in the corner doesn't repeat it when the page is closed.
+    hear(mut s, .LookForUpdate)
+    hear(mut s, latest(true, ["0.1.41"]))
+    assert s.offers("0.1.41", .Found, false)
+    // Whoever closes the page before the answer is told in the usual way.
+    hear(mut s, .LookForUpdate)
+    hear(mut s, .Close)
+    assert s.settings.is_none()
+    hear(mut s, latest(true, ["0.1.41"]))
+    assert s.offers("0.1.41", .Found, true)
+}
+
+test "the settings open at what is general, and the same key closes them from any page" {
+    let s = State {}
+    hear(mut s, .Settings)
+    assert s.settings == .Some(.General)
+    hear(mut s, .SettingsPage(.Fonts))
+    assert s.seek_fonts
+    hear(mut s, .SettingsPage(.Updates))
+    assert s.settings == .Some(.Updates)
+    hear(mut s, .Settings)
+    assert s.settings.is_none()
+}
+
+test "how long ago a check was is said in words" {
+    let minute: u64 = 60_000_000_000
+    assert since(5, 9) == "just now" && since(minute, 0) == "1 minute ago" && since(59 * minute, 0) == "59 minutes ago" && since(125 * minute, 0) == "2 hours ago"
+}
+
+test "a restart never throws away what isn't saved, however often it is asked for" {
+    let text = codeblood.edit.Text.new("a")
+    let _ = text.do(.Put("x"))
+    let s = State { views: [View { id: 1, goal: Goal { root: "/w", path: "a.ts" }, text: .Some(text.clone()) }] }
+    hear(mut s, .Leave)
+    assert asks(s).contains("Don't save")
+    for _ in 0..3 { hear(mut s, .Restart) }
+    assert !s.leaving && !s.ending && asks(s).contains("Save a.ts?") && !asks(s).contains("Don't save")
+    s.ask = .None
+    s.views = []
+    s.unsent.insert("/w/fix", "Half a message")
+    for _ in 0..3 { hear(mut s, .Restart) }
+    assert !s.leaving && !s.ending && s.toast.contains("message in fix")
+    // Closing the window may throw it away, when that is said.
+    hear(mut s, .Leave)
+    assert !s.leaving && asks(s).contains("message in fix")
+    hear(mut s, .Answer(.Yes))
+    assert s.leaving
+    s.leaving = false
+    s.unsent = std.Map.new()
+    s.draft = .Some(Draft { view: 9, note: codeblood.memory.Note { path: "a.ts", line: 3, old: false, code: "", words: "" }, new: true, text })
+    for _ in 0..3 { hear(mut s, .Restart) }
+    assert !s.leaving && !s.ending && s.toast.contains("a.ts:3")
+}
+
+test "a program in a terminal holds the window until one says that it may stop" {
+    let s = State {}
+    hear(mut s, .Restart)
+    assert s.leaving && s.again
+    s.leaving = false
+    hear(mut s, .LeaveNow(["claude"]))
+    assert !s.ending && asks(s).contains("claude still runs") && asks(s).contains("Restart anyway")
+    hear(mut s, .Close)
+    assert !s.ending && s.ask.is_none()
+    hear(mut s, .Leave)
+    assert s.leaving && !s.ending && !s.again
+    hear(mut s, .LeaveNow(["claude"]))
+    hear(mut s, .Answer(.Yes))
+    assert s.ending && !s.again
+}
+
+/// What is asked, all of its words.
+priv fn asks(s: State) -> str { if s.ask is .Some(a) { "${a.name} ${a.more} ${a.yes}" } else { "" } }
+
+test "a pull request is closed on GitHub only after a yes" {
+    let s = State { project: "/r", topics: [Known { home: "/r", topic: codeblood.github.Topic { number: 12, title: "Seats" }, seen: 0 }], views: [View { id: 1, goal: Goal { root: "/r", path: "#12", shown: true } }] }
+    s.layout.put(1, s.layout.focused().id, .Middle, 0)
+    hear(mut s, .Reopen(false))
+    assert asks(s).contains("#12") && !s.posting
+    hear(mut s, .Answer(.No))
+    assert !s.posting
+    hear(mut s, .Reopen(false))
+    hear(mut s, .Answer(.Yes))
+    assert s.posting
+}
+
+test "the other worktrees are still listed when the one in front is taken away" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        assert [x.root.clone() for x in r.s.trees] == ["$top/main", "$top/fix"]
+        sh("$top/main", "git worktree remove --force ../fix && git worktree add -q ../other -b other")
+        r.s.look_around()
+        r.settle()
+        assert [x.root.clone() for x in r.s.trees] == ["$top/main", "$top/other"]
+        t.close()?
+    }
+}
+
+test "a Claude that was killed with its shell doesn't work any more" {
+    let s = State {}
+    let c = ui.Cmds.new<Msg>()
+    for x in ["/a", "/b"] { on(mut s, .Agent(codeblood.agent.Heard { term: x.clone(), at: x.clone(), does: .Some(.Works) }), mut c) }
+    on(mut s, .TermWish(.Ended("/a")), mut c)
+    assert s.claude_in("/a").is_none() && s.claude_in("/b") == .Some(.Works)
+}
+
+test "a worktree that is gone takes its tabs with it, wherever it stood among the others" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("/none")
+        r.s.project = "/r/main"
+        for x in ["a", "b", "c"] { r.s.desks.push(Desk { root: "/r/$x", home: "/r/main", layout: codeblood.panes.Layout.new(), views: [] }) }
+        r.tell(.Heard(.Trees { root: "/r/main", all: [codeblood.repo.Worktree { root: "/r/$x", name: x.clone(), main: x == "main" } for x in ["main", "a", "c"]] }))
+        assert [d.root.clone() for d in r.s.desks] == ["/r/a", "/r/c"]
+    }
+}
+
+test "the field stands in the middle of the bar, and gives way in a narrow window" {
+    let wide_ = (State { w: 1400.0, h: 800.0, lights: 80.0, lights_h: 38.0 }).top_row()
+    assert wide_.left == 80.0 && wide_.field_w == 504.0 && wide_.field_x == 448.0
+    for w in [640.0f32, 800.0, 1100.0, 2400.0] { for lights in [0.0f32, 80.0] { for size in [codeblood.look.SIZE_LEAST, 13, codeblood.look.SIZE_MOST] {
+        let s = State { w, h: 800.0, lights, look: codeblood.look.Look { app_size: size } }
+        let x = s.top_row()
+        assert x.name > 40.0 && x.field_w > 60.0 && x.field_x + x.field_w <= w
+        assert x.left + x.name + s.z(WAY) * 2.0 < x.field_x
+    } } }
+}
+
+test "no tab stands in the part that a Mac moves the window by, and nothing in the bar lets go of it" {
+    let s = State { w: 1200.0, h: 800.0, lights_h: 52.0 }
+    assert s.stage().y == 52.0 && s.stage().y + s.stage().h == 800.0
+    assert !s.on_top()
+    s.hint = .Some(Hint { words: "Forward again", keys: "", at: ui.Rect { x: 400.0, y: 7.0, w: 24.0, h: 24.0 }, due: 0 })
+    assert s.on_top()
+    s.hint = .Some(Hint { words: "Split right", keys: "", at: ui.Rect { x: 400.0, y: 58.0, w: 24.0, h: 24.0 }, due: 0 })
+    assert !s.on_top()
+}
+
+test "the bar opens the palette with a press, and leads back and forward" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let review = r.front().id
+        r.open("$top/fix", ["README.md"])
+        let file = r.front().id
+        let y = r.s.top_h() * 0.5
+        let at = r.s.top_row()
+        let back = at.field_x - r.s.z(WAY_GAP) - r.s.z(WAY) * 1.5
+        r.turn(.Move { x: back, y })
+        assert r.s.on_top()
+        r.turn(.Down { x: back, y })
+        r.turn(.Up { x: back, y })
+        assert r.front().id == review && r.s.on_top()
+        r.turn(.Move { x: back + r.s.z(WAY), y })
+        r.turn(.Down { x: back + r.s.z(WAY), y })
+        r.turn(.Up { x: back + r.s.z(WAY), y })
+        assert r.front().id == file
+        // Beside them the window can be moved, but not by a second press on an arrow that leads nowhere now.
+        assert r.s.on_top()
+        r.s.clock = r.s.arrow_until
+        r.turn(.Move { x: at.field_x + at.field_w + 20.0, y })
+        assert !r.s.on_top()
+        let x = at.field_x + at.field_w * 0.5
+        r.turn(.Move { x, y })
+        assert r.s.on_top() && r.s.finder.is_none()
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+        assert if r.s.finder is .Some(f) { f.kind is .All } else { false }
+        r.type_("readme")
+        assert if r.s.finder is .Some(f) { f.text == "readme" } else { false }
+        t.close()?
+    }
+}
+
+test "the buttons at the side of the mouse lead back and forward, but not past a question" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let review = r.front().id
+        r.open("$top/fix", ["README.md"])
+        let file = r.front().id
+        r.tell(r.s.side_button(1) ?? .Nothing)
+        assert r.front().id == review
+        r.tell(r.s.side_button(2) ?? .Nothing)
+        assert r.front().id == file
+        assert r.s.side_button(3).is_none()
+        r.s.ask = .Some(Ask { name: "Close?", more: "", yes: "Close", what: .Leave(3) })
+        assert r.s.side_button(1).is_none()
+        t.close()?
+    }
+}
+
+test "a long line stays one row, and its file rolls sideways by itself" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "printf 'const long = \"%0300d\"; // needle\\nshort\\n' 7 > src/long.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let at = r.names().find_index({ n => n == "src/long.ts" }) ?? 0
+        let y = (r.front().page.heads[at] + 2).to_f32() * r.s.row() + 2.0
+        assert [1u64 for x in r.front().page.rows if x.file == at && x.kind is .Line].len() == 2
+
+        // The other files stay where they are, and it ends a little behind the longest line.
+        r.tell(.Slide { view: r.front().id, y, dx: 200.0 })
+        assert r.s.left(r.front(), at) == 200.0 && r.s.left(r.front(), 0) == 0.0
+        // Its bar is under its lines while another file follows. That of the last is at the foot of the pane, however short it is.
+        let last = r.front().page.heads.len() - 1
+        assert r.s.slide_y(r.front(), 0) == .Some((r.front().page.heads[1] - 1).to_f32() * r.s.row() + 2.0)
+        assert r.s.slide_y(r.front(), last) == .Some(r.front().h - 7.0)
+        r.tell(.Slide { view: r.front().id, y: 0.0, dx: 200.0 })
+        assert r.s.left(r.front(), 0) == 0.0
+        r.tell(.Slide { view: r.front().id, y, dx: 1.0e9 })
+        assert r.s.left(r.front(), at) == r.s.left_most(r.front(), at)
+        // The search brings what it found in sight.
+        r.tell(.Slide { view: r.front().id, y, dx: -1.0e9 })
+        assert r.s.left(r.front(), at) == 0.0
+        r.cmd('f')
+        r.type_("needle")
+        assert r.s.left(r.front(), at) > 0.0
+        r.hit(.Escape)
+
+        // In the file the caret takes the lines with it, and a press finds the letter that is there now.
+        r.open("$top/fix", ["src/long.ts:1"])
+        assert r.s.left(r.front(), 0) == 0.0
+        r.hit(.End)
+        let left = r.s.left(r.front(), 0)
+        assert left > 0.0
+        let k = r.s.columns(r.front())
+        r.tell(.Press { view: r.front().id, x: k.code + 10.0 * r.s.cell, y: r.s.row() * 2.0 + 2.0, clicks: 1, follow: false, keep: false })
+        r.tell(.Release)
+        let caret = if r.front().text is .Some(w) { w.caret } else { codeblood.edit.Place {} }
+        assert caret == codeblood.edit.Place { line: 0, at: std.f32.round(left / r.s.cell + 10.0).to_u64() }
+        r.hit(.Home)
+        assert r.s.left(r.front(), 0) == 0.0
+        t.close()?
+    }
+}
+
+test "a tab that is pressed and let go hangs on to nothing" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let review = r.front().id
+        r.open("$top/fix", ["README.md"])
+        r.s.views[r.s.here() ?? 0].pinned = true
+        r.show()
+        let file = r.front().id
+        let (pane, area) = r.s.layout.areas(r.s.stage())[0]
+        assert pane.tabs == [review, file]
+        let (x0, room) = r.s.tab_row(area)
+        let w = r.s.tabs_in(pane, room).1[0]
+        let y = area.y + 15.0
+        // The one behind comes in front at the press.
+        r.turn(.Down { x: x0 + 20.0, y })
+        assert r.front().id == review && r.s.hold.is_some()
+        r.turn(.Up { x: x0 + 20.0, y })
+        assert r.s.hold.is_none()
+        r.turn(.Move { x: x0 + w + 20.0, y })
+        assert r.s.hold.is_none()
+        // And it can be pulled to the other side of the next one.
+        r.turn(.Down { x: x0 + w + 20.0, y })
+        r.turn(.Move { x: x0 + 5.0, y })
+        assert if r.s.hold is .Some(h) { h.on && h.view == file } else { false }
+        r.turn(.Up { x: x0 + 5.0, y })
+        assert r.s.hold.is_none() && r.s.layout.areas(r.s.stage())[0].0.tabs == [file, review]
+        t.close()?
+    }
+}
+
+test "what a name is goes away with the pointer, and with the view" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["README.md"])
+        let other = r.front().id
+        r.open("$top/fix", [])
+        let id = r.front().id
+        let tip = Tip { view: id, word: Word { path: "src/a.ts", line: 1, name: "lane" }, x: 400.0, y: 300.0, words: "const lane: 1" }
+        r.turn(.Move { x: r.front().x + 200.0, y: r.front().y + 100.0 })
+        r.s.tip = .Some(tip.clone())
+        r.show()
+        r.turn(.Move { x: 20.0, y: 400.0 })
+        assert r.s.tip.is_none()
+        r.s.tip = .Some(tip.clone())
+        r.tell(.NextChange(true))
+        assert r.s.tip.is_none()
+        r.s.tip = .Some(tip.clone())
+        r.tell(.Grab { view: other, x: 0.0, y: 0.0 })
+        assert r.s.tip.is_none()
+        r.tell(.CloseTab(other))
+        assert r.s.hold.is_none()
+        t.close()?
+    }
+}
+
+/// A review of `/r` with forty lines in one file, and a file of the same worktree in a tab of its own.
+priv fn two_tabs() -> State {
+    let s = State { project: "/r", look: codeblood.look.Look { smart: false } }
+    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
+    let body = ""
+    for n in 0..40 { body.push("+line $n\n") }
+    hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1,40 @@\n$body"), tip: "h" })))
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "b.ts" }, keep: true })
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: 9, text: .Some("one\nline two\nline three\n"), exact: true }))
+    s
+}
+
+test "the search goes on in the tab in front, and not in one behind it" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("line"))
+    hear(mut s, .Front(s.views[1].id))
+    hear(mut s, .SeekNext(true))
+    assert if s.seek is .Some(x) { x.view == s.views[1].id && x.text == "line" && x.hits.len() == 2 } else { false }
+}
+
+test "Escape has nothing to do with a search that is out of sight" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("line"))
+    hear(mut s, .Front(s.views[1].id))
+    s.views[1].word = .Some(Word { name: "two", path: "b.ts", line: 2 })
+    hear(mut s, .Close)
+    assert s.views[1].word.is_none()
+}
+
+test "the box that sends a review goes with its tab" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    read_pull(mut s, mut c)
+    let pull = s.views[0].id
+    on(mut s, .Verdicts, mut c)
+    assert s.verdicts
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    assert !s.verdicts
+    on(mut s, .Front(pull), mut c)
+    assert !s.verdicts
+}
+
+test "a tab that is closed while it is dragged is dropped nowhere" {
+    let s = two_tabs()
+    let id = s.views[1].id
+    hear(mut s, .Grab { view: id, x: 10.0, y: 10.0 })
+    hear(mut s, .CloseTab(id))
+    hear(mut s, .Drag { x: 1200.0, y: 400.0 })
+    hear(mut s, .Drop)
+    for p in s.layout.panes() { for t in p.tabs { assert s.view_at(t).is_some() } }
+}
+
+test "a note needs the pointer on a line that can be seen" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Hover { view: s.views[0].id, x: 200.0, y: 200.0 })
+    hear(mut s, .Front(s.views[1].id))
+    hear(mut s, .NoteHere)
+    assert s.draft.is_none()
+}
+
+test "another line comes under the pointer when the page rolls" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Hover { view: s.views[0].id, x: 200.0, y: 200.0 })
+    let was = s.hover ?? (0, 0)
+    hear(mut s, .Scroll { view: s.views[0].id, dy: s.row() * 5.0 })
+    assert (s.hover ?? (0, 0)).1 == was.1 + 5
+}
+
+test "a name that is found late takes nobody away from another tab" {
+    let s = two_tabs()
+    s.views[1].word = .Some(Word { name: "two", path: "b.ts", line: 2 })
+    hear(mut s, .Define)
+    let back = s.views[1].id
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Heard(.Places { view: back, word: Word { name: "line", path: "b.ts", line: 2 }, all: [codeblood.find.Place { path: "c.ts", line: 1, code: "line", makes: true, import: false }], go: true, served: false, lacks: "" }))
+    assert s.views.len() == 2
+}
+
+test "the next reference opens when the box with them is behind another tab" {
+    let s = two_tabs()
+    let w = Word { name: "line", path: "b.ts", line: 2 }
+    s.show_refs(1, w, [codeblood.find.Place { path: "c.ts", line: 1, code: "line", makes: false, import: false }, codeblood.find.Place { path: "d.ts", line: 1, code: "line", makes: false, import: false }], false, "")
+    assert s.refs_open()
+    hear(mut s, .Front(s.views[0].id))
+    assert !s.refs_open() && s.refs_kept().is_none()
+    hear(mut s, .RefsAt(1))
+    assert s.views[s.here() ?? 0].goal.path == "d.ts"
+}
+
+test "a double click at the side opens a tab that stays" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        r.tell(.Folder("+src"))
+        r.settle()
+        let files: Vec<u64> = [k for k in 0..r.s.side_list().len() if r.s.side_list()[k] is .File { .. }]
+        assert files.len() > 1
+        r.click(files[0])
+        assert !r.front().pinned && !r.s.stays(r.front())
+        let first = r.front().goal.path.clone()
+        r.click(files[0])
+        assert r.front().pinned && r.front().goal.path == first && r.s.stays(r.front())
+        r.click(files[1])
+        assert !r.front().pinned && r.s.views.any({ v => v.goal.path == first })
+
+        // All else stays from the start. What is changed has one tab, whichever part of it is looked at.
+        let review = Goal { root: r.s.root() }
+        let commit = Goal { root: r.s.root(), base: .Commit("HEAD") }
+        let n = r.s.views.len()
+        r.tell(.Visit { goal: commit.clone(), keep: false })
+        r.settle()
+        assert r.s.views.len() == n + 1 && r.s.views.any({ v => v.goal.same(review) })
+        r.click(files[2])
+        assert r.s.views.len() == n + 1 && r.s.views.any({ v => v.goal.same(commit) })
+        r.tell(.Visit { goal: Goal { base: .Uncommitted, ..review.clone() }, keep: false })
+        r.settle()
+        assert r.s.views.len() == n + 1 && !r.s.views.any({ v => v.goal.same(review) })
+        t.close()?
+    }
+}
+
+test "the settings say which kinds of tabs give their place to the next one" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", side: .Files, look: codeblood.look.Look { keep_files: true, keep_commits: false, keep_pulls: false } }
+    for path in ["a.ts", "b.ts"] { on(mut s, .OpenNow { path: path.clone(), line: 0, col: 0 }, mut c) }
+    assert s.views.len() == 2
+    for id in ["1", "2"] { on(mut s, .Visit { goal: Goal { root: "/r", base: .Commit(id.clone()) }, keep: false }, mut c) }
+    assert s.views.len() == 3
+    for number in [5u64, 7] { on(mut s, .Topic { number }, mut c) }
+    assert s.views.len() == 4
+    // One that was kept stays kept when it is turned to its other side.
+    on(mut s, .Pin(s.views[s.here() ?? 0].id), mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", base: .Ref { name: codeblood.repo.pull_ref(7), onto: "origin/main" } }, keep: false }, mut c)
+    assert s.views.len() == 4
+    on(mut s, .Topic { number: 9 }, mut c)
+    assert s.views.len() == 5
+}
+
+test "two clicks in a diff choose the word, and the same is lit wherever it stands" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        let n = v.page.rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE && v.list[x.file].lines[x.a].text.contains("lane") }) ?? 0
+        let text = v.list[v.page.rows[n].file].lines[v.page.rows[n].a].text.clone()
+        let at = text.find("lane") ?? 0
+        let (x, y) = (v.x + r.s.columns(v).code + r.s.cell * (at.to_f32() + 1.5), v.y + (n.to_f32() + 0.5) * r.s.row())
+        r.turn(.Move { x, y })
+        for _ in 0..2u64 {
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+        }
+        // It is still the review, and nothing is opened.
+        assert r.front().goal.path.is_empty() && r.s.sweep.is_none()
+        assert r.s.picked_words(r.front()) == "lane" && r.s.same_as(r.front()).text == "lane"
+        r.cmd('c')
+        assert r.clip == "lane"
+        // Held and pulled it grows by words, and a third click takes the line.
+        let (px, py) = (x - v.x, y - v.y)
+        r.tell(.Press { view: v.id, x: px, y: py, clicks: 2, follow: false, keep: false })
+        r.tell(.Sweep { view: v.id, x: px + r.s.cell * 4.0, y: py })
+        assert r.s.picked_words(r.front()).starts_with("lane ") && r.s.same_as(r.front()).text.starts_with("lane ")
+        r.tell(.Press { view: v.id, x: px, y: py, clicks: 3, follow: false, keep: false })
+        r.tell(.Release)
+        assert r.s.picked_words(r.front()) == text
+        t.close()?
+    }
+}
+
+test "a file is written in at several places at once, by the pointer and by keys" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/b.ts:3"])
+        let was = r.front().text ?? codeblood.edit.Text.new("")
+        let v = r.front()
+        let (x, y) = (r.s.columns(v).code + r.s.cell * 1.5, (r.s.caret_spot(0, codeblood.edit.Place { line: 2, at: 0 }) ?? (0, 0)).0.to_f32() * r.s.row() + 4.0)
+        // The other button, and what it lists. It takes the keyboard from the message of a commit.
+        r.s.send_held = true
+        r.tell(.Menu { view: v.id, x, y })
+        let labels: Vec<str> = if r.s.menu is .Some(m) { [a.label.clone() for a in m.all] } else { [] }
+        r.tell(.MenuTake(labels.find_index({ l => l == "Select all occurrences" }) ?? 99))
+        r.show()
+        assert r.has_carets()
+        r.type_("way")
+        assert (if r.front().text is .Some(x) { x.text() == was.text().replace("lane", "way") } else { false })
+        r.hit(.Char { ch: 'z' }, ui.Mods { cmd: true })
+        // One at a time, and back to one caret.
+        r.hit(.Escape)
+        assert !r.has_carets()
+        r.hit(.Home)
+        r.cmd('d')
+        assert !r.has_carets()
+        r.cmd('d')
+        assert r.has_carets()
+        r.tell(.Press { view: v.id, x, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Release)
+        assert !r.has_carets()
+        // One more with Option and a click, and the same again takes it away.
+        let e = ui.InputEvent { kind: .Down { button: .Left, clicks: 1 }, x, y: y - r.s.row() * 2.0, rect: ui.Rect { x: v.x, y: v.y, w: v.w, h: v.h }, mods: ui.Mods { opt: true }, time_ns: 0 }
+        assert code_input(e, v.id, true, true, false) is .Send(.Plant { .. }) && code_input(e, v.id, false, true, false) is .Send(.Press { .. })
+        r.tell(.Plant { view: v.id, x, y: y - r.s.row() * 2.0, clicks: 1 })
+        assert r.has_carets() && r.s.sweep.is_some()
+        r.tell(.Release)
+        r.tell(.Plant { view: v.id, x, y: y - r.s.row() * 2.0, clicks: 1 })
+        assert !r.has_carets() && r.s.sweep.is_none()
+        t.close()?
+    }
+}
+
+test "what is chosen in a file is pulled, and a line is copied without being chosen" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "{ echo one two; seq -f 'lane %g' 100 300; } > src/long.txt")
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/long.txt:1"])
+        let v = r.front()
+        let id = v.id
+        let code = r.s.columns(v).code
+        let y = (r.s.caret_spot(0, codeblood.edit.Place {}) ?? (0, 0)).0.to_f32() * r.s.row() + 4.0
+        r.tell(.Press { view: id, x: code + r.s.cell * 1.5, y, clicks: 2, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        // Pressed on and pulled, it goes along once it is let go.
+        r.tell(.Press { view: id, x: code + r.s.cell, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: id, x: code + r.s.cell * 7.0, y })
+        assert r.first_line() == "one two"
+        r.tell(.Let { copy: false })
+        assert r.first_line() == " twoone" && r.s.sweep.is_none() && r.s.carry.is_none()
+        // Only pressed on, nothing is chosen any more.
+        r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        assert r.first_line() == " twoone" && !r.s.has_chosen()
+        // Let go outside the code, or called off, it stays where it was, and is still chosen.
+        r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 2, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        for (ox, oy) in [(-40.0f32, y + 100.0f32), (code + 30.0, -30.0), (code + 30.0, v.h + 30.0), (code + 30.0, r.s.row())] {
+            r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 1, follow: false, keep: false })
+            r.tell(.Sweep { view: id, x: code + r.s.cell * 2.0, y: y + r.s.row() * 2.0 })
+            assert if r.s.carry is .Some(c) { c.to.is_some() } else { false }
+            r.tell(.Sweep { view: id, x: ox, y: oy })
+            assert if r.s.carry is .Some(c) { c.to.is_none() } else { false }
+            r.tell(.Let { copy: false })
+            assert r.first_line() == " twoone" && r.s.has_chosen() && r.front().top == 0.0
+        }
+        r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: id, x: code + r.s.cell * 2.0, y: y + r.s.row() * 2.0 })
+        r.hit(.Escape)
+        r.tell(.Let { copy: false })
+        assert r.first_line() == " twoone" && r.s.has_chosen() && r.s.sweep.is_none()
+        r.hit(.Escape)
+        // With nothing chosen it is the line that is copied, and it goes in over this one.
+        r.cmd('c')
+        assert r.clip == " twoone\n"
+        r.tell(.Pasted(r.clip.clone()))
+        assert if r.front().text is .Some(x) { x.lines[1] == " twoone" && x.caret.line == 1 && x.caret.at == 7 } else { false }
+        // To choose all places rolls the page nowhere, and Escape first takes the carets and then the choice.
+        r.tell(.Press { view: id, x: code + r.s.cell * 1.5, y: y + r.s.row() * 3.0, clicks: 2, follow: false, keep: false })
+        r.tell(.Let { copy: false })
+        let top_ = r.front().top
+        r.tell(.Type(.Every))
+        assert r.has_carets() && r.front().top == top_
+        r.hit(.Escape)
+        assert !r.has_carets() && r.s.has_chosen()
+        r.hit(.Escape)
+        assert !r.s.has_chosen()
+        r.hit(.PageDown)
+        assert r.front().top > top_
+        t.close()?
+    }
+}
+test "what is chosen is pulled over the edge, and the code rolls until the button is let go" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "seq -f 'lane %g' 100 400 > src/long.txt")
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/long.txt:1"])
+        let v = r.front()
+        let (x, y) = (r.s.columns(v).code + r.s.cell, r.s.row() * 3.0)
+        r.tell(.Press { view: v.id, x, y, clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: v.id, x, y: v.h - 1.0 })
+        // The pointer stays where it is.
+        let seen: Vec<f32> = [r.front().top]
+        for _ in 0..3u64 {
+            r.s.clock += 20_000_000
+            r.tell(.Roll)
+            seen.push(r.front().top)
+        }
+        assert seen[1] > seen[0] && seen[2] > seen[1] && seen[3] > seen[2]
+        for _ in 0..2000u64 {
+            if r.s.pulled.is_none() { break }
+            r.s.clock += 50_000_000
+            r.tell(.Roll)
+        }
+        assert r.s.pulled.is_none() && r.front().page.rows.len().to_f32() * r.s.row() <= r.front().top + v.h
+        assert if r.front().text is .Some(w) { w.caret.line + 2 >= w.lines.len() && w.mark.line < 3 } else { false }
+        // Back in the code it stands still, and so it does when the button is let go.
+        r.tell(.Sweep { view: v.id, x, y: 0.0 })
+        assert r.s.pulled.is_some()
+        r.tell(.Sweep { view: v.id, x, y: v.h * 0.5 })
+        assert r.s.pulled.is_none()
+        r.tell(.Sweep { view: v.id, x, y: 0.0 })
+        r.tell(.Let { copy: false })
+        assert r.s.pulled.is_none()
+        t.close()?
+    }
+}
+
+test "what is chosen in a review goes to the edges of its file and no further" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "for n in 1 2 3; do seq -f \"line %g\" 1 90 > src/n$$n.txt; done")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        let f = v.list.find_index({ x => x.path == "src/n2.txt" }) ?? 99
+        r.tell(.ToFile("src/n2.txt"))
+        r.tell(.Scroll { view: v.id, dy: r.s.row() * 30.0 })
+        let (x, y) = (r.s.columns(v).code + r.s.cell, v.h * 0.5)
+        for down in [true, false] {
+            r.tell(.Press { view: v.id, x, y, clicks: 1, follow: false, keep: false })
+            r.tell(.Sweep { view: v.id, x, y: if down { v.h + 30.0 } else { -30.0 } })
+            for _ in 0..3000u64 {
+                if r.s.pulled.is_none() { break }
+                r.s.clock += 50_000_000
+                r.tell(.Roll)
+            }
+            assert r.s.pulled.is_none()
+            let p = r.s.picked ?? Picked { view: 0, file: 0, print: 0, right: false, from: codeblood.edit.Place {}, to: codeblood.edit.Place {} }
+            assert p.file == f && (if down { p.to.line == 89 } else { p.to == codeblood.edit.Place {} })
+            let h = r.front().page.heads
+            let at = r.front().top / r.s.row()
+            assert at >= h[f].to_f32() && (f + 1 == h.len() || at + v.h / r.s.row() <= h[f + 1].to_f32() + 1.0)
+            r.tell(.Let { copy: false })
+        }
+        // Over the name of the file, and over what stands between its lines, it is the code next to it that counts.
+        r.tell(.ToFile("src/n1.txt"))
+        r.tell(.Scroll { view: v.id, dy: -100_000.0 })
+        let rows = r.front().page.rows
+        let file = rows[rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE }) ?? 0].file
+        let code = [n for n in 0..rows.len() if rows[n].file == file && rows[n].kind is .Line && rows[n].a != codeblood.patch.NONE]
+        let (low, high) = (code[code.len() - 1], code[0])
+        assert high > 0
+        r.tell(.Press { view: v.id, x, y: r.row_y(low), clicks: 1, follow: false, keep: false })
+        for n in r.front().page.heads[file]..high {
+            r.tell(.Sweep { view: v.id, x, y: r.row_y(high + 1) })
+            r.tell(.Sweep { view: v.id, x, y: r.row_y(n) })
+            assert if r.s.picked is .Some(p) { p.to == codeblood.edit.Place { line: rows[high].a, at: 0 } } else { false }
+        }
+        r.tell(.Let { copy: false })
+        r.tell(.Press { view: v.id, x, y: r.row_y(high), clicks: 1, follow: false, keep: false })
+        r.tell(.Sweep { view: v.id, x, y: r.row_y(low + 1) })
+        assert if r.s.picked is .Some(p) { p.to.line == rows[low].a && p.to.at == r.front().list[file].lines[rows[low].a].text.len() } else { false }
+        r.tell(.Let { copy: false })
+        t.close()?
+    }
+}
+
+priv fn Rig.row_y(r: Rig, n: u64) -> f32 { (n.to_f32() + 0.5) * r.s.row() - r.front().top }
+priv fn Rig.has_carets(r: Rig) -> bool { if r.front().text is .Some(x) { x.is_many() } else { false } }
+priv fn Rig.first_line(r: Rig) -> str { if r.front().text is .Some(x) { x.lines[0].clone() } else { "" } }
+
+test "the branch in the bar is pressed, and another one is chosen from the list" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let root = "$top/main"
+        project(top)
+        sh(root, "git branch other && git clone -q --bare . ../server.git && git -C ../server.git branch far && git remote add origin ../server.git && git push -q origin other && git branch -D -q other && git branch other && echo more >> README.md")
+        let r = rig("$top/own")
+        r.open(root, [])
+        r.press_branch()
+        assert if r.s.finder is .Some(f) { f.kind is .Heads } else { false }
+        let all = r.s.head_items()
+        assert all[0].label == "main" && all[0].right == "You are here"
+        // The server was asked as well.
+        assert [x.right.clone() for x in all if x.label == "fix"] == ["Go there"] && all[all.len() - 1].label == "far" && all[all.len() - 1].group == "Only on GitHub" && r.s.heads_loose == 1
+
+        r.type_("othe")
+        r.hit(.Enter)
+        assert r.s.branch(root) == "other" && codeblood.repo.standing(root).branch == "other"
+        assert r.s.toast == "Switched to other. 1 file that isn't committed came along" && r.s.busy.is_empty()
+        assert r.s.memory.trusts(root)
+
+        // Nobody has looked at what the server has, so its tools don't run until somebody says yes.
+        r.s.toast = ""
+        let looks = r.looks
+        r.tell(.Switch { name: "far", from: "origin/far" })
+        r.settle()
+        assert r.s.branch(root) == "far" && !r.s.memory.trusts(root) && r.looks == looks
+        r.tell(.Switch { name: "main", from: "" })
+        r.settle()
+        assert r.s.branch(root) == "main" && r.s.memory.trusts(root)
+
+        // A branch that is open in another worktree is gone to there.
+        r.press_branch()
+        r.type_("fix")
+        r.hit(.Enter)
+        assert r.s.project == "$top/fix" && codeblood.repo.standing(root).branch == "main"
+        t.close()?
+    }
+}
+priv fn Rig.press_branch(mut r: Rig) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let at = r.w.rect_of(ui.key("window").child("top").child("in").child("branch"))
+    assert at.is_some()
+    if at is .Some(b) {
+        r.turn(.Down { x: b.x + 10.0, y: b.y + 10.0 })
+        r.turn(.Up { x: b.x + 10.0, y: b.y + 10.0 })
+    }
+}
+
+test "a branch isn't switched while something would be lost by it" {
+    let s = State { project: "/a", side: .Problems }
+    let c = ui.Cmds.new<Msg>()
+    let text = codeblood.edit.Text.new("one")
+    let _ = text.do(.Put("two"))
+    s.views = [View { id: 1, goal: Goal { root: "/a", path: "a.ts" }, text: .Some(text) }]
+    on(mut s, .Switch { name: "x", from: "" }, mut c)
+    assert s.jobs.is_empty() && s.toast == "Not switched. a.ts is not saved"
+    s.views = []
+    s.busy = ["Pulling"]
+    on(mut s, .Switch { name: "x", from: "" }, mut c)
+    assert s.jobs.is_empty() && s.toast.contains("Pulling")
+    s.busy = []
+    // Claude would go on with its work on the other branch. It is asked about once.
+    s.claudes = [Claude { term: "/a", root: "/a", does: .Works }]
+    on(mut s, .Switch { name: "x", from: "" }, mut c)
+    assert s.jobs.is_empty() && asks(s).contains("Claude works")
+    on(mut s, .Answer(.Yes), mut c)
+    assert s.jobs.len() == 1 && s.switching == "/a"
+    // No tool begins while the files of another branch come.
+    s.jobs = []
+    on(mut s, .Fix, mut c)
+    assert s.jobs.is_empty() && !s.runs_tools("/a")
+}
+
+test "nothing of the project runs when the branch of somebody else comes" {
+    let s = State { project: "/a", side: .Problems, checked: [Checked { root: "/a", sign: 1, busy: true }] }
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Switch { name: "far", from: "origin/far" }, mut c)
+    assert s.jobs.is_empty() && s.toast.contains("checks")
+    s.checked = []
+    on(mut s, .Switch { name: "far", from: "origin/far" }, mut c)
+    assert s.jobs.len() == 1 && s.jobs[0] is .Hush { .. }
+}
+
+test "a tab that isn't saved is closed only after a yes, and not when it couldn't be saved" {
+    let s = two_tabs()
+    let id = s.views[1].id
+    hear(mut s, .Type(.Put("x")))
+    for _ in 0..2 { hear(mut s, .CloseTab(id)) }
+    assert s.view_at(id).is_some() && s.ask.is_some()
+    hear(mut s, .Answer(.Save))
+    assert s.jobs.any({ j => j is .Write { .. } }) && s.view_at(id).is_some()
+    hear(mut s, .Heard(.Written { view: id, print: 1, problem: "The file is read-only" }))
+    assert s.view_at(id).is_some() && s.saves.is_none() && s.toast_bad
+    hear(mut s, .CloseTab(id))
+    hear(mut s, .Answer(.Yes))
+    assert s.view_at(id).is_none()
+}
+
+test "larger letters leave the same line at the top" {
+    let s = two_tabs()
+    hear(mut s, .Front(s.views[0].id))
+    hear(mut s, .Scroll { view: s.views[0].id, dy: s.row() * 20.0 })
+    let was = s.views[0].top / s.row()
+    hear(mut s, .SetLook(codeblood.look.Look { code_size: 20, ..s.look.clone() }))
+    assert s.views[0].top / s.row() == was
+}
+
+test "what was searched for in another worktree isn't listed in this one" {
+    let s = two_tabs()
+    hear(mut s, .Finder(.Project))
+    hear(mut s, .FinderText("line"))
+    hear(mut s, .Close)
+    hear(mut s, .Project("/q"))
+    hear(mut s, .Finder(.Project))
+    hear(mut s, .FinderText("line"))
+    hear(mut s, .Heard(.Grep { root: "/r", text: "line", all: [codeblood.find.Place { path: "b.ts", line: 2, code: "line two", makes: false, import: false }] }))
+    assert if s.finder is .Some(f) { f.all.is_empty() } else { false }
+}
+
+test "the terminal gets the keyboard back also after a second list" {
+    let s = two_tabs()
+    s.term = true
+    s.term_held = true
+    hear(mut s, .Finder(.All))
+    hear(mut s, .TermHeld(false))
+    hear(mut s, .Finder(.Trees))
+    hear(mut s, .Close)
+    assert s.term_held
+}
+
+test "a review is sent once, whatever else is done meanwhile" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r" }
+    read_pull(mut s, mut c)
+    on(mut s, .Submit(.Approve), mut c)
+    s.views[0].word = .Some(Word { name: "y", path: "a.ts", line: 2 })
+    on(mut s, .Refer, mut c)
+    on(mut s, .Close, mut c)
+    s.jobs = []
+    on(mut s, .Submit(.Approve), mut c)
+    assert !s.jobs.any({ j => j is .Submit { .. } })
+}
+
+priv fn png(w: u32, h: u32) -> Vec<u8> { (try image.png_encode(image.Image { w, h, pixels: Vec.filled(w.to_u64() * h.to_u64() * 4, 255u8) })).ok() ?? [] }
+priv fn put(path: str, raw: Vec<u8>) needs { std.sys.Fs } { assert (try std.sys.Fs.write(path, raw)).is_ok() }
+/// How wide the pictures of a changed file are, the old one first.
+priv fn wide_in(v: View, s: State, path: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for f in v.list { if f.path == path { for (_, p) in v.sides(f) { if s.picture(p) is .Some(x) { out.push(x.size.w.to_u64()) } } } }
+    out
+}
+priv fn rows_of(v: View, path: str) -> u64 { [1u64 for x in v.page.rows if x.kind is .Picture && v.list[x.file].path == path].len() }
+
+test "pictures are shown as files, beside each other when they changed, and in texts" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        put("$top/fix/a.png", png(30, 20))
+        put("$top/fix/src/gone.png", png(8, 8))
+        sh("$top/fix", "git add . && git commit -qm pictures")
+        put("$top/fix/a.png", png(60, 900))
+        put("$top/fix/b.png", png(5, 6))
+        put("$top/fix/c.svg", std.bytes.of_str("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='9' height='9'/></svg>"))
+        put("$top/fix/README.md", std.bytes.of_str("![a](a.png) ![b](/b.png) ![c](src/none.png)\n"))
+        sh("$top/fix", "rm src/gone.png")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Visit { goal: Goal { root: "$top/fix", base: .Uncommitted }, keep: true })
+        r.settle()
+        let v = r.front()
+        assert wide_in(v, r.s, "a.png") == [30, 60] && wide_in(v, r.s, "b.png") == [5] && wide_in(v, r.s, "src/gone.png") == [8]
+        // The high one takes no more than its share, and a small one only what it needs.
+        assert rows_of(v, "a.png") > rows_of(v, "b.png") && rows_of(v, "a.png") < 30 && rows_of(v, "b.png") > 0
+        // An agent makes it anew.
+        put("$top/fix/a.png", png(70, 90))
+        r.s.stirred = true
+        r.tell(.Beat)
+        r.settle()
+        assert wide_in(r.front(), r.s, "a.png") == [30, 70]
+
+        r.open("$top/fix", ["b.png"])
+        assert r.front().goal.is_picture() && r.s.picture(r.front().goal.picture()).is_some()
+        put("$top/fix/b.png", png(11, 6))
+        r.tell(.Beat)
+        r.settle()
+        let b = r.s.picture(r.front().goal.picture()) ?? Hung {}
+        assert b.size.w == 11.0 && b.told().starts_with("11 × 6")
+        put("$top/fix/b.png", std.bytes.of_str("words"))
+        r.tell(.Beat)
+        r.settle()
+        let bad = r.s.picture(r.front().goal.picture()) ?? Hung {}
+        assert !bad.why.is_empty()
+
+        // It isn't read over and over when it can't be shown.
+        assert !bad.stamp.is_empty() && codeblood.picture.fetch(r.front().goal.picture(), bad.stamp) is .Same
+
+        // One that is written as a text is shown as that first.
+        r.open("$top/fix", ["c.svg"])
+        assert !r.front().goal.is_picture() && r.front().text.is_some()
+        r.cmd('v', true)
+        assert r.front().goal.is_picture() && r.s.picture(r.front().goal.picture()).is_some()
+
+        r.open("$top/fix", ["README.md"])
+        r.cmd('v', true)
+        let found = [if b.picture is .Some(p) { if r.s.picture(p) is .Some(x) { x.why.is_empty() } else { false } } else { false } for b in r.front().paper[0].bits if b.picture.is_some()]
+        assert found == [true, false, false]
+        t.close()?
+    }
+}
+
+test "much that nobody sees is given back" {
+    let s = State { project: "/r" }
+    for k in 0..4 {
+        let p = codeblood.picture.Place.Web("https://github.com/$k")
+        s.pictures.insert(p.clone(), Hung { id: ui.ImageId { raw: (k + 1).to_u32() }, stamp: "web", cost: 100_000_000, size: Size { w: 1.0, h: 1.0 } })
+    }
+    s.take_picture(.Web("https://github.com/0"), .Here { picture: codeblood.picture.Picture { w: 1, h: 1, wide: 1, high: 1, pixels: [0, 0, 0, 0] }, stamp: "web" })
+    assert s.dropped.len() == 1 && s.pictures.len() == 3
+}
+
+test "GitHub isn't asked all the time for a picture that it doesn't send" {
+    let web = codeblood.picture.Place.Web("https://github.com/o/r/raw/main/a.png")
+    let s = State { clock: 5 }
+    s.views.push(View { id: 1, goal: Goal { root: "/r", path: "a.md", shown: true }, paper: [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: "a", how: codeblood.paper.How {}, picture: .Some(web.clone()) }] }] })
+    s.layout.put(1, 1, .Middle)
+    s.look_for(0, true)
+    assert s.jobs.len() == 1
+    s.take_picture(web, .Not { why: "GitHub didn't send it", stamp: "" })
+    s.look_for(0, true)
+    assert s.jobs.len() == 1
+    s.clock += MISSED_NS
+    s.look_for(0, true)
+    assert s.jobs.len() == 2
+}
+
+test "a picture that is known only after it is out of sight still gets its room" {
+    let place = codeblood.picture.Place.File { root: "/r", at: "", path: "a.png" }
+    let s = State {}
+    let file = codeblood.patch.untracked("a.png", .None)
+    s.views.push(View { id: 1, goal: Goal { root: "/r" }, w: 900.0, h: 300.0, list: [file], review: .Some(codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: [] }) })
+    s.lay(0)
+    let before = s.views[0].page.rows.len()
+    s.views[0].top = 100_000.0
+    assert s.places_in(0).is_empty()
+    s.take_picture(place, .Here { picture: codeblood.picture.Picture { w: 800, h: 400, wide: 1, high: 1, pixels: [0, 0, 0, 0] }, stamp: "x" })
+    assert s.views[0].page.rows.len() > before
+}
+
+test "pictures in sight have an end as well" {
+    let s = State { project: "/r" }
+    let all = [codeblood.picture.Place.Web("https://github.com/$k") for k in 0..8u64]
+    s.views.push(View { id: 1, goal: Goal { root: "/r", path: "a.md", shown: true }, paper: [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: "a", how: codeblood.paper.How {}, picture: .Some(p.clone()) } for p in all] }] })
+    s.layout.put(1, 1, .Middle)
+    for k in 0..7 { s.pictures.insert(all[k].clone(), Hung { stamp: "web", cost: 100_000_000, size: Size { w: 1.0, h: 1.0 } }) }
+    s.take_picture(all[7], .Here { picture: codeblood.picture.Picture { w: 1, h: 1, wide: 1, high: 1, pixels: [0, 0, 0, 0] }, stamp: "web" })
+    assert s.pixels.is_empty() && !(s.picture(all[7]) ?? Hung {}).why.is_empty()
+}
+
+test "a file opens from the side bar also when no tab is open, and one that is gone says so" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.cmd('w')
+        assert r.s.here().is_none()
+        r.tell(.Open { path: "src/c.ts", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.path == "src/c.ts" && r.front().text.is_some()
+
+        r.tell(.Open { path: "src/nowhere.ts", line: 0, col: 0 })
+        r.settle()
+        assert r.front().gone && r.front().list.is_empty()
+        // It may come back.
+        sh("$top/fix", "echo 'lane;' > src/nowhere.ts")
+        r.tell(.Again(r.front().id))
+        r.settle()
+        assert !r.front().gone && r.front().text.is_some()
+        std.r#test.TempDir.close(move t)?
+    }
+}
+
+test "what went wrong stays until it is closed" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", clock: 5 }
+    s.fault("no net\nmore")
+    s.clock = s.toast_due
+    on(mut s, .Quiet, mut c)
+    assert s.toast == "no net" && s.toast_bad
+    on(mut s, .Hush, mut c)
+    assert s.toast.is_empty() && !s.toast_bad
+    s.say("Saved")
+    s.clock = s.toast_due
+    on(mut s, .Quiet, mut c)
+    assert s.toast.is_empty()
+}
+
+test "a sign tells its name when the pointer rests on it, and is silent once it was pressed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let b = r.w.rect_of(ui.key("window").child("side").child("head").child("hide").child("b")) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert b.w > 0.0
+        let (x, y) = (b.x + b.w * 0.5, b.y + b.h * 0.5)
+        r.turn(.Move { x, y })
+        assert if r.s.hint is .Some(h) { h.words == "Hide the panel" && !h.shown } else { false }
+        r.tell(.Pointed)
+        assert if r.s.hint is .Some(h) { h.shown } else { false }
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+        assert !r.s.side_shown
+        assert if r.s.hint is .Some(h) { !h.shown } else { true }
+        r.turn(.Move { x: 600.0, y: 400.0 })
+        assert r.s.hint.is_none()
+        t.close()?
+    }
+}
+
+test "the sign in the head of a file opens it, also in a pane that isn't in front" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let review = r.front().id
+        r.tell(.Split(.Right))
+        r.settle()
+        r.tell(.OpenFrom { view: review, file: 0 })
+        r.settle()
+        assert !r.front().goal.path.is_empty()
+        r.tell(.Back)
+        r.settle()
+        assert r.front().goal.path.is_empty()
+        t.close()?
+    }
+}
+
+test "the other button opens what can be done with a name, and a press beside it does nothing else" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let v = r.front()
+        let n = v.page.rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE && v.list[x.file].lines[x.a].text.contains("lane") }) ?? 0
+        let col = v.list[v.page.rows[n].file].lines[v.page.rows[n].a].text.find("lane") ?? 0
+        let (x, y) = (v.x + r.s.columns(v).code + r.s.cell * (col.to_f32() + 1.5), v.y + n.to_f32() * r.s.row() + 4.0)
+        // The pointer of the tests has only one button.
+        let e = ui.InputEvent { kind: .Down { button: .Right, clicks: 1 }, x: x - v.x, y: y - v.y, rect: ui.Rect { x: v.x, y: v.y, w: v.w, h: v.h }, mods: ui.Mods {}, time_ns: 0 }
+        assert code_input(e, v.id, false, true, false) is .Send(.Menu { .. })
+        let menu: Msg = .Menu { view: v.id, x: x - v.x, y: y - v.y }
+        r.tell(menu.clone())
+        r.show()
+        let labels: Vec<str> = if r.s.menu is .Some(m) { [a.label.clone() for a in m.all] } else { [] }
+        assert labels.contains("Go to definition") && labels.contains("Write a note here") && labels.contains("Open the file here")
+        r.turn(.Down { x: 900.0, y: 700.0 })
+        r.turn(.Up { x: 900.0, y: 700.0 })
+        assert r.s.menu.is_none() && !r.s.drafting()
+        r.tell(menu.clone())
+        r.tell(.MenuTake(labels.find_index({ l => l == "Write a note here" }) ?? 99))
+        assert r.s.drafting() && r.s.menu.is_none()
+        t.close()?
+    }
+}
+
+test "a narrow bar drops words before buttons, and those that matter least first" {
+    let all: Vec<(u8, f32, f32)> = [(8, 100.0, 24.0), (2, 90.0, 24.0), (3, 60.0, 0.0), (9, 100.0, 24.0)]
+    assert that_fits(all, 400.0, 10.0, 24.0) == [.All, .All, .All, .All]
+    assert that_fits(all, 330.0, 10.0, 24.0) == [.All, .Sign, .All, .All]
+    assert that_fits(all, 240.0, 10.0, 24.0) == [.Sign, .Sign, .All, .All]
+    // The dots take room as well.
+    assert that_fits(all, 130.0, 10.0, 24.0) == [.Sign, .Gone, .Gone, .Sign]
+    assert that_fits(all, 10.0, 10.0, 24.0) == [.Gone, .Gone, .Gone, .Gone]
+}
+
+test "the page makes room for the box of a note, and a note that is kept can be written in or deleted" {
+    let s = two_tabs()
+    let id = s.views[0].id
+    hear(mut s, .Front(id))
+    hear(mut s, .NoteAt { view: id, row: 5, right: true })
+    let at = s.views[0].page.room(1) ?? 0
+    assert at == 6 && s.views[0].page.rows[at + s.draft_rows(s.views[0])].kind is .Line
+    for _ in 0..8 { hear(mut s, .Type(.Put("more\n"))) }
+    assert s.views[0].page.rows[at + s.draft_rows(s.views[0])].kind is .Line && s.draft_rows(s.views[0]) > 9
+    hear(mut s, .NoteDone)
+    assert s.views[0].page.room(1).is_none() && s.views[0].page.rows[6].kind is .Note
+    hear(mut s, .NoteEdit { view: id, note: 0 })
+    // While it is written in only its box is there.
+    assert s.views[0].page.rows[6].kind is .Room && (if s.draft is .Some(d) { !d.new } else { false })
+    hear(mut s, .NoteCancel)
+    assert s.views[0].page.rows[6].kind is .Note
+    hear(mut s, .NoteDrop { view: id, note: 0 })
+    assert s.ask.is_some()
+    hear(mut s, .Answer(.Yes))
+    assert s.views[0].page.rows[6].kind is .Line
+}
+
+priv fn some_tabs(n: u64, at: u64) -> codeblood.panes.Pane { codeblood.panes.Pane { id: 1, tabs: [1000 + k for k in 0..n], at } }
+test "tabs that don't fit are in a list, and the one in front is always seen" {
+    let s = State { w: 1000.0 }
+    assert s.tabs_in(some_tabs(3, 2), 700.0).0 == 0 && s.tabs_in(some_tabs(3, 2), 700.0).1.len() == 3
+    for at in 0..12 {
+        let (from, all) = s.tabs_in(some_tabs(12, at), 700.0)
+        let sum: f32 = 0.0
+        for w in all { sum += w }
+        assert at >= from && at < from + all.len() && from + all.len() <= 12 && all.len() < 12 && sum <= 700.0
+    }
+    assert s.tabs_in(some_tabs(5, 4), 60.0).1.len() == 1
+}
+
+priv fn links_in(t: codeblood.github.Topic, open: std.Set<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in paper_of(t, open) { for b in p.bits { if !b.link.is_empty() { out.push(b.link.clone()) } } }
+    out
+}
+test "a solved thread is folded until somebody asks for it" {
+    let says: Vec<codeblood.github.Say> = [codeblood.github.Say { who: "maja", words: "Why?", at: "1" }, codeblood.github.Say { who: "erik", words: "Because", at: "2" }]
+    let t = codeblood.github.Topic { number: 3, title: "T", who: "erik", threads: [codeblood.github.Thread { id: "x", path: "a.ts", line: 4, old: false, done: true, says }], checks: [codeblood.github.Check { name: "test", went: .Badly, url: "u" }, codeblood.github.Check { name: "lint", went: .Well, url: "u" }] }
+    let none: std.Set<str> = std.Set.new()
+    assert links_in(t, none) == ["unfold:x"]
+    let _ = none.insert("x")
+    assert links_in(t, none) == ["line:+4:a.ts"]
+    // Opened it can be answered, opened again and hidden right there.
+    assert paper_of(t, none).any({ p => if p.kind is .Deeds { thread, done, link } { thread == "x" && done && link == "line:+4:a.ts" } else { false } })
+    assert paper_of(t).any({ p => if p.kind is .Stand(rows) { rows.len() == 2 && rows[0].0 is .Bad && rows[1].0 is .Good } else { false } })
+}
+
+priv fn tags(t: codeblood.github.Topic) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in paper_of(t) { if p.kind is .Tags(all) { for x in all { out.push("${x.0 is .Merged}${x.0 is .Asks} ${x.1}") } } }
+    out
+}
+test "under the title stands what came of it, with a sign of its own" {
+    let pull = listed(3, false, false)
+    assert tags(codeblood.github.Topic { number: 3, title: "T", pull: .Some(pull.clone()), stand: .Merged }) == ["truefalse Merged"]
+    assert tags(codeblood.github.Topic { number: 3, title: "T", pull: .Some(codeblood.github.Pull { draft: true, ..pull }), decision: "Changes requested" }) == ["falsefalse Draft", "falsetrue Changes requested"]
+    assert tags(codeblood.github.Topic { number: 3, title: "T", labels: ["bug"] }) == ["falsefalse Open", "falsefalse bug"]
+}
+
+test "a thread is answered from the conversation" {
+    let s = State { project: "/r" }
+    let says: Vec<codeblood.github.Say> = [codeblood.github.Say { who: "maja", words: "Why?", at: "1" }]
+    s.take_topic(codeblood.github.Topic { number: 3, title: "T", who: "erik", threads: [codeblood.github.Thread { id: "x", path: "a.ts", line: 4, old: false, done: false, reply: 7, says }] })
+    hear(mut s, .Topic { number: 3 })
+    let i = s.here() ?? 9
+    let view = s.views[i].id
+    assert s.answering(i).is_none()
+    hear(mut s, .Answers { view, thread: "x" })
+    assert if s.answering(i) is .Some(t) { t.reply == 7 } else { false }
+    hear(mut s, .Type(.Put("Because")))
+    hear(mut s, .Say)
+    assert s.jobs.any({ j => if j is .Post { what, .. } { what is .Reply { to: 7, .. } } else { false } })
+    // What couldn't be sent is still there, and still an answer.
+    hear(mut s, .Heard(.Posted { root: "/r", what: .Reply { to: 7, words: "Because" }, problem: "no net", topic: .None }))
+    assert s.answering(i).is_some() && s.views[i].is_dirty()
+    hear(mut s, .Heard(.Posted { root: "/r", what: .Reply { to: 7, words: "Because" }, problem: "", topic: .None }))
+    assert s.answering(i).is_none() && !s.views[i].is_dirty()
+}
+
+test "a note that is left half written is there again on its line" {
+    let s = two_tabs()
+    let n = s.views[0].page.rows.find_index({ r => r.kind is .Line }) ?? 0
+    let view = s.views[0].id
+    hear(mut s, .Front(view))
+    hear(mut s, .NoteAt { view, row: n, right: true })
+    hear(mut s, .Type(.Put("Why?")))
+    hear(mut s, .Close)
+    assert s.draft.is_none() && s.ask.is_none() && s.left_off.len() == 1
+    hear(mut s, .NoteAt { view, row: n, right: true })
+    assert (if s.draft is .Some(d) { d.text.text() } else { "" }) == "Why?"
+    assert s.left_off.is_empty()
+}
+
+test "a search can count capitals and only whole words" {
+    assert seek_in("Cart cart carts", "cart") == [0, 5, 10]
+    assert seek_in("Cart cart carts", "cart", Match { capitals: true }) == [5, 10]
+    assert seek_in("Cart cart carts", "cart", Match { whole: true }) == [0, 5]
+    let s = two_tabs()
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("LINE"))
+    hear(mut s, .SeekHow(Match { whole: true }))
+    // How one searched is kept for the next time.
+    hear(mut s, .SeekEnd)
+    hear(mut s, .Seek)
+    assert if s.seek is .Some(x) { x.how == (Match { whole: true }) } else { false }
+}
+
+test "an open file shows which of its lines are changed" {
+    let s = State { project: "/r", look: codeblood.look.Look { smart: false } }
+    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
+    hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: codeblood.patch.parse("diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -1,4 +1,4 @@\n one\n+two\n three\n-gone\n four\n"), tip: "h" })))
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "b.ts" }, keep: true })
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: 9, text: .Some("one\ntwo\nthree\nfour\n"), exact: true }))
+    let v = s.views[1]
+    assert s.changed_here(v).is_some()
+    assert s.change_at(v, 1).is_none()
+    assert s.change_at(v, 2) == .Some(.Added)
+    assert s.change_at(v, 3).is_none()
+    assert s.change_at(v, 4) == .Some(.Gone)
+}
+
+test "the palette stands in groups, each of them once, and only offers actions that have the words" {
+    let s = State { project: "/r", look: codeblood.look.Look { smart: false }, names_of: "/r", names: ["src/settle.ts", "lib/other.ts"] }
+    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
+    hear(mut s, .Finder(.All))
+    hear(mut s, .FinderText("sett"))
+    let f = s.finder ?? return
+    let groups: Vec<str> = []
+    for x in f.all { if groups.is_empty() || groups[groups.len() - 1] != x.group { groups.push(x.group.clone()) } }
+    assert groups == ["Actions", "Files", "Search"]
+    hear(mut s, .FinderText("sgs"))
+    assert if s.finder is .Some(g) { !g.all.any({ x => x.group == "Actions" }) } else { false }
+}
+
+test "the list of the palette keeps the chosen row in sight, with its group" {
+    let all = [Item { label: "$k", group: "g${k / 5}", msg: .Nothing } for k in 0..40]
+    assert in_room(all, 0, true, 10.0, 10.0, 60.0) == (0, 5)
+    for at in 0..40 {
+        let (a, z) = in_room(all, at, true, 10.0, 10.0, 60.0)
+        assert a <= at && at < z
+    }
+}
+
+test "all that was written about a commit is there, and the rows are broken to fit" {
+    assert broken("fix it\n\nwhy it was so hard to do", 12) == ["fix it", "", "why it was", "so hard to", "do"]
+    let s = State { project: "/r" }
+    let long = "title\n\n${std.text.join(["row $k" for k in 0..20], "\n")}"
+    hear(mut s, .Visit { goal: Goal { root: "/r", base: .Commit("abc") }, keep: true })
+    hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Commit("abc"), against: "x", files: [], about: .Some(codeblood.repo.About { who: "a", age: "b", at: "c", words: long }) })))
+    let (some, more) = s.about_lines(s.views[0])
+    assert more && some.len() < 10 && some[0] == "title" && some[1] == "row 0"
+    hear(mut s, .MoreAbout(s.views[0].id))
+    let (all, _) = s.about_lines(s.views[0])
+    assert all.len() == 21
+}
+
+test "the terminal takes all the room and gets back to where it was" {
+    let s = State { project: "/r", w: 1000.0, h: 800.0, term: true }
+    let was = s.term_room().h
+    hear(mut s, .TermTall)
+    assert s.term_room().h > was + 100.0
+    hear(mut s, .TermTall)
+    assert s.term_room().h == was
+}
+
+test "code in a diff is chosen over lines that are gone too, and copied" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        for split in [false, true] {
+            r.tell(.SetLook(codeblood.look.Look { split, ..r.s.look.clone() }))
+            r.show()
+            let v = r.front()
+            assert r.s.is_split(v) == split
+            let gone = v.page.rows.find_index({ x => x.kind is .Line && x.a != codeblood.patch.NONE && v.list[x.file].lines[x.a].kind is .Gone }) ?? 0
+            let row = v.page.rows[gone]
+            let text = v.list[row.file].lines[row.a].text.clone()
+            let (left, y) = (r.s.columns(v).code + r.s.cell, gone.to_f32() * r.s.row() + 4.0)
+            r.tell(.Press { view: v.id, x: left, y, clicks: 1, follow: false, keep: false })
+            assert r.s.picked_words(r.front()).is_empty()
+            // Past the next lines and back, and over the edge of the code.
+            r.tell(.Sweep { view: v.id, x: left, y: y + r.s.row() })
+            // The sign for a note is where the pointer is once it is let go.
+            assert r.s.hover == .Some((v.id, gone + 1))
+            r.tell(.Sweep { view: v.id, x: 0.0, y })
+            r.tell(.Sweep { view: v.id, x: left + 4000.0, y })
+            r.show()
+            r.tell(.Release)
+            assert r.s.picked_words(r.front()) == text[1..]
+            r.hit(.Char { ch: 'c' }, ui.Mods { cmd: true })
+            assert r.clip == text[1..]
+            r.tell(.Press { view: v.id, x: left, y, clicks: 1, follow: false, keep: false })
+            r.tell(.Release)
+            assert r.s.picked_words(r.front()).is_empty()
+        }
+        t.close()?
+    }
+}
+
+test "a file is opened as it is now, also from a commit, and one says so when it is an older one" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Commit("HEAD") }, keep: true })
+        r.settle()
+        let commit = r.front().id
+        r.tell(.OpenNow { path: "README.md", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.is_here() && r.front().text.is_some()
+        r.s.front(commit)
+        r.tell(.Open { path: "README.md", line: 0, col: 0 })
+        r.settle()
+        assert !r.front().goal.is_here() && r.front().text.is_none()
+        r.tell(.OpenNow { path: "README.md", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.is_here() && r.front().text.is_some()
+        t.close()?
+    }
+}
+
+test "a file of a pull request is fetched when it isn't here yet" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main main && cd main && echo a > a.txt && git add . && git commit -qm a && cd .. && git clone -q main server && git -C main remote add origin ../server && cd server && echo x > t.txt && git add . && git commit -qm t && git update-ref refs/pull/7/head HEAD && git reset -q --hard HEAD~1")
+        let at = codeblood.repo.pull_ref(7)
+        assert !codeblood.repo.has("$top/main", at)
+        assert text_of("$top/main", at, "t.txt") == .Some("x\n")
+        assert codeblood.repo.has("$top/main", "$at:t.txt") && !codeblood.repo.has("$top/main", "$at:no.txt")
+        std.r#test.TempDir.close(move t)?
+    }
+}
+
+test "a row lights up wherever the pointer is on it, and has no box over the others when its name can be read" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let long = "a-folder-with-a-name-that-there-is-no-room-for-in-the-side-bar"
+        sh(top, "cd fix && mkdir aa bb $long && touch aa/f bb/f $long/f && git add aa bb $long && git commit -qm third")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let side = ui.key("window").child("side").child("list")
+        for what in [Tab.Files, .Changes, .Commits] {
+            r.tell(.Side(what))
+            r.settle()
+            let all = r.s.side_list()
+            let seen = 0u64
+            for k in 0..all.len() {
+                let .Some(b) = r.w.rect_of(side.index(k)) else { continue }
+                if all[k] is .Label(_) | .Word(_) { continue }
+                seen += 1
+                for x in 1..20 { for y in [0.1f32, 0.5, 0.9] {
+                    r.turn(.Move { x: b.x + b.w * x.to_f32() / 20.0, y: b.y + b.h * y })
+                    // A button in the row has a light of its own in that of the row.
+                    let over = r.w.hovered()
+                    assert over == side.index(k) || all[k] is .Changed { .. } && !over.is_none()
+                } }
+                r.tell(.Pointed)
+                let told = if r.s.hint is .Some(h) { if h.shown { h.words.clone() } else { "" } } else { "" }
+                if all[k] is .Folder { name, path, .. } {
+                    assert r.s.things_to_do(.Folder { path: path.clone(), open: false }).any({ x => if x.msg is .CopyText(p) { p == name } else { false } })
+                    assert told == (if name == long { long } else { "" })
+                }
+                r.turn(.Move { x: 700.0, y: 500.0 })
+                assert r.s.hint.is_none() && r.w.hovered() != side.index(k)
+            }
+            assert seen > 0
+        }
+        t.close()?
+    }
+}
+
+test "a press on nothing in the settings leaves them open, and one beside them closes them" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = rig("${t.path()}/own")
+        r.tell(.Settings)
+        r.show()
+        for (x, y) in [(900.0f32, 600.0f32), (300.0f32, 600.0f32), (900.0f32, 110.0f32)] {
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+            assert r.s.settings.is_some()
+        }
+        r.turn(.Down { x: 60.0, y: 400.0 })
+        r.turn(.Up { x: 60.0, y: 400.0 })
+        assert r.s.settings.is_none()
+        t.close()?
+    }
+}
+
+test "the pointer chooses, lights and rolls in the graph" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Chart(.Branch))
+        r.settle()
+        let v = r.front()
+        let a = r.s.charts[0].graph.files.find_index({ f => f.path == "src/a.ts" }) ?? 99
+        // The folder that has it is a place to press, and opens there.
+        if r.s.charts[0].plan.find("src", false) is .Some(g) { if r.s.charts[0].plan.groups[g].shut() {
+            let sheet = r.s.sheet(r.s.charts[0], v)
+            let (t, (left, top)) = (sheet.stalls[sheet.stall(g) ?? 0], r.s.corner(r.s.charts[0], v, sheet))
+            let (x, y) = (v.x + t.x - left + 30.0, v.y + r.s.chart_head() + t.y - top + 10.0)
+            r.turn(.Down { x, y })
+            r.turn(.Up { x, y })
+        } }
+        let c = r.s.charts[0].clone()
+        let sheet = r.s.sheet(c, v)
+        let ((fx, fy), (left, top)) = (r.s.spot_of(c, sheet, a) ?? (0.0, 0.0), r.s.corner(c, v, sheet))
+        let (x, y) = (v.x + fx - left, v.y + r.s.chart_head() + fy - top)
+        r.turn(.Move { x, y })
+        assert r.s.charts[0].over == .File(a)
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+        assert r.s.charts[0].pick == .File(a)
+        // Pulled to the place of the top folder, it is let go of there, and the arrow at the top takes that back.
+        r.tell(.ChartPick { view: v.id, pick: .Nothing })
+        r.turn(.Down { x, y })
+        for by in [5.0f32, 12.0] { r.turn(.Move { x: x + by, y }) }
+        let d = r.s.charts[0].drag ?? Drag { path: "", file: .None, x: 0.0, y: 0.0 }
+        assert d.path == "src/a.ts"
+        let (tx, ty, tw, th) = r.s.top_place(d, r.s.chart_room(r.s.charts[0], v).1) ?? (0.0, 0.0, 0.0, 0.0)
+        let (to_x, to_y) = (v.x + tx + tw * 0.5, v.y + r.s.chart_head() + ty + th * 0.5)
+        r.turn(.Move { x: to_x, y: to_y })
+        // A file that is saved meanwhile changes nothing of that.
+        let anew = r.s.charts[0].graph.clone()
+        anew.sign += 1
+        r.tell(.Heard(.Chart { root: r.s.charts[0].root.clone(), base: r.s.charts[0].base.clone(), graph: .Some(anew) }))
+        assert r.s.charts[0].drag.is_some()
+        r.turn(.Up { x: to_x, y: to_y })
+        assert r.s.charts[0].drag.is_none() && r.s.charts[0].moves == [codeblood.graph.Shift { from: "src/a.ts", to: "a.ts" }]
+        r.tell(.Back)
+        assert r.s.charts[0].moves.is_empty() && r.front().goal.is_chart()
+        // In a low window the folders and the list each roll by themselves.
+        r.s.h = 260.0
+        r.s.arrange()
+        r.w = ui.Scene.open<Msg>(1024, 1280.0, 260.0)
+        r.show()
+        r.tell(.ChartPick { view: v.id, pick: .File(a) })
+        let low = r.front()
+        let (w, _) = r.s.chart_room(r.s.charts[0], low)
+        let before = r.s.charts[0].mid
+        r.show()
+        r.turn(.Wheel { x: low.x + w + 40.0, y: low.y + 160.0, dy: 12.0 })
+        assert r.s.charts[0].list_top > 0.0 && r.s.charts[0].mid == before
+        t.close()?
+    }
+}
+
+test "a theme is chosen with a press in the settings, and the window and what is remembered follow" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = rig("${t.path()}/own")
+        r.tell(.SettingsPage(.Theme))
+        r.show()
+        // The rows begin at the same height whichever theme is on.
+        let (x, y) = (r.s.w * 0.5, std.f32.clamp(r.s.h * 0.12, 16.0, 110.0) + 56.0)
+        for (k, want) in [(1u64, codeblood.look.Theme.Latte), (4, .Mocha), (0, .Own)] {
+            let at = y + (k.to_f32() + 0.5) * 84.0
+            r.turn(.Down { x, y: at })
+            r.turn(.Up { x, y: at })
+            assert r.s.look.theme == want && r.s.settings == .Some(.Theme)
+        }
+        t.close()?
+    }
+}

@@ -1,0 +1,693 @@
+/// The code of one pane: the rows in sight and what lies on them. It is painted, not built of parts, so that a page of many
+/// thousand rows costs no more than a short one.
+namespace codeblood
+
+/// How wide the strip at the right is that the page is rolled with.
+pub const RULER: f32 = 10.0
+
+fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
+    let x = s.views[i]
+    let id = x.id
+    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        let row = s.row()
+        // In a part of its own: the toolkit goes through what is over the keys again whenever the pointer moves.
+        v.stack("ink", ui.Box { w: px(x.w), h: px(x.h) }) { v =>
+            let first = (x.top / row).to_u64()
+            let end = std.num.min(first + (x.h / row).to_u64() + 2, x.page.rows.len())
+            let k = s.columns(x)
+            if k.half > 0.0 && !x.page.rows.is_empty() { box(mut v, k.half, 0.0, 1.0, x.h, s.veil(0.2)) }
+            for n in first..end {
+                let r = x.page.rows[n]
+                let y = n.to_f32() * row - x.top
+                match r.kind {
+                    .Line => if k.half > 0.0 {
+                        draw_ground(mut v, s, i, r, r.a, 0.0, k.half, y, k)
+                        draw_ground(mut v, s, i, r, r.b, k.half, x.w - k.half, y, k)
+                    } else { draw_ground(mut v, s, i, r, if r.a == codeblood.patch.NONE { r.b } else { r.a }, 0.0, x.w, y, k) }
+                    .Fold => {
+                        let hot = s.hover == .Some((id, n))
+                        box(mut v, 0.0, y + 1.0, x.w, row - 2.0, s.veil(if hot { 0.2 } else { 0.1 }))
+                        let f = x.list[r.file]
+                        let (n_hidden, about) = if r.a < f.hunks.len() { (f.hunks[r.a].hidden, f.hunks[r.a].about.clone()) } else { (0u64, "") }
+                        let words = if n_hidden == 0 { "Show the rest of the file" } else { "Show ${count(n_hidden, "unchanged line")}" }
+                        paint(mut v, s, words, k.code, y, x.w - k.code, if hot { TEXT } else { DIM }, 12.0)
+                        // The code that it is in, as far as there is room for it before the middle.
+                        let from = k.code + s.z(190.0)
+                        let fits = std.f32.max((if k.half > 0.0 { k.half } else { x.w - s.z(20.0) }) - from, 0.0) / s.cell
+                        let wide = codeblood.patch.width(about)
+                        if !about.is_empty() && fits >= 12.0 {
+                            let some = if wide.to_f32() <= fits { about.clone() } else { "${about[..codeblood.patch.byte_at(about, fits.to_u64() - 1, 0)]}…" }
+                            letters(mut v, s, std.bytes.of_str(some), from, y, x.w - from, FAINT)
+                        }
+                    }
+                    .Word => paint(mut v, s, if x.goal.path.is_empty() || x.text.is_none() { lineless(x.list[r.file]) } else { "Nothing is in this file yet" }, k.code, y, x.w - k.code, FAINT, 12.0)
+                    .Note => draw_note(mut v, s, i, r, y, k)
+                    .Said => draw_said(mut v, s, i, n, y)
+                    .Wrong => {
+                        let ln = x.list[r.file].lines[r.a]
+                        let known = s.problems(x.goal, x.list[r.file].path)
+                        let (from, to) = (if r.b == 1 { k.half } else { 0.0 }, x.w - k.turns)
+                        if first_told(known, ln.new) is .Some(p) {
+                            let words = words_of(p)
+                            let rows = codeblood.page.broken([words.clone()], k.cols)
+                            if r.part < rows.len() { paint(mut v, s, words[rows[r.part].1..rows[r.part].2].clone(), from + k.code, y, to - from - k.code - 4.0, colour_of(p.grave), 12.0) }
+                        }
+                    }
+                    .Gap | .Head | .Room | .Picture => {}
+                }
+            }
+            // Over that, and each in a part that cuts off what is rolled out of it, or the code would run over the numbers.
+            if k.half > 0.0 {
+                draw_side_of(mut v, s, i, "old", 0.0, k.half, first, end, k)
+                draw_side_of(mut v, s, i, "new", k.half, x.w - k.half - k.turns, first, end, k)
+            } else { draw_side_of(mut v, s, i, "one", 0.0, x.w - k.turns, first, end, k) }
+            v.stack("strips", ui.Box { w: px(x.w), h: px(x.h) }) { v =>
+                draw_add(mut v, s, x, k)
+                draw_slides(mut v, s, i, first, end, k)
+            }
+        }
+        let same = s.same_spots(x)
+        unseen(mut v, s, "keys", "Code, ${s.title(x)}", .Front(id))
+        let writes = x.text.is_some()
+        let held = s.layout.focused().shown() == .Some(id)
+        let sweeps = s.sweep.is_some()
+        v.on_input { move e => code_input(e, id, writes, held, sweeps) }
+        if writes { v.cursor(.Text) }
+        draw_map(mut v, s, x, same)
+        let file: u64 = codeblood.patch.NONE
+        for n in (x.top / row).to_u64()..std.num.min(((x.top + x.h) / row).to_u64() + 1, x.page.rows.len()) {
+            let r = x.page.rows[n]
+            if !(r.kind is .Picture) || r.file == file { continue }
+            file = r.file
+            draw_changed(mut v, s, x, file, (n - r.part).to_f32() * row - x.top)
+        }
+        for n in (x.top / row).to_u64()..std.num.min(((x.top + x.h) / row).to_u64() + 1, x.page.rows.len()) {
+            if !(x.page.rows[n].kind is .Fold) { continue }
+            let (side, y) = (row / s.look.scale(), n.to_f32() * row - x.top)
+            if y < 0.0 { continue }
+            let left = s.columns(x).code - s.z(8.0) - row
+            v.col_at("fold", n, ui.Box { w: px(left + row), h: px(y + row), pad: corner(left, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => sign(mut v, look, s, "i", .Apart, side, 13.0, if s.hover == .Some((id, n)) { TEXT } else { DIM }) }
+        }
+        // The keyboard goes through these in the order that they are drawn: the head of a file, and then what can be done in it.
+        // The file at the top keeps its header while its lines go by under it. What would lie over that one is left out.
+        let cover: f32 = 0.0
+        if !x.page.heads.is_empty() {
+            let f = s.file_at_top(i)
+            if x.page.heads[f].to_f32() * row < x.top {
+                draw_head(mut v, look, s, i, f, 0.0, true)
+                cover = row * 2.0
+            }
+        }
+        let turns = x.goal.path.is_empty() && x.goal.is_here() && !x.since
+        for n in (x.top / row).to_u64()..std.num.min(((x.top + x.h) / row).to_u64() + 1, x.page.rows.len()) {
+            let (r, y) = (x.page.rows[n], n.to_f32() * row - x.top)
+            if r.kind is .Head && r.part == 0 && y >= 0.0 { draw_head(mut v, look, s, i, r.file, y, false) }
+            // What can be done with one change stands at the right of its first row.
+            if !turns || !(r.kind is .Line) || r.part > 0 || y < cover || y + row > x.h || clashes(x, r) { continue }
+            let l = if r.a != codeblood.patch.NONE { r.a } else { r.b }
+            if s.block_at(i, r.file, l).is_some() { draw_block_turns(mut v, look, s, x, r.file, l, n, y) }
+        }
+        draw_talk_deeds(mut v, look, s, x, cover)
+        if x.goal.is_here() && !x.since && x.list.any({ f => f.clashes }) { draw_sides(mut v, s, x, cover) }
+        // Over the headers, or they would cut it into pieces. In a part of its own, as the code is.
+        v.stack("ruler", ui.Box { w: px(x.w), h: px(x.h), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+            v.decorative()
+            draw_ruler(mut v, s, i, same)
+        }
+        if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) }
+        if x.list.is_empty() { draw_nothing(mut v, look, s, x) }
+    }
+}
+
+/// Why a file has no lines to show.
+fn lineless(f: codeblood.patch.FileDiff) -> str {
+    if f.conflict { return "Both sides of a merge changed this file. Open it to solve the conflicts" }
+    if f.large { return "This file is too large to show here" }
+    if f.binary { return "A binary file, with nothing in it to read" }
+    match f.status {
+        .Renamed(from) => "Renamed from $from, with no other change"
+        .Added => "A new file with nothing in it"
+        .Deleted => "There was nothing in this file"
+        .Modified => "Only the file's permissions changed"
+    }
+}
+priv fn clashes(x: View, r: codeblood.page.Row) -> bool { r.b != codeblood.patch.NONE && x.list[r.file].lines[r.b].clash != .No || r.a != codeblood.patch.NONE && x.list[r.file].lines[r.a].clash != .No }
+/// What can be chosen in a conflict, on the lines where Git marks its two sides.
+priv fn draw_sides(mut v: ui.View<Msg>, s: State, x: View, cover: f32) {
+    let first = (x.top / s.row()).to_u64()
+    for n in first..std.num.min(first + (x.h / s.row()).to_u64() + 1, x.page.rows.len()) {
+        let r = x.page.rows[n]
+        if !(r.kind is .Line) || r.part > 0 || !x.list[r.file].clashes || n.to_f32() * s.row() - x.top < cover { continue }
+        let l = if r.b != codeblood.patch.NONE { r.b } else { r.a }
+        let lines = x.list[r.file].lines
+        let ln = lines[l]
+        let (top, end) = (ln.text.starts_with("<<<<<<< "), ln.text.starts_with(">>>>>>> "))
+        if !(ln.clash is .Mark) || !top && !end { continue }
+        let (at, to) = (l, l)
+        while at > 0 && !lines[at].text.starts_with("<<<<<<< ") { at -= 1 }
+        while to + 1 < lines.len() && !lines[to].text.starts_with(">>>>>>> ") { to += 1 }
+        // Git calls what one stands on HEAD, which says little.
+        let ours = lines[at].text[std.num.min(8, lines[at].text.len())..].trim()
+        if ours == "HEAD" { ours = s.branch(x.goal.root) }
+        let theirs = lines[to].text[std.num.min(8, lines[to].text.len())..].trim()
+        let (view, path, line) = (x.id, x.list[r.file].path.clone(), lines[at].new)
+        let y = n.to_f32() * s.row() - x.top
+        v.col_at("sides", n, ui.Box { w: px(x.w - RULER - s.map_w(x)), h: px(y + s.row()), pad: corner(0.0, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+            v.row("in", ui.Box { h: px(s.row()), gap: s.z(6.0), align: .Center, pad: insets(s.z(6.0)), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+                v.space()
+                let st = type_of(s, 12.0, REGULAR, DIM)
+                if top {
+                    let named = x.w > s.z(860.0)
+                    let (font, most) = (font_of(s, 12.0, MEDIUM), s.z(160.0))
+                    choice(mut v, s, "one", if named { "Keep current, ${short_of(mut v, ours, font, most)}" } else { "Keep current" }, .Solve { view, path: path.clone(), line, keep: .Current })
+                    choice(mut v, s, "other", if named { "Keep incoming, ${short_of(mut v, theirs, font, most)}" } else { "Keep incoming" }, .Solve { view, path: path.clone(), line, keep: .Incoming })
+                    choice(mut v, s, "both", "Keep both", .Solve { view, path, line, keep: .Both })
+                } else if x.w > s.z(520.0) { word(mut v, "t", "End of the incoming change", st) }
+            }
+        }
+    }
+}
+/// A button that is no higher than a line of code.
+priv fn choice(mut v: ui.View<Msg>, s: State, key: str, label: str, move msg: Msg) {
+    v.row(key, ui.Box { w: .Hug, h: px(s.row() - 2.0), align: .Center, pad: insets(s.z(8.0)), style: v.style(ringed(s, ui.Style { radius: s.z(4.0), bg: .Some(s.veil(0.34)), hover_bg: .Some(s.veil(0.5)) })) }) { v =>
+        v.on_click(msg)
+        word(mut v, "t", label, type_of(s, 12.0, MEDIUM, TEXT))
+    }
+    v.describe_label(label)
+}
+/// Takes one change back, or in the panel for commits stages it.
+priv fn draw_block_turns(mut v: ui.View<Msg>, look: Signs, s: State, x: View, file: u64, l: u64, n: u64, y: f32) {
+    let side = s.row() / s.look.scale()
+    let parts: u64 = if x.goal.base is .Unstaged { 2 } else { 1 }
+    let w = s.row() * parts.to_f32()
+    let at = std.f32.max(x.w - RULER - w - s.z(6.0), 0.0)
+    v.col_at("turns", n, ui.Box { w: px(at + w), h: px(y + s.row()), pad: corner(at, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("in", ui.Box { w: px(w), h: px(s.row()) }) { v =>
+            if !(x.goal.base is .Staged) { icon(mut v, look, s, "undo", .Undo, if s.is_committed(x.goal.root, x.list[file].path) { "Undo this change. It is committed, so that makes a new change to commit" } else { "Undo this change" }, .UndoBlock { view: x.id, file, line: l }, 13.0, side, "", SOFT) }
+            if x.goal.is_part() { icon(mut v, look, s, "turn", if x.goal.base is .Staged { .Minus } else { .Plus }, if x.goal.base is .Staged { "Unstage this change" } else { "Stage this change" }, .StageBlock { view: x.id, file, line: l, on: !(x.goal.base is .Staged) }, 12.0, side, "", SOFT) }
+        }
+    }
+}
+
+/// Words of the program between the lines of code.
+fn paint(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, size: f32) {
+    let pt = size * s.look.scale()
+    let h = std.f32.ceil(pt * 1.4)
+    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w: std.f32.max(w, 1.0), h }, color: s.ink(rgb), font: ui.Font.sized(pt, REGULAR) })
+}
+priv fn code_font(s: State) -> ui.Font { ui.Font.sized(s.look.code_size.to_f32(), MONO) }
+/// Letters of the code, so that they stand in the middle of a row.
+fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, rgb: codeblood.look.Hue) {
+    let h = std.f32.ceil(s.look.code_size.to_f32() * 1.4)
+    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: s.ink(rgb), font: code_font(s) })
+}
+
+/// How many letters there are between two bytes of a line.
+priv fn cols_in(ln: codeblood.patch.Line, a: u64, b: u64) -> u64 { codeblood.patch.between_cols(ln.text, a, b) }
+
+/// What stays where it is on one side of a row when the code is rolled sideways: the colour of the line `l`, and its number.
+priv fn draw_ground(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, l: u64, x0: f32, w: f32, y: f32, k: Columns) {
+    let row = s.row()
+    let x = s.views[i]
+    if l == codeblood.patch.NONE {
+        box(mut v, x0, y, w, row, s.veil(0.07))
+        return
+    }
+    let ln = x.list[r.file].lines[l]
+    let wide = k.half == 0.0
+    let own = !x.goal.path.is_empty()
+    if ln.clash != .No {
+        let rgb: codeblood.look.Hue = match ln.clash { .Ours => .Current, .Theirs => .Incoming, _ => .Mark }
+        box(mut v, x0, y, w, row, s.ink(rgb))
+        box(mut v, x0, y, 3.0, row, s.ink(AMBER, 0.9))
+    } else if !(ln.kind is .Same) {
+        let gone = ln.kind is .Gone
+        // Where all of a file is new, a colour on every line would say nothing.
+        if !(x.list[r.file].status is .Added) { box(mut v, x0, y, w, row, s.ink(if gone { .BandGone } else { .BandAdded })) }
+        box(mut v, x0, y, 3.0, row, s.ink(if gone { GONE } else { ADDED }, 0.8))
+    }
+    if own { if x.text is .Some(t) { if t.caret.line + 1 == ln.new && t.mark == t.caret { box(mut v, x0, y, w, row, s.veil(0.11)) } } }
+    if own && ln.clash == .No { match s.change_at(x, ln.new) {
+        .Some(.Added) => box(mut v, x0, y, 3.0, row, s.ink(ADDED, 0.8))
+        // Between two lines something is gone.
+        .Some(.Gone) => box(mut v, x0, y - 2.0, 9.0, 4.0, s.ink(GONE, 0.9), 2.0)
+        _ => {}
+    } }
+    // One column of numbers beside each other, else both: before and after.
+    let lit = if own { if x.text is .Some(t) { t.caret.line + 1 == ln.new } else { false } } else { false }
+    let ink_ = if lit { DIM } else { FAINT }
+    if wide && !own {
+        if ln.old > 0 { number(mut v, s, ln.old, x0, y, k.number, ink_) }
+        if ln.new > 0 { number(mut v, s, ln.new, x0 + k.number, y, k.number, ink_) }
+    } else { number(mut v, s, if ln.kind is .Gone || (x0 == 0.0 && !own) { ln.old } else { ln.new }, x0, y, k.number, ink_) }
+}
+
+/// A caret, and the ground of a word, begin a little before their letter.
+const LEAD: f32 = 4.0
+/// The code between `x0` and `x0 + w`: all there is, or one side of it.
+priv fn draw_side_of(mut v: ui.View<Msg>, s: State, i: u64, key: str, x0: f32, w: f32, first: u64, end: u64, k: Columns) {
+    let x = s.views[i]
+    let from = x0 + k.code - LEAD
+    // The one to the left ends a little before the line in the middle.
+    let wide = x0 + w - from - (if k.half > 0.0 && x0 == 0.0 { 10.0 } else { 0.0 })
+    if wide <= 0.0 { return }
+    v.col(key, ui.Box { w: px(x0 + w), h: px(x.h), pad: corner(from, 0.0) }) { v => v.stack("in", ui.Box { w: px(wide), h: px(x.h), style: v.style(ui.Style { clip_children: true }) }) { v =>
+        let known: Vec<codeblood.checks.Problem> = []
+        let of: u64 = codeblood.patch.NONE
+        let left: f32 = 0.0
+        let same = s.same_as(x)
+        for n in first..end {
+            let r = x.page.rows[n]
+            if !(r.kind is .Line) { continue }
+            if r.file != of {
+                of = r.file
+                // Of what was before nobody has said anything.
+                known = if k.half > 0.0 && x0 == 0.0 { [] } else { s.problems(x.goal, x.list[of].path) }
+                left = s.left(x, of)
+            }
+            let l = if k.half > 0.0 { if x0 > 0.0 { r.b } else { r.a } } else if r.a == codeblood.patch.NONE { r.b } else { r.a }
+            if l != codeblood.patch.NONE { draw_line(mut v, s, i, r, l, x0 > 0.0, left, wide, n.to_f32() * s.row() - x.top, known, same) }
+        }
+        if x.text is .Some(t) {
+            let at = LEAD - s.left(x, 0)
+            if t.couple(t.caret) is .Some((a, z)) { for p in [a, z] { draw_bracket(mut v, s, i, p, at) } }
+            for c in t.carets() { draw_caret(mut v, s, i, c.at, at, .Caret) }
+            if s.carry is .Some(c) { if c.to is .Some(p) { draw_caret(mut v, s, i, p, at, TEXT) } }
+        }
+    } }
+}
+/// The code of the line `l` in a part that is `w` wide, rolled by `left`. Only what is in sight of it is drawn.
+priv fn draw_line(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, l: u64, right: bool, left: f32, w: f32, y: f32, known: Vec<codeblood.checks.Problem>, same: codeblood.edit.Sought) {
+    let row = s.row()
+    let x = s.views[i]
+    let ln = x.list[r.file].lines[l]
+    let own = !x.goal.path.is_empty()
+    let a = if left > LEAD { codeblood.patch.byte_at(ln.text, ((left - LEAD) / s.cell).to_u64()) } else { 0 }
+    let z = if ln.cols.to_f32() * s.cell <= left + w { ln.text.len() } else { codeblood.patch.byte_at(ln.text, ((left + w) / s.cell).to_u64() + 1) }
+    let at = LEAD - left + cols_in(ln, 0, a).to_f32() * s.cell
+    if ln.to > ln.from && ln.to > a && ln.from < z {
+        let (p, q) = (cols_in(ln, a, std.num.max(ln.from, a)), cols_in(ln, a, std.num.min(ln.to, z)))
+        box(mut v, at + p.to_f32() * s.cell, y + 1.0, (q - p).to_f32() * s.cell, row - 2.0, s.ink(if ln.kind is .Gone { .WordGone } else { .WordAdded }), 3.0)
+    }
+    // Where else the same stands, under what is chosen.
+    for h in codeblood.edit.all_of(ln.text, same) { if h < z && h + same.text.len() > a { box(mut v, LEAD - left + cols_in(ln, 0, h).to_f32() * s.cell - 1.0, y + 1.0, cols_in(ln, h, h + same.text.len()).to_f32() * s.cell + 2.0, row - 2.0, s.veil(0.27), 3.0) } }
+    if own { if x.text is .Some(t) { for c in t.carets() {
+        let (b, e) = c.span()
+        let n = ln.new - 1
+        if b != e && n >= b.line && n <= e.line {
+            // A line that is too long to be shown in whole is longer in the text.
+            let p = if n == b.line { std.num.clamp(b.at, a, z) } else { a }
+            let q = if n == e.line { std.num.clamp(e.at, a, z) } else { z }
+            let more = if n < e.line && z == ln.text.len() { s.cell * 0.6 } else { 0.0 }
+            box(mut v, at + cols_in(ln, a, p).to_f32() * s.cell, y, (cols_in(ln, a, q) - cols_in(ln, a, p)).to_f32() * s.cell + more, row, s.ink(.Chosen, 0.22))
+        }
+    } } }
+    if s.picked_in(x) is .Some(c) { if c.file == r.file && (c.right == right || !s.is_split(x)) {
+        let (b, e) = c.span()
+        if l >= b.line && l <= e.line {
+            let p = if l == b.line { std.num.clamp(b.at, a, z) } else { a }
+            let q = if l == e.line { std.num.clamp(e.at, a, z) } else { z }
+            let more = if l < e.line && z == ln.text.len() { s.cell * 0.6 } else { 0.0 }
+            box(mut v, at + cols_in(ln, a, p).to_f32() * s.cell, y, cols_in(ln, p, q).to_f32() * s.cell + more, row, s.ink(.Chosen, 0.22))
+        }
+    } }
+    write_runs(mut v, s, ln, a, z, at, y)
+    if s.seek is .Some(q) { if q.view == x.id && !q.text.is_empty() {
+        let now = if q.at < q.hits.len() { q.hits[q.at] } else { Hit { file: codeblood.patch.NONE, line: 0, at: 0 } }
+        for h in seek_in(ln.text, q.text, q.how) {
+            let (b, e) = (std.num.max(h, a), std.num.min(h + q.text.len(), z))
+            if b >= e { continue }
+            // Over the letters, which are written again: on so strong a ground their own colours can't be read.
+            let on = now == (Hit { file: r.file, line: l, at: h })
+            let from = at + cols_in(ln, a, b).to_f32() * s.cell
+            box(mut v, from, y + 1.0, (cols_in(ln, a, e) - cols_in(ln, a, b)).to_f32() * s.cell, row - 2.0, s.ink(if on { AMBER } else { .Found }), 3.0)
+            write_plain(mut v, s, ln, b, e, from, y, if on { .OnFoundNow } else { .OnFound })
+        }
+    } }
+    if ln.new > 0 && !(ln.kind is .Gone) { draw_problems(mut v, s, x, ln, known, a, z, at, y, w) }
+}
+
+fn number(mut v: ui.View<Msg>, s: State, n: u64, x: f32, y: f32, w: f32, rgb: codeblood.look.Hue) {
+    let h = std.f32.ceil(s.look.code_size.to_f32() * 1.4)
+    let words = "$n"
+    let long = words.len().to_f32() * s.cell * 0.92
+    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x: std.f32.max(x + w - long, x), y: y + std.f32.round((s.row() - h) * 0.5), w: long + 4.0, h }, color: s.ink(rgb), font: ui.Font.sized(s.look.code_size.to_f32() * 0.92, MONO) })
+}
+
+/// Bytes `a` to `z` of a line in one colour, from `at`.
+fn write_plain(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z: u64, at: f32, y: f32, rgb: codeblood.look.Hue) {
+    let b = a
+    while b < z {
+        let e = b + 1
+        while e < z && !ln.text.is_char_boundary(e) { e += 1 }
+        if ln.text.byte(b) != ' ' && ln.text.byte(b) != '\t' { letters(mut v, s, std.bytes.of_str(ln.text[b..e].clone()), at + cols_in(ln, a, b).to_f32() * s.cell, y, s.cell * 2.0 + 6.0, rgb) }
+        b = e
+    }
+}
+
+/// Writes bytes `a` to `z` of a line. Every run stands on its column, whatever the letters before it are.
+fn write_runs(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z: u64, at: f32, y: f32) {
+    let raw = std.bytes.of_str(ln.text)
+    let (b, col) = (a, 0u64)
+    for p in ln.runs {
+        let stop = std.num.min(p.end.to_u64(), z)
+        while b < stop {
+            let n = b
+            if raw[n] == '\t' {
+                col += codeblood.patch.between_cols(ln.text, b, b + 1)
+                b += 1
+                continue
+            }
+            while n < stop && raw[n] < 128 && raw[n] != '\t' { n += 1 }
+            let plain = n > b
+            if !plain {
+                n += 1
+                while n < stop && raw[n] & 0xc0 == 0x80 { n += 1 }
+            }
+            let cols = if plain { n - b } else { 1 }
+            if !(p.tone is .Space) { letters(mut v, s, raw[b..n], at + col.to_f32() * s.cell, y, (cols + 1).to_f32() * s.cell + 6.0, tone(p.tone)) }
+            col += cols
+            b = n
+        }
+        if b >= z { return }
+    }
+}
+
+priv fn colour_of(g: codeblood.checks.Grave) -> codeblood.look.Hue { match g { .Wrong => GONE, .Careful => AMBER, .Form => FAINT } }
+/// A line under what a tool found wrong, and its words behind the code, as far as there is room.
+priv fn draw_problems(mut v: ui.View<Msg>, s: State, x: View, ln: codeblood.patch.Line, known: Vec<codeblood.checks.Problem>, a: u64, z: u64, at: f32, y: f32, edge: f32) {
+    let told = false
+    // What was written since then has moved the lines.
+    if x.is_dirty() { return }
+    for p in known {
+        if p.line != ln.new || p.grave is .Form { continue }
+        let b = unit_to_byte(ln.text, std.num.max(p.col, 1) - 1)
+        let e = if p.end > p.col { unit_to_byte(ln.text, p.end - 1) } else if codeblood.find.name_at(ln.text, b) is .Some((_, n)) { n } else { std.num.min(b + 1, ln.text.len()) }
+        if b >= z || e <= a && ln.text.len() > 0 { continue }
+        let (l, r) = (cols_in(ln, a, std.num.max(b, a)), cols_in(ln, a, std.num.clamp(e, a, z)))
+        box(mut v, at + l.to_f32() * s.cell, y + s.row() - 3.0, (r - std.num.min(l, r)).to_f32() * s.cell, 1.5, s.ink(colour_of(p.grave), 0.9))
+        if s.look.inline && !told && z == ln.text.len() {
+            told = true
+            if !codeblood.page.stand_behind(ln.cols, codeblood.patch.width(words_of(p)), s.columns(x).cols) { continue }
+            let from = at + (cols_in(ln, a, z) + 3).to_f32() * s.cell
+            if edge - from > s.z(90.0) { paint(mut v, s, words_of(p), from, y, edge - from - RULER - 6.0, colour_of(p.grave), 12.0) }
+        }
+    }
+}
+
+priv fn draw_note(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, y: f32, k: Columns) {
+    let x = s.views[i]
+    let notes = s.memory.notes(s.place(x.goal))
+    if r.a >= notes.len() { return }
+    let lines = notes[r.a].words.split("\n")
+    let all = codeblood.page.broken(lines, std.num.max(k.cols, 10))
+    let span = s.talk_span(x, r.b == 1)
+    talk_ground(mut v, s, y, span, true)
+    if r.part == 1 {
+        let font = font_of(s, 13.0, HALF)
+        let _ = v.paint_text("Your note", ui.PaintText { at: ui.Rect { x: span.0, y: y + std.f32.round((s.row() - font.size_pt * 1.4) * 0.5), w: span.1 - span.0, h: std.f32.ceil(font.size_pt * 1.4) }, color: s.ink(ACCENT), font })
+        let more = span.0 + v.measure_text("Your note", font) + s.z(8.0)
+        paint(mut v, s, if x.pull.is_some() { "goes with your review" } else { "to copy to Claude" }, more, y, span.1 - more, DIM, 12.0)
+    }
+    if r.part < codeblood.page.NOTE_TOP || r.part - codeblood.page.NOTE_TOP >= all.len() { return }
+    let (l, a, z) = all[r.part - codeblood.page.NOTE_TOP]
+    paint(mut v, s, lines[l][a..z], span.0, y, span.1 - span.0, .Note, 13.0)
+}
+
+/// At the number of the line under the pointer: a press there begins a note.
+priv fn draw_add(mut v: ui.View<Msg>, s: State, x: View, k: Columns) {
+    let .Some((id, n)) = s.hover else { return }
+    if id != x.id || !x.goal.path.is_empty() || n >= x.page.rows.len() || s.drafting() || s.sweep.is_some() { return }
+    let r = x.page.rows[n]
+    if !(r.kind is .Line) { return }
+    let side = std.f32.min(s.row() - 2.0, s.z(18.0))
+    let left = (if r.b != codeblood.patch.NONE { k.half } else { 0.0 }) + k.code - side - 5.0
+    let y = n.to_f32() * s.row() - x.top + std.f32.round((s.row() - side) * 0.5)
+    box(mut v, left, y, side, side, s.ink(ACCENT), 4.0)
+    let (long, mid) = (std.f32.round(side * 0.5), std.f32.floor(side * 0.5))
+    box(mut v, left + std.f32.round((side - long) * 0.5), y + mid - 0.75, long, 1.5, s.ink(ON_ACCENT))
+    box(mut v, left + mid - 0.75, y + std.f32.round((side - long) * 0.5), 1.5, long, s.ink(ON_ACCENT))
+}
+
+priv fn draw_caret(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32, rgb: codeblood.look.Hue) {
+    if !s.types_in(s.views[i].id) || s.finder.is_some() { return }
+    let (row, col) = s.caret_spot(i, p) ?? return
+    let y = row.to_f32() * s.row() - s.views[i].top
+    if y > s.row() && y < s.views[i].h { box(mut v, at + col.to_f32() * s.cell - 1.0, y + 1.0, 2.0, s.row() - 2.0, s.ink(rgb)) }
+}
+/// A line around a bracket that has the caret beside it, and around the one that belongs to it.
+priv fn draw_bracket(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32) {
+    let (row, col) = s.caret_spot(i, p) ?? return
+    let y = row.to_f32() * s.row() - s.views[i].top
+    if y <= s.row() || y >= s.views[i].h { return }
+    let (x, w, h) = (at + col.to_f32() * s.cell - 1.0, s.cell + 2.0, s.row() - 2.0)
+    for (dx, dy, long, high) in [(0.0f32, 0.0f32, w, 1.0f32), (0.0, h - 1.0, w, 1.0), (0.0, 0.0, 1.0, h), (w - 1.0, 0.0, 1.0, h)] { box(mut v, x + dx, y + 1.0 + dy, long, high, s.ink(DIM)) }
+}
+
+/// How far down the bar of a file is that shows which part of its long lines is in sight. Between two files it is under the lines of
+/// the first. All below the last one is that one's, so there it lies along the foot of the pane, as it does where lines go on below.
+/// None where the name of the file is.
+fn State.slide_y(s: State, x: View, f: u64) -> Option<f32> {
+    let foot = x.h - 7.0
+    let y = if f + 1 < x.page.heads.len() { std.f32.min((x.page.heads[f + 1] - 1).to_f32() * s.row() - x.top + 2.0, foot) } else { foot }
+    if y < std.f32.max((x.page.heads[f] + 2).to_f32() * s.row() - x.top, s.row() * 2.0) { .None } else { .Some(y) }
+}
+/// For each file that has longer lines than there is room for: which part of them is in sight.
+priv fn draw_slides(mut v: ui.View<Msg>, s: State, i: u64, first: u64, end: u64, k: Columns) {
+    let x = s.views[i]
+    if first >= end { return }
+    for f in x.page.file_at(first)..x.page.file_at(end - 1) + 1 {
+        let most = s.left_most(x, f)
+        if most <= 0.0 { continue }
+        let .Some(y) = s.slide_y(x, f) else { continue }
+        // At the foot it has a strip of its own, and not that of a line.
+        if y == x.h - 7.0 {
+            box(mut v, 0.0, x.h - 11.0, x.w, 11.0, s.ink(SIDE))
+            box(mut v, 0.0, x.h - 11.0, x.w, 1.0, s.veil(0.2))
+        }
+        let long = std.f32.max(k.room * k.room / (most + k.room), 28.0)
+        let at = k.code + s.left(x, f) / most * (k.room - long)
+        box(mut v, at, y, long, 4.0, s.veil(0.32), 2.0)
+        if k.half > 0.0 { box(mut v, k.half + at, y, long, 4.0, s.veil(0.32), 2.0) }
+    }
+}
+
+/// Which part of the page is in sight.
+priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>) {
+    let x = s.views[i]
+    let high = x.page.rows.len().to_f32() * s.row()
+    if high <= x.h { return }
+    let top = s.strip_y(x, 0)
+    let long = x.h - top
+    let thumb = std.f32.max(long * x.h / high, 28.0)
+    let at = x.top / std.f32.max(high - x.h, 1.0) * (long - thumb)
+    let (id, left, sweeps) = (x.id, x.w - RULER, s.sweep.is_some())
+    // In a file by itself it also tells where else the same stands, unless the map beside it has room for all of that.
+    let told = if s.map_of(x) is .Some(m) { m.has_all(x) } else { false }
+    let last: f32 = -9.0
+    if !told { for p in same {
+        let y = std.f32.floor(s.strip_y(x, p.row))
+        if y < last + 3.0 { continue }
+        last = y
+        box(mut v, left, y, RULER, 2.0, s.ink(AMBER))
+    } }
+    v.col("at", ui.Box { w: px(x.w), h: px(x.h), pad: corner(left, top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("strip", ui.Box { w: px(RULER), h: px(long) }) { v => v.col("in", ui.Box { w: px(RULER), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(RULER - 4.0), h: px(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(s.veil(0.32)), hover_bg: .Some(s.veil(0.55)) }) }) } }
+        v.on_input { move e => roll_input(e, id, left, top, sweeps) }
+    }
+}
+
+/// The name of a file over its lines.
+priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y: f32, stuck: bool) {
+    let x = s.views[i]
+    let d = x.list[f]
+    let h = s.row() * 2.0
+    let id = x.id
+    let own = !x.goal.path.is_empty()
+    let part = x.goal.is_part()
+    let reading = if own || part { codeblood.memory.Reading.Unread } else { s.memory.reading(s.place(x.goal), d) }
+    let read = reading is .Read
+    v.col_at(if stuck { "stuck" } else { "head" }, if stuck { 0 } else { f }, ui.Box { w: .Fill, h: px(y + h), pad: corner(0.0, y) }) { v =>
+        v.row("in", ui.Box { h: px(h), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ringed(s, ui.Style { bg: .Some(s.ink(if stuck { OVER } else { RAISED })), shadow_blur: if stuck { 12.0 } else { 0.0 }, shadow_dy: 3.0, shadow_alpha: if stuck { 0.4 } else { 0.0 } })) }) { v =>
+            if !own { v.on_click(.Fold { view: id, file: f }) }
+            if !own { sign(mut v, look, s, "o", if s.is_shut(x, d) { .Right } else { .Down }, 14.0, 11.0, FAINT) }
+            // In a narrow pane the name gives way before the buttons, and these tell what they are under the pointer.
+            let small = x.w < s.z(460.0)
+            let bad: Vec<codeblood.checks.Problem> = if own { [] } else { [p.clone() for p in s.problems(x.goal, d.path)] }
+            let tight = x.w < s.z(360.0) && !bad.is_empty()
+            let head = type_of(s, 13.0, HALF, if read { DIM } else { TEXT })
+            sign(mut v, look, s, "i", file_sign(d.path), 14.0, 13.0, FAINT)
+            line(mut v, "n", codeblood.patch.name_of(d.path), px(std.f32.min(wide(mut v, codeblood.patch.name_of(d.path), head.font), std.f32.max(x.w - s.z(if own { 172.0 } else if small { if bad.is_empty() || tight { 212.0 } else { 252.0 } } else { 282.0 }), s.z(40.0)))), head)
+            let dir = codeblood.patch.dir_of(d.path)
+            let told = match d.status { .Added => if own { "" } else { "new" }, .Deleted => "deleted", .Renamed(from) => "was $from", .Modified => "" }
+            line(mut v, "d", if told.is_empty() { if small && !own { "" } else { dir } } else if dir.is_empty() { told } else { "$dir  ·  $told" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+            if own {
+                draw_version(mut v, look, s, x)
+                if x.torn { word(mut v, "torn", "Changed on the disk too", type_of(s, 12.0, REGULAR, AMBER)) }
+                if x.is_dirty() { button(mut v, s, "save", "Save", .Write, Look_ { main: true }) }
+                if s.changed_here(x) is .Some(c) {
+                    if x.w > s.z(420.0) { counts(mut v, s, c.added, c.gone) }
+                    signed(mut v, look, s, "diff", .Changes, "See changes", .ToFile(d.path.clone()), Look_ { quiet: true })
+                }
+                icon(mut v, look, s, "seek", .Search, "Search in this file", .Seek, 13.0, 24.0, key("F"))
+                if has_preview(d.path) { sides_of(mut v, s, x.goal.shown) }
+                return
+            }
+            draw_wrong(mut v, look, s, bad, small)
+            if d.clashes || d.conflict { word(mut v, "clash", "conflict", type_of(s, 12.0, MEDIUM, AMBER)) }
+            if d.added > 0 && !tight { word(mut v, "a", "+${d.added}", type_of(s, 12.0, MEDIUM, ADDED)) }
+            if d.gone > 0 && !tight { word(mut v, "g", "−${d.gone}", type_of(s, 12.0, MEDIUM, GONE)) }
+            if reading is .ChangedSince { word(mut v, "since", if x.w < s.z(620.0) { "changed" } else { "changed since you read it" }, type_of(s, 12.0, REGULAR, ACCENT)) }
+            if x.goal.is_here() && !x.since {
+                let (staged, loose) = s.parts_of(d.path)
+                if part { draw_turns(mut v, look, s, d.path, (staged && x.goal.base is .Staged, loose && x.goal.base is .Unstaged)) } else { draw_turns(mut v, look, s, d.path, (staged, loose)) }
+            }
+            if !(d.status is .Deleted) { icon(mut v, look, s, "open", .Out, if x.goal.is_here() { "Open the file" } else { "Open the file as it is here" }, .OpenFrom { view: id, file: f }, 13.0) }
+            if part { return }
+            v.row("read", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(5.0), align: .Center, pad: insets(s.z(7.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), bg: .Some(if read { clear() } else { s.veil(0.18) }), hover_bg: .Some(s.veil(0.3)) })) }) { v =>
+                v.on_click(.Read { view: id, file: f })
+                sign(mut v, look, s, "c", if read { .Boxed } else { .Box }, 14.0, 13.0, if read { ADDED } else { DIM })
+                if !small { word(mut v, "t", if read { "Read" } else { "Mark as read" }, type_of(s, 12.0, MEDIUM, if read { FAINT } else { DIM })) }
+            }
+            v.describe_label(if read { "Read. Press to take the mark away" } else { "Mark ${d.path} as read" })
+            if small { hinted(mut v, s, if read { "Read" } else { "Mark as read" }) }
+        }
+    }
+}
+
+/// How many errors and warnings a file has, in words and with the signs of the list of problems. `small`: only the number.
+priv fn draw_wrong(mut v: ui.View<Msg>, look: Signs, s: State, bad: Vec<codeblood.checks.Problem>, small: bool) {
+    let some = false
+    for (key, n, what, name, rgb) in [("w", [1u64 for p in bad if p.grave is .Wrong].len(), Sign.Alert, "error", GONE), ("c", [1u64 for p in bad if p.grave is .Careful].len(), Sign.Warning, "warning", AMBER)] {
+        if n == 0 { continue }
+        some = true
+        v.row("bad$key", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(4.0), align: .Center }) { v =>
+            sign(mut v, look, s, "i", what, 14.0, 13.0, rgb)
+            word(mut v, "t", if small { "$n" } else { count(n, name) }, type_of(s, 12.0, REGULAR, rgb))
+        }
+    }
+    if !some && !bad.is_empty() { word(mut v, "form", "Not formatted", type_of(s, 12.0, REGULAR, FAINT)) }
+}
+
+/// Of a file that isn't the one on the disk: which version it is, and the way to the one that is there now.
+fn draw_version(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    if x.goal.is_here() { return }
+    let words = match x.goal.base { .Commit(id) => "As it was in ${codeblood.repo.brief(id)}", .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "As it is in #$n" } else { "As it is on ${name.replace("origin/", "")}" }, _ => "" }
+    if x.w > s.z(560.0) { word(mut v, "version", words, type_of(s, 12.0, MEDIUM, AMBER)) }
+    signed(mut v, look, s, "now", .File, "Open your copy", .OpenNow { path: x.goal.path.clone(), line: 0, col: 0 })
+    hinted(mut v, s, "Opens the file as it is in this worktree now")
+}
+
+/// The two ways to see a file that can be drawn, beside each other, so that one sees which it is.
+fn sides_of(mut v: ui.View<Msg>, s: State, shown: bool) {
+    v.row("sides", ui.Box { w: .Hug, h: px(s.z(26.0)), align: .Center, style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.veil(0.12)) }) }) { v =>
+        button(mut v, s, "text", "Edit", if shown { .Preview } else { .Nothing }, Look_ { on: !shown, quiet: shown })
+        button(mut v, s, "show", "Preview", if shown { .Nothing } else { .Preview }, Look_ { on: shown, quiet: !shown })
+    }
+}
+
+/// What the keyboard and the pointer do in the code. In a review letters are commands; in a file they are written.
+priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: bool) -> ui.Reply<Msg> {
+    let cmd = e.mods.cmd || e.mods.ctrl
+    let keep = e.mods.shift
+    match e.kind {
+        .Down { button: .Right, .. } => .Send(.Menu { view: id, x: e.x, y: e.y })
+        .Down { button: .Left, .. } if std.os.macos() && e.mods.ctrl && !e.mods.cmd => .Send(.Menu { view: id, x: e.x, y: e.y })
+        .Down { button: .Left, .. } if writes && e.mods.opt && keep && !cmd => .Send(.Frame { view: id, x: e.x, y: e.y })
+        .Down { button: .Left, clicks } if writes && e.mods.opt && !cmd => .Send(.Plant { view: id, x: e.x, y: e.y, clicks })
+        .Down { button: .Left, clicks } => .Send(.Press { view: id, x: e.x, y: e.y, clicks, follow: cmd, keep })
+        .Move => if sweeps { .Send(.Sweep { view: id, x: e.x, y: e.y }) } else { .Send(.Hover { view: id, x: e.x, y: e.y }) }
+        .Up { button: .Left } if sweeps => .Send(.Let { copy: if std.os.macos() { e.mods.opt } else { e.mods.ctrl } })
+        .Cancel if sweeps => .Send(.Release)
+        .Leave => .Send(.HoverOut)
+        // Two fingers never go quite straight. What they do most counts. A wheel has one way, and Shift turns it.
+        .Wheel { dx, dy, .. } => {
+            let across = if keep && dx == 0.0 { dy } else { dx }
+            if keep && dx == 0.0 || std.f32.abs(dx) > std.f32.abs(dy) { .Send(.Slide { view: id, y: e.y, dx: across }) } else { .Send(.Scroll { view: id, dy }) }
+        }
+        .Text { text } if held => if writes { .Send(.Type(.Letter(text.clone()))) } else { letter(text) }
+        .Key { key: .Char { ch: 'd' }, .. } if held && writes && cmd && !keep => .Send(.Type(.Next))
+        .Key { key: .Char { ch: 'l' }, .. } if held && writes && cmd => .Send(.Type(if keep { .Every } else { .Rows }))
+        .Key { key: .Up, .. } if held && writes && cmd && e.mods.opt => .Send(.Type(.Stack(false)))
+        .Key { key: .Down, .. } if held && writes && cmd && e.mods.opt => .Send(.Type(.Stack(true)))
+        .Key { key: .Char { ch: 'k' }, .. } if held && writes && e.mods.cmd && keep => .Send(.Type(.Drop))
+        .Key { key: .Char { ch: 'u' }, .. } if held && writes && cmd && !keep => .Send(.Type(.Before))
+        .Key { key: .Left, .. } if held && writes && keep && widens(e.mods) => .Send(.Type(.Wider(false)))
+        .Key { key: .Right, .. } if held && writes && keep && widens(e.mods) => .Send(.Type(.Wider(true)))
+        .Key { key, .. } if held => if writes { written(key, e.mods) } else { read_key(key, id, cmd, keep) }
+        _ => .Pass
+    }
+}
+/// What goes with Shift and an arrow to choose what is around.
+priv fn widens(m: ui.Mods) -> bool { if std.os.macos() { m.cmd && m.ctrl } else { m.opt && !m.ctrl } }
+/// The commands of a review.
+priv fn letter(t: str) -> ui.Reply<Msg> {
+    match t {
+        "j" => .Send(.NextChange(true))
+        "k" => .Send(.NextChange(false))
+        "n" => .Send(.NextFile(true))
+        "p" => .Send(.NextFile(false))
+        "r" => .Send(.ReadOn)
+        "s" => .Send(.ToggleSplit)
+        "u" => .Send(.ToggleSince)
+        "c" => .Send(.NoteHere)
+        "y" => .Send(.CopyPlace)
+        "v" => .Send(.Elsewhere)
+        _ => .Pass
+    }
+}
+priv fn read_key(key: ui.KeyIn, id: u64, cmd: bool, keep: bool) -> ui.Reply<Msg> {
+    if cmd { return if !keep && key is .Char { ch: 'c' } { .Send(.Copy) } else { .Pass } }
+    match key {
+        .Down => .Send(.Scroll { view: id, dy: 60.0 })
+        .Up => .Send(.Scroll { view: id, dy: -60.0 })
+        .Left => .Send(.Slide { view: id, y: 0.0, dx: -60.0 })
+        .Right => .Send(.Slide { view: id, y: 0.0, dx: 60.0 })
+        .PageDown => .Send(.Scroll { view: id, dy: 600.0 })
+        .PageUp => .Send(.Scroll { view: id, dy: -600.0 })
+        .Space => .Send(.Scroll { view: id, dy: if keep { -600.0 } else { 600.0 } })
+        .Home => .Send(.Scroll { view: id, dy: -1.0e9 })
+        .End => .Send(.Scroll { view: id, dy: 1.0e9 })
+        _ => .Pass
+    }
+}
+fn written(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+    let (cmd, keep, opt) = (mods.cmd || mods.ctrl, mods.shift, mods.opt)
+    // What every field for words on a Mac knows.
+    if std.os.macos() && mods.ctrl && !mods.cmd && !opt { if key is .Char { ch } {
+        let way: Option<codeblood.edit.Way> = match ch { 'a' => .Some(.Edge), 'e' => .Some(.End), 'f' => .Some(.Right), 'b' => .Some(.Left), 'n' => .Some(.Down), 'p' => .Some(.Up), _ => .None }
+        if way is .Some(w) { return .Send(.Type(.Go { way: w, keep })) }
+        return if keep { .Pass } else { match ch { 'h' => .Send(.Type(.Back)), 'd' => .Send(.Type(.Delete)), 'k' => .Send(.Type(.DeleteLine)), 'j' => .Send(.Type(.Join)), _ => .Pass } }
+    } }
+    // A Mac goes by words with Option and to the edges with Command; others go by words with Ctrl.
+    let mac = std.os.macos()
+    let by_word = if mac { opt } else { cmd }
+    let far = mac && cmd
+    match key {
+        .Space if !cmd => .Send(.Type(.Letter(" ")))
+        .Enter if !cmd => .Send(.Type(.Break))
+        .Tab if !cmd => .Send(.Type(.Shift(!keep)))
+        .Backspace => .Send(.Type(if far { .BackLine } else if by_word { .BackWord } else { .Back }))
+        .Delete => .Send(.Type(if far { .DeleteLine } else if by_word { .DeleteWord } else { .Delete }))
+        .Left => .Send(.Type(.Go { way: if far { .Home } else if by_word { .WordLeft } else { .Left }, keep }))
+        .Right => .Send(.Type(.Go { way: if far { .End } else if by_word { .WordRight } else { .Right }, keep }))
+        .Up if opt && !cmd => .Send(.Type(if keep { .Twice(false) } else { .Move(false) }))
+        .Down if opt && !cmd => .Send(.Type(if keep { .Twice(true) } else { .Move(true) }))
+        .Up => .Send(.Type(.Go { way: if far { .Top } else { .Up }, keep }))
+        .Down => .Send(.Type(.Go { way: if far { .Bottom } else { .Down }, keep }))
+        .PageUp => .Send(.Type(.Page { down: false, rows: 0, keep }))
+        .PageDown => .Send(.Type(.Page { down: true, rows: 0, keep }))
+        .Home => .Send(.Type(.Go { way: if cmd { .Top } else { .Home }, keep }))
+        .End => .Send(.Type(.Go { way: if cmd { .Bottom } else { .End }, keep }))
+        .Char { ch } if cmd => match ch {
+            99 => .Send(.Copy)
+            120 => .Send(.Cut)
+            118 => if keep { .Pass } else { .Send(.Paste) }
+            122 => .Send(.Type(if keep { .Redo } else { .Undo }))
+            90 => .Send(.Type(.Redo))
+            97 => .Send(.Type(.All))
+            _ => .Pass
+        }
+        _ => .Pass
+    }
+}

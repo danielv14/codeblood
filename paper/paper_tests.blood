@@ -1,0 +1,51 @@
+namespace codeblood.paper
+
+fn said(p: Part) -> str { std.text.join([b.text.clone() for b in p.bits], "") }
+
+test "Markdown is taken apart" {
+    let all = read("# Title\n\nSome **bold** and `code`, [here](https://x.y).\n\n1. one\n2. two\n   - [x] done\n\n> quoted\n\n```ts\nlet a = 1\n```\n\n| a | b |\n|---|---|\n| 1 | `2` |\n\n---\n")
+    assert all[0].kind == .Head(1) && said(all[0]) == "Title"
+    assert said(all[1]) == "Some bold and code, here."
+    assert all[1].bits[1].how.strong && all[1].bits[3].how.code
+    assert all[1].bits[5].link == "https://x.y"
+    assert all[2].kind == .Item("1.") && all[3].kind == .Item("2.")
+    assert all[4].kind == .Item("☑") && all[4].depth == 2
+    assert all[5].quote == 1 && said(all[5]) == "quoted"
+    let .Code(code) = all[6].kind else {
+        assert false
+        return
+    }
+    assert code.len() == 1 && code[0].text == "let a = 1" && code[0].runs.len() > 1
+    let .Table { rows } = all[7].kind else {
+        assert false
+        return
+    }
+    assert rows.len() == 2 && rows[1][1][0].how.code
+    assert all[8].kind is .Rule
+}
+
+test "an item of only code leaves no mark behind" {
+    let all = read("- ```\n  code\n  ```\n\nAfter the list.\n")
+    assert all.len() == 3 && all[0].kind is .Item(_) && all[1].kind is .Code(_) && all[2].kind is .Text
+}
+
+test "pictures are found in Markdown, in HTML and in tables" {
+    let url = "https://github.com/user-attachments/assets/1"
+    let all = read("Look: ![a *b*]($url) here\n\n<img width=\"300\" height=\"20\" alt=\"c &amp; d\" src=\"$url\" />\n\n[![e](f.png)](https://x.y)\n\n| a |\n|---|\n| <img src='$url'> |\n\n<p align=\"center\">\n  <a href=\"https://x.y\"><img src=\"$url\"></a>\n  Under it\n</p>\n\n<div>no picture</div>\n")
+    assert all[0].bits.len() == 3 && all[0].bits[1].text == "Image: a b" && all[0].bits[1].picture == .Some(.Web(url.clone())) && all[0].bits[1].link == url && all[0].bits[2].text == " here"
+    assert all[1].bits[0].wide == 300 && all[1].bits[0].text == "Image: c & d" && all[1].bits[0].picture.is_some()
+    // A text that is no file has no files beside it.
+    assert all[2].bits[0].picture.is_none() && all[2].bits[0].link == "https://x.y"
+    let .Table { rows } = all[3].kind else {
+        assert false
+        return
+    }
+    assert rows[1][0][0].picture.is_some()
+    assert all[4].bits[0].picture.is_some() && all[4].bits[0].link == "https://x.y" && said(all[4]).contains("Under it")
+    assert all[5].bits[0].how.code
+    // What is for machines only isn't shown, and words that look like code are still the words of the picture.
+    assert read("<div>\n<!-- <b> <img src='$url'> -->\n</div>\n")[0].bits[0].how.code
+    let named = read("![`code` b]($url)")[0].bits
+    assert named.len() == 1 && named[0].text == "Image: code b"
+    assert read("![](f.png)", codeblood.picture.From { root: "/r", dir: "docs/" })[0].bits[0].picture == .Some(.File { root: "/r", at: "", path: "docs/f.png" })
+}

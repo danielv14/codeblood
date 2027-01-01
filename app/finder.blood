@@ -1,0 +1,275 @@
+/// The palette: one field and one list for everything that can be gone to or done. Its first list has both files and actions.
+namespace codeblood
+
+pub fn finder_id() -> ui.Id { ui.key("window").child("finder").child("panel").child("in").child("ask").child("f") }
+pub fn draft_id() -> ui.Id { ui.key("window").child("draft").child("panel").child("in").child("f") }
+pub fn ask_id() -> ui.Id { ui.key("window").child("ask").child("panel").child("in").child("f") }
+pub fn menu_id() -> ui.Id { ui.key("window").child("behind").child("b") }
+pub fn remark_id() -> ui.Id { ui.key("window").child("verdicts").child("panel").child("in").child("f") }
+/// The place of the summary of a review, where others have the number of a view.
+pub const REVIEW_PAD: u64 = 0xffff_ffff_ffff
+pub fn sift_id() -> ui.Id { ui.key("window").child("side").child("sift").child("in").child("f") }
+pub fn naming_id() -> ui.Id { ui.key("window").child("side").child("list").child("naming").child("f") }
+pub fn send_id() -> ui.Id { ui.key("window").child("side").child("commit").child("words").child("f") }
+pub fn seek_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("seek").child("in").child("f") }
+pub fn code_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("keys") }
+
+pub fn hub_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("over").child("head").child("find").child("f") }
+
+/// The lists that Tab goes through.
+pub const KINDS: [FinderKind; 5] = [.All, .Project, .Changes, .Actions, .Trees]
+pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and actions", .Project => "Search project", .Changes => "Search changes", .Actions => "Actions", .Trees => "Worktrees", .Repos => "Repositories", .Heads => "Find a branch, or name a new one", .Make => "Name of the new branch" } }
+
+const SHOWN_MOST: u64 = 400
+
+/// Opens the palette, or fills it for another text.
+fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
+    let old = std.mem.replace(mut s.finder, .None)
+    let f = Finder { kind, text: text.clone() }
+    if old is .Some(o) { if kind is .Project && o.kind is .Project {
+        f.asked = o.asked.clone()
+        f.found = o.found.clone()
+        f.found_for = o.found_for.clone()
+        f.how = o.how
+    } }
+    let root = s.root()
+    match kind {
+        .Changes => f.all = s.changes_with(text)
+        .Project => {
+            // One search at a time: the next begins when this one is back.
+            if text.len() >= 2 && f.asked.is_none() && (f.found_for != text || f.how != s.match_) {
+                f.how = s.match_
+                f.asked = .Some(text.clone())
+                let g = if s.here() is .Some(i) { s.views[i].goal.clone() } else { Goal { root: root.clone() } }
+                s.jobs.push(.Grep { root: root.clone(), at: g.at(), text: text.clone(), how: f.how })
+            }
+            if text.len() >= 2 { for p in f.found {
+                if f.all.len() >= SHOWN_MOST { break }
+                f.all.push(Item { label: p.code.trim(), detail: "${p.line}", group: p.path.clone(), code: true, msg: .Open { path: p.path.clone(), line: p.line, col: 1 } })
+            } }
+        }
+        .Trees => {
+            f.all = ranked(text, s.tree_items(), SHOWN_MOST)
+            // The one that was left last is chosen, so that Enter goes back and forth between two.
+            if text.trim().is_empty() && !s.desks.is_empty() { f.at = s.trees.find_index({ t => t.root == s.desks[s.desks.len() - 1].root }) ?? 0 }
+        }
+        .Repos => {
+            f.all = ranked(text, [Item { label: codeblood.patch.name_of(r), detail: r.clone(), sign: .Some(.Folder), right: if root == s.last_in(r) || !root.is_empty() && s.home(root) == r { "Open now" } else { "" }, msg: .Project(s.last_in(r)) } for r in s.memory.repos()], SHOWN_MOST)
+            f.all.push(Item { label: "Open another folder", sign: .Some(.Plus), msg: .Choose })
+        }
+        .Heads => f.all = s.heads_with(text, SHOWN_MOST)
+        .Make => f.all = s.new_heads(text)
+        .Actions => f.all = ranked(text, s.deeds(text), SHOWN_MOST)
+        .All => {
+            if s.names_of != root && !root.is_empty() { s.jobs.push(.Names { root: root.clone() }) }
+            let (changed, others) = s.file_items()
+            let number = if text.starts_with("#") { (try std.num.parse_u64(text[1..].trim())).ok() } else { Option<u64>.None }
+            if number is .Some(n) { f.all = [Item { label: "Pull request or issue #$n", group: "GitHub", msg: .Topic { number: n } }] } else if text.starts_with(":") { f.all = s.number_items(text[1..].trim()) } else if text.starts_with("@") { f.all = ranked(text[1..].trim(), s.name_items(), SHOWN_MOST) } else if text.trim().is_empty() {
+                f.all = first_of(changed, 12)
+                f.all.append_move(first_of(s.actions(), 12))
+            } else {
+                let has = std.text.ascii_lower_str(text.trim())
+                // First the groups where something has just these letters in its name, and in each of them those first.
+                let (sure, weak): (Vec<Item>, Vec<Item>) = ([], [])
+                for list in [ranked(text, changed, 8), ranked(text, s.deeds(text), 6), ranked(text, others, 60)] {
+                    let (a, b): (Vec<Item>, Vec<Item>) = ([], [])
+                    for x in list { if std.text.ascii_lower_str(x.label).contains(has) { a.push(x.clone()) } else { b.push(x.clone()) } }
+                    if a.is_empty() { weak.append_move(move b) } else {
+                        a.append_move(move b)
+                        sure.append_move(move a)
+                    }
+                }
+                f.all = sure
+                f.all.append_move(move weak)
+                f.all.push(Item { label: "Search the project for “$text”", right: key("⇧F"), group: "Search", msg: .Finder(.Project) })
+            }
+        }
+    }
+    s.finder = .Some(move f)
+}
+priv fn first_of(all: Vec<Item>, n: u64) -> Vec<Item> { [all[i].clone() for i in 0..std.num.min(all.len(), n)] }
+fn ranked(text: str, all: Vec<Item>, most: u64) -> Vec<Item> {
+    if text.trim().is_empty() { return first_of(all, most) }
+    let m = fuzzy.Matcher.new(.Smart)
+    // What has it in its name goes before what only lies in a folder of that name.
+    let order = [r.index for r in m.rank_lines(text, [x.label.clone() for x in all], most, .Fuzzy)]
+    for r in m.rank_lines(text, [if x.detail.is_empty() { x.label.clone() } else { "${x.detail}/${x.label}" } for x in all], most, .Fuzzy) { if order.len() < most && !order.contains(r.index) { order.push(r.index) } }
+    [all[i].clone() for i in order]
+}
+
+/// What can be done that has all of these words in its name. An action that only has the letters somewhere is never what was meant.
+priv fn State.deeds(s: State, text: str) -> Vec<Item> {
+    let words = std.text.ascii_lower_str(text).split(" ")
+    [x.clone() for x in s.actions() if words.all({ w => std.text.ascii_lower_str(x.label).contains(w) })]
+}
+
+/// The changed files, for these are what one is here for, and all others.
+priv fn State.file_items(s: State) -> (Vec<Item>, Vec<Item>) {
+    let (out, rest): (Vec<Item>, Vec<Item>) = ([], [])
+    let seen: std.Set<str> = std.Set.new()
+    if s.review_here() is .Some(i) { for f in s.views[i].list {
+        let _ = seen.insert(f.path.clone())
+        out.push(Item { label: codeblood.patch.name_of(f.path), detail: codeblood.patch.dir_of(f.path), tally: .Some((f.added, f.gone)), group: "Changed files", sign: .Some(file_sign(f.path)), msg: .ToFile(f.path.clone()) })
+    } }
+    if s.names_of == s.root() { for p in s.names { if !seen.contains(p) && !p.ends_with("/") { rest.push(Item { label: codeblood.patch.name_of(p), detail: codeblood.patch.dir_of(p), group: "Files", sign: .Some(file_sign(p)), msg: .OpenNow { path: p.clone(), line: 1, col: 1 } }) } } }
+    (out, rest)
+}
+/// In the order that they have in the side bar.
+priv fn State.tree_items(s: State) -> Vec<Item> { [tree_item(t, t.root == s.project) for t in s.trees] }
+/// `here`: it is the one that is open.
+priv fn tree_item(t: codeblood.repo.Worktree, here: bool = false) -> Item { Item { label: t.name.clone(), detail: if codeblood.patch.name_of(t.root) == t.name { "" } else { codeblood.patch.name_of(t.root) }, right: if here { "Open now" } else if !t.counted { "" } else if t.files == 0 { "No changes" } else { count(t.files, "file") }, tally: if t.counted { .Some((t.added, t.gone)) } else { .None }, sign: .Some(.Branch), msg: .Project(t.root.clone()) } }
+
+/// The line of this file with that number.
+priv fn State.number_items(s: State, text: str) -> Vec<Item> {
+    let i = s.here() ?? return []
+    let n = (try std.num.parse_u64(text)).ok() ?? return []
+    if s.views[i].goal.path.is_empty() || s.views[i].list.is_empty() || n == 0 { return [] }
+    let line = std.num.min(n, s.views[i].list[0].lines.len())
+    [Item { label: "Go to line $line", group: "Files", msg: .Open { path: s.views[i].goal.path.clone(), line, col: 1 } }]
+}
+/// What lines within a function begin with.
+const INNER: [str; 11] = ["const ", "let ", "var ", "if ", "if(", "for ", "while ", "switch ", "return ", "catch ", "} "]
+/// What is made in this file, or in the changes, and isn't only for one function.
+priv fn State.name_items(s: State) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let i = s.here() ?? return out
+    let own = !s.views[i].goal.path.is_empty()
+    for f in s.views[i].list { for l in f.lines {
+        let code = std.text.trim_start(l.text)
+        let deep = l.text.len() - code.len()
+        // Methods stand a little further in, and so do the names that only a function knows.
+        if l.kind is .Gone || l.cols > 400 || deep > 4 || deep > 0 && INNER.any({ x => code.starts_with(x) }) { continue }
+        for name in codeblood.find.made_in(l.text) { out.push(Item { label: name.clone(), sign: .Some(.Right), right: if own { "line ${l.new}" } else { "${codeblood.patch.name_of(f.path)}:${l.new}" }, group: "Names", msg: if own { .Open { path: f.path.clone(), line: l.new, col: 1 } } else { .ToLine { path: f.path.clone(), old: false, line: l.new } } }) }
+    } }
+    out
+}
+
+priv fn act(mut to: Vec<Item>, label: str, keys: str, move msg: Msg) { to.push(Item { label: label.clone(), right: keys.clone(), group: "Actions", msg: move msg }) }
+/// Everything that can be done now.
+fn State.actions(s: State) -> Vec<Item> {
+    let out: Vec<Item> = []
+    let i = s.here()
+    if i is .Some(n) {
+        let v = s.views[n]
+        let review = v.goal.path.is_empty()
+        if s.pull_here() is .Some(p) {
+            act(mut out, "Finish the review", key("Enter"), .Verdicts)
+            if v.goal.topic().is_none() { act(mut out, "Show the conversation", "", .Topic { number: p.number }) }
+            act(mut out, "Open the pull request in the browser", "", .Browse(p.url.clone()))
+        }
+        if v.goal.topic().is_some() {
+            act(mut out, "Send the comment", key("Enter"), .Say)
+            act(mut out, "Copy all of it for Claude", "", .CopyTopic)
+        }
+        if !(v.goal.base is .Ref { .. }) {
+            act(mut out, "Compare with the main branch", "", .Visit { goal: Goal { root: v.goal.root.clone(), base: .Branch }, keep: false })
+            act(mut out, "Compare with the last commit", "", .Visit { goal: Goal { root: v.goal.root.clone(), base: .Uncommitted }, keep: false })
+        }
+        if review {
+            act(mut out, "Mark as read and go on", "R", .ReadOn)
+            act(mut out, if v.since { "Show all changes" } else { "Show only what is new since I read it" }, "U", .ToggleSince)
+            act(mut out, "Next change", "J", .NextChange(true))
+            act(mut out, "Previous change", "K", .NextChange(false))
+            act(mut out, "Next file", "N", .NextFile(true))
+            act(mut out, "Previous file", "P", .NextFile(false))
+        } else if !v.goal.is_talk() {
+            act(mut out, "Save", key("S"), .Write)
+            act(mut out, "Go to line", if std.os.macos() { "⌃G" } else { "" }, .ToNumber)
+            act(mut out, "Comment or uncomment the lines", key("/"), .Comment)
+            if v.text.is_some() {
+                act(mut out, "Select all occurrences", key("⇧L"), .Type(.Every))
+                act(mut out, "Select next occurrence", key("D"), .Type(.Next))
+                act(mut out, "Add a caret above", if std.os.macos() { "⌥⌘↑" } else { "Ctrl Alt ↑" }, .Type(.Stack(false)))
+                act(mut out, "Add a caret below", if std.os.macos() { "⌥⌘↓" } else { "Ctrl Alt ↓" }, .Type(.Stack(true)))
+                act(mut out, "Add a caret at the end of each chosen line", "", .Type(.Ends))
+                act(mut out, "Take back the last move of the carets", key("U"), .Type(.Before))
+                act(mut out, "Choose what is around", if std.os.macos() { "⌃⇧⌘→" } else { "Alt ⇧→" }, .Type(.Wider(true)))
+                act(mut out, "Choose less again", if std.os.macos() { "⌃⇧⌘←" } else { "Alt ⇧←" }, .Type(.Wider(false)))
+                act(mut out, "Go to the other bracket", "", .Type(.Partner))
+                act(mut out, "Duplicate the lines", if std.os.macos() { "⌥⇧↓" } else { "Alt ⇧↓" }, .Type(.Twice(true)))
+                act(mut out, "Delete the lines", key("⇧K"), .Type(.Drop))
+                act(mut out, "Move the lines up", if std.os.macos() { "⌥↑" } else { "Alt ↑" }, .Type(.Move(false)))
+                act(mut out, "Move the lines down", if std.os.macos() { "⌥↓" } else { "Alt ↓" }, .Type(.Move(true)))
+                act(mut out, "New line below", "", .Type(.Open(true)))
+                act(mut out, "New line above", "", .Type(.Open(false)))
+                act(mut out, "Join with the next line", if std.os.macos() { "⌃J" } else { "" }, .Type(.Join))
+            }
+        }
+        act(mut out, "Search on this page", key("F"), .Seek)
+        act(mut out, "Go to a name in this file", key("⇧O"), .ToName)
+        act(mut out, "Preview Markdown or SVG", key("⇧V"), .Preview)
+        act(mut out, if s.look.split { "One column" } else { "Old and new side by side" }, "S", .ToggleSplit)
+        act(mut out, if s.look.smart { "Order files by name" } else { "Order files for reading" }, "", .ToggleOrder)
+        act(mut out, "Go to definition", "F12", .Define)
+        act(mut out, "Find all references", "⇧F12", .Refer)
+        act(mut out, "Copy notes for Claude", key("⇧C"), .CopyNotes)
+        act(mut out, "Split right", key("\\"), .Split(.Right))
+        act(mut out, "Split down", key("⇧\\"), .Split(.Down))
+        act(mut out, "Close tab", key("W"), .CloseTab(v.id))
+        act(mut out, "Fix with Prettier and ESLint", "", .Fix)
+        act(mut out, "Copy path and line", "Y", .CopyPlace)
+        act(mut out, "Open in VS Code", "V", .Elsewhere)
+    }
+    act(mut out, "Search the project", key("⇧F"), .Finder(.Project))
+    act(mut out, "Search the changes", "", .Finder(.Changes))
+    act(mut out, "Switch worktree", key("E"), .Finder(.Trees))
+    if !s.project.is_empty() {
+        act(mut out, "Switch branch", "", .Finder(.Heads))
+        act(mut out, "New branch", "", .Finder(.Make))
+    }
+    act(mut out, "Open another repository", key("O"), .Finder(.Repos))
+    if std.os.macos() { act(mut out, "Open a folder", "", .Choose) }
+    act(mut out, "Show branches, worktrees and their pull requests", key("3"), .Side(.Branches))
+    act(mut out, "Show files", key("1"), .Side(.Files))
+    act(mut out, "Show changes", key("2"), .Side(.Changes))
+    act(mut out, "Show the graph of the code", "", .Chart(if s.review_here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }))
+    act(mut out, "Show pull requests, issues and branches", key("4"), .Hub)
+    act(mut out, "Show commits", key("5"), .Side(.Commits))
+    act(mut out, "Show problems", key("6"), .Side(.Problems))
+    if !s.disk_root().is_empty() {
+        act(mut out, "Commit", key("Enter"), .Sending)
+        if s.regret is .Some(r) { act(mut out, "${r.words}: put it back", "", .PutBack) }
+        act(mut out, "Pull", "", .PullIn)
+    }
+    if !s.project.is_empty() { act(mut out, if s.term { "Hide the terminal" } else { "Open the terminal" }, key("J"), if s.term { .TermHide } else { .Term }) }
+    if !s.disk_root().is_empty() { act(mut out, "Review with Claude in the terminal", "", .AskReview) }
+    if s.term { act(mut out, if s.term_docked() { "Move the terminal under the code" } else { "Move the terminal to a tab" }, "", .TermMove) }
+    if !s.project.is_empty() {
+        act(mut out, "New file", "", .NewFile { dir: s.dir_here(), folder: false })
+        act(mut out, "New folder", "", .NewFile { dir: s.dir_here(), folder: true })
+    }
+    act(mut out, "Close all folders", "", .CloseFolders)
+    act(mut out, "Fetch from GitHub", "", .Fetch)
+    act(mut out, if s.side_open() { "Hide the side bar" } else { "Show the side bar" }, key("B"), .ToggleSide)
+    act(mut out, if s.look.inline { "Hide errors in the code" } else { "Show errors in the code" }, "", .SetLook(codeblood.look.Look { inline: !s.look.inline, ..s.look.clone() }))
+    act(mut out, if s.look.map { "Hide the minimap" } else { "Show the minimap" }, "", .SetLook(codeblood.look.Look { map: !s.look.map, ..s.look.clone() }))
+    act(mut out, "Settings", key(","), .Settings)
+    act(mut out, "Settings: theme", "", .SettingsPage(.Theme))
+    act(mut out, "Settings: fonts and sizes", "", .SettingsPage(.Fonts))
+    for t in codeblood.look.THEMES { if t != s.look.theme { act(mut out, "Theme: ${t.label()}", "", .SetLook(codeblood.look.Look { theme: t, ..s.look.clone() })) } }
+    if !s.version.is_empty() {
+        act(mut out, "Check for updates of ${codeblood.look.NAME}", "", .LookForUpdate)
+        act(mut out, "Restart ${codeblood.look.NAME}", "", .Restart)
+    }
+    // What takes something away is never next to what one meant.
+    if i is .Some(n) { if !s.memory.notes(s.place(s.views[n].goal)).is_empty() { act(mut out, "Delete all notes here", "", .ClearNotes) } }
+    out
+}
+/// A key with the one that commands are given with on this computer.
+pub fn key(k: str) -> str { if std.os.macos() { "⌘$k" } else { "Ctrl $k" } }
+
+/// Lines of the changes that hold `text`, in a review; in a file by itself all of its lines. Capitals count when there are any in it.
+priv fn State.changes_with(s: State, text: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    if text.is_empty() { return out }
+    let i = s.here() ?? return out
+    let low = std.text.ascii_lower_str(text)
+    let exact = low != text
+    let own = !s.views[i].goal.path.is_empty()
+    for f in s.views[i].list { for l in f.lines { if !own && l.kind is .Same { continue } else if (if exact { l.text.contains(text) } else { std.text.ascii_lower_str(l.text).contains(low) }) {
+        let (old, line) = codeblood.page.place_of(l)
+        out.push(Item { label: l.text.trim(), detail: "$line", right: if own { "" } else if old { "−" } else { "+" }, group: f.path.clone(), code: true, msg: if own { .Open { path: f.path.clone(), line, col: 1 } } else { .ToLine { path: f.path.clone(), old, line } } })
+        if out.len() >= SHOWN_MOST { return out }
+    } } }
+    out
+}

@@ -1,0 +1,78 @@
+/// Paths as a tree: folders first, then files, each by name. A folder that only holds one other folder shares its row.
+namespace codeblood.tree
+
+@derive(Eq, Show)
+pub struct Row {
+    pub depth: u64
+    /// What is written: a name, or several folders at once.
+    pub name: str
+    pub path: str
+    /// The place of the file in the paths that were given. None for a folder.
+    pub file: Option<u64>
+    pub open: bool = true
+}
+
+/// The places of `paths` in the order of the tree.
+pub fn order(paths: Vec<str>) -> Vec<u64> {
+    let keys = [key_of(p) for p in paths]
+    let out: Vec<u64> = [i for i in 0..paths.len()]
+    out.sort_by { a, b => std.Ord.cmp(keys[a], keys[b]) }
+    out
+}
+/// Puts a folder before a file at every level, and doesn't care about capitals.
+priv fn key_of(path: str) -> str {
+    let parts = path.split("/")
+    let out = ""
+    for i in 0..parts.len() {
+        out.push(if i + 1 < parts.len() { "\x01" } else { "\x02" })
+        out.push(std.text.ascii_lower_str(parts[i]))
+    }
+    out.push("\0")
+    out.push(path)
+    out
+}
+
+/// The rows of `paths`, which are in `order` already. One that ends with "/" is a folder with nothing in it. `is_open` is asked about each folder.
+pub fn rows(paths: Vec<str>, is_open: |str| -> bool) -> Vec<Row> {
+    let out: Vec<Row> = []
+    // The folders that the last row was in: their paths, and whether all of it down to there is open.
+    let dirs: Vec<(str, bool)> = []
+    for i in 0..paths.len() {
+        let dir = codeblood.patch.dir_of(paths[i])
+        while !dirs.is_empty() && !is_within(dir, dirs[dirs.len() - 1].0) { let _ = dirs.pop() ?? break }
+        let at = if dirs.is_empty() { "" } else { dirs[dirs.len() - 1].0.clone() }
+        let shown = dirs.is_empty() || dirs[dirs.len() - 1].1
+        while at != dir {
+            let next = shared(paths, i, step(dir, at))
+            let open = is_open(next)
+            if shown { out.push(Row { depth: dirs.len(), name: if at.is_empty() { next.clone() } else { next[at.len() + 1..].clone() }, path: next.clone(), file: .None, open }) }
+            shown = shown && open
+            dirs.push((next.clone(), shown))
+            at = next
+        }
+        if shown && !paths[i].ends_with("/") { out.push(Row { depth: dirs.len(), name: codeblood.patch.name_of(paths[i]), path: paths[i].clone(), file: .Some(i) }) }
+    }
+    out
+}
+
+priv fn is_within(path: str, dir: str) -> bool { path == dir || path.starts_with("$dir/") }
+/// One folder further from `at` to `dir`.
+priv fn step(dir: str, at: str) -> str {
+    let from = if at.is_empty() { 0u64 } else { at.len() + 1 }
+    let n = dir.find_from("/", from) ?? dir.len()
+    dir[0..n].clone()
+}
+/// Goes on as long as everything in `dir` is in one folder below it. All of it follows row `i`.
+priv fn shared(paths: Vec<str>, i: u64, dir: str) -> str {
+    let at = dir.clone()
+    let end = i
+    while end < paths.len() && paths[end].starts_with("$dir/") { end += 1 }
+    loop {
+        let own = codeblood.patch.dir_of(paths[i])
+        if own == at { return at }
+        let next = step(own, at)
+        // In this order the last one is outside if any is.
+        if !paths[end - 1].starts_with("$next/") { return at }
+        at = next
+    }
+}

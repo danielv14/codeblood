@@ -1,0 +1,201 @@
+/// What stands in a line: its words, its brackets, and where else the same is.
+namespace codeblood.edit
+
+/// Space, a letter of a word, or one of the signs that come between words.
+fn kind_of(c: u8) -> u8 { if c == ' ' || c == '\t' { 0 } else if c < 33 || c == '_' || c >= 127 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { 1 } else { 2 } }
+/// Letters, or signs, that stand beside each other. `beside`: what comes next, on the side that was looked towards.
+@derive(Copy)
+struct Run { a: u64, z: u64, signs: bool, beside: u8 }
+/// The one that stands before a byte, and may go on behind it.
+fn run_before(l: str, from: u64) -> Option<Run> {
+    let at = from
+    while at > 0 && kind_of(l.byte(at - 1)) == 0 { at -= 1 }
+    if at == 0 { return .None }
+    let kind = kind_of(l.byte(at - 1))
+    let z = at
+    while at > 0 && kind_of(l.byte(at - 1)) == kind { at -= 1 }
+    while z < l.len() && kind_of(l.byte(z)) == kind { z += 1 }
+    .Some(Run { a: at, z, signs: kind == 2, beside: if at > 0 { kind_of(l.byte(at - 1)) } else { 0 } })
+}
+/// The one that stands after a byte, and may have begun before it.
+fn run_after(l: str, from: u64) -> Option<Run> {
+    let at = from
+    while at < l.len() && kind_of(l.byte(at)) == 0 { at += 1 }
+    if at >= l.len() { return .None }
+    let kind = kind_of(l.byte(at))
+    let a = at
+    while at < l.len() && kind_of(l.byte(at)) == kind { at += 1 }
+    while a > 0 && kind_of(l.byte(a - 1)) == kind { a -= 1 }
+    .Some(Run { a, z: at, signs: kind == 2, beside: if at < l.len() { kind_of(l.byte(at)) } else { 0 } })
+}
+/// The name that a byte is in or beside.
+pub fn name_in(line: str, at: u64) -> Option<(u64, u64)> {
+    for r in [run_before(line, at), run_after(line, at)] { if r is .Some(x) { if !x.signs && x.a <= at && at <= x.z { return .Some((x.a, x.z)) } } }
+    .None
+}
+/// What two clicks choose: the word at a place or right before it, or else the signs or the space that stand there.
+pub fn word_in(line: str, at: u64) -> (u64, u64) {
+    if name_in(line, at) is .Some(x) { return x }
+    let (was, next) = (run_before(line, at), run_after(line, at))
+    for r in [was, next] { if r is .Some(x) { if x.a <= at && at < x.z { return (x.a, x.z) } } }
+    (if was is .Some(x) { x.z } else { 0 }, if next is .Some(x) { x.a } else { line.len() })
+}
+/// As far as a word that is pulled to `at` goes: all of the one that this is in the middle of.
+pub fn word_to(line: str, at: u64) -> (u64, u64) {
+    if run_before(line, at) is .Some(x) { if !x.signs && x.a < at && at < x.z { return (x.a, x.z) } }
+    (at, at)
+}
+/// What is chosen when two or three clicks are held and pulled to `p`, where `unit` stands: `grip` and all whole ones up to there.
+/// Answers the end that stays, and the other.
+pub fn stretch(grip: (Place, Place), unit: (Place, Place), p: Place) -> (Place, Place) {
+    let (a, z) = grip
+    let to = if p.in_(a, z) { z } else if p.before(a) { if unit.0.in_(a, z) { z } else { unit.0 } } else if unit.1.in_(a, z) { a } else { unit.1 }
+    (if a != z && !a.before(to) { z } else { a }, to)
+}
+
+/// How a text that was chosen is looked for: whether capitals count, and whether it has to be a word of its own.
+@derive(Copy, Eq)
+pub struct How { pub cased: bool = false, pub words: bool = false }
+/// A text that is looked for. `whole`: only as a word of its own.
+@derive(Eq, Show)
+pub struct Sought { pub text: str = "", pub cased: bool = true, pub whole: bool = true }
+/// Small letters, each with as many bytes as the one it was.
+fn lower(s: str) -> str {
+    let raw = std.bytes.of_str(std.text.ascii_lower_str(s))
+    for i in 1..raw.len() { if raw[i - 1] == 0xc3 && raw[i] >= 0x80 && raw[i] <= 0x9e && raw[i] != 0x97 { raw[i] += 0x20 } }
+    std.text.from_utf8_lossy(raw)
+}
+/// Every place in a line where it stands.
+pub fn all_of(line: str, what: Sought) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if what.text.is_empty() || what.text.len() > line.len() { return out }
+    let (l, x) = if what.cased { (line.clone(), what.text.clone()) } else { (lower(line), lower(what.text)) }
+    let i: u64 = 0
+    loop {
+        i = l.find_from(x, i) ?? return out
+        if !what.whole || is_apart(line, i, i + x.len()) { out.push(i) }
+        i += x.len()
+    }
+}
+/// Whether the words end at both of these.
+priv fn is_apart(l: str, a: u64, z: u64) -> bool { (a == 0 || kind_of(l.byte(a - 1)) != 1 || kind_of(l.byte(a)) != 1) && (z >= l.len() || kind_of(l.byte(z)) != 1 || kind_of(l.byte(z - 1)) != 1) }
+/// Every place in the text, also over several lines.
+fn Text.spots(t: Text, what: Sought) -> Vec<(Place, Place)> {
+    let out: Vec<(Place, Place)> = []
+    let parts = what.text.split("\n")
+    if parts.len() == 1 {
+        for i in 0..t.lines.len() { for at in all_of(t.lines[i], what) { out.push((Place { line: i, at }, Place { line: i, at: at + what.text.len() })) } }
+        return out
+    }
+    let low = if what.cased { parts.clone() } else { [lower(p) for p in parts] }
+    let last = parts.len() - 1
+    let i: u64 = 0
+    while i + last < t.lines.len() {
+        let n = last
+        for k in 0..=last {
+            let l = if what.cased { t.lines[i + k].clone() } else { lower(t.lines[i + k]) }
+            if if k == 0 { !l.ends_with(low[0]) } else if k == last { !l.starts_with(low[last]) } else { l != low[k] } {
+                n = 0
+                break
+            }
+        }
+        let (a, z) = (Place { line: i, at: t.lines[i].len() - std.num.min(parts[0].len(), t.lines[i].len()) }, Place { line: i + last, at: parts[last].len() })
+        let apart = !what.whole || a.at == 0 || a.at >= t.lines[i].len() || kind_of(t.lines[i].byte(a.at - 1)) != 1 || kind_of(t.lines[i].byte(a.at)) != 1
+        if n > 0 && apart { out.push((a, z)) }
+        i += if n > 0 { last } else { 1 }
+    }
+    out
+}
+
+/// What each byte of a line is: 0 in code, 1 in a string, 2 in a comment. Read from the line alone.
+fn stuff_of(tongue: Tongue, l: str) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(l.len(), 0)
+    let lead = spaces_in(l)
+    let note = tongue.docs && (l[lead..].starts_with("* ") || l[lead..] == "*" || l[lead..].starts_with("*/"))
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < l.len() {
+        let c = l.byte(i)
+        if note {
+            out[i] = 2
+            if c == '/' && i > 0 && l.byte(i - 1) == '*' { note = false }
+        } else if quote != 0 {
+            out[i] = 1
+            if c == '\\' && i + 1 < l.len() {
+                i += 1
+                out[i] = 1
+            } else if c == quote { quote = 0 }
+        } else if !tongue.sign.is_empty() && l[i..].starts_with(tongue.sign) && (tongue.sign != "#" || i == 0 || kind_of(l.byte(i - 1)) == 0) {
+            for k in i..l.len() { out[k] = 2 }
+            return out
+        } else if tongue.docs && c == '/' && i + 1 < l.len() && l.byte(i + 1) == '*' {
+            note = true
+            out[i] = 2
+            out[i + 1] = 2
+            i += 1
+        } else if tongue.quotes(c) && !(c == '\'' && i > 0 && kind_of(l.byte(i - 1)) == 1) {
+            quote = c
+            out[i] = 1
+        }
+        i += 1
+        while i < l.len() && !l.is_char_boundary(i) {
+            out[i] = out[i - 1]
+            i += 1
+        }
+    }
+    out
+}
+/// A part of a line without the brackets that are only words in it.
+fn bare(tongue: Tongue, l: str, a: u64, z: u64) -> str {
+    let all = stuff_of(tongue, l)
+    let out = std.bytes.Bytes.new()
+    for i in a..z { if all[i] == 0 || !is_bracket(l.byte(i)) { out.push_byte(l.byte(i)) } }
+    std.text.from_utf8_lossy(out.view_of())
+}
+fn is_bracket(c: u8) -> bool { opens(c) || closes(c) != 0 }
+fn opens(c: u8) -> bool { c == '(' || c == '[' || c == '{' }
+/// What opens it, when it closes something.
+fn closes(c: u8) -> u8 { if c == ')' { '(' } else if c == ']' { '[' } else if c == '}' { '{' } else { 0 } }
+fn closer(c: u8) -> str { if c == '(' { ")" } else if c == '[' { "]" } else { "}" } }
+
+/// The brackets of a text, each with its place. One without a partner has none.
+@derive(Copy)
+struct Pair { open: Place, close: Option<Place> }
+/// Answers those that are open, and places of those that close nothing.
+fn Text.pairs(t: Text) -> (Vec<Pair>, Vec<Place>) {
+    let all: Vec<Pair> = []
+    let (stack, loose): (Vec<u64>, Vec<Place>) = ([], [])
+    for i in 0..t.lines.len() {
+        let l = t.lines[i]
+        let any = for k in 0..l.len() { if is_bracket(l.byte(k)) { break true } } else { false }
+        if !any { continue }
+        let what = stuff_of(t.tongue, l)
+        for k in 0..l.len() {
+            let c = l.byte(k)
+            if what[k] != 0 || !is_bracket(c) { continue }
+            let p = Place { line: i, at: k }
+            if opens(c) {
+                stack.push(all.len())
+                all.push(Pair { open: p, close: .None })
+                continue
+            }
+            // One that is left open in between doesn't keep the others from finding each other.
+            let n = stack.len()
+            while n > 0 && t.byte(all[stack[n - 1]].open) != closes(c) { n -= 1 }
+            if n == 0 { loose.push(p) } else {
+                all[stack[n - 1]].close = .Some(p)
+                stack = stack.slice(0, n - 1)
+            }
+        }
+    }
+    (all, loose)
+}
+fn Text.byte(t: Text, p: Place) -> u8 { if p.at < t.lines[p.line].len() { t.lines[p.line].byte(p.at) } else { 0 } }
+
+/// How many bytes of space a line begins with.
+fn spaces_in(l: str) -> u64 {
+    let n: u64 = 0
+    while n < l.len() && kind_of(l.byte(n)) == 0 { n += 1 }
+    n
+}
+fn is_blank(l: str) -> bool { spaces_in(l) == l.len() }

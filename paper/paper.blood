@@ -1,0 +1,210 @@
+/// Markdown as it is meant to be read: a list of parts, one under the other, with words that know how they look. What can't be
+/// shown, as HTML, is left as it was written.
+namespace codeblood.paper
+
+@derive(Copy, Eq, Show)
+pub struct How { pub strong: bool = false, pub slant: bool = false, pub code: bool = false, pub gone: bool = false }
+/// `link`: where it leads, or "". `picture`: what is shown instead of the words when it is there. `wide`: how wide
+/// whoever wrote it wants it, or 0.
+@derive(Eq, Show)
+pub struct Bit { pub text: str, pub how: How, pub link: str = "", pub picture: Option<codeblood.picture.Place> = .None, pub wide: u64 = 0 }
+
+@derive(Eq, Show)
+pub enum Kind {
+    Head(u64)
+    Text
+    /// With what stands before it: a dot, a number, or a box that is ticked or not.
+    Item(str)
+    /// Coloured as the code of its language.
+    Code(Vec<codeblood.patch.Line>)
+    Rule
+    /// Somebody says what follows. `did`: what it came to. `about`: when, and how.
+    By { who: str, about: str, mark: Mark = .None, did: str = "" }
+    Table { rows: Vec<Vec<Vec<Bit>>> }
+    /// How something stands, in a frame of its own.
+    Stand(Vec<(Mark, Vec<Bit>)>)
+    /// How it stands and what it is marked with, in a word each.
+    Tags(Vec<(Mark, str)>)
+    /// What can be done with what was said about a line. `link`: to the line, when it is still there.
+    Deeds { thread: str, done: bool, link: str }
+}
+@derive(Copy, Eq, Show)
+pub enum Mark { Good, Bad, Care, Runs, None, Open, Draft, Merged, Shut, Issue, Solved, Asks, Agrees }
+/// `depth`: how many lists it is in. `quote`: how many quotes.
+@derive(Eq, Show)
+pub struct Part { pub kind: Kind, pub bits: Vec<Bit> = [], pub depth: u64 = 0, pub quote: u64 = 0 }
+
+/// What somebody wrote on GitHub, without what is only for machines.
+pub fn plain(text: str) -> str {
+    let s = text.replace("\r\n", "\n")
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let a = s.find_from("<!--", from) ?? break
+        out.push(s[from..a])
+        let z = s.find_from("-->", a) ?? {
+            from = s.len()
+            break
+        }
+        from = z + 3
+    }
+    out.push(s[from..])
+    for x in ["<details>", "</details>", "<summary>", "</summary>", "<br>", "<br/>", "<br />"] { out = out.replace(x, "") }
+    out.trim()
+}
+
+/// `from`: where the text stands, to find the pictures that it names.
+pub fn read(text: str, from: codeblood.picture.From = codeblood.picture.From {}) -> Vec<Part> {
+    let out: Vec<Part> = []
+    // How many lists it is in now.
+    let depth: u64 = 0
+    let quote: u64 = 0
+    let mark: Option<str> = .None
+    md.parse_events(text, .Gfm) { b, mut sc =>
+        for e in b.events {
+            match e {
+                .Quote { count } => quote += count
+                .EndQuote { count } => quote -= std.num.min(count, quote)
+                .Item { kind, position, task } => {
+                    if position is .First { .. } { depth += 1 }
+                    mark = .Some(match task {
+                        .Checked => "☑"
+                        .Unchecked => "☐"
+                        .None => if kind is .Ordered { start } { "$start." } else { "•" }
+                    })
+                }
+                .EndItem => own_mark(mut out, mut mark, depth, quote)
+                .EndList { count, .. } => {
+                    own_mark(mut out, mut mark, depth, quote)
+                    depth -= std.num.min(count, depth)
+                }
+                .Heading { level, text: t } => {
+                    own_mark(mut out, mut mark, depth, quote)
+                    out.push(Part { kind: .Head(level), bits: bits_in(mut sc, t.slice(b.text), false, from), depth, quote })
+                }
+                .Para { text: t, .. } => {
+                    let kind: Kind = if std.mem.replace(mut mark, .None) is .Some(m) { .Item(m) } else { .Text }
+                    out.push(Part { kind, bits: bits_in(mut sc, t.slice(b.text), false, from), depth, quote })
+                }
+                .Rule => out.push(Part { kind: .Rule, depth, quote })
+                .Code { info, text: t } => {
+                    own_mark(mut out, mut mark, depth, quote)
+                    let f = codeblood.patch.whole("x.${ending_of(std.text.from_utf8_lossy(info.slice(b.text)))}", .Some(std.text.trim_end(std.text.from_utf8_lossy(t.slice(b.text))).clone()))
+                    out.push(Part { kind: .Code(f.lines.clone()), depth, quote })
+                }
+                .Raw { text: t } => {
+                    own_mark(mut out, mut mark, depth, quote)
+                    let raw = std.text.from_utf8_lossy(t.slice(b.text)).trim()
+                    let shown = in_html(raw, from)
+                    out.push(Part { kind: .Text, bits: if shown.is_empty() { [Bit { text: raw, how: How { code: true } }] } else { shown }, depth, quote })
+                }
+                .Table { text: t, .. } => {
+                    own_mark(mut out, mut mark, depth, quote)
+                    let rows: Vec<Vec<Vec<Bit>>> = []
+                    let n: u64 = 0
+                    for l in std.text.from_utf8_lossy(t.slice(b.text)).split("\n") {
+                        n += 1
+                        // The second line only says how the columns stand.
+                        if n == 2 || l.trim().is_empty() { continue }
+                        let raw = std.bytes.of_str(l)
+                        let cells: Vec<md.Span> = []
+                        md.split_table_row(raw, mut cells)
+                        rows.push([bits_in(mut sc, c.slice(raw), true, from) for c in cells])
+                    }
+                    out.push(Part { kind: .Table { rows }, depth, quote })
+                }
+            }
+        }
+    }
+    out
+}
+
+/// An item that doesn't begin with words has its mark on a line of its own, and what follows the list has none.
+priv fn own_mark(mut out: Vec<Part>, mut mark: Option<str>, depth: u64, quote: u64) { if std.mem.replace(mut mark, .None) is .Some(m) { out.push(Part { kind: .Item(m), depth, quote }) } }
+/// What the files of a language are called, by the first word after the fence.
+priv fn ending_of(info: str) -> str {
+    match std.text.ascii_lower_str(info.trim().split(" ")[0]) { "" => "txt", "typescript" => "ts", "javascript" => "js", "bash" | "shell" | "console" | "zsh" => "sh", "python" => "py", "rust" => "rs", "yaml" => "yml", "markdown" => "md", x => x }
+}
+
+/// What was read of a line so far, and how the next words look. `naming`: these are the words for the picture that came last, which is kept there.
+priv struct Line { priv bits: Vec<Bit> = [], priv how: How = How {}, priv link: str = "", priv naming: Option<str> = .None }
+priv fn Line.add(mut l: Line, text: str) {
+    if l.naming.is_some() {
+        l.bits[l.bits.len() - 1].text.push(text)
+        return
+    }
+    l.bits.push(Bit { text: text.clone(), how: l.how, link: l.link.clone() })
+}
+priv fn Line.take(mut l: Line, x: md.Inline, from: codeblood.picture.From) {
+    match x {
+        .Text { text } => l.add(std.text.from_utf8_lossy(text))
+        .Html { text } => {
+            let tag = std.text.from_utf8_lossy(text)
+            if tag_is(tag, "img") { l.bits.push(pictured(tag, l.link, from)) } else { l.add(tag) }
+        }
+        .Code { text } | .Autolink { text, .. } if l.naming.is_some() => l.add(std.text.from_utf8_lossy(text))
+        .Code { text } => l.bits.push(Bit { text: std.text.from_utf8_lossy(text), how: How { code: true, ..l.how }, link: l.link.clone() })
+        .Autolink { text, .. } => l.bits.push(Bit { text: std.text.from_utf8_lossy(text), how: l.how, link: std.text.from_utf8_lossy(text) })
+        .Open { tag } => l.turn(tag, true)
+        .Close { tag } => l.turn(tag, false)
+        .Link { dest, .. } => l.link = std.text.from_utf8_lossy(dest)
+        .EndLink => l.link = ""
+        .Image { dest, .. } => {
+            let src = std.text.from_utf8_lossy(dest)
+            l.bits.push(Bit { text: "", ..picture_bit(src, "", 0, l.link, from) })
+            l.naming = .Some(src)
+        }
+        .EndImage => if std.mem.replace(mut l.naming, .None) is .Some(src) { if !l.bits.is_empty() { l.bits[l.bits.len() - 1].text = called(src, l.bits[l.bits.len() - 1].text) } }
+        .Break { kind } => l.add(if kind is .Hard { "\n" } else { " " })
+    }
+}
+priv fn Line.turn(mut l: Line, tag: md.Tag, on: bool) { match tag { .Em => l.how.slant = on, .Strong => l.how.strong = on, .Del => l.how.gone = on } }
+
+priv fn bits_in(mut sc: md.Inlines, raw: [u8], cell: bool, from: codeblood.picture.From) -> Vec<Bit> {
+    let l = Line {}
+    if cell { sc.parse_cell(raw) { x => l.take(x, from) } } else { sc.parse(raw) { x => l.take(x, from) } }
+    l.bits
+}
+
+/// What stands there as long as it isn't shown.
+priv fn called(src: str, words: str) -> str { "Image: ${if words.trim().is_empty() { codeblood.patch.name_of(src.split("?")[0]) } else { words.trim() }}" }
+/// It leads to where it is kept, unless it was made a link.
+priv fn picture_bit(src: str, words: str, wide: u64, link: str, from: codeblood.picture.From) -> Bit { Bit { text: called(src, words), how: How {}, link: if link.is_empty() { src.clone() } else { link.clone() }, picture: codeblood.picture.named(src, from), wide } }
+/// GitHub writes the pictures that are dropped there as HTML, with their size.
+priv fn pictured(tag: str, link: str, from: codeblood.picture.From) -> Bit { picture_bit(attr(tag, "src"), attr(tag, "alt"), std.num.parse_u64(attr(tag, "width").replace("px", "")) ?? 0, link, from) }
+/// The pictures and the words of some HTML. Empty when there is no picture in it.
+priv fn in_html(raw: str, from: codeblood.picture.From) -> Vec<Bit> {
+    let out: Vec<Bit> = []
+    let (link, any, at) = ("", false, 0u64)
+    while at < raw.len() {
+        let a = raw.find_from("<", at) ?? raw.len()
+        let words = raw[at..a].clone().replace("\n", " ").trim()
+        if !words.is_empty() { out.push(Bit { text: "$words ", how: How {}, link: link.clone() }) }
+        if a == raw.len() { break }
+        if raw[a..].clone().starts_with("<!--") {
+            at = (raw.find_from("-->", a) ?? break) + 3
+            continue
+        }
+        let z = (raw.find_from(">", a) ?? (raw.len() - 1)) + 1
+        let tag = raw[a..z].clone()
+        if tag_is(tag, "a") { link = attr(tag, "href") } else if tag_is(tag, "/a") { link = "" } else if tag_is(tag, "img") {
+            out.push(pictured(tag, link, from))
+            any = true
+        }
+        at = z
+    }
+    if any { out } else { [] }
+}
+priv fn tag_is(tag: str, name: str) -> bool {
+    let t = std.text.ascii_lower_str(tag)
+    t.starts_with("<$name") && t.len() > name.len() + 1 && !(t.byte(name.len() + 1) >= 'a' && t.byte(name.len() + 1) <= 'z')
+}
+/// What an attribute of a tag says, or "".
+priv fn attr(tag: str, name: str) -> str {
+    let t = tag.replace("\n", " ").replace("\t", " ")
+    let at = (std.text.ascii_lower_str(t).find(" $name=") ?? return "") + name.len() + 2
+    if at >= t.len() { return "" }
+    let q = t.byte(at)
+    let said = if q == '"' || q == '\'' { t[at + 1..t.find_from(if q == '"' { "\"" } else { "'" }, at + 1) ?? t.len()].clone() } else { t[at..].clone().split(" ")[0].split(">")[0].clone() }
+    said.replace("&quot;", "\"").replace("&amp;", "&")
+}

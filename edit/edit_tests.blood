@@ -1,0 +1,349 @@
+namespace codeblood.edit
+
+fn at(line: u64, at: u64) -> Place { Place { line, at } }
+/// A text in TypeScript with the caret at a place.
+fn code(s: str, line: u64, col: u64) -> Text {
+    let t = Text.of(s, tongue_of("a.ts"))
+    let _ = t.do(.To { place: at(line, col), keep: false })
+    t
+}
+/// Writes it letter by letter.
+fn Text.types(mut t: Text, s: str) { for i in 0..s.len() { let _ = t.do(.Letter(s[i..i + 1].clone())) } }
+
+test "it is written, taken back and written again" {
+    let t = Text.new("one\r\n  two\r\n")
+    let _ = t.do(.To { place: at(1, 5), keep: false })
+    for x in ["å", "b"] { let _ = t.do(.Letter(x.clone())) }
+    let _ = t.do(.Break)
+    let _ = t.do(.Letter("c"))
+    assert t.text() == "one\r\n  twoåb\r\n  c\r\n"
+    assert t.changed()
+    for _ in 0..3u64 { let _ = t.do(.Undo) }
+    assert t.text() == "one\r\n  two\r\n" && !t.changed()
+    for _ in 0..9u64 { let _ = t.do(.Redo) }
+    assert t.text() == "one\r\n  twoåb\r\n  c\r\n"
+    t.is_saved(true)
+    assert !t.changed()
+    let _ = t.do(.Undo)
+    assert t.changed()
+    // The saved state can't be reached from here any more.
+    let _ = t.do(.Letter("z"))
+    assert t.changed()
+}
+
+test "the caret goes by letters, words and lines" {
+    let t = Text.new("let åäö = f(x)\n\n  end")
+    let _ = t.do(.Go { way: .WordRight, keep: false })
+    let _ = t.do(.Go { way: .WordRight, keep: true })
+    assert t.chosen() == " åäö"
+    let _ = t.do(.Back)
+    assert t.lines[0] == "let = f(x)"
+    let _ = t.do(.Go { way: .End, keep: false })
+    let _ = t.do(.Go { way: .Down, keep: false })
+    let _ = t.do(.Go { way: .Down, keep: false })
+    assert t.caret == at(2, 5)
+    let _ = t.do(.Go { way: .Home, keep: false })
+    assert t.caret == at(2, 2)
+    let _ = t.do(.Word(at(0, 7)))
+    assert t.chosen() == "f"
+    let _ = t.do(.All)
+    let _ = t.do(.Delete)
+    assert t.text() == "" && t.lines.len() == 1
+}
+
+test "several lines go in and out" {
+    let t = Text.new("a\n  b\n\nc")
+    let _ = t.do(.To { place: at(0, 0), keep: false })
+    let _ = t.do(.To { place: at(3, 0), keep: true })
+    let _ = t.do(.Shift(true))
+    assert t.text() == "  a\n    b\n\nc"
+    let _ = t.do(.Shift(false))
+    let _ = t.do(.Shift(false))
+    assert t.text() == "a\nb\n\nc"
+    let _ = t.do(.Undo)
+    let _ = t.do(.Undo)
+    assert t.text() == "  a\n    b\n\nc"
+}
+
+test "shift out without a choice leaves the caret" {
+    let t = Text.new("abc\n  def")
+    let _ = t.do(.To { place: at(0, 2), keep: false })
+    assert !t.do(.Shift(false)) && t.mark == at(0, 2) && t.caret == at(0, 2)
+    let _ = t.do(.To { place: at(1, 3), keep: false })
+    assert t.do(.Shift(false)) && t.mark == at(1, 1) && t.caret == at(1, 1)
+}
+test "a chosen line ends what goes back at once" {
+    let t = Text.new("\n\n")
+    let _ = t.do(.Letter("x"))
+    let _ = t.do(.Line(at(2, 0)))
+    let _ = t.do(.Letter("y"))
+    let _ = t.do(.Undo)
+    assert t.text() == "x\n\n"
+}
+test "each line keeps its own end" {
+    let t = Text.new("a\r\nb\nc\n")
+    let _ = t.do(.Letter("x"))
+    assert t.text() == "xa\r\nb\nc\n"
+}
+
+test "lines become comments, and code again" {
+    let t = code("if (a) {\n  b\n\n    c\n}", 1, 1)
+    let _ = t.do(.To { place: at(3, 2), keep: true })
+    assert t.do(.Comment) && t.text() == "if (a) {\n  // b\n\n  //   c\n}"
+    assert t.do(.Comment) && t.text() == "if (a) {\n  b\n\n    c\n}"
+    let _ = t.do(.To { place: at(1, 3), keep: false })
+    t.tongue = tongue_of("a.py")
+    assert t.do(.Comment) && t.lines[1] == "  # b" && t.caret == at(1, 5)
+}
+test "lines change places" {
+    let t = Text.new("a\nb\nc")
+    assert !t.do(.Move(false))
+    assert t.do(.Move(true)) && t.text() == "b\na\nc" && t.caret == at(1, 0) && t.mark == t.caret
+    let _ = t.do(.To { place: at(2, 1), keep: true })
+    assert t.do(.Move(false)) && t.text() == "a\nc\nb"
+    let _ = t.do(.Undo)
+    assert t.text() == "b\na\nc"
+}
+
+test "the caret goes past words as in VS Code" {
+    let t = Text.new("  foo.bar(baz);\n\n  end")
+    let stops: Vec<u64> = []
+    for _ in 0..5u64 {
+        let _ = t.do(.Go { way: .WordRight, keep: false })
+        stops.push(t.caret.at)
+    }
+    // `foo`, `.bar`, `(baz`, `);`, and then the line with nothing in it.
+    assert stops == [5, 9, 13, 15, 0] && t.caret == at(1, 0)
+    let _ = t.do(.Go { way: .WordRight, keep: false })
+    assert t.caret == at(2, 5)
+    let _ = t.do(.To { place: at(0, 15), keep: false })
+    stops = []
+    for _ in 0..4u64 {
+        let _ = t.do(.Go { way: .WordLeft, keep: false })
+        stops.push(t.caret.at)
+    }
+    assert stops == [13, 10, 6, 2]
+}
+test "words and the rest of a line are taken away" {
+    let t = Text.new("one two.three    four\n  five")
+    let _ = t.do(.To { place: at(0, 17), keep: false })
+    // The space goes by itself, and the word after it.
+    assert t.do(.BackWord) && t.lines[0] == "one two.threefour"
+    assert t.do(.BackWord) && t.lines[0] == "one two.four"
+    assert t.do(.BackLine) && t.lines[0] == "four" && t.caret == at(0, 0)
+    assert !t.do(.BackLine)
+    assert t.do(.DeleteWord) && t.lines[0] == ""
+    assert t.do(.DeleteWord) && t.text() == "five"
+    assert t.do(.DeleteLine) && t.text() == "" && !t.do(.DeleteLine)
+}
+test "two clicks choose a word, and more of them when they are pulled" {
+    let t = Text.new("a $$foo = 120;\nlast")
+    for (p, what) in [(4u64, "foo"), (6, "foo"), (10, "120"), (7, "=")] {
+        let _ = t.do(.Word(at(0, p)))
+        assert t.chosen() == what
+    }
+    let _ = t.do(.Pull(at(0, 10)))
+    assert t.chosen() == "= 120"
+    let _ = t.do(.Pull(at(0, 0)))
+    assert t.chosen() == "a $$foo =" && t.caret == at(0, 0)
+    let _ = t.do(.Line(at(0, 3)))
+    let _ = t.do(.Pull(at(1, 2)))
+    assert t.chosen() == "a $$foo = 120;\nlast"
+}
+test "every place with a word is written in at once, and goes back at once" {
+    let t = Text.new("lane = lane + planes\nlane\nLane")
+    let _ = t.do(.To { place: at(0, 8), keep: false })
+    let _ = t.do(.Every)
+    // Only whole words, since a word was asked for and nothing was chosen.
+    assert t.carets().len() == 3 && t.caret == at(0, 11) && t.chosen() == "lane\nlane\nlane"
+    for x in ["r", "o"] { let _ = t.do(.Letter(x.clone())) }
+    let _ = t.do(.Break)
+    assert t.text() == "ro\n = ro\n + planes\nro\n\nLane"
+    let _ = t.do(.Undo)
+    assert t.text() == "ro = ro + planes\nro\nLane"
+    let _ = t.do(.Undo)
+    assert t.text() == "lane = lane + planes\nlane\nLane" && t.chosen() == "lane\nlane\nlane" && !t.changed()
+    let _ = t.do(.Redo)
+    assert t.text() == "ro = ro + planes\nro\nLane" && t.carets().len() == 3
+    let _ = t.do(.One)
+    assert !t.is_many() && t.caret == at(0, 7)
+}
+test "the next place is chosen one at a time, and round to the first" {
+    let t = Text.new("lane planes\nlane\nlane")
+    let _ = t.do(.To { place: at(1, 2), keep: false })
+    let _ = t.do(.Next)
+    assert t.chosen() == "lane" && !t.is_many()
+    let _ = t.do(.Next)
+    assert t.newest() == at(2, 4)
+    for _ in 0..3u64 { let _ = t.do(.Next) }
+    assert t.carets().len() == 3 && t.newest() == at(0, 4)
+    // What was chosen by hand is found within words too.
+    let _ = t.do(.To { place: at(1, 0), keep: false })
+    let _ = t.do(.To { place: at(1, 4), keep: true })
+    let _ = t.do(.Every)
+    assert t.carets().len() == 4
+}
+test "carets come and go, and are one when they meet" {
+    let t = Text.new("abc\nab\nabc")
+    let _ = t.do(.To { place: at(0, 3), keep: false })
+    let _ = t.do(.Stack(true))
+    let _ = t.do(.Stack(true))
+    assert [c.at for c in t.carets()] == [at(0, 3), at(1, 2), at(2, 3)]
+    let _ = t.do(.Also(at(1, 2)))
+    let _ = t.do(.Letter("x"))
+    assert t.text() == "abcx\nab\nabcx"
+    let _ = t.do(.Also(at(2, 1)))
+    let _ = t.do(.BackWord)
+    assert t.text() == "\nab\n"
+    let _ = t.do(.Go { way: .Top, keep: false })
+    assert !t.is_many() && t.caret == at(0, 0)
+}
+test "what was copied at several carets is pasted at as many" {
+    let t = Text.new("a1 b2\n\n")
+    let _ = t.do(.To { place: at(0, 0), keep: false })
+    let _ = t.do(.Also(at(0, 3)))
+    let _ = t.do(.Go { way: .WordRight, keep: true })
+    assert t.chosen() == "a1\nb2"
+    let _ = t.do(.Go { way: .Right, keep: false })
+    let _ = t.do(.PutEach(["x", "y"]))
+    assert t.text() == "a1x b2y\n\n"
+}
+test "lines at several carets go in, become comments and change places" {
+    let t = code("a\nb\nc\nd\ne", 1, 1)
+    let _ = t.do(.Also(at(3, 1)))
+    assert t.do(.Comment) && t.text() == "a\n// b\nc\n// d\ne"
+    assert [c.at for c in t.carets()] == [at(1, 4), at(3, 4)]
+    assert t.do(.Comment) && t.do(.Move(false)) && t.text() == "b\na\nd\nc\ne"
+    let _ = t.do(.Undo)
+    assert t.text() == "a\nb\nc\nd\ne" && [c.at for c in t.carets()] == [at(1, 1), at(3, 1)]
+    let _ = t.do(.Rows)
+    assert t.chosen() == "b\n\nd\n"
+}
+
+test "what was chosen by hand is looked for as the search does" {
+    let t = Text.new("lane Lane planes")
+    let _ = t.do(.To { place: at(0, 0), keep: false })
+    let _ = t.do(.To { place: at(0, 4), keep: true })
+    let _ = t.do(.Every)
+    assert t.carets().len() == 3
+    let _ = t.do(.One)
+    t.how = How { cased: true, words: true }
+    let _ = t.do(.Every)
+    assert !t.is_many() && t.chosen() == "lane"
+}
+test "brackets and quotes get their partner" {
+    let t = code("", 0, 0)
+    t.types("f(a[1], \"x\")")
+    assert t.text() == "f(a[1], \"x\")" && t.caret == at(0, 12)
+    // Both go at once, as long as nothing is between them.
+    t.types("{")
+    assert t.lines[0].ends_with("{}")
+    let _ = t.do(.Back)
+    assert t.text() == "f(a[1], \"x\")"
+    // None comes before a word, nor for a quote behind one.
+    let _ = t.do(.To { place: at(0, 0), keep: false })
+    t.types("(")
+    assert t.text() == "(f(a[1], \"x\")"
+    let _ = t.do(.To { place: at(0, 2), keep: false })
+    t.types("'")
+    assert t.text() == "(f'(a[1], \"x\")"
+    // It goes round what is chosen, and that stays chosen.
+    t = code("a b", 0, 0)
+    let _ = t.do(.To { place: at(0, 1), keep: true })
+    t.types("`")
+    assert t.text() == "`a` b" && t.chosen() == "a"
+    // Words have no partners.
+    t = Text.new("")
+    t.types("(")
+    assert t.text() == "("
+}
+test "a new line goes as far in as it should" {
+    let t = code("function f() {", 0, 14)
+    let _ = t.do(.Break)
+    assert t.text() == "function f() {\n  "
+    // Nothing was written there, so that the space goes again.
+    let _ = t.do(.Break)
+    assert t.text() == "function f() {\n\n  "
+    t.types("}")
+    assert t.text() == "function f() {\n\n}"
+    t = code("", 0, 0)
+    t.types("if (a) {")
+    let _ = t.do(.Break)
+    assert t.text() == "if (a) {\n  \n}" && t.caret == at(1, 2)
+    t = code("  x\n  a", 1, 3)
+    let _ = t.do(.Open(false))
+    t.types("b")
+    let _ = t.do(.Open(true))
+    t.types("c")
+    assert t.text() == "  x\n  b\n  c\n  a"
+}
+test "lines are doubled, dropped and joined" {
+    let t = code("a\nbb\nc", 1, 1)
+    assert t.do(.Twice(true)) && t.text() == "a\nbb\nbb\nc" && t.caret == at(2, 1)
+    assert t.do(.Twice(false)) && t.caret == at(2, 1)
+    assert t.do(.Drop) && t.do(.Drop) && t.text() == "a\nbb\nc" && t.caret == at(2, 1)
+    let _ = t.do(.To { place: at(0, 0), keep: false })
+    assert t.do(.Join) && t.text() == "a bb\nc" && t.caret == at(0, 1)
+}
+test "the lines that are chosen are counted as they are taken" {
+    let t = Text.new("a\nb\nc\nd")
+    assert t.count_rows() == 1
+    let _ = t.do(.To { place: at(2, 0), keep: true })
+    // Nothing of the third one is chosen.
+    assert t.count_rows() == 2
+    let _ = t.do(.Also(at(3, 0)))
+    assert t.count_rows() == 3 && t.do(.Drop) && t.text() == "c"
+}
+test "a line that was copied with nothing chosen goes in over the line" {
+    let t = code("a\n  b\nc", 1, 2)
+    assert t.copies_line() && t.copied() == ["  b\n"]
+    let _ = t.do(.To { place: at(2, 1), keep: false })
+    assert t.do(.PutRows("  b\n")) && t.text() == "a\n  b\n  b\nc" && t.caret == at(3, 1)
+    assert t.do(.Cut) && t.text() == "a\n  b\n  b"
+}
+test "what is chosen is pulled to another place, or copied there" {
+    let t = code("one two", 0, 0)
+    let _ = t.do(.To { place: at(0, 3), keep: true })
+    assert t.do(.Carry { to: at(0, 7), copy: false }) && t.text() == " twoone" && t.chosen() == "one"
+    assert t.do(.Carry { to: at(0, 0), copy: true }) && t.text() == "one twoone" && t.chosen() == "one" && t.caret.at == 3
+}
+test "a box is chosen over the lines that reach it" {
+    let t = Text.new("abcd\n\nabcd")
+    let _ = t.do(.Block { from: (0, 1), to: (2, 3) })
+    assert t.chosen() == "bc\nbc" && t.carets().len() == 2
+    t.types("x")
+    assert t.lines[0] == "axd" && t.lines[2] == "axd"
+}
+test "the carets go back to where they were" {
+    let t = Text.new("abc\nabc")
+    let _ = t.do(.To { place: at(0, 2), keep: false })
+    let _ = t.do(.Also(at(1, 2)))
+    let _ = t.do(.Before)
+    assert !t.is_many() && t.caret == at(0, 2)
+}
+test "what is around is chosen step by step, and back" {
+    let t = code("f(a.bc, [1])", 0, 5)
+    let all: Vec<str> = []
+    for _ in 0..3u64 {
+        let _ = t.do(.Wider(true))
+        all.push(t.chosen())
+    }
+    assert all[0] == "bc" && t.chosen().len() > all[1].len() && all[1].len() > 2
+    let _ = t.do(.Wider(false))
+    let _ = t.do(.Wider(false))
+    assert t.chosen() == "bc"
+}
+test "the caret goes to the other bracket, and both are shown" {
+    let t = code("f(a[1], \")\")", 0, 1)
+    assert t.couple(t.caret) == .Some((at(0, 1), at(0, 11)))
+    let _ = t.do(.Partner)
+    assert t.caret == at(0, 11)
+    assert t.couple(at(0, 0)).is_none()
+}
+test "a caret at the end of each line that is chosen" {
+    let t = Text.new("a\nbb\nccc")
+    let _ = t.do(.All)
+    let _ = t.do(.Ends)
+    t.types(";")
+    assert t.text() == "a;\nbb;\nccc;"
+}

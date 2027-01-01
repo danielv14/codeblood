@@ -1,0 +1,75 @@
+/// The bar along the top of the window: the repository, the way back and forward, and the field that opens the palette. Where nothing
+/// stands in it, it moves the window.
+namespace codeblood
+
+fn draw_top(mut v: ui.View<Msg>, look: Signs, s: State) {
+    let at = s.top_row()
+    let h = s.top_h()
+    v.col("top", ui.Box { w: px(s.w), h: px(h), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("in", ui.Box { h: px(h), align: .Center, style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
+            v.spacer("before", px(at.left), px(1.0))
+            let root = s.root()
+            let (name, st) = (if root.is_empty() { "No repository" } else { codeblood.patch.name_of(s.home(root)) }, type_of(s, 13.0, HALF, TEXT))
+            // A pull request that is read isn't checked out, so its branch would be taken for the one of the worktree.
+            let pull: Option<codeblood.github.Pull> = if s.here() is .Some(i) { if s.views[i].goal.is_remote() { s.views[i].pull.clone() } else { .None } } else { .None }
+            let tree = if pull is .Some(p) { if at.name < s.z(190.0) { "#${p.number}" } else { "Reading #${p.number}" } } else if s.trees.any({ t => t.root == s.project }) { s.branch(s.project) } else { "" }
+            // The name that is short leaves its room to the other.
+            let (long, tall) = (wide(mut v, name, st.font), wide(mut v, tree, st.font))
+            let name_w = std.f32.min(long, std.f32.max(at.name * 0.45, at.name - tall))
+            v.row("repo", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(2.0), align: .Center, pad: ui.Insets { left: s.z(INSET), top: 0.0, right: s.z(2.0), bottom: 0.0 }, style: v.style(ringed(s, ui.Style { radius: s.z(6.0), hover_bg: .Some(s.veil(0.18)) })) }) { v =>
+                v.on_click(.Finder(.Repos))
+                line(mut v, "t", name, px(name_w), st)
+                sign(mut v, look, s, "o", .Down, 16.0, 10.0, FAINT)
+            }
+            v.describe_label("Switch repository, now $name")
+            hinted(mut v, s, "Switch repository")
+            if !tree.is_empty() {
+                v.spacer("between", px(s.z(4.0)), px(1.0))
+                let open = if s.finder is .Some(f) { f.kind is .Heads } else { false }
+                v.row("branch", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(4.0), align: .Center, pad: ui.Insets { left: s.z(5.0), top: 0.0, right: s.z(2.0), bottom: 0.0 }, style: v.style(ringed(s, ui.Style { radius: s.z(6.0), bg: .Some(if open { s.veil(0.24) } else { clear() }), hover_bg: .Some(s.veil(0.18)) })) }) { v =>
+                    v.on_click(.Finder(.Heads))
+                    sign(mut v, look, s, "i", if pull.is_some() { .Pull } else { .Branch }, 14.0, 13.0, if pull.is_some() { ADDED } else { DIM })
+                    line(mut v, "t", tree, px(std.f32.min(tall, at.name - name_w)), type_of(s, 13.0, MEDIUM, DIM))
+                    sign(mut v, look, s, "o", .Down, 16.0, 10.0, FAINT)
+                }
+                v.describe_label("Switch branch, now $tree")
+                hinted(mut v, s, if pull is .Some(p) { "Switch branch  ·  You read ${p.branch} from GitHub. The worktree is still on ${s.branch(s.project)}" } else { "Switch branch" })
+            }
+            v.space()
+            // One click goes into the code, and another one out of it.
+            // An arrow that leads nowhere listens to nothing, so that Tab goes past it.
+            if !s.can_back() { sign(mut v, look, s, "back", .Before, WAY, 14.0, OUT) } else { icon(mut v, look, s, "back", .Before, "Back to where you were", .Back, 14.0, WAY, key("[")) }
+            if s.ahead.is_empty() { sign(mut v, look, s, "ahead", .After, WAY, 14.0, OUT) } else { icon(mut v, look, s, "ahead", .After, "Forward again", .Ahead, 14.0, WAY, key("]")) }
+            v.spacer("apart", px(s.z(WAY_GAP)), px(1.0))
+            let asks = "Search files and actions"
+            v.row("find", ui.Box { w: px(at.field_w), h: px(s.z(26.0)), gap: s.z(6.0), align: .Center, pad: insets(s.z(INSET)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.16)), hover_bg: .Some(s.veil(0.24)), border_w: 1.0, border: .Some(s.veil(0.22)), hover_border: .Some(s.veil(0.22)), pressed_border: .Some(s.ink(ACCENT)) }) }) { v =>
+                v.on_click(.Finder(.All))
+                sign(mut v, look, s, "i", .Search, 14.0, 13.0, FAINT)
+                line(mut v, "t", asks, .Fill, type_of(s, 13.0, REGULAR, DIM))
+            }
+            v.describe_label(asks)
+            hinted(mut v, s, "", key("P"))
+            draw_news(mut v, look, s, s.w - at.field_x - at.field_w)
+        }
+    }
+}
+/// What goes on, and what was written for Claude, after the field. In a narrow window only signs fit there.
+priv fn draw_news(mut v: ui.View<Msg>, look: Signs, s: State, room: f32) {
+    v.row("news", ui.Box { w: px(room), h: .Fill, gap: s.z(8.0), align: .Center, pad: insets(s.z(EDGE)), style: v.style(ui.Style { clip_children: true }) }) { v =>
+        v.space()
+        let roomy = room > s.z(300.0)
+        let busy = if s.posting { "Sending to GitHub" } else if s.busy.is_empty() { "" } else { s.busy[s.busy.len() - 1].clone() }
+        if !busy.is_empty() && roomy { line(mut v, "busy", busy, px(std.f32.min(wide(mut v, busy, font_of(s, 12.0)), room - s.z(190.0))), type_of(s, 12.0, REGULAR, ACCENT)) } else if !busy.is_empty() {
+            sign(mut v, look, s, "busy", .Clock, 14.0, 13.0, ACCENT)
+            hinted(mut v, s, busy)
+        }
+        // The way back to the list, from a file that was opened from it.
+        if s.refs_kept() is .Some(r) {
+            let words = "${r.at + 1} of ${count(r.all.len(), "reference")}"
+            if roomy && busy.is_empty() { tool(mut v, look, s, "refs", .Search, words, DIM, .RefsAgain) } else { icon(mut v, look, s, "refs", .Search, "Show the references to ${r.word.name}", .RefsAgain, 13.0) }
+            if roomy && busy.is_empty() { hinted(mut v, s, "Show the references to ${r.word.name} again") }
+        }
+        let n = if s.review_here() is .Some(i) { s.memory.notes(s.place(s.views[i].goal)).len() } else { 0 }
+        if n > 0 { if roomy { tool(mut v, look, s, "notes", .Copy, "Copy ${count(n, "note")} for Claude", ACCENT, .CopyNotes, key("⇧C")) } else { icon(mut v, look, s, "notes", .Copy, "Copy ${count(n, "note")} for Claude", .CopyNotes, 13.0, 24.0, key("⇧C"), ACCENT) } }
+    }
+}

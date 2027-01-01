@@ -1,0 +1,327 @@
+/// Moves that are only thought: what the graph would be if files and folders lay elsewhere, and what to tell an agent that is to put them there.
+namespace codeblood.graph
+
+/// A file or a folder gets another path. `from`: the one that it has when the moves before this one are made, and `to`: the whole new one.
+@derive(Eq, Show)
+pub struct Shift { pub from: str, pub to: str }
+
+/// What the moves do. `files`: how many get another path, and `imports`: how many links have ends that no longer lie the same way from each other.
+/// `better`: the links that went against the flow and don't any more, and `worse`: those that do now and didn't, both by their places in `Graph.links`.
+@derive(Eq, Show)
+pub struct MoveNews { pub files: u64 = 0, pub imports: u64 = 0, pub better: Vec<u64> = [], pub worse: Vec<u64> = [] }
+
+/// Whether it is what moves, or lies in it.
+priv fn is_at(path: str, what: str) -> bool { path == what || !what.is_empty() && is_in(path, what) }
+/// Where a path is after one move.
+pub fn carried(path: str, s: Shift) -> str { if is_at(path, s.from) { "${s.to}${path[s.from.len()..]}" } else { path.clone() } }
+/// And where what is there now was before it.
+priv fn carried_back(path: str, s: Shift) -> str { if is_at(path, s.to) { "${s.from}${path[s.to.len()..]}" } else { path.clone() } }
+priv fn carried_all(path: str, moves: Vec<Shift>) -> str {
+    let out = path.clone()
+    for s in moves { if is_at(out, s.from) { out = carried(out, s) } }
+    out
+}
+
+/// The graph as it would be. Files and links keep their places, so the files are no longer in the order of their paths. `slips` are counted
+/// anew, since the folder that a slip is told by may be another now.
+pub fn shifted(g: Graph, moves: Vec<Shift>) -> Graph {
+    let out = g.clone()
+    if moves.is_empty() { return out }
+    for f in mut out.files { f.path = carried_all(f.path, moves) }
+    out.slips = slips(out)
+    out
+}
+
+/// The move of `path` into the folder `dir`, where "" is the top, both as they are called after `moves`. None when it is there already, when `dir` is
+/// in it, or when something there has its name. A folder that isn't there yet is made by it.
+pub fn shift_to(g: Graph, moves: Vec<Shift>, path: str, dir: str) -> Option<Shift> {
+    if path.is_empty() || codeblood.patch.dir_of(path) == dir || is_at(dir, path) { return .None }
+    let to = in_dir(dir, codeblood.patch.name_of(path))
+    let known = false
+    for f in g.files {
+        let now = carried_all(f.path, moves)
+        // Nothing can lie in a file.
+        if is_at(now, to) || is_at(dir, now) { return .None }
+        if is_at(now, path) { known = true }
+    }
+    if known { .Some(Shift { from: path.clone(), to }) } else { .None }
+}
+
+/// The moves with one more that `shift_to` gave. What had been moved already is moved once, straight to where it is now, and not at all when that is where it began.
+/// Where the moves between leave no room for that, both stay.
+pub fn add_shift(moves: Vec<Shift>, one: Shift) -> Vec<Shift> {
+    let all = moves.clone()
+    if one.from == one.to { return all }
+    all.push(one.clone())
+    for back in 0..moves.len() {
+        let k = moves.len() - 1 - back
+        let at = moves[k].to.clone()
+        for j in k + 1..moves.len() { at = carried(at, moves[j]) }
+        if at != one.from { continue }
+        for early in [false, true] {
+            let less = folded(moves, k, one, early)
+            if is_same(all, less) { return less }
+        }
+    }
+    all
+}
+/// The moves where the one at `k` and `one`, which move the same thing, are made one: in the place of the last, or of the first when it is `early`.
+/// Those between are told by where the thing is meanwhile.
+priv fn folded(moves: Vec<Shift>, k: u64, one: Shift, early: bool) -> Vec<Shift> {
+    let out = [moves[i].clone() for i in 0..k]
+    let (was, now) = (moves[k].to.clone(), moves[k].from.clone())
+    if early {
+        let to = one.to.clone()
+        for i in k + 1..moves.len() { to = carried_back(to, moves[moves.len() + k - i]) }
+        if to != now { out.push(Shift { from: now, to: to.clone() }) }
+        now = to
+    }
+    for j in k + 1..moves.len() {
+        let other = Shift { from: was.clone(), to: now.clone() }
+        let s = Shift { from: carried(moves[j].from, other), to: carried(moves[j].to, other) }
+        was = carried(was, moves[j])
+        now = carried(now, s)
+        if s.from != s.to { out.push(s) }
+    }
+    if now != one.to { out.push(Shift { from: now, to: one.to.clone() }) }
+    out
+}
+/// Whether two lists of moves leave every file in the same place, whatever files there are, as long as nothing was in the way of the first list.
+/// Between the paths that the moves speak of nothing differs, so those, and something in each of them, answer for all.
+priv fn is_same(a: Vec<Shift>, b: Vec<Shift>) -> bool {
+    let ends = first_names(a)
+    first_names(b).for_each { p => let _ = ends.insert(p.clone()) }
+    for p in ends.items_view() { for q in [p.clone(), "$p/?"] {
+        let to = free_way(q, a) ?? continue
+        if free_way(q, b) != .Some(to) { return false }
+    } }
+    true
+}
+/// All that the paths in the moves can have been called before the first of them.
+priv fn first_names(moves: Vec<Shift>) -> std.Set<str> {
+    let out: std.Set<str> = std.Set.new()
+    for i in 0..moves.len() {
+        let s = moves[moves.len() - 1 - i]
+        for p in out.items_view().to_vec() { let _ = out.insert(carried_back(p, s)) }
+        let _ = out.insert(s.from.clone())
+        let _ = out.insert(s.to.clone())
+    }
+    out
+}
+/// Where a path ends up, or None when it lay where one of the moves puts something else.
+priv fn free_way(path: str, moves: Vec<Shift>) -> Option<str> {
+    let at = path.clone()
+    for s in moves { if is_at(at, s.from) { at = carried(at, s) } else if is_at(at, s.to) { return .None } }
+    .Some(at)
+}
+
+/// What the moves do to the graph as it is on disk. `orders` and `tests` as in `plan`, which judges the flow in the same way.
+pub fn moves_said(g: Graph, moves: Vec<Shift>, orders: Vec<Order>, tests: bool) -> MoveNews {
+    let out = MoveNews {}
+    let (was, now) = ([f.path.clone() for f in g.files], [carried_all(f.path, moves) for f in g.files])
+    // Only folders that something leaves or comes to can be layered in another way.
+    let near: std.Set<str> = std.Set.new()
+    for i in 0..was.len() {
+        if was[i] == now[i] { continue }
+        if !(g.files[i].stand is .Went) { out.files += 1 }
+        for path in [was[i].clone(), now[i].clone()] {
+            let dir = codeblood.patch.dir_of(path)
+            while near.insert(dir.clone()) && !dir.is_empty() { dir = codeblood.patch.dir_of(dir) }
+        }
+    }
+    if near.is_empty() { return out }
+    out.imports = bent(g, now).len()
+    let (before, after) = (uphill(g, was, near, orders, tests), uphill(g, now, near, orders, tests))
+    for i in 0..g.links.len() { if before[i] != after[i] { if before[i] { out.better.push(i) } else { out.worse.push(i) } } }
+    out
+}
+/// The links whose imports say something else when the files have the paths `now`.
+priv fn bent(g: Graph, now: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let homes: Map<str, Option<str>> = Map.new()
+    for i in 0..g.links.len() {
+        let l = g.links[i]
+        let (a, b) = (g.files[l.from].path.clone(), g.files[l.to].path.clone())
+        if l.stand is .Went || a == now[l.from] && b == now[l.to] { continue }
+        let other = match l.by {
+            .Way => std.path.relative(codeblood.patch.dir_of(a), b) != std.path.relative(codeblood.patch.dir_of(now[l.from]), now[l.to])
+            .Name => b != now[l.to]
+            // A package that moves as a whole is still called the same.
+            .Pack(n) => {
+                let home = b[..n].clone()
+                if !homes.contains(home) { homes.insert(home.clone(), moved_whole(g, now, home)) }
+                b != now[l.to] && (homes.lookup(home) ?? .None).is_none()
+            }
+            .Own => false
+        }
+        if other { out.push(i) }
+    }
+    out
+}
+/// Where a folder is, when all that is in it still lies in it as it did.
+priv fn moved_whole(g: Graph, now: Vec<str>, home: str) -> Option<str> {
+    let out: Option<str> = .None
+    for i in 0..now.len() {
+        if g.files[i].stand is .Went || !home.is_empty() && !is_in(g.files[i].path, home) { continue }
+        let rest = if home.is_empty() { "/${g.files[i].path}" } else { g.files[i].path[home.len()..].clone() }
+        let at = "/${now[i]}"
+        if !at.ends_with(rest) { return .None }
+        let to = at[..at.len() - rest.len()].clone()
+        if out is .Some(x) { if x != to { return .None } }
+        out = .Some(to)
+    }
+    out
+}
+/// For each link whether it goes against the flow, wherever in the graph that is.
+pub fn all_odd(g: Graph, orders: Vec<Order>, tests: bool) -> Vec<bool> {
+    let near: std.Set<str> = std.Set.new()
+    for f in g.files {
+        let dir = codeblood.patch.dir_of(f.path)
+        while near.insert(dir.clone()) && !dir.is_empty() { dir = codeblood.patch.dir_of(dir) }
+    }
+    uphill(g, [f.path.clone() for f in g.files], near, orders, tests)
+}
+/// For each link whether it goes against the flow in the folder where its ends part, as `plan` tells it with all folders open, when the files have these `paths`.
+/// Only the folders `near` are looked into. One with too many parts has no flow.
+priv fn uphill(g: Graph, paths: Vec<str>, near: std.Set<str>, orders: Vec<Order>, tests: bool) -> Vec<bool> {
+    let out = Vec.filled(g.links.len(), false)
+    let homes: Map<str, u64> = Map.new()
+    for dir in near.items_view() { homes.insert(dir.clone(), homes.len()) }
+    // The parts of each: the folders in it, and by its own path the files right in it.
+    let parts: Vec<Vec<str>> = [[] for _ in 0..homes.len()]
+    let (seen, loose): (std.Set<str>, std.Set<str>) = (std.Set.new(), std.Set.new())
+    for i in 0..paths.len() {
+        if !tests && g.files[i].is_test { continue }
+        let dir = codeblood.patch.dir_of(paths[i])
+        if loose.insert(dir.clone()) { if homes.lookup(dir) is .Some(k) { parts[k].push(dir.clone()) } }
+        while !dir.is_empty() && seen.insert(dir.clone()) {
+            let up = codeblood.patch.dir_of(dir)
+            if homes.lookup(up) is .Some(k) { parts[k].push(dir.clone()) }
+            dir = up
+        }
+    }
+    // Sorted, a folder's own path comes before all that is in it, so the files right in it are always the first part.
+    let place: Map<str, u64> = Map.new()
+    for k in 0..parts.len() {
+        parts[k].sort()
+        for i in 0..parts[k].len() { if parts[k][i] != near.items_view()[k] { place.insert(parts[k][i].clone(), i) } }
+    }
+    let ways: Vec<Vec<(u64, u64, u64)>> = [[] for _ in 0..homes.len()]
+    for i in 0..g.links.len() {
+        let l = g.links[i]
+        if l.stand is .Went || !tests && (g.files[l.from].is_test || g.files[l.to].is_test) { continue }
+        let top = shared(paths[l.from], paths[l.to])
+        let k = homes.lookup(top) ?? continue
+        let (a, b) = (part_at(paths[l.from], top, place), part_at(paths[l.to], top, place))
+        if a != b { ways[k].push((i, a, b)) }
+    }
+    for k in 0..parts.len() {
+        let n = parts[k].len()
+        if ways[k].is_empty() || n > PARTS_MOST { continue }
+        let w: Vec<u64> = Vec.filled(n * n, 0)
+        for (_, a, b) in ways[k] { w[a * n + b] += 1 }
+        let (_, high, _, _) = layered(w, parts[k], near.items_view()[k], orders)
+        for (i, a, b) in ways[k] { out[i] = high[a] > high[b] }
+    }
+    out
+}
+/// Which part of the folder `top` a file in it belongs to.
+priv fn part_at(path: str, top: str, place: Map<str, u64>) -> u64 {
+    let cut = path.find_from("/", if top.is_empty() { 0 } else { top.len() + 1 }) ?? return 0
+    place.lookup(path[..cut]) ?? 0
+}
+
+/// The moves as they look from the outside: what lies where on disk, and where it ends up, in any order. What lies in a folder goes with it, unless it has a line of its own.
+/// Such a line may also say that it stays.
+priv fn net_moves(g: Graph, moves: Vec<Shift>) -> Vec<Shift> {
+    let there: std.Set<str> = std.Set.new()
+    for f in g.files { if !(f.stand is .Went) {
+        let at = f.path.clone()
+        while !at.is_empty() && there.insert(at.clone()) { at = codeblood.patch.dir_of(at) }
+    } }
+    let ends: Map<str, str> = Map.new()
+    for j in 0..moves.len() {
+        let at = moves[j].from.clone()
+        for i in 0..j { at = carried_back(at, moves[j - 1 - i]) }
+        // A folder that only came to be through the moves before is told by what was put in it.
+        if there.contains(at) && !ends.contains(at) { ends.insert(at.clone(), carried_all(at, moves)) }
+    }
+    let out: Vec<Shift> = []
+    for from in ends.keys_view() {
+        let to = ends.lookup(from) ?? continue
+        let up = codeblood.patch.dir_of(from)
+        while !up.is_empty() && !ends.contains(up) { up = codeblood.patch.dir_of(up) }
+        let along = if ends.lookup(up) is .Some(x) { "$x${from[up.len()..]}" } else { from.clone() }
+        if to != along { out.push(Shift { from: from.clone(), to }) }
+    }
+    out
+}
+
+/// So many files with imports to change are named, and so many links of those that get better or worse.
+const BENT_TOLD: u64 = 30
+const FLOWS_TOLD: u64 = 20
+/// What an agent is told so that it makes the moves. `name`: what the repository is called, `g`: how it is on disk, and `news`: what `moves_said` told of them. "" when nothing moves.
+/// `more`: that the layers are told after it, and then the end, `end_text`.
+pub fn moves_text(name: str, g: Graph, moves: Vec<Shift>, news: MoveNews, more: bool = false) -> str {
+    let net = net_moves(g, moves)
+    if net.is_empty() { return "" }
+    let files: std.Set<str> = std.Set.new()
+    for f in g.files { if !(f.stand is .Went) { let _ = files.insert(f.path.clone()) } }
+    let out = "# Move code in `$name`\n\nMove these files and folders (${counted(news.files, "code file")} in all). Each line says where something is now and where it shall be when all is done, so their order means nothing. A folder takes along all that is in it, except what has a line of its own.\n\n"
+    for s in net {
+        let end = if files.contains(s.from) { "" } else { "/" }
+        out.push(if s.from == s.to { "- `${s.from}$end` stays where it is\n" } else { "- `${s.from}$end` → `${s.to}$end`\n" })
+    }
+    out.push("\nAll paths below are those from before the move.\n")
+    let links = bent(g, [carried_all(f.path, moves) for f in g.files])
+    if !links.is_empty() {
+        let many: Map<u64, u64> = Map.new()
+        for i in links { many.insert(g.links[i].from, (many.lookup(g.links[i].from) ?? 0) + 1) }
+        let rows = [(f, many.lookup(f) ?? 0) for f in many.keys_view()]
+        rows.sort_by { a, b => if a.1 == b.1 { std.Ord.cmp(g.files[a.0].path, g.files[b.0].path) } else { std.Ord.cmp(b.1, a.1) } }
+        out.push("\n## Imports to change\n\nAt least ${counted(links.len(), "import")} in ${counted(rows.len(), "file")}:\n\n")
+        let rest: u64 = 0
+        for k in 0..rows.len() { if k < BENT_TOLD { out.push("- `${g.files[rows[k].0].path}`: ${rows[k].1}\n") } else { rest += rows[k].1 } }
+        if rows.len() > BENT_TOLD { out.push("- and ${counted(rest, "import")} in ${counted(rows.len() - BENT_TOLD, "more file")}\n") }
+    }
+    if !news.better.is_empty() {
+        out.push("\n## What it is for\n\n${if news.better.len() == 1 { "This import goes" } else { "These ${news.better.len()} imports go" }} against the direction of the layers now, and won't after the move:\n\n")
+        tell_links(mut out, g, news.better)
+    }
+    if !news.worse.is_empty() {
+        out.push("\n## What it makes worse\n\n${if news.worse.len() == 1 { "This import" } else { "These ${news.worse.len()} imports" }} will go against the direction of the layers, and didn't before. ${if more { "Change those that are named under the layers below, leave the rest as they are, and say which when you are done" } else { "Leave ${if news.worse.len() == 1 { "it" } else { "them" }} so, and say it when you are done" }}:\n\n")
+        tell_links(mut out, g, news.worse)
+    }
+    if !more { out.push("\n## When it is done\n\nBehaviour must not change: only move, and update the imports and whatever else names the old paths, such as configuration, scripts and aliases. Then run the project's own checks.\n") }
+    out
+}
+/// What ends a message that tells of layers. `moved`: whether something is to be moved too.
+pub fn end_text(moved: bool) -> str { "\n## When it is done\n\nBehaviour must not change.${if moved { " Update the imports and whatever else names the old paths, such as configuration, scripts and aliases." } else { "" }} Then run the project's own checks.\n" }
+/// The heading of what an agent is told of the layers that a folder is to have.
+pub fn layers_head(at: str) -> str { "## Layers of ${if at.is_empty() { "the top folder" } else { "`$at`" }}" }
+/// The layers as the reader wants them in the folder of `orders[k]`, and which imports don't follow them yet. `g`: the graph after the moves, `odd`: which of its links go against the flow,
+/// and `alone`: whether nothing is to be moved.
+pub fn layers_text(name: str, g: Graph, orders: Vec<Order>, k: u64, odd: Vec<bool>, alone: bool) -> str {
+    let order = orders[k].clone()
+    let out = if alone { "# Layers in `$name`\n" } else { "" }
+    out.push("\n${layers_head(order.at)}\n\n${if alone { "" } else { "Paths here are those from after the move. " }}Each layer may use those after it, and not those before it:\n\n")
+    for r in 0..order.rows.len() { out.push("${r + 1}. ${std.text.join([part_said(p, order.at) for p in order.rows[r]], ", ")}\n") }
+    let all = commons(g, order.at, orders)
+    if !all.is_empty() { out.push("\n${std.text.join([part_said(p, order.at) for p in all], ", ")} ${if all.len() == 1 { "is in no layer: all may use it, and it" } else { "are in no layer: all may use them, and they" }} may use none of the layers.\n") }
+    let against = [i for i in 0..g.links.len() if odd[i] && shared(g.files[g.links[i].from].path, g.files[g.links[i].to].path) == order.at]
+    if against.is_empty() { out.push("\nAll imports follow that already. Keep it so.\n") } else {
+        out.push("\n${if against.len() == 1 { "This import goes" } else { "These ${against.len()} imports go" }} the other way. Change the code so that it follows the layers, without changing what it does:\n\n")
+        tell_links(mut out, g, against)
+    }
+    out
+}
+/// A folder of a level, or the files that lie right in the folder `at` that the level is of.
+priv fn part_said(p: str, at: str) -> str { if p != at { "`$p`" } else if at.is_empty() { "the files right in the top folder" } else { "the files right in `$at`" } }
+priv fn tell_links(mut out: str, g: Graph, links: Vec<u64>) {
+    for k in 0..std.num.min(links.len(), FLOWS_TOLD) {
+        let l = g.links[links[k]]
+        out.push("- `${g.files[l.from].path}:${l.line}` uses `${g.files[l.to].path}`\n")
+    }
+    if links.len() > FLOWS_TOLD { out.push("- and ${links.len() - FLOWS_TOLD} more\n") }
+}
+priv fn counted(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }

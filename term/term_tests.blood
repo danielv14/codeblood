@@ -1,0 +1,70 @@
+namespace codeblood.term
+
+priv fn wait_for(mut x: Terms, root: str, words: str) -> bool needs { pty.PtySys, std.os.Libc, std.sys.Clock } {
+    for k in 0..200 {
+        let _ = x.turn(root, k * 20_000_000)
+        if x.find(root) is .Some(i) { for r in 0..x.all[i].pane.term.rows() { if x.all[i].pane.term.row_text(r).contains(words) { return true } } }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    false
+}
+
+test "a shell starts in its folder, takes keys, and is gone when it ends" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = (try std.sys.Fs.resolve(t.path())).ok() ?? ""
+        let x = Terms.new()
+        defer x.close()
+        let f = Fit { cell: 8.0, row: 18.0, size: 13.0, face: 20, icons: 23 }
+        assert x.start(root, "/bin/sh", [("PS1", "ready ")], 1600.0, 400.0, f) == ""
+        assert x.fit(root, 1600.0, 400.0, f, true, 0)
+        assert !x.fit(root, 1600.0, 400.0, f, true, 0)
+        // Another theme is put on a terminal that is there.
+        let light = Fit { theme: .Latte, ..f }
+        assert x.fit(root, 1600.0, 400.0, light, true, 0) && x.all[0].pane.theme_kind() is .Light
+        assert !x.fit(root, 1600.0, 400.0, light, true, 0)
+        let _ = x.put(root, .Commit { text: "echo at-$$PWD", composed: true }, 0)
+        let _ = x.put(root, .Key(vt.KeyEvent { key: .Enter }), 0)
+        assert wait_for(mut x, root, "at-$root")
+        let _ = x.put(root, .Commit { text: "exit", composed: true }, 0)
+        let _ = x.put(root, .Key(vt.KeyEvent { key: .Enter }), 0)
+        let ended = false
+        for k in 0..200 {
+            let (_, w) = x.turn(root, 1_000_000_000)
+            if w.contains(.Ended(root.clone())) { ended = true }
+            if ended { break }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        assert ended && !x.has(root)
+        t.close()?
+    }
+}
+
+test "what cannot be started says so" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let x = Terms.new()
+        defer x.close()
+        assert x.start("/not/here", "/bin/sh", [], 400.0, 200.0, Fit { cell: 8.0, row: 18.0, size: 13.0, face: 20, icons: 23 }) != ""
+        assert x.is_empty()
+    }
+}
+
+test "what runs in the shells is found among all programs" {
+    let ps = "    1     0 ?        init\n  500     1 ?        /tmp/codeblood\n  600   500 pts/3    -zsh\n  601   600 pts/3    /usr/local/bin/bun\n  700   500 ?        git\n  701   700 ?        ssh\n  800   500 pts/4    git\n  801   800 pts/4    ssh\n  900   901 pts/9    vim\n"
+    assert running(ps, 500) == ["bun", "ssh"]
+    // Started from a terminal, its other children have that one.
+    assert running(ps.replace("500     1 ?    ", "500     1 pts/4"), 500) == ["bun"]
+}
+
+priv fn run(at: u64, end: u64, text: str, attrs: u16, pinned: bool) -> vt.CellRun { vt.CellRun { start_col: at, end_col: end, text: text.clone(), style: vt.Style { attrs, ..vt.Style.default() }, pinned } }
+
+test "icons get runs with a style of their own, in the same columns" {
+    let both = vt.ATTR_BOLD | vt.ATTR_ITALIC
+    let runs: Vec<vt.CellRun> = [run(0, 3, "on ", both, false), run(3, 8, "é\u{e0a0}\u{f0a0a}界", vt.ATTR_BOLD, true), run(8, 9, "➜", both, true), run(9, 12, " ok", 0, false)]
+    let want: Vec<vt.CellRun> = [run(0, 3, "on ", vt.ATTR_BOLD, false), run(3, 4, "é", vt.ATTR_BOLD, true), run(4, 6, "\u{e0a0}\u{f0a0a}", both, true), run(6, 8, "界", vt.ATTR_BOLD, true), run(8, 9, "➜", vt.ATTR_BOLD, true), run(9, 12, " ok", 0, false)]
+    mark_icons(mut runs, ui.tokens.WidthMethod.Unicode)
+    assert runs == want
+    // The toolkit gives it back for a row that hasn't changed.
+    mark_icons(mut runs, ui.tokens.WidthMethod.Unicode)
+    assert runs == want
+}

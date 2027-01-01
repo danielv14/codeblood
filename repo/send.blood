@@ -1,0 +1,134 @@
+/// Commits and sends. Unlike reading, this runs the hooks of the project, as `git` does in a terminal. Nothing here is ever
+/// forced, and nothing is sent to another branch than the one with the same name.
+namespace codeblood.repo
+
+/// A file that isn't committed as it is now. `sign`: one letter for what happened to it.
+@derive(Eq, Show)
+pub struct Pending { pub path: str, pub sign: str }
+
+@derive(Eq, Show)
+pub struct Standing {
+    /// "" when the worktree is on none.
+    pub branch: str
+    /// What the next commit takes, and what it leaves. A file that was changed again after it was staged is in both.
+    pub staged: Vec<Pending> = []
+    pub loose: Vec<Pending> = []
+    /// Changes when anything that is staged does.
+    pub sign: u64 = 0
+    /// Commits that the server doesn't have, and those that only the server has, as of the last fetch.
+    pub ahead: u64 = 0
+    pub behind: u64 = 0
+    /// The server has no branch of this name yet.
+    pub new: bool = false
+}
+
+/// How many files aren't committed as they are.
+pub fn Standing.files(n: Standing) -> u64 { n.loose.len() + [1u64 for p in n.staged if !n.loose.any({ q => q.path == p.path })].len() }
+
+/// How long the hooks of a project may take.
+const HOOKS_SECONDS: u64 = 600
+
+pub fn standing(root: str) -> Standing needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (staged, loose) = pending(root)
+    let out = Standing { branch: branch_of(root), staged, loose, sign: index_sign(root) }
+    if out.branch.is_empty() { return out }
+    let there = "refs/remotes/origin/${out.branch}"
+    out.new = git(root, ["rev-parse", "--verify", "--quiet", there.clone()]).is_none()
+    if out.new {
+        let main = main_branch(root)
+        out.ahead = std.num.parse_u64((git(root, ["rev-list", "--count", if main.is_empty() { "HEAD" } else { "$main..HEAD" }]) ?? "").trim()) ?? 0
+        return out
+    }
+    let n = (git(root, ["rev-list", "--left-right", "--count", "$there...HEAD"]) ?? "").trim().split("\t")
+    if n.len() == 2 {
+        out.behind = std.num.parse_u64(n[0]) ?? 0
+        out.ahead = std.num.parse_u64(n[1]) ?? 0
+    }
+    out
+}
+priv fn branch_of(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { (git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? "").trim() }
+/// What is staged, and what isn't. A file that was moved is two: the old one is gone, the new one is there.
+priv fn pending(root: str) -> (Vec<Pending>, Vec<Pending>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (staged, loose): (Vec<Pending>, Vec<Pending>) = ([], [])
+    for l in listed(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]) {
+        if l.len() < 4 { continue }
+        let (x, y, path) = (l[0..1].clone(), l[1..2].clone(), l[3..].clone())
+        if x == "U" || y == "U" || x == y && (x == "A" || x == "D") {
+            loose.push(Pending { path, sign: "U" })
+            continue
+        }
+        if x != " " && x != "?" { staged.push(Pending { path: path.clone(), sign: sign_of(x) }) }
+        if y != " " { loose.push(Pending { path, sign: sign_of(y) }) }
+    }
+    (in_order(staged), in_order(loose))
+}
+priv fn sign_of(x: str) -> str { if x == "?" || x == "A" { "A" } else if x == "D" { "D" } else { "M" } }
+priv fn in_order(all: Vec<Pending>) -> Vec<Pending> { [all[i].clone() for i in codeblood.tree.order([p.path.clone() for p in all])] }
+
+/// Stages these files as they are on the disk, or with `on` false takes them out of the index again. Those that nothing is to be
+/// done with any more are passed over. Answers what went wrong, or "".
+pub fn stage(root: str, paths: Vec<str>, on: bool) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (staged, loose) = pending(root)
+    let wanted = std.Set.new<str>()
+    for p in paths { let _ = wanted.insert(p.clone()) }
+    let chosen = [p.clone() for p in if on { loose } else { staged } if wanted.contains(p.path)]
+    if chosen.is_empty() { return "" }
+    // Staged it would count as solved.
+    if on { for p in chosen { if p.sign == "U" && has_marks(text(root, p.path) ?? "") { return "Solve the conflicts in ${codeblood.patch.name_of(p.path)} first." } } }
+    let args: Vec<str> = if on { ["--literal-pathspecs", "add", "--all"] } else { ["--literal-pathspecs", "reset", "--quiet"] }
+    args.append_move(["--pathspec-from-file=-", "--pathspec-file-nul"])
+    said(ask(root, args, codeblood.tools.How { input: std.text.join([p.path.clone() for p in chosen], "\0") }))
+}
+priv fn has_marks(text: str) -> bool { text.starts_with("<<<<<<< ") || text.contains("\n<<<<<<< ") }
+
+priv fn index_sign(root: str) -> u64 needs { std.sys.Process, std.sys.Env, std.sys.Fs } { std.hash.xxh64(std.bytes.of_str(git(root, ["diff", "--cached", "--raw", "--no-abbrev", "--no-renames", "-z", last_commit(root), "--"]) ?? ""), 0) }
+
+/// Commits what is staged. `sign`: of what the reader knows to be staged. An agent may have staged something else since.
+pub fn commit(root: str, sign: u64, words: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if words.trim().is_empty() { return "Write what was done first." }
+    let (staged, loose) = pending(root)
+    if loose.any({ p => p.sign == "U" }) { return "There are conflicts to solve first." }
+    if staged.is_empty() { return "Nothing is staged any more." }
+    if index_sign(root) != sign { return "What is staged has changed meanwhile. Look at it first." }
+    said(ask_with_hooks(root, ["commit", "--quiet", "--message", words.trim()], codeblood.tools.How { seconds: HOOKS_SECONDS }))
+}
+/// Stages these files and commits them, when nothing was staged by hand.
+pub fn commit_all(root: str, paths: Vec<str>, words: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (staged, loose) = pending(root)
+    // Staged they would count as solved, also those that leave no marks in the file.
+    if loose.any({ p => p.sign == "U" }) { return "There are conflicts to solve first." }
+    if !staged.is_empty() { return "Something was staged meanwhile. Look at it first." }
+    let why = stage(root, paths, true)
+    if why.is_empty() { why = commit(root, index_sign(root), words) }
+    // A hook may have said no. Left staged, what is put right after that wouldn't come along the next time.
+    if !why.is_empty() { let _ = stage(root, paths, false) }
+    why
+}
+
+/// Sends the branch to the one of the same name on the server.
+pub fn push(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let b = branch_of(root)
+    if b.is_empty() { return "This worktree is on no branch." }
+    let why = said(ask_with_hooks(root, ["push", "--quiet", "--set-upstream", "origin", "refs/heads/$b:refs/heads/$b"], codeblood.tools.How { seconds: HOOKS_SECONDS, english: true }))
+    if why.contains("[rejected]") { "The server has commits that aren't here. Pull first." } else { why }
+}
+
+/// Brings what the server has on this branch. Only when nothing has to be merged.
+pub fn pull(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let b = branch_of(root)
+    if b.is_empty() { return "This worktree is on no branch." }
+    let why = fetch(root)
+    if !why.is_empty() { return why }
+    let now = standing(root)
+    if now.behind > 0 && now.ahead > 0 { return "Both sides have new commits. Merge or rebase in a terminal, or ask Claude to." }
+    if now.behind == 0 { return "" }
+    said(ask_with_hooks(root, ["merge", "--quiet", "--ff-only", "refs/remotes/origin/$b"], codeblood.tools.How { seconds: HOOKS_SECONDS }))
+}
+
+priv fn said(a: codeblood.tools.Answer) -> str {
+    match a {
+        .Done(_) => ""
+        .Failed(why) => if why.is_empty() { "Git stopped without saying why. A hook may have." } else { plain(why) }
+        .Missing => "git isn't installed."
+    }
+}

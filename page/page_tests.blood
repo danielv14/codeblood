@@ -1,0 +1,103 @@
+namespace codeblood.page
+
+const DIFF: str = """
+diff --git a/a.ts b/a.ts
+--- a/a.ts
++++ b/a.ts
+@@ -5,4 +5,5 @@
+ same one
+-old one
+-old two
++new one
++new two
++new three is long
+ same two
+@@ -40,2 +41,2 @@
+ far
+-x
++y
+diff --git a/b.png b/b.png
+Binary files a/b.png and b/b.png differ
+"""
+
+priv fn told(p: Page) -> str {
+    let out = ""
+    for r in p.rows { out.push(match r.kind { .Gap => "_", .Head => "H", .Fold => "~", .Line => if r.a == codeblood.patch.NONE { "r" } else if r.b == codeblood.patch.NONE { "l" } else { "b" }, .Note => "N", .Said => "S", .Word => "W", .Room => "P", .Picture => "I", .Wrong => "X" }) }
+    out
+}
+priv fn note(line: u64, old: bool, words: str) -> codeblood.memory.Note { codeblood.memory.Note { path: "a.ts", line, old, code: "", words: words.clone() } }
+
+test "one below the other" {
+    let fs = codeblood.patch.parse(DIFF)
+    let p = build(fs, [false, false], [], Shape { split: false, cols: 80 })
+    assert told(p) == "HH~lllllll~lll_HHW" && p.heads == [0, 15]
+    // A line that is too long for the pane stays one row, and the page knows how far it goes. A note breaks.
+    let q = build(fs, [false, false], [note(8, false, "one two three")], Shape { split: false, cols: 10 })
+    assert told(q) == "HH~llllllNNNNNNl~lll_HHW" && q.wide == [17, 0]
+    assert told(build(fs, [true, true], [], Shape { split: false, cols: 80 })) == "HH_HH"
+    let q = build(fs, [false, false], [], Shape { split: false, cols: 80 }, [], [], [0, 3])
+    assert told(q) == "HH~lllllll~lll_HHIII" && q.next_change(fs, 12, true) == .Some(17)
+}
+
+test "beside each other" {
+    let fs = codeblood.patch.parse(DIFF)
+    let p = build(fs, [false, false], [note(6, true, "why")], Shape { split: true, cols: 80 })
+    assert told(p) == "HH~bbNNNNNbrb~bb_HHW"
+}
+
+test "from change to change" {
+    let fs = codeblood.patch.parse(DIFF)
+    let p = build(fs, [false, false], [], Shape { split: false, cols: 80 })
+    assert p.next_change(fs, 0, true) == .Some(4) && p.next_change(fs, 4, true) == .Some(12) && p.next_change(fs, 12, true).is_none()
+    assert p.next_change(fs, 12, false) == .Some(4) && p.next_change(fs, 6, false) == .Some(4) && p.next_change(fs, 4, false).is_none()
+}
+
+test "a place is found again on another page" {
+    let fs = codeblood.patch.parse(DIFF)
+    let p = build(fs, [false, false], [], Shape { split: false, cols: 80 })
+    let q = build(fs, [false, false], [note(5, false, "a note")], Shape { split: true, cols: 80 })
+    let a = p.anchor(fs, 7).unwrap_or(Anchor { path: "", old: false, line: 0, into: 0 })
+    assert a.line == 7 && !a.old
+    let at = q.find(fs, a).unwrap_or(0)
+    assert fs[0].lines[q.rows[at].b].text == "new two"
+    assert p.file_at(14) == 0 && p.file_at(15) == 1
+    assert p.find([], a).is_none()
+}
+
+test "room under a line moves all that comes after it" {
+    let fs = codeblood.patch.parse(DIFF)
+    let p = build(fs, [false, false], [], Shape { split: false, cols: 10 })
+    p.free(9, 2, 1)
+    assert told(p) == "HH~llllllPPl~lll_HHW" && p.heads == [0, 17] && p.room(1) == .Some(9)
+    // The place is found where it was.
+    assert p.rows[p.find(fs, Anchor { path: "a.ts", old: false, line: 9, into: 0 }).unwrap_or(0)].kind is .Line
+}
+
+test "what is said about the old side of a line that stayed stands under it" {
+    let fs = codeblood.patch.parse(DIFF)
+    // "same two" was line 8 and is line 9.
+    let said: Vec<codeblood.github.Thread> = [codeblood.github.Thread { id: "t", path: "a.ts", line: 8, old: true, says: [codeblood.github.Say { who: "ann", words: "Why?", at: "" }] }]
+    for split in [false, true] {
+        let p = build(fs, [false, false], [], Shape { split, cols: 40 }, said)
+        let at = p.find(fs, Anchor { path: "a.ts", old: true, line: 8, into: 0 }).unwrap_or(0)
+        assert p.rows[at].kind is .Line && fs[0].lines[p.rows[at].a].text == "same two"
+        assert p.rows[at + 1].kind is .Said
+    }
+}
+
+test "what somebody wrote is broken into rows that keep how their words look" {
+    let all = rows_told(codeblood.paper.read("Read **this one** now.\n\n- a\n- bb\n\n```\nlet x\n```"), 10)
+    assert [std.text.join([b.text.clone() for b in t.bits], "|") for t in all] == ["Read |this ", "one| now.", "", "a", "bb", "", "let x"]
+    assert all[0].bits[1].how.strong && all[3].mark == "•" && all[3].left == 3 && all[6].code
+}
+
+test "what is wrong with a line stands under it when there is no room behind it" {
+    let fs = codeblood.patch.parse(DIFF)
+    let wrong: Vec<Vec<Remark>> = [[Remark { line: 6, words: "Expected two and got one" }, Remark { line: 6, words: "more" }, Remark { line: 9, words: "Expected 2" }]]
+    assert told(build(fs, [false, false], [], Shape { split: false, cols: 80 }, [], [], [], wrong)) == "HH~lllllll~lll_HHW"
+    let p = build(fs, [false, false], [], Shape { split: false, cols: 20 }, [], [], [], wrong)
+    assert told(p) == "HH~llllXXlllX~lll_HHW"
+    assert p.next_change(fs, 0, true) == .Some(4) && p.next_change(fs, 4, true) == .Some(15)
+    let q = build(fs, [false, false], [], Shape { split: true, cols: 20 }, [], [], [], wrong)
+    assert told(q) == "HH~bbXXbrbX~bb_HHW" && q.rows[5].b == 1
+}

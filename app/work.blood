@@ -1,0 +1,281 @@
+/// The work behind the window: one `Job` in, and at most one `News` out. Whoever calls it waits.
+namespace codeblood
+
+/// Which thread does it. What one looks at right now goes before the rest, and nothing waits for the network or for a language
+/// server that starts. What goes to the disk goes there in order, and is done also when the window is closed.
+@derive(Copy, Eq, Show)
+pub enum Lane { Front, Disk, Back, Checks, Words, Net, Pull, Hub, Pictures, Web }
+
+pub fn Job.lane(j: Job) -> Lane {
+    match j {
+        // A push may take ten minutes with its hooks. A pull request can be read meanwhile.
+        .Read { pull, .. } => if pull == 0 { .Front } else { .Pull }
+        // The browser is only told, and one waits for it.
+        .Browse(_) => .Front
+        .Text { .. } | .Fill { .. } | .Names { .. } | .Grep { .. } | .Enter { .. } | .Standing { .. } => .Front
+        // Git lets only one at a time change the index.
+        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Switch { .. } | .DropTree { .. } => .Disk
+        .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
+        .Places { served, .. } => if served { .Words } else { .Front }
+        .About { .. } | .Hush { .. } => .Words
+        .Check { .. } | .Fix { .. } => .Checks
+        // What is said on GitHub doesn't wait for a fetch.
+        .Pulls { .. } | .Issues { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
+        .Branches { fetch, .. } | .Heads { fetch, .. } => if fetch { .Net } else { .Front }
+        .Send { .. } | .PullIn { .. } | .Choose | .Update => .Net
+        .Shifts { .. } => .Front
+        // Many large ones take their time, and what is said on GitHub shouldn't wait for them.
+        .Picture { place, .. } => if place is .Web(_) { .Web } else { .Pictures }
+        .Trees { .. } | .Chart { .. } | .Count(_) | .Commits { .. } => .Back
+    }
+}
+/// Whether `next`, which came later, makes `j` needless.
+pub fn Job.outdone(j: Job, next: Job) -> bool {
+    match j {
+        .Grep { .. } => next is .Grep { .. }
+        .About { .. } => next is .About { .. }
+        .Trees { root, .. } => if next is .Trees { root: r, .. } { r == root } else { false }
+        .Count(t) => if next is .Count(n) { n.root == t.root } else { false }
+        .Link { root } => if next is .Link { root: r } { r == root } else { false }
+        .Shifts { root, .. } => if next is .Shifts { root: r, .. } { r == root } else { false }
+        .Topic { root, number } => if next is .Topic { root: r, number: n } { r == root && n == number } else { false }
+        .Heads { root, fetch } => if next is .Heads { root: r, fetch: f } { r == root && f == fetch } else { false }
+        .Save { .. } => next is .Save { .. }
+        .SaveDesk(_) => next is .SaveDesk(_)
+        .SaveSize(_) => next is .SaveSize(_)
+        .SaveLook(_) => next is .SaveLook(_)
+        .Check { root, .. } => if next is .Check { root: r, .. } { r == root } else { false }
+        _ => false
+    }
+}
+
+/// `home`: a folder of our own. `servers`: those of the thread that asks about names.
+pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<News> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    match j {
+        .Read { root, base, known, pull } => {
+            let wrong = if pull == 0 { "" } else { codeblood.repo.fetch_pull(root, pull, if base is .Ref { onto, .. } { onto.clone() } else { "" }) }
+            let r = codeblood.repo.read(root, base, known) ?? return .Some(.Same { root: root.clone(), base: base.clone() })
+            // What was fetched before is better than nothing, as long as it is said.
+            if !wrong.is_empty() { r.problem = if r.files.is_empty() { wrong } else { "Not fetched, so there may be more. ${wrong.split("\n")[0]}" } }
+            r.order = codeblood.order.reading(r.files)
+            .Some(.Read(r))
+        }
+        .Trees { root, main } => {
+            let all = codeblood.repo.worktrees(root)
+            .Some(.Trees { root: root.clone(), all: if all.is_empty() && main != root { codeblood.repo.worktrees(main) } else { all } })
+        }
+        .Chart { root, base, known } => .Some(.Chart { root: root.clone(), base: base.clone(), graph: codeblood.graph.read(root, base, known) })
+        .Count(t) => .Some(.Counted(t.count()))
+        .Commits { root, words, page } => .Some(.Commits { root: root.clone(), words: words.clone(), page, all: codeblood.repo.commits(root, words, page) })
+        .Names { root } => .Some(.Names { root: root.clone(), all: codeblood.repo.names_and_folders(root) })
+        .Branches { root, fetch } => {
+            let problem = if fetch { codeblood.repo.fetch(root) } else { "" }
+            .Some(.Branches { root: root.clone(), all: codeblood.repo.branches(root), problem })
+        }
+        .Heads { root, fetch } => {
+            if fetch { let _ = codeblood.repo.fetch(root) }
+            .Some(.Heads { root: root.clone(), all: codeblood.repo.heads(root), loose: codeblood.repo.loose(root) })
+        }
+        .Hush { root, name, from } => {
+            servers.leave(root)
+            .Some(.Hushed { root: root.clone(), name: name.clone(), from: from.clone() })
+        }
+        .DropTree { home, root } => .Some(.Dropped { root: root.clone(), problem: codeblood.repo.drop_tree(home, root) })
+        .Switch { root, name, from } => .Some(.Switched { root: root.clone(), name: name.clone(), from: from.clone(), how: codeblood.repo.switch_to(root, name, from) })
+        .Pulls { root, after, closed } => .Some(.Pulls { root: root.clone(), after: after.clone(), page: codeblood.github.pulls(root, after, closed, now()), closed })
+        .Issues { root, after, closed } => .Some(.Issues { root: root.clone(), after: after.clone(), page: codeblood.github.issues(root, after, closed, now()), closed })
+        .Hunt { root, words } => {
+            let (pulls, issues) = codeblood.github.find(root, words, now())
+            .Some(.Hunt { root: root.clone(), words: words.clone(), pulls, issues })
+        }
+        .Topic { root, number } => .Some(.Topic { root: root.clone(), topic: codeblood.github.topic(root, number, now()) })
+        .Link { root } => if codeblood.github.pull_of(root) is .Some(n) { .Some(.Link { root: root.clone(), number: n }) } else { .None }
+        .Shifts { root, head, paths } => if codeblood.repo.shifts(root, head, paths) is .Some(all) { .Some(.Shifts { root: root.clone(), head: head.clone(), all }) } else { .None }
+        .Post { root, number, what } => {
+            let problem = codeblood.github.post(root, number, what)
+            .Some(.Posted { root: root.clone(), what: what.clone(), topic: if problem.is_empty() { .Some(codeblood.github.topic(root, number, now())) } else { .None }, problem })
+        }
+        .Text { root, at, path, asked } => {
+            let x: Option<codeblood.repo.OnDisk> = if at.is_empty() { codeblood.repo.on_disk(root, path) } else { .None }
+            .Some(if x is .Some(d) { .Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: .Some(d.text.clone()), exact: d.exact } } else { .Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: text_of(root, at, path), exact: true, gone: if at.is_empty() { codeblood.repo.is_missing(root, path) } else { !codeblood.repo.has(root, "$at:$path") }, large: at.is_empty() && codeblood.repo.is_large(root, path) } })
+        }
+        .Picture { place, known } => .Some(.Picture { place: place.clone(), got: codeblood.picture.fetch(place, known) })
+        .Fill { view, root, at, path, hunk, print } => .Some(.Fill { view, path: path.clone(), hunk, print, text: text_of(root, at, path) })
+        .Places { view, root, at, word, go, changed, served } => {
+            let lacks: str = ""
+            if served {
+                let made = servers.ask(root, word.path, word.line, word.col, .Made, changed)
+                if made is .Spots(first) { if !first.is_empty() {
+                    let found = first.clone()
+                    if !go { if servers.ask(root, word.path, word.line, word.col, .Used, []) is .Spots(uses) { for x in uses { if !found.any({ y => y.path == x.path && y.line == x.line }) { found.push(x.clone()) } } } }
+                    return .Some(.Places { view, word: word.clone(), all: codeblood.find.sorted(lined(root, found, first, word.name), word.path), go, served: true, lacks })
+                } }
+                if made is .Nobody(what) { lacks = what.clone() }
+            }
+            .Some(.Places { view, word: word.clone(), all: codeblood.find.places(root, at, word.name, word.path), go, served: false, lacks })
+        }
+        .About { root, word, changed } => {
+            let words: str = if servers.ask(root, word.path, word.line, word.col, .About, changed) is .Words(x) { x.clone() } else { "" }
+            .Some(.About { word: word.clone(), words })
+        }
+        .Grep { root, at, text, how } => .Some(.Grep { root: root.clone(), text: text.clone(), all: codeblood.find.lines_with(root, at, text, how.capitals, how.whole) })
+        .Standing { root, turns } => .Some(.Standing { root: root.clone(), turns, now: codeblood.repo.standing(root) })
+        .Stage { root, paths, on } => {
+            let problem = codeblood.repo.stage(root, paths, on)
+            .Some(.Staged { root: root.clone(), now: codeblood.repo.standing(root), problem })
+        }
+        .StageBlock { root, block, on } => {
+            let problem = codeblood.repo.stage_block(root, block, on)
+            .Some(.Staged { root: root.clone(), now: codeblood.repo.standing(root), problem })
+        }
+        .Undo { root, path } => {
+            let (all, problem) = codeblood.repo.undo(root, [path.clone()])
+            .Some(.Undone { root: root.clone(), path: path.clone(), all, problem })
+        }
+        .UndoBlock { root, base, block } => {
+            let (all, problem) = codeblood.repo.undo_block(root, base, block)
+            .Some(.Undone { root: root.clone(), path: block.path.clone(), all, problem })
+        }
+        .Solve { root, path, line, keep } => {
+            let (all, problem) = codeblood.repo.solve(root, path, line, keep)
+            .Some(.Solved { root: root.clone(), path: path.clone(), all, problem })
+        }
+        .Make { root, path, folder } => {
+            let problem = codeblood.repo.make(root, path, folder)
+            .Some(.Made { root: root.clone(), path: path.clone(), folder, ignored: problem.is_empty() && codeblood.repo.is_ignored(root, if folder { "$path/" } else { path.clone() }), problem })
+        }
+        .Rename { root, from, to } => .Some(.Renamed { root: root.clone(), from: from.clone(), to: to.clone(), problem: codeblood.repo.rename(root, from, to) })
+        .Trash { root, path } => .Some(.Trashed { root: root.clone(), path: path.clone(), problem: codeblood.repo.trash(root, path) })
+        .PutBack { root, all } => .Some(.PutBack { root: root.clone(), problem: codeblood.repo.put_back(root, all) })
+        .Send { root, paths, all, sign, words, push } => {
+            let problem = if paths.is_empty() { "" } else if all { codeblood.repo.commit_all(root, paths, words) } else { codeblood.repo.commit(root, sign, words) }
+            let committed = !paths.is_empty() && problem.is_empty()
+            if problem.is_empty() && push { problem = codeblood.repo.push(root) }
+            .Some(.Sent { root: root.clone(), committed, pushed: push && problem.is_empty(), problem })
+        }
+        .PullIn { root } => .Some(.PulledIn { root: root.clone(), problem: codeblood.repo.pull(root) })
+        .Submit { root, place, pull, tip, verdict, words, notes, files } => .Some(.Submitted { place: place.clone(), sent: notes.clone(), problem: codeblood.github.submit(root, pull, tip, verdict, words, notes, files) })
+        .Save { memory } => {
+            codeblood.own.keep(home, .Memory, memory)
+            .None
+        }
+        .SaveLook(x) => {
+            codeblood.own.keep(home, .Look, x)
+            .None
+        }
+        .SaveDesk(x) => {
+            codeblood.own.keep(home, .Desk, x)
+            .None
+        }
+        .SaveSize(x) => {
+            codeblood.own.keep(home, .Size, x)
+            .None
+        }
+        .Keep { place, root, base, path, was, print } => {
+            if codeblood.repo.text_as_read(root, base, path, was, print) is .Some(x) { codeblood.own.keep_as_read(home, codeblood.memory.slot(place, path), x) }
+            .None
+        }
+        .Since { place, root, at, paths } => {
+            let all: Vec<codeblood.patch.FileDiff> = []
+            for p in paths {
+                let old = codeblood.own.as_read(home, codeblood.memory.slot(place, p)) ?? continue
+                if codeblood.patch.between(p, old, text_of(root, at, p) ?? continue) is .Some(f) { all.push(f) }
+            }
+            .Some(.Since { place: place.clone(), all })
+        }
+        .Write { view, root, path, text, over } => {
+            let file = codeblood.repo.on_disk(root, path) ?? return .Some(.Written { view, print: over, problem: "The file is gone from the disk" })
+            if !file.exact { return .Some(.Written { view, print: over, problem: "The file on the disk isn't UTF-8, so it can't be replaced from here" }) }
+            if file.locked { return .Some(.Written { view, print: over, problem: "The file is read-only" }) }
+            let now = file.text.clone()
+            // An agent may have written there meanwhile. Whoever saves a second time has seen this.
+            if print_of(now) != over && now != text { return .Some(.Written { view, print: print_of(now), problem: "The file has changed on the disk. Save again to replace it" }) }
+            // It is replaced in one go, and keeps its rights.
+            let done = (try std.sys.Fs.write(std.path.join(root, path), std.bytes.of_str(text))).ok().is_some()
+            .Some(.Written { view, print: if done { print_of(text) } else { over }, problem: if done { "" } else { "The file can't be written" } })
+        }
+        .Check { root, paths, sign, rest, asked } => .Some(.Checked { root: root.clone(), sign, report: codeblood.checks.look(root, paths, home, rest, asked) })
+        .Fix { root, paths } => .Some(.Fixed(codeblood.checks.fix(root, paths)))
+        .Browse(what) => {
+            if what.starts_with("https://") || what.starts_with("http://") || what.starts_with("vscode://") { let _ = codeblood.tools.run(if std.os.macos() { "open" } else { "xdg-open" }, "/", [what.clone()], codeblood.tools.How { seconds: 10 }) }
+            .None
+        }
+        .Update => {
+            let (done, words) = codeblood.updates.update(codeblood.updates.app_of(std.sys.Process.self_path() ?? ""))
+            .Some(.Updated { done, words })
+        }
+        .Latest { asked } => {
+            let (all, problem) = codeblood.updates.releases()
+            .Some(.Latest { all, problem, asked })
+        }
+        .Enter { cwd, words } => .Some(entered(cwd, words))
+        .Choose => {
+            let how = codeblood.tools.How { seconds: 600 }
+            if !std.os.macos() && codeblood.tools.find("zenity").is_none() && codeblood.tools.find("kdialog").is_none() { return .Some(.Entered { goal: .None, problem: "No dialog for folders is installed here. Type codeblood in a Git repository instead" }) }
+            let said = (if std.os.macos() { codeblood.tools.run("osascript", "/", ["-l", "JavaScript", "-e", CHOOSE], how) } else if codeblood.tools.find("zenity").is_some() { codeblood.tools.run("zenity", "/", ["--file-selection", "--directory", "--title=Open a repository"], how) } else { codeblood.tools.run("kdialog", "/", ["--getexistingdirectory", home.clone()], how) }).text() ?? return .None
+            if said.trim().is_empty() { .None } else { .Some(entered(said.trim(), [])) }
+        }
+    }
+}
+
+/// The system's dialog. It comes from a program of its own, which has to ask for the keyboard.
+const CHOOSE: str = "ObjC.import('AppKit'); var a = $$.NSApplication.sharedApplication; a.setActivationPolicy(1); a.activateIgnoringOtherApps(true); var p = $$.NSOpenPanel.openPanel; p.canChooseFiles = false; p.canChooseDirectories = true; p.message = 'Open a repository'; p.level = 8; p.runModal == 1 ? p.URL.path.js : ''"
+
+/// Seconds since 1970.
+priv fn now() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000_000).to_u64() }
+
+priv fn entered(cwd: str, words: Vec<str>) -> News needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let what = if words.is_empty() { "." } else { words[0].clone() }
+    if words.len() > 1 && what == "pr" {
+        let n = std.num.parse_u64(words[1].replace("#", "")) ?? return .Entered { goal: .None, problem: "${words[1]} is not the number of a pull request" }
+        let (root, _) = codeblood.repo.root_of(cwd) ?? return .Entered { goal: .None, problem: "$cwd is not in a Git repository" }
+        return .Entered { goal: .Some(Goal { root, base: .Ref { name: codeblood.repo.pull_ref(n), onto: "" } }), problem: "" }
+    }
+    let full = if what.starts_with("/") { what.clone() } else { std.path.join(cwd, what) }
+    let (line, col) = (0u64, 0u64)
+    // `src/a.ts:12:5`, as compilers write it.
+    if !(std.sys.Fs.exists(full) ?? false) {
+        let parts = full.split(":")
+        if parts.len() > 1 && (std.sys.Fs.exists(parts[0]) ?? false) {
+            line = std.num.parse_u64(parts[1]) ?? 0
+            col = if parts.len() > 2 { std.num.parse_u64(parts[2]) ?? 0 } else { 0 }
+            full = parts[0].clone()
+        }
+    }
+    if words.len() > 1 && what == "issue" {
+        let n = std.num.parse_u64(words[1].replace("#", "")) ?? return .Entered { goal: .None, problem: "${words[1]} is not the number of an issue" }
+        let (root, _) = codeblood.repo.root_of(cwd) ?? return .Entered { goal: .None, problem: "$cwd is not in a Git repository" }
+        return .Entered { goal: .Some(Goal { root, path: "#$n", shown: true }), problem: "" }
+    }
+    if (try std.sys.Fs.stat(full)).ok() is .Some(x) {
+        let folder = x.kind is .Dir
+        let (root, way) = codeblood.repo.root_of(if folder { full.clone() } else { codeblood.patch.dir_of(full) }) ?? return .Entered { goal: .None, problem: "${codeblood.patch.name_of(std.path.normalize(full))} is not in a Git repository" }
+        return .Entered { goal: .Some(Goal { root, path: if folder { "" } else { "$way${codeblood.patch.name_of(full)}" }, line, col }), problem: "" }
+    }
+    for t in codeblood.repo.worktrees(cwd) { if t.name == what || codeblood.patch.name_of(t.root) == what { return .Entered { goal: .Some(Goal { root: t.root.clone() }), problem: "" } } }
+    .Entered { goal: .None, problem: "Nothing here is called ${if what == "." { cwd.clone() } else { what.clone() }}" }
+}
+
+fn text_of(root: str, at: str, path: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } { 
+    if at.is_empty() { return codeblood.repo.text(root, path) }
+    // What is said about a pull request can be read before its commits were ever fetched.
+    if !codeblood.repo.has(root, at) { if codeblood.repo.pull_number(at) is .Some(n) { let _ = codeblood.repo.fetch_pull(root, n, "") } }
+    codeblood.repo.text_at(root, at, path)
+}
+
+/// The places of a language server, with their lines. `first`: where it is made.
+priv fn lined(root: str, all: Vec<codeblood.talk.Spot>, first: Vec<codeblood.talk.Spot>, name: str) -> Vec<codeblood.find.Place> needs { std.sys.Fs } {
+    let out: Vec<codeblood.find.Place> = []
+    let path: str = ""
+    let lines: Vec<str> = []
+    for x in all {
+        if x.path != path {
+            path = x.path.clone()
+            lines = (codeblood.repo.text(root, path) ?? "").split("\n")
+        }
+        if x.line == 0 || x.line > lines.len() { continue }
+        let p = codeblood.find.place(path, x.line, lines[x.line - 1], name)
+        out.push(codeblood.find.Place { makes: first.any({ y => y.path == x.path && y.line == x.line }), ..p })
+    }
+    out
+}

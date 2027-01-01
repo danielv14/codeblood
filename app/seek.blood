@@ -1,0 +1,111 @@
+/// The search in what a pane shows: a field over the code, all hits lit, and a way from one to the next.
+namespace codeblood
+
+/// A place where the words stand. `line`: among the lines of the file `file` of the page.
+@derive(Copy, Eq, Show)
+pub struct Hit { pub file: u64, pub line: u64, pub at: u64 }
+/// `capitals`: they count, which they also do when there are any in the text. `whole`: only whole words.
+@derive(Copy, Eq)
+pub struct Match { pub capitals: bool = false, pub whole: bool = false }
+/// `at`: the hit that one is at, when there are any. `how`: what counts as the same.
+pub struct Seek { pub view: u64, pub text: str = "", pub hits: Vec<Hit> = [], pub at: u64 = 0, pub how: Match = Match {} }
+
+/// Where `text` stands in a line. Capitals count when there are any in it.
+pub fn seek_in(line: str, text: str, how: Match = Match {}) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if text.is_empty() { return out }
+    let all = if !how.capitals && std.text.ascii_lower_str(text) == text { std.text.ascii_lower_str(line) } else { line.clone() }
+    let i: u64 = 0
+    loop {
+        i = all.find_from(text, i) ?? return out
+        if !how.whole || !(i > 0 && is_part(all.byte(i - 1))) && !(i + text.len() < all.len() && is_part(all.byte(i + text.len()))) { out.push(i) }
+        i += text.len()
+    }
+}
+priv fn is_part(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c >= 128 }
+pub fn State.seek_in_view(s: State, v: View) -> Option<Seek> {
+    if s.seek is .Some(x) { if x.view == v.id { return .Some(x.clone()) } }
+    .None
+}
+
+/// Whether there is a search that can be seen. One stays with its tab when another comes in front of it.
+fn State.seeks(s: State) -> bool { if s.seek is .Some(x) { s.in_sight(x.view) } else { false } }
+fn State.begin_seek(mut s: State, mut c: ui.Cmds<Msg>) {
+    let i = s.here() ?? return
+    if s.hub_here() {
+        s.type_into(mut c)
+        return
+    }
+    if s.views[i].goal.shown { return }
+    let text = if s.seek is .Some(x) { x.text.clone() } else { "" }
+    if s.views[i].text is .Some(t) { if !t.chosen().is_empty() && !t.chosen().contains("\n") { text = t.chosen() } }
+    s.finder = .None
+    s.seek = .Some(Seek { view: s.views[i].id, how: s.match_ })
+    s.seek_for(text)
+    c.focus(seek_id(s.views[i].id))
+}
+/// Looks anew, and goes to the first one from where the reader is.
+fn State.seek_for(mut s: State, text: str) {
+    let x = std.mem.replace(mut s.seek, .None) ?? return
+    let view = x.view
+    x.text = text.clone()
+    s.seek = .Some(move x)
+    let i = s.view_at(view) ?? return
+    s.count_hits(i)
+    // Behind the header, or in a file from the line with the caret.
+    let top = (s.views[i].top / s.row()).to_u64() + 2
+    let from = s.views[i].page.anchor(s.views[i].list, top)
+    if s.views[i].text is .Some(t) { from = .Some(codeblood.page.Anchor { path: "", old: false, line: t.caret.line + 1, into: 0 }) }
+    let x = s.seek.clone() ?? return
+    if x.hits.is_empty() { return }
+    let file = s.views[i].page.file_at(top)
+    let first: u64 = 0
+    if from is .Some(a) { for k in 0..x.hits.len() {
+        let h = x.hits[k]
+        if h.file > file || (h.file == file && codeblood.page.place_of(s.views[i].list[file].lines[h.line]).1 >= a.line) {
+            first = k
+            break
+        }
+    } }
+    s.to_hit(i, first)
+}
+fn State.next_hit(mut s: State, ahead: bool) {
+    let x = s.seek.clone() ?? return
+    let i = s.view_at(x.view) ?? return
+    if x.hits.is_empty() { return }
+    s.to_hit(i, (x.at + (if ahead { 1 } else { x.hits.len() - 1 })) % x.hits.len())
+}
+/// The lines may be others than when they were looked through. The one that one is at stays as near as it can.
+fn State.count_hits(mut s: State, i: u64) {
+    let x = std.mem.replace(mut s.seek, .None) ?? return
+    if x.view == s.views[i].id {
+        let out: Vec<Hit> = []
+        let v = s.views[i]
+        for f in 0..v.list.len() {
+            if x.text.is_empty() || s.is_shut(v, v.list[f]) { continue }
+            for l in 0..v.list[f].lines.len() { for at in seek_in(v.list[f].lines[l].text, x.text, x.how) { out.push(Hit { file: f, line: l, at }) } }
+        }
+        x.at = std.num.min(x.at, std.num.max(out.len(), 1) - 1)
+        x.hits = move out
+    }
+    s.seek = .Some(move x)
+}
+priv fn State.to_hit(mut s: State, i: u64, k: u64) {
+    let x = std.mem.replace(mut s.seek, .None) ?? return
+    x.at = k
+    let (h, long) = (x.hits[k], x.text.len())
+    s.seek = .Some(move x)
+    if h.file >= s.views[i].list.len() || h.line >= s.views[i].list[h.file].lines.len() { return }
+    let (old, line) = codeblood.page.place_of(s.views[i].list[h.file].lines[h.line])
+    if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
+        // It is chosen, so that it can be written over.
+        let _ = t.do(.To { place: codeblood.edit.Place { line: line - 1, at: h.at }, keep: false })
+        let _ = t.do(.To { place: codeblood.edit.Place { line: line - 1, at: h.at + long }, keep: true })
+        s.views[i].text = .Some(move t)
+    }
+    let path = s.views[i].list[h.file].path.clone()
+    let row = s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path, old, line, into: 0 }) ?? return
+    let y = row.to_f32() * s.row()
+    s.slide_to(i, h.file, h.line, h.at, h.at + long)
+    if y < s.views[i].top + s.row() * 4.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
+}

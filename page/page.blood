@@ -1,0 +1,358 @@
+/// All files of a review as one long page of rows that are equally high, so that the row at any place is found by dividing.
+/// It knows how words under the code break, how two sides stand beside each other and where the next change is. It draws nothing.
+namespace codeblood.page
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// Air between two files.
+    Gap
+    /// The name of a file. It has two rows: `part` 0 and 1.
+    Head
+    /// Lines that the diff left out, before hunk `a`.
+    Fold
+    /// Line `a`, or side by side line `a` of the old and `b` of the new file. It is never broken: what doesn't fit is rolled to.
+    Line
+    /// Note `a`. `part` counts its rows: air, its head, those that its words were broken into, and two more for what can be
+    /// done with it. Side by side `b` is 1 when it belongs to the right, as for `Said`.
+    Note
+    /// Why a file has no lines.
+    Word
+    /// Kept free for the picture that the file is.
+    Picture
+    /// Row `a` of what others said about the line above.
+    Said
+    /// What a tool found wrong in line `a`, when the line leaves no room behind it. `part` counts the rows that the words
+    /// were broken into. Side by side `b` is 1: it belongs to the right.
+    Wrong
+    /// Kept free for something that lies there; `a` tells what.
+    Room
+}
+
+@derive(Copy, Eq, Show)
+pub struct Row { pub kind: Kind, pub file: u64, pub a: u64 = codeblood.patch.NONE, pub b: u64 = codeblood.patch.NONE, pub part: u64 = 0 }
+
+/// `cols`: how many letters a row has room for, on its side when they stand beside each other. Notes and comments break there.
+@derive(Copy, Eq, Show)
+pub struct Shape { pub split: bool, pub cols: u64 }
+
+/// Words about a line of a file.
+@derive(Eq, Show)
+pub struct Remark { pub line: u64, pub words: str }
+/// Whether words about a line stand behind it, or else under it. Long ones are cut, as long as most can be read.
+pub fn stand_behind(line: u64, words: u64, room: u64) -> bool { line + 3 + std.num.min(words, 40) <= room }
+
+/// What a row of a conversation is: its head, words, what can be done, air, or all of it closed to one row.
+@derive(Copy, Eq, Show)
+pub enum Part { Who, Words, Deeds, Air, Shut }
+@derive(Eq, Show)
+pub struct Said { pub thread: u64, pub part: Part, pub words: str = "", pub told: Told = Told {} }
+/// A row of words that know how they look. `left`: how many letters it stands in. `mark`: what stands before it.
+@derive(Eq, Show)
+pub struct Told { pub bits: Vec<codeblood.paper.Bit> = [], pub left: u64 = 0, pub mark: str = "", pub quote: bool = false, pub code: bool = false }
+
+pub struct Page {
+    pub rows: Vec<Row> = []
+    pub said: Vec<Said> = []
+    /// Where each file begins.
+    pub heads: Vec<u64> = []
+    /// How many columns the longest line of each file takes, 0 when none is shown.
+    pub wide: Vec<u64> = []
+}
+
+/// Under a line stand first what others said there, then the reader's own notes.
+struct Under { notes: Vec<codeblood.memory.Note>, threads: Vec<codeblood.github.Thread>, open: Vec<str>, wrong: Vec<Remark> = [] }
+/// `pictures`: how many rows each file takes as a picture, 0 for one that isn't shown as that.
+/// `shut`: the files of which only the name is shown. `open`: what is dealt with but shown in whole all the same.
+pub fn build(files: Vec<codeblood.patch.FileDiff>, shut: Vec<bool>, notes: Vec<codeblood.memory.Note>, shape: Shape, threads: Vec<codeblood.github.Thread> = [], open: Vec<str> = [], pictures: Vec<u64> = [], wrong: Vec<Vec<Remark>> = []) -> Page {
+    let p = Page {}
+    let under = Under { notes: notes.clone(), threads: threads.clone(), open: open.clone() }
+    let cols = std.num.max(shape.cols, 10)
+    for i in 0..files.len() {
+        if i > 0 { p.rows.push(Row { kind: .Gap, file: i }) }
+        p.heads.push(p.rows.len())
+        for part in 0..2u64 { p.rows.push(Row { kind: .Head, file: i, part }) }
+        p.wide.push(0)
+        if shut[i] { continue }
+        let f = files[i]
+        if i < pictures.len() && pictures[i] > 0 {
+            for part in 0..pictures[i] { p.rows.push(Row { kind: .Picture, file: i, part }) }
+            continue
+        }
+        for l in f.lines { p.wide[i] = std.num.max(p.wide[i], l.cols) }
+        if f.lines.is_empty() {
+            p.rows.push(Row { kind: .Word, file: i })
+            continue
+        }
+        let own: Vec<u64> = [n for n in 0..notes.len() if notes[n].path == f.path]
+        under.wrong = if i < wrong.len() { wrong[i].clone() } else { [] }
+        for h in 0..f.hunks.len() {
+            if f.hunks[h].hidden > 0 { p.rows.push(Row { kind: .Fold, file: i, a: h }) }
+            if shape.split { p.lay_beside(f, i, h, cols, under, own) } else { for l in f.hunks[h].from..f.hunks[h].to {
+                p.rows.push(Row { kind: .Line, file: i, a: l })
+                p.lay_notes(f, i, l, cols, under, own, false)
+            } }
+        }
+        if f.tail { p.rows.push(Row { kind: .Fold, file: i, a: f.hunks.len() }) }
+    }
+    p
+}
+
+/// Where the rows of a line begin, in bytes. `cols`: its width in letters, `room`: that of a row. A row ends behind a space or a
+/// sign that parts words, unless that leaves most of it empty.
+pub fn cuts(text: str, cols: u64, room: u64) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    if cols <= room { return out }
+    let (col, good, good_col, whole) = (0u64, 0u64, 0u64, 0u64)
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c & 0xc0 == 0x80 { continue }
+        if i > 0 && c != ' ' && parts_words(text.byte(i - 1)) {
+            good = i
+            good_col = col
+        }
+        // A tab takes more than one, and is as wide here as where nothing is cut.
+        let wide = codeblood.patch.step(c, whole)
+        whole += wide
+        if col + wide > room && i > 0 {
+            let (at, used) = if good_col * 3 > room { (good, good_col) } else { (i, col) }
+            out.push(at)
+            col -= used
+            good = at
+            good_col = 0
+        }
+        col += wide
+    }
+    out
+}
+priv fn parts_words(c: u8) -> bool { match c { ' ' | ',' | ';' | '(' | '[' | '{' | '/' | '|' | '&' | '=' | '-' | '.' => true, _ => false } }
+/// The bytes of a line that stand in its row `n`.
+pub fn part_of(text: str, cols: u64, room: u64, n: u64) -> (u64, u64) {
+    if cols <= room { return if n == 0 { (0, text.len()) } else { (text.len(), text.len()) } }
+    let all = cuts(text, cols, room)
+    if n >= all.len() { return (text.len(), text.len()) }
+    (all[n], if n + 1 < all.len() { all[n + 1] } else { text.len() })
+}
+
+/// The rows of a text with several lines: the line of each, and its bytes there.
+pub fn broken(lines: Vec<str>, room: u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    for i in 0..lines.len() {
+        let long = codeblood.patch.width(lines[i])
+        for k in 0..cuts(lines[i], long, room).len() {
+            let (a, z) = part_of(lines[i], long, room, k)
+            out.push((i, a, z))
+        }
+    }
+    out
+}
+
+/// The rows of a note before its words.
+pub const NOTE_TOP: u64 = 2
+priv fn Page.lay_notes(mut p: Page, f: codeblood.patch.FileDiff, file: u64, l: u64, cols: u64, under: Under, own: Vec<u64>, split: bool) {
+    let (old, line) = place_of(f.lines[l])
+    if !old { for w in under.wrong { if w.line == line {
+        if !stand_behind(f.lines[l].cols, codeblood.patch.width(w.words), cols) { for part in 0..broken([w.words.clone()], cols).len() { p.rows.push(Row { kind: .Wrong, file, a: l, b: if split { 1 } else { codeblood.patch.NONE }, part }) } }
+        break
+    } } }
+    for t in 0..under.threads.len() { if is_at(f.lines[l], under.threads[t].old, under.threads[t].line) && under.threads[t].path == f.path { p.lay_said(file, t, under.threads[t], cols, under.open.contains(under.threads[t].id), split && !old && !under.threads[t].old) } }
+    let notes = under.notes
+    for n in own {
+        // One that is being written in has its box there.
+        if notes[n].old == old && notes[n].line == line && !notes[n].words.is_empty() {
+            let high = broken(notes[n].words.split("\n"), cols).len() + NOTE_TOP + 2
+            for part in 0..high { p.rows.push(Row { kind: .Note, file, a: n, b: if split && !old { 1 } else { codeblood.patch.NONE }, part }) }
+        }
+    }
+}
+priv fn Page.lay_said(mut p: Page, file: u64, n: u64, t: codeblood.github.Thread, cols: u64, open: bool, right: bool) {
+    let all: Vec<Said> = []
+    if t.done && !open { all.push(Said { thread: n, part: .Shut, words: "Resolved  ·  ${if t.says.len() == 1 { "1 comment" } else { "${t.says.len()} comments" }} by ${t.says[0].who}${if t.says.len() > 1 { " and others" } else { "" }}" }) } else {
+        for s in t.says {
+            all.push(Said { thread: n, part: .Air })
+            all.push(Said { thread: n, part: .Who, words: "${s.who}  ${s.age}" })
+            for x in rows_told(codeblood.paper.read(codeblood.paper.plain(s.words)), cols) { all.push(Said { thread: n, part: .Words, told: x.clone() }) }
+        }
+        for part in [Part.Deeds, .Air] { all.push(Said { thread: n, part }) }
+    }
+    for x in all {
+        p.rows.push(Row { kind: .Said, file, a: p.said.len(), b: if right { 1 } else { codeblood.patch.NONE } })
+        p.said.push(x.clone())
+    }
+}
+/// The number that a note on this line goes by.
+pub fn place_of(l: codeblood.patch.Line) -> (bool, u64) { if l.kind is .Gone { (true, l.old) } else { (false, l.new) } }
+/// Whether what GitHub has about this side and number is about this line. A line that stayed has a number on the old side too.
+priv fn is_at(l: codeblood.patch.Line, old: bool, line: u64) -> bool { place_of(l) == (old, line) || (old && l.kind is .Same && l.old == line) }
+
+priv fn Page.lay_beside(mut p: Page, f: codeblood.patch.FileDiff, file: u64, h: u64, cols: u64, notes: Under, own: Vec<u64>) {
+    let (i, end) = (f.hunks[h].from, f.hunks[h].to)
+    while i < end {
+        if f.lines[i].kind is .Same {
+            p.rows.push(Row { kind: .Line, file, a: i, b: i })
+            p.lay_notes(f, file, i, cols, notes, own, true)
+            i += 1
+            continue
+        }
+        let a = i
+        while i < end && f.lines[i].kind is .Gone { i += 1 }
+        let b = i
+        while i < end && f.lines[i].kind is .Added { i += 1 }
+        for k in 0..std.num.max(b - a, i - b) {
+            let left = if a + k < b { a + k } else { codeblood.patch.NONE }
+            let right = if b + k < i { b + k } else { codeblood.patch.NONE }
+            p.rows.push(Row { kind: .Line, file, a: left, b: right })
+            for x in [left, right] { if x != codeblood.patch.NONE { p.lay_notes(f, file, x, cols, notes, own, true) } }
+        }
+    }
+}
+
+/// Words with looks of their own, broken into rows of `cols` letters.
+fn rows_told(parts: Vec<codeblood.paper.Part>, cols: u64) -> Vec<Told> {
+    let out: Vec<Told> = []
+    let item = false
+    for p in parts {
+        // Some air between two parts, but not between two points of a list.
+        let now = p.kind is .Item(_)
+        if !out.is_empty() && !(item && now) { out.push(Told {}) }
+        item = now
+        let quote = p.quote > 0
+        let left = p.depth * 3 + p.quote * 2
+        let room = std.num.max(cols - std.num.min(left, cols), 10)
+        match p.kind {
+            .Code(lines) => {
+                let all = [l.text.clone() for l in lines]
+                for (l, a, z) in broken(all, room) { out.push(Told { bits: [codeblood.paper.Bit { text: all[l][a..z].clone(), how: codeblood.paper.How {} }], left: left + 1, quote, code: true }) }
+            }
+            .Rule => {}
+            .Table { rows } => for r in rows {
+                let bits: Vec<codeblood.paper.Bit> = []
+                for c in 0..r.len() {
+                    if c > 0 { bits.push(codeblood.paper.Bit { text: "  ·  ", how: codeblood.paper.How {} }) }
+                    bits.append_cloned(r[c])
+                }
+                fill(mut out, bits, Told { left, quote }, room)
+            }
+            .Item(mark) => fill(mut out, p.bits, Told { left, quote, mark: mark.clone() }, room)
+            .Head(_) => fill(mut out, [codeblood.paper.Bit { how: codeblood.paper.How { strong: true, ..b.how }, ..b.clone() } for b in p.bits], Told { left, quote }, room)
+            _ => fill(mut out, p.bits, Told { left, quote }, room)
+        }
+    }
+    out
+}
+/// `like`: the first row. Those after it have no mark.
+priv fn fill(mut out: Vec<Told>, bits: Vec<codeblood.paper.Bit>, like: Told, room: u64) {
+    let now = Told { bits: [], ..like.clone() }
+    let used: u64 = 0
+    let next = Told { bits: [], mark: "", ..like.clone() }
+    for b in bits {
+        let words = b.text.replace("\n", " \n ").split(" ")
+        for k in 0..words.len() {
+            if words[k] == "\n" {
+                out.push(now)
+                now = next.clone()
+                used = 0
+                continue
+            }
+            let part = if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
+            if part.trim().is_empty() && used == 0 || part.is_empty() { continue }
+            let long = codeblood.patch.width(words[k])
+            if used > 0 && used + long > room {
+                out.push(now)
+                now = next.clone()
+                used = 0
+            }
+            // An address can be longer than a row.
+            while long > room {
+                let n = part.floor_char_boundary(room)
+                now.bits.push(codeblood.paper.Bit { text: part[..n].clone(), ..b.clone() })
+                out.push(now)
+                now = next.clone()
+                part = part[n..].clone()
+                long = codeblood.patch.width(part)
+            }
+            used += codeblood.patch.width(part)
+            let last = now.bits.len()
+            if last > 0 && now.bits[last - 1].how == b.how && now.bits[last - 1].link == b.link { now.bits[last - 1].text.push(part) } else { now.bits.push(codeblood.paper.Bit { text: part, picture: .None, ..b.clone() }) }
+        }
+    }
+    out.push(now)
+}
+
+/// Keeps `n` rows free from row `at` on, for `what`.
+pub fn Page.free(mut p: Page, at: u64, n: u64, what: u64) {
+    let file = p.file_at(std.num.max(at, 1) - 1)
+    let rest = [p.rows[i] for i in at..p.rows.len()]
+    p.rows.truncate(at)
+    for part in 0..n { p.rows.push(Row { kind: .Room, file, part, a: what }) }
+    p.rows.append_move(move rest)
+    for f in file + 1..p.heads.len() { p.heads[f] += n }
+}
+/// Where these rows begin.
+pub fn Page.room(p: Page, what: u64) -> Option<u64> { p.rows.find_index({ r => r.kind is .Room && r.a == what }) }
+
+/// The file that a row belongs to; the gap before a file belongs to the one above.
+pub fn Page.file_at(p: Page, row: u64) -> u64 {
+    if p.rows.is_empty() { return 0 }
+    let r = p.rows[std.num.min(row, p.rows.len() - 1)]
+    if r.kind is .Gap { r.file - 1 } else { r.file }
+}
+
+/// The first row of the next change after `row`, or of the one before it.
+pub fn Page.next_change(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64, down: bool) -> Option<u64> {
+    let i = row
+    loop {
+        if down {
+            i += 1
+            if i >= p.rows.len() { return .None }
+        } else {
+            if i == 0 { return .None }
+            i -= 1
+        }
+        if p.changes(files, i) && (i == 0 || !p.changes(files, i - 1)) { return .Some(i) }
+    }
+}
+priv fn Page.changes(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64) -> bool {
+    if row >= p.rows.len() { return false }
+    let r = p.rows[row]
+    if r.kind is .Note | .Said | .Wrong { return row > 0 && p.changes(files, row - 1) }
+    if r.kind is .Picture { return true }
+    if !(r.kind is .Line) { return false }
+    let l = if r.a != codeblood.patch.NONE { r.a } else { r.b }
+    !(files[r.file].lines[l].kind is .Same)
+}
+
+/// A place that is found again after the page was laid out anew, or read anew.
+@derive(Eq, Show)
+pub struct Anchor { pub path: str, pub old: bool, pub line: u64, pub into: u64 }
+
+pub fn Page.anchor(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64) -> Option<Anchor> {
+    if p.rows.is_empty() || files.is_empty() { return .None }
+    let at = std.num.min(row, p.rows.len() - 1)
+    let file = p.file_at(at)
+    // The nearest line above, within the file.
+    let i = at
+    while i > p.heads[file] {
+        if p.rows[i].kind is .Line {
+            let l = if p.rows[i].b != codeblood.patch.NONE { p.rows[i].b } else { p.rows[i].a }
+            let (old, line) = place_of(files[file].lines[l])
+            return .Some(Anchor { path: files[file].path.clone(), old, line, into: at - i })
+        }
+        i -= 1
+    }
+    .Some(Anchor { path: files[file].path.clone(), old: false, line: 0, into: at - p.heads[file] })
+}
+
+/// The row of a place, or the nearest one that is left. None when its file is gone from the page.
+pub fn Page.find(p: Page, files: Vec<codeblood.patch.FileDiff>, a: Anchor) -> Option<u64> {
+    for f in 0..files.len() { if files[f].path == a.path {
+        let end = if f + 1 < p.heads.len() { p.heads[f + 1] } else { p.rows.len() }
+        let best = p.heads[f]
+        if a.line > 0 { for i in p.heads[f]..end { if p.rows[i].kind is .Line { for l in [p.rows[i].a, p.rows[i].b] { if l != codeblood.patch.NONE {
+            let (old, line) = place_of(files[f].lines[l])
+            if old == a.old && line <= a.line { best = i }
+            if is_at(files[f].lines[l], a.old, a.line) { return .Some(std.num.min(i + a.into, end - 1)) }
+        } } } } }
+        return .Some(if a.line == 0 { std.num.min(best + a.into, end - 1) } else { best })
+    } }
+    .None
+}

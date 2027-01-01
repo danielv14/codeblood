@@ -1,0 +1,225 @@
+/// How the window is divided: panes beside and under each other, each with tabs. It knows numbers of tabs and not what is in them.
+///
+/// There is always at least one pane, and one of them has the keyboard. A pane whose last tab leaves goes away, unless it is
+/// the only one, and its neighbour takes the room.
+namespace codeblood.panes
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+priv fn Rect.has(r: Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+/// Where something is put: among the tabs, or in a new pane at a side.
+@derive(Copy, Eq, Show)
+pub enum Side { Middle, Left, Right, Up, Down }
+
+@derive(Eq, Show, std.Json)
+pub struct Pane { pub id: u64, pub tabs: Vec<u64>, pub at: u64 = 0 }
+/// The tab in front.
+pub fn Pane.shown(p: Pane) -> Option<u64> { if p.at < p.tabs.len() { .Some(p.tabs[p.at]) } else { .None } }
+
+/// The edge between two panes, which can be pulled: `Layout.pull` takes its `id`.
+@derive(Copy, Eq, Show)
+pub struct Edge { pub id: u64, pub down: bool, pub line: Rect, pub whole: Rect }
+
+@derive(Eq, Show, std.Json)
+priv enum Node {
+    Leaf(Pane)
+    /// Nodes `a` and `b`, beside or, when `down`, under each other. `a` has `share` of the room.
+    Pair { id: u64, down: bool, share: f32, a: u64, b: u64 }
+    Empty
+}
+
+/// The nodes refer to each other by their place in `nodes`; the first one is the whole window.
+@derive(Eq, Show, std.Json)
+pub struct Layout { priv nodes: Vec<Node>, priv next: u64, pub focus: u64 }
+
+/// Narrower than this no pane gets.
+pub const LEAST: f32 = 160.0
+
+pub fn Layout.new() -> Layout { Layout { nodes: [.Leaf(Pane { id: 1, tabs: [] })], next: 2, focus: 1 } }
+
+/// Whether it hangs together: one that comes from the disk could be anything.
+pub fn Layout.is_sound(l: Layout) -> bool {
+    let seen: Vec<u64> = []
+    let next: Vec<u64> = [0]
+    let focus = false
+    while (try next.pop()).ok() is .Some(n) {
+        if n >= l.nodes.len() || seen.contains(n) { return false }
+        seen.push(n)
+        match l.nodes[n] {
+            .Leaf(p) => if p.id == l.focus { focus = true }
+            .Pair { share, a, b, .. } => {
+                if !(share > 0.0 && share < 1.0) { return false }
+                next.push(a)
+                next.push(b)
+            }
+            .Empty => return false
+        }
+    }
+    focus
+}
+pub fn Layout.panes(l: Layout) -> Vec<Pane> {
+    let out: Vec<Pane> = []
+    for (p, _) in l.areas(Rect { w: 1.0, h: 1.0 }) { out.push(p.clone()) }
+    out
+}
+pub fn Layout.focused(l: Layout) -> Pane {
+    let all = l.panes()
+    for p in all { if p.id == l.focus { return p.clone() } }
+    all[0].clone()
+}
+/// The pane that has a tab.
+pub fn Layout.pane_of(l: Layout, tab: u64) -> Option<Pane> {
+    for p in l.panes() { if p.tabs.contains(tab) { return .Some(p.clone()) } }
+    .None
+}
+
+/// Every pane with its place, from left to right and from top to bottom.
+pub fn Layout.areas(l: Layout, whole: Rect) -> Vec<(Pane, Rect)> {
+    let (out, edges): (Vec<(Pane, Rect)>, Vec<Edge>) = ([], [])
+    l.walk(0, whole, mut out, mut edges)
+    out
+}
+pub fn Layout.edges(l: Layout, whole: Rect) -> Vec<Edge> {
+    let (out, edges): (Vec<(Pane, Rect)>, Vec<Edge>) = ([], [])
+    l.walk(0, whole, mut out, mut edges)
+    edges
+}
+priv fn Layout.walk(l: Layout, i: u64, r: Rect, mut out: Vec<(Pane, Rect)>, mut edges: Vec<Edge>) {
+    match l.nodes[i] {
+        .Leaf(p) => out.push((p.clone(), r))
+        .Pair { id, down, share, a, b } => {
+            let all = if down { r.h } else { r.w }
+            let first = std.f32.round(if all < LEAST * 2.0 { all * 0.5 } else { std.f32.clamp(all * share, LEAST, all - LEAST) })
+            if down {
+                l.walk(a, Rect { h: first, ..r }, mut out, mut edges)
+                l.walk(b, Rect { y: r.y + first, h: r.h - first, ..r }, mut out, mut edges)
+                edges.push(Edge { id, down, line: Rect { y: r.y + first, h: 1.0, ..r }, whole: r })
+            } else {
+                l.walk(a, Rect { w: first, ..r }, mut out, mut edges)
+                l.walk(b, Rect { x: r.x + first, w: r.w - first, ..r }, mut out, mut edges)
+                edges.push(Edge { id, down, line: Rect { x: r.x + first, w: 1.0, ..r }, whole: r })
+            }
+        }
+        .Empty => {}
+    }
+}
+
+/// Moves an edge to a place in the window.
+pub fn Layout.pull(mut l: Layout, whole: Rect, edge: u64, x: f32, y: f32) {
+    for e in l.edges(whole) { if e.id == edge {
+        let share = if e.down { (y - e.whole.y) / std.f32.max(e.whole.h, 1.0) } else { (x - e.whole.x) / std.f32.max(e.whole.w, 1.0) }
+        for i in 0..l.nodes.len() { if l.nodes[i] is .Pair { id, down, a, b, .. } { if id == edge { l.nodes[i] = .Pair { id, down, share: std.f32.clamp(share, 0.05, 0.95), a, b } } } }
+    } }
+}
+
+/// Brings a tab to the front and gives its pane the keyboard.
+pub fn Layout.show(mut l: Layout, tab: u64) {
+    let p = l.pane_of(tab) ?? return
+    let i = l.leaf(p.id) ?? return
+    for k in 0..p.tabs.len() { if p.tabs[k] == tab { l.nodes[i] = .Leaf(Pane { id: p.id, tabs: p.tabs.clone(), at: k }) } }
+    l.focus = p.id
+}
+
+/// Puts a tab, new or from elsewhere, in `pane`: among its tabs, before the `before`th or at the end, or at a side of it.
+pub fn Layout.put(mut l: Layout, tab: u64, pane: u64, side: Side, before: u64 = 0xffff_ffff) {
+    let to = l.leaf(pane) ?? return
+    let .Leaf(p) = l.nodes[to].clone() else { return }
+    // Nothing would come of it.
+    if p.tabs.len() == 1 && p.tabs[0] == tab { return }
+    if side is .Middle {
+        let tabs = [t for t in p.tabs if t != tab]
+        let i = std.num.min(before, p.tabs.len())
+        // Its own place among them doesn't count.
+        for k in 0..std.num.min(before, p.tabs.len()) { if p.tabs[k] == tab { i -= 1 } }
+        i = std.num.min(i, tabs.len())
+        if !p.tabs.contains(tab) { l.take_out(tab) }
+        let _ = (try tabs.insert(i, tab)).ok()
+        let at = l.leaf(pane) ?? return
+        l.nodes[at] = .Leaf(Pane { id: pane, tabs, at: i })
+        l.focus = pane
+        return
+    }
+    l.take_out(tab)
+    let at = l.leaf(pane) ?? return
+    let id = l.next
+    l.next += 2
+    let old = l.add(l.nodes[at].clone())
+    let new = l.add(.Leaf(Pane { id, tabs: [tab] }))
+    let first = side is .Left | .Up
+    l.nodes[at] = .Pair { id: id + 1, down: side is .Up | .Down, share: 0.5, a: if first { new } else { old }, b: if first { old } else { new } }
+    l.focus = id
+}
+
+/// Takes a tab away.
+pub fn Layout.close(mut l: Layout, tab: u64) { l.take_out(tab) }
+
+/// The next pane, round and round, gets the keyboard.
+pub fn Layout.next_pane(mut l: Layout, back: bool = false) {
+    let all = l.panes()
+    let n = all.len()
+    for i in 0..n { if all[i].id == l.focus {
+        l.focus = all[(i + (if back { n - 1 } else { 1 })) % n].id
+        return
+    } }
+}
+
+/// Where something let go at a place in the window would come to be: near an edge of a pane beside it, and else in it.
+pub fn Layout.drop_at(l: Layout, whole: Rect, x: f32, y: f32) -> Option<(u64, Side, Rect)> {
+    for (p, r) in l.areas(whole) {
+        if !r.has(x, y) { continue }
+        let (fx, fy) = ((x - r.x) / r.w, (y - r.y) / r.h)
+        let nearest = std.f32.min(std.f32.min(fx, 1.0 - fx), std.f32.min(fy, 1.0 - fy))
+        let side: Side = if nearest > 0.25 { .Middle } else if nearest == fx { .Left } else if nearest == 1.0 - fx { .Right } else if nearest == fy { .Up } else { .Down }
+        let at = match side {
+            .Middle => r
+            .Left => Rect { w: r.w * 0.5, ..r }
+            .Right => Rect { x: r.x + r.w * 0.5, w: r.w * 0.5, ..r }
+            .Up => Rect { h: r.h * 0.5, ..r }
+            .Down => Rect { y: r.y + r.h * 0.5, h: r.h * 0.5, ..r }
+        }
+        return .Some((p.id, side, at))
+    }
+    .None
+}
+
+priv fn Layout.leaf(l: Layout, pane: u64) -> Option<u64> {
+    for i in 0..l.nodes.len() { if l.nodes[i] is .Leaf(p) { if p.id == pane { return .Some(i) } } }
+    .None
+}
+priv fn Layout.add(mut l: Layout, move n: Node) -> u64 {
+    for i in 1..l.nodes.len() { if l.nodes[i] is .Empty {
+        l.nodes[i] = move n
+        return i
+    } }
+    l.nodes.push(move n)
+    l.nodes.len() - 1
+}
+priv fn Layout.take_out(mut l: Layout, tab: u64) {
+    for i in 0..l.nodes.len() {
+        let .Leaf(p) = l.nodes[i].clone() else { continue }
+        if !p.tabs.contains(tab) { continue }
+        let tabs: Vec<u64> = []
+        let at = p.at
+        for k in 0..p.tabs.len() { if p.tabs[k] == tab { if k < p.at { at -= 1 } } else { tabs.push(p.tabs[k]) } }
+        if tabs.is_empty() && i != 0 {
+            l.drop_leaf(i)
+            return
+        }
+        at = std.num.min(at, std.num.max(tabs.len(), 1) - 1)
+        l.nodes[i] = .Leaf(Pane { id: p.id, tabs, at })
+    }
+}
+/// The neighbour moves up into the place of the pair.
+priv fn Layout.drop_leaf(mut l: Layout, i: u64) {
+    let gone = if l.nodes[i] is .Leaf(p) { p.id } else { 0 }
+    for k in 0..l.nodes.len() { if l.nodes[k].clone() is .Pair { a, b, .. } { if a == i || b == i {
+        let other = if a == i { b } else { a }
+        l.nodes[k] = l.nodes[other].clone()
+        l.nodes[other] = .Empty
+        l.nodes[i] = .Empty
+        if l.focus == gone { l.focus = l.first_in(k) }
+        return
+    } } }
+}
+priv fn Layout.first_in(l: Layout, i: u64) -> u64 { match l.nodes[i] { .Leaf(p) => p.id, .Pair { a, .. } => l.first_in(a), .Empty => 1 } }

@@ -1,0 +1,908 @@
+/// A text that is being written in: its lines, the caret, what is chosen, and the way back. There can be several carets, and then
+/// each step is taken at all of them. Carets go, choose and write as in VS Code, which `edit_tests.blood` holds them to.
+///
+/// `do` takes one step after the other. The text comes out as it went in but for what was changed: the ends of its lines stay as
+/// they were, and so does whether the last one has any.
+namespace codeblood.edit
+
+/// A place between two letters. `line` from 0, `at` in bytes.
+@derive(Copy, Eq, Show)
+pub struct Place { pub line: u64 = 0, pub at: u64 = 0 }
+fn Place.before(a: Place, b: Place) -> bool { a.line < b.line || (a.line == b.line && a.at < b.at) }
+/// Whether it is between two others, or at one of them.
+fn Place.in_(p: Place, a: Place, z: Place) -> bool { !p.before(a) && !z.before(p) }
+fn in_order(a: Place, b: Place) -> Ordering { if a.before(b) { .Less } else if b.before(a) { .Greater } else { .Equal } }
+
+/// One of the places that are written at. `mark`: the other end of what is chosen there, the same when nothing is. `over`: how many
+/// columns further the caret wants to be when it goes up and down.
+@derive(Copy, Eq, Show)
+pub struct Caret { pub at: Place, pub mark: Place, over: i64 = 0 }
+pub fn Caret.span(c: Caret) -> (Place, Place) { if c.mark.before(c.at) { (c.mark, c.at) } else { (c.at, c.mark) } }
+fn Caret.is_open(c: Caret) -> bool { c.mark != c.at }
+fn only(p: Place) -> Caret { Caret { at: p, mark: p } }
+
+@derive(Copy, Eq, Show)
+pub enum Way { Left, Right, Up, Down, Home, Edge, End, Top, Bottom, WordLeft, WordRight }
+
+pub enum Step {
+    /// One letter or more from the keyboard. Brackets and quotes get their partner, or go round what is chosen.
+    Letter(str)
+    /// Pasted, in the place of what is chosen.
+    Put(str)
+    /// Lines that were copied as such, pasted over the one with the caret.
+    PutRows(str)
+    /// What was copied at as many carets, one for each.
+    PutEach(Vec<str>)
+    /// A new line, as far in as it should be.
+    Break
+    Back
+    BackWord
+    /// Back to the beginning of the line.
+    BackLine
+    Delete
+    DeleteWord
+    /// On to the end of the line.
+    DeleteLine
+    /// Takes away what is chosen, or else the line.
+    Cut
+    /// `keep`: what lies between is chosen.
+    Go { way: Way, keep: bool }
+    /// As many lines up or down.
+    Page { down: bool, rows: u64, keep: bool }
+    To { place: Place, keep: bool }
+    /// What was pressed is pulled there.
+    Pull(Place)
+    Word(Place)
+    Line(Place)
+    /// The word, or with `true` the line, at the caret that came last. The others stay.
+    Last(Place, bool)
+    All
+    /// All of the lines that are chosen or that a caret is in, and with each further step one more.
+    Rows
+    /// One more caret there. One that is there already goes away.
+    Also(Place)
+    /// One more over or under each of them.
+    Stack(bool)
+    /// A caret in each line from one place to another, with what lies between two columns chosen.
+    Block { from: (u64, u64), to: (u64, u64) }
+    /// A caret at the end of each line that is chosen.
+    Ends
+    /// Chooses the word at the caret, and then the next place with the same text as well.
+    Next
+    /// Every place with the text that is chosen, or with the word at the caret.
+    Every
+    /// Only the first caret is left, and then nothing is chosen.
+    One
+    /// Chooses what is around what is chosen, or with `false` goes back from there.
+    Wider(bool)
+    /// To the bracket that belongs to the one at the caret.
+    Partner
+    /// The carets go back to where they were.
+    Before
+    /// The tabulator, or with `false` out again: the line, or all that are chosen.
+    Shift(bool)
+    /// Makes comments of the lines that are chosen, or takes that away again.
+    Comment
+    /// The lines that are chosen change places with the one under or over them.
+    Move(bool)
+    /// The lines that are chosen stand there twice, with the lower or the upper ones chosen.
+    Twice(bool)
+    /// The lines go away.
+    Drop
+    /// A new line under this one, or over it, wherever in it the caret is.
+    Open(bool)
+    /// The next line comes up behind this one.
+    Join
+    /// What is chosen goes there, or with `true` is copied.
+    Carry { to: Place, copy: bool }
+    Undo
+    Redo
+}
+
+/// Whether only the code can show what it does, and not a field for words.
+pub fn Step.adds(s: Step) -> bool { s is .Also(_) | .Stack(_) | .Next | .Every | .Block { .. } | .Ends }
+
+/// `from`: where it stood when nothing of the same change was done yet.
+@derive(Eq)
+struct Part { from: Place, old: str, new: str }
+/// What goes back at once: one step at all carets after the other, each with its parts from the first to the last.
+struct Change { steps: Vec<Vec<Part>>, before: Vec<Caret>, after: Vec<Caret> }
+
+/// What the caret does when its change is done.
+@derive(Copy)
+enum Then {
+    /// It stands behind the last text that was put in.
+    Behind
+    /// What is chosen lies between these bytes of it.
+    Within(u64, u64)
+    /// It stays at the letters that it was at, or so many columns further.
+    Stays(u64)
+    /// The same, but it never stays before what is put in right there.
+    Moves
+    /// It stands where the text was, so many bytes in.
+    Column(u64)
+}
+/// What one caret does to the text.
+struct Deed {
+    edits: Vec<(Place, Place, str)>
+    then: Then = .Behind
+    /// The caret that `Stays` means, when it isn't the one that is there.
+    of: Option<Caret> = .None
+    /// The space that is put in goes away again when nothing is written after it.
+    airy: bool = false
+    /// The beginning of what is chosen doesn't go further in.
+    pin: bool = false
+    /// How many lines further down the beginning and the end come to stand, at the edge.
+    top: u64 = 0
+    low: u64 = 0
+}
+/// What kind of step came last. It tells what goes back together.
+@derive(Copy, Eq)
+enum Kind { Other, Left, Right, Letter, Space, Spaces }
+fn Kind.types(k: Kind) -> bool { k is .Letter | .Space | .Spaces }
+/// Whether the way back ends between two that are typed.
+fn Kind.ends(was: Kind, k: Kind) -> bool {
+    if was.types() && !k.types() { return true }
+    !(was is .Space || was == k || was is .Spaces && k is .Space)
+}
+/// A bracket or a quote that came by itself. `a` and `z` are around it and its partner.
+@derive(Copy)
+struct Closed { a: Place, at: Place, z: Place }
+
+/// Whether a step goes back together with the one before it, and with one after it of the same kind.
+@derive(Copy)
+struct Ties { before: bool = false, after: bool = false }
+
+/// No more carets than this, as in VS Code.
+priv const CARETS_MOST: u64 = 10_000
+/// How many places of the carets are kept to go back to.
+priv const BEFORE_MOST: u64 = 50
+
+pub struct Text {
+    pub lines: Vec<str>
+    pub caret: Place = Place {}
+    /// The other end of what is chosen; the same as the caret when nothing is.
+    pub mark: Place = Place {}
+    /// What is known of the language.
+    pub tongue: Tongue = Tongue {}
+    /// How a text that was chosen by hand is looked for elsewhere: whether capitals count, and whether it has to be a word of its own.
+    pub how: How = How {}
+    /// The other carets, in the order they came.
+    more: Vec<Caret> = []
+    over: i64 = 0
+    /// What two or three clicks chose, which grows by words, or by lines with `true`.
+    grip: Option<(Place, Place, bool)> = .None
+    /// The word at the caret was asked for and not chosen, so that it is looked for just so.
+    exact: bool = false
+    /// Whether the caret was put where it is, and not only came there by writing.
+    placed: bool = false
+    crlf: bool = false
+    tab: str = "  "
+    done: Vec<Change> = []
+    undone: Vec<Change> = []
+    /// How many changes there were when it was saved; none when that state can't be come back to.
+    saved: Option<u64> = .Some(0)
+    /// Whether the next step can go with the last one, on the way back.
+    going: bool = false
+    last: Kind = .Other
+    closed: Vec<Vec<Closed>> = []
+    /// Lines that only have the space that they got by themselves.
+    airy: Vec<u64> = []
+    trail: Vec<Vec<Caret>> = []
+    /// The carets were only now put back by that.
+    back_now: bool = false
+    /// What was chosen before more was, each time.
+    narrow: Vec<Vec<Caret>> = []
+}
+
+pub fn Text.new(s: str) -> Text {
+    // Where the ends are of both kinds they stay in the lines, so that each line keeps its own.
+    let crlf = s.contains("\r\n") && !s.replace("\r\n", "").contains("\n")
+    let lines = (if crlf { s.replace("\r\n", "\n") } else { s.clone() }).split("\n")
+    let tab = indent_of(lines)
+    Text { lines, crlf, tab }
+}
+/// The text of a file, which is written in the way of its language.
+pub fn Text.of(s: str, tongue: Tongue) -> Text {
+    let t = Text.new(s)
+    t.tongue = tongue.clone()
+    t
+}
+pub fn Text.text(t: Text) -> str { std.text.join(t.lines, if t.crlf { "\r\n" } else { "\n" }) }
+pub fn Text.changed(t: Text) -> bool { t.saved != .Some(t.done.len()) }
+/// The disk has a text from here now: this one, or one that was written on since.
+pub fn Text.is_saved(mut t: Text, this: bool) {
+    t.saved = if this { .Some(t.done.len()) } else { .None }
+    t.going = false
+}
+/// What is chosen, from its beginning to its end.
+pub fn Text.span(t: Text) -> (Place, Place) { if t.mark.before(t.caret) { (t.mark, t.caret) } else { (t.caret, t.mark) } }
+/// At several carets what each has, in the order of the text.
+pub fn Text.chosen(t: Text) -> str {
+    let all = [c for c in t.carets() if c.is_open()]
+    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+    std.text.join([t.between(c.span().0, c.span().1) for c in all], "\n")
+}
+/// What is copied at each caret, in the order of the text: what is chosen, or the line with its end when nothing is.
+pub fn Text.copied(t: Text) -> Vec<str> {
+    let out: Vec<str> = []
+    let was: Option<u64> = .None
+    for (c, _) in t.in_rows() {
+        let (a, z) = c.span()
+        if a != z { out.push(t.between(a, z)) } else if was != .Some(a.line) { out.push("${t.lines[a.line]}\n") }
+        was = .Some(a.line)
+    }
+    out
+}
+/// Whether that is the line of the only caret, which is pasted as a line.
+pub fn Text.copies_line(t: Text) -> bool { !t.is_many() && t.caret == t.mark }
+/// All carets, the first one first.
+pub fn Text.carets(t: Text) -> Vec<Caret> {
+    let out: Vec<Caret> = [Caret { at: t.caret, mark: t.mark, over: t.over }]
+    out.append_copy(t.more)
+    out
+}
+pub fn Text.is_many(t: Text) -> bool { !t.more.is_empty() }
+/// The caret that came last.
+pub fn Text.newest(t: Text) -> Place { if t.more.is_empty() { t.caret } else { t.more[t.more.len() - 1].at } }
+/// Whether a place is in what is chosen.
+pub fn Text.holds(t: Text, p: Place) -> bool { t.carets().any({ c => c.is_open() && p.in_(c.span().0, c.span().1) }) }
+/// What is shown wherever it stands: what is chosen within one line, or else the word at the caret.
+pub fn Text.sought(t: Text, how: How) -> Option<Sought> {
+    let (a, z) = t.span()
+    let all = t.carets()
+    if a == z {
+        if t.is_many() || !t.placed { return .None }
+        let (b, e) = name_in(t.lines[a.line], a.at)?
+        return .Some(Sought { text: t.lines[a.line][b..e].clone() })
+    }
+    if a.line != z.line || z.at - a.at > 200 { return .None }
+    let what = Sought { text: t.between(a, z), cased: t.exact || how.cased, whole: t.exact || how.words }
+    if is_blank(what.text) || !t.are_like(all, what) { .None } else { .Some(what) }
+}
+/// Whether all carets have this chosen.
+priv fn Text.are_like(t: Text, all: Vec<Caret>, what: Sought) -> bool {
+    let x = if what.cased { what.text.clone() } else { lower(what.text) }
+    all.all { c => {
+        let own = t.between(c.span().0, c.span().1)
+        c.is_open() && (if what.cased { own == x } else { lower(own) == x })
+    } }
+}
+fn Text.between(t: Text, a: Place, z: Place) -> str {
+    if a.line == z.line { return t.lines[a.line][a.at..z.at].clone() }
+    let out: Vec<str> = [t.lines[a.line][a.at..].clone()]
+    for i in a.line + 1..z.line { out.push(t.lines[i].clone()) }
+    out.push(t.lines[z.line][0..z.at].clone())
+    std.text.join(out, "\n")
+}
+
+/// Whether the text itself is another one now.
+pub fn Text.do(mut t: Text, move s: Step) -> bool {
+    let was = t.carets()
+    let n = t.done.len()
+    let other = t.take(move s)
+    if other { t.trail = [] } else if n == t.done.len() {
+        // A place to go back to, unless that is what was done.
+        if std.mem.replace(mut t.back_now, false) { return false }
+        let now = t.carets()
+        if now.len() != was.len() || [1u64 for k in 0..now.len() if now[k].at != was[k].at || now[k].mark != was[k].mark].len() > 0 {
+            t.trail.push(was)
+            if t.trail.len() > BEFORE_MOST { t.trail = t.trail.slice(1, t.trail.len()) }
+        }
+    }
+    other
+}
+priv fn Text.take(mut t: Text, move s: Step) -> bool {
+    let all = t.carets()
+    let (grip, exact) = (t.grip, t.exact)
+    match s {
+        .Letter(x) => {
+            let other = false
+            for c in letters_of(x) { if t.letter(c) { other = true } }
+            return other
+        }
+        .Break => return t.letter("\n")
+        .Put(x) => return t.put(x.replace("\r\n", "\n"))
+        .PutRows(x) => return t.put_rows(x.replace("\r\n", "\n"))
+        .PutEach(x) => return t.put_each(x)
+        .Back | .BackWord | .BackLine | .Delete | .DeleteWord | .DeleteLine => return t.erase(s)
+        .Cut => return t.cut()
+        .Shift(further) => return if further { t.tabs() } else { t.shift(false) }
+        .Comment => return t.comment()
+        .Move(down) => return t.move_rows(down)
+        .Twice(down) => return t.twice(down)
+        .Drop => return t.drop_rows()
+        .Open(under) => return t.open_row(under)
+        .Join => return t.join()
+        .Carry { to, copy } => return t.carry(t.held(to), copy)
+        .Undo => return t.turn(true)
+        .Redo => return t.turn(false)
+        _ => {}
+    }
+    // The rest only moves the carets.
+    t.going = false
+    t.placed = true
+    t.grip = .None
+    t.exact = false
+    let narrow = std.mem.replace(mut t.narrow, [])
+    match s {
+        .Go { way, keep } => {
+            t.set([t.gone(c, way, keep) for c in all])
+            if keep && !(way is .WordLeft | .WordRight) && grip.is_some() && all.len() == 1 { t.keep_grip(grip) }
+        }
+        .Page { down, rows, keep } => t.set([t.upright(c, down, rows, keep) for c in all])
+        .To { place, keep } => {
+            let p = t.held(place)
+            if keep { t.pull([all[0]], p, grip) } else { t.set([only(p)]) }
+        }
+        // The caret that came last is the one that is pulled.
+        .Pull(place) => t.pull(all, t.held(place), grip)
+        .Word(p) => {
+            let (a, z) = t.word_of(t.held(p))
+            t.set([Caret { at: z, mark: a }])
+            t.grip = .Some((a, z, false))
+        }
+        .Line(p) => {
+            let (a, z) = t.line_of(t.held(p).line)
+            t.set([Caret { at: z, mark: a }])
+            t.grip = .Some((a, z, true))
+        }
+        .Last(p, line) => {
+            let (a, z) = if line { t.line_of(t.held(p).line) } else { t.word_of(t.held(p)) }
+            all[all.len() - 1] = Caret { at: z, mark: a }
+            t.set(all)
+            t.grip = .Some((a, z, line))
+        }
+        .All => t.set([Caret { at: t.end(), mark: Place {} }])
+        .Rows => t.set([Caret { at: t.line_of(c.span().1.line).1, mark: Place { line: c.span().0.line, at: 0 } } for c in all])
+        .Also(place) => {
+            let p = t.held(place)
+            let there = all.find_index({ c => p.in_(c.span().0, c.span().1) })
+            if there is .Some(k) { if all.len() > 1 {
+                t.set([all[n] for n in 0..all.len() if n != k])
+                return false
+            } }
+            if all.len() < CARETS_MOST { all.push(only(p)) }
+            t.set(all)
+        }
+        .Stack(down) => {
+            let out: Vec<Caret> = []
+            for c in all {
+                out.push(c)
+                if out.len() >= CARETS_MOST { continue }
+                let (mark, _) = t.beside(c.mark, if c.is_open() { 0 } else { c.over }, down)
+                let (at, over) = t.beside(c.at, c.over, down)
+                out.push(Caret { at, mark, over })
+            }
+            t.set(out)
+        }
+        .Block { from, to } => t.block(from, to)
+        .Ends => {
+            let out: Vec<Caret> = []
+            for c in all {
+                let (a, z) = c.span()
+                if a == z || out.len() >= CARETS_MOST { continue }
+                for i in a.line..z.line { out.push(only(Place { line: i, at: t.lines[i].len() })) }
+                if z.at > 0 { out.push(only(z)) }
+            }
+            if !out.is_empty() { t.set(out) }
+        }
+        .Next => t.next(all, exact)
+        .Every => t.every(all, exact)
+        .One => t.set([if all.len() > 1 { all[0] } else { only(all[0].at) }])
+        .Wider(more) => if more {
+            narrow.push(all.clone())
+            t.set([t.wider(c) for c in all])
+            t.narrow = narrow
+        } else if (try narrow.pop()).ok() is .Some(x) {
+            t.set(x)
+            t.narrow = narrow
+        }
+        .Partner => t.set([only(t.partner_of(c.span().0)) for c in all])
+        .Before => if (try t.trail.pop()).ok() is .Some(x) {
+            t.set(x)
+            t.back_now = true
+        }
+        _ => {}
+    }
+    false
+}
+
+// Carets
+
+/// Where a caret comes to.
+fn Text.gone(t: Text, c: Caret, way: Way, keep: bool) -> Caret {
+    let (a, z) = c.span()
+    let open = c.is_open() && !keep
+    let to = match way {
+        .Left => if open { a } else { t.left(c.at) }
+        .Right => if open { z } else { t.right(c.at) }
+        .Up => return t.upright(c, false, 1, keep)
+        .Down => return t.upright(c, true, 1, keep)
+        .Home => {
+            // First to where the words begin, then to the edge.
+            let n = spaces_in(t.lines[c.at.line])
+            if n == t.lines[c.at.line].len() || c.at.at == n { n = 0 }
+            Place { line: c.at.line, at: n }
+        }
+        .Edge => Place { line: c.at.line, at: 0 }
+        .End => Place { line: c.at.line, at: t.lines[c.at.line].len() }
+        .Top => Place {}
+        .Bottom => t.end()
+        .WordLeft => t.word_left(c.at, t.is_many())
+        .WordRight => t.word_right(c.at)
+    }
+    Caret { at: to, mark: if keep { c.mark } else { to } }
+}
+/// Up or down by so many lines.
+priv fn Text.upright(t: Text, c: Caret, down: bool, rows: u64, keep: bool) -> Caret {
+    let (a, z) = c.span()
+    let from = if !c.is_open() || keep { c.at } else if down { z } else { a }
+    let (to, over) = t.vertical(from, c.over, down, rows, true)
+    Caret { at: to, mark: if keep { c.mark } else { to }, over }
+}
+/// `edge`: beyond the first and the last line it goes to the end of them.
+priv fn Text.vertical(t: Text, p: Place, over: i64, down: bool, rows: u64, edge: bool) -> (Place, i64) {
+    let want = codeblood.patch.width(t.lines[p.line][0..p.at].clone()).to_i64() + over
+    let last = t.lines.len() - 1
+    let at_edge = if down { p == t.end() } else { p == Place {} }
+    let to = if !down && p.line < rows { if edge { Place {} } else { Place { line: 0, at: std.num.min(p.at, t.lines[0].len()) } } }
+        else if down && p.line + rows > last { if edge { t.end() } else { Place { line: last, at: std.num.min(p.at, t.lines[last].len()) } } }
+        else {
+            let line = if down { p.line + rows } else { p.line - rows }
+            Place { line, at: near(t.lines[line], std.num.max(want, 0).to_u64()) }
+        }
+    (t.held(to), if at_edge { 0 } else { want - codeblood.patch.width(t.lines[to.line][0..to.at].clone()).to_i64() })
+}
+/// One line over or under, for a further caret.
+fn Text.beside(t: Text, p: Place, over: i64, down: bool) -> (Place, i64) { t.vertical(p, over, down, 1, false) }
+/// The byte whose left edge is nearest to a column.
+fn near(l: str, col: u64) -> u64 {
+    let (i, now) = (0u64, 0u64)
+    while i < l.len() {
+        let next = now + codeblood.patch.step(l.byte(i), now)
+        if next >= col && next > now {
+            if col <= now { return i }
+            let end = i + 1
+            while end < l.len() && !l.is_char_boundary(end) { end += 1 }
+            return if next - col < col - now { end } else { i }
+        }
+        now = next
+        i += 1
+    }
+    l.len()
+}
+priv fn Text.pull(mut t: Text, move all: Vec<Caret>, p: Place, grip: Option<(Place, Place, bool)>) {
+    let k = all.len() - 1
+    if grip is .Some((a, z, lines)) {
+        let unit = if lines { t.line_of(p.line) } else {
+            let (b, e) = word_to(t.lines[p.line], p.at)
+            (Place { line: p.line, at: b }, Place { line: p.line, at: e })
+        }
+        let (mark, at) = if lines { if p.line < a.line { (z, unit.0) } else { (a, if p.line > a.line { unit.1 } else { z }) } } else { stretch((a, z), unit, p) }
+        all[k] = Caret { at, mark }
+    } else { all[k] = Caret { at: p, mark: all[k].mark } }
+    t.set(all)
+    t.grip = grip
+}
+/// What was chosen by two clicks stays whole when the keys go on from there.
+priv fn Text.keep_grip(mut t: Text, grip: Option<(Place, Place, bool)>) {
+    let (a, z, _) = grip ?? return
+    t.mark = if a.before(t.caret) { a } else { z }
+    t.grip = grip
+}
+/// These are the carets now. Those that came to lie on each other are one, which keeps the place of the one that came first.
+priv fn Text.set(mut t: Text, move all: Vec<Caret>) {
+    if all.len() > 1 {
+        let order: Vec<u64> = [k for k in 0..all.len()]
+        order.sort_by { a, b => match in_order(all[a].span().0, all[b].span().0) { .Equal => match in_order(all[a].span().1, all[b].span().1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+        let gone: std.Set<u64> = std.Set.new()
+        let now = order[0]
+        let newest = all.len() - 1
+        for n in 1..order.len() {
+            let k = order[n]
+            let ((a, z), (b, e)) = (all[now].span(), all[k].span())
+            if !(b.before(z) || b == z && (a == z || b == e)) {
+                now = k
+                continue
+            }
+            let (stays, goes) = if k < now { (k, now) } else { (now, k) }
+            if all[stays].at != all[goes].at || all[stays].mark != all[goes].mark {
+                let end = if z.before(e) { e } else { z }
+                let like = if goes == newest { all[goes] } else { all[stays] }
+                all[stays] = if like.at.before(like.mark) { Caret { at: a, mark: end } } else { Caret { at: end, mark: a } }
+                if goes == newest { newest = stays }
+            }
+            let _ = gone.insert(goes)
+            now = stays
+        }
+        if gone.len() > 0 { all = [all[k] for k in 0..all.len() if !gone.contains(k)] }
+    }
+    t.caret = all[0].at
+    t.mark = all[0].mark
+    t.over = all[0].over
+    t.more = [all[k] for k in 1..all.len()]
+    // One that closed by itself is forgotten when the carets leave it.
+    if !t.closed.is_empty() {
+        all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+        t.closed.retain { x => x.len() >= all.len() && x.all({ c => c.a.line == c.z.line }) && [1u64 for k in 0..all.len() if !x[k].a.before(all[k].span().0) || !all[k].span().1.before(x[k].z)].is_empty() }
+    }
+}
+priv fn Text.block(mut t: Text, from: (u64, u64), to: (u64, u64)) {
+    let (first, last) = (std.num.min(from.0, t.lines.len() - 1), std.num.min(to.0, t.lines.len() - 1))
+    let rows: Vec<u64> = if first <= last { [i for i in first..=last] } else { [first - k for k in 0..=first - last] }
+    let out: Vec<Caret> = []
+    for i in rows {
+        let wide = codeblood.patch.width(t.lines[i])
+        // A line that doesn't reach into it has no part in it, unless nothing is chosen.
+        if out.len() >= CARETS_MOST || from.1 != to.1 && wide < std.num.min(from.1, to.1) { continue }
+        out.push(Caret { at: Place { line: i, at: near(t.lines[i], to.1) }, mark: Place { line: i, at: near(t.lines[i], from.1) } })
+    }
+    if out.is_empty() { out = [only(Place { line: last, at: t.lines[last].len() })] }
+    t.set(out)
+}
+
+/// What is looked for when a word at a caret isn't chosen yet, or else what is.
+fn Text.next(mut t: Text, move all: Vec<Caret>, exact: bool) {
+    let (a, z) = all[0].span()
+    if all.len() == 1 && a == z {
+        let (b, e) = name_in(t.lines[a.line], a.at) ?? return
+        t.set([Caret { at: Place { line: a.line, at: e }, mark: Place { line: a.line, at: b } }])
+        t.exact = true
+        return
+    }
+    let what = Sought { text: t.between(a, z), cased: exact || t.how.cased, whole: exact || t.how.words }
+    if !t.are_like(all, what) {
+        // First each has its own word.
+        for c in mut all { if !c.is_open() { if name_in(t.lines[c.at.line], c.at.at) is .Some((b, e)) { c = Caret { at: Place { line: c.at.line, at: e }, mark: Place { line: c.at.line, at: b } } } } }
+        t.set(all)
+        return
+    }
+    t.exact = exact
+    let found = t.spots(what)
+    if found.is_empty() || all.len() >= CARETS_MOST { return }
+    let from = all[all.len() - 1].span().1
+    let (b, e) = found[found.find_index({ p => !p.0.before(from) }) ?? 0]
+    all.push(Caret { at: e, mark: b })
+    t.set(all)
+}
+fn Text.every(mut t: Text, all: Vec<Caret>, exact: bool) {
+    let (a, z) = all[0].span()
+    let word = a == z
+    if word {
+        let (b, e) = name_in(t.lines[a.line], a.at) ?? return
+        a.at = b
+        z.at = e
+    }
+    let just = exact || word && all.len() == 1
+    let found = t.spots(Sought { text: t.between(a, z), cased: just || t.how.cased, whole: just || t.how.words })
+    if found.is_empty() { return }
+    let out = [Caret { at: p.1, mark: p.0 } for p in found]
+    // The one where it was asked for stays the first.
+    let own = all[0].span()
+    if found.find_index({ p => !p.1.before(own.0) && !own.1.before(p.0) }) is .Some(k) {
+        let c = out[k]
+        out[k] = out[0]
+        out[0] = c
+    }
+    if out.len() > CARETS_MOST { out = [out[k] for k in 0..CARETS_MOST] }
+    t.set(out)
+    t.exact = just
+}
+
+/// A place that is in the text, and not in the middle of a letter.
+fn Text.held(t: Text, p: Place) -> Place {
+    if p.line >= t.lines.len() { return t.end() }
+    Place { line: p.line, at: t.lines[p.line].floor_char_boundary(std.num.min(p.at, t.lines[p.line].len())) }
+}
+fn Text.end(t: Text) -> Place { Place { line: t.lines.len() - 1, at: t.lines[t.lines.len() - 1].len() } }
+priv fn Text.word_of(t: Text, p: Place) -> (Place, Place) {
+    let (a, z) = word_in(t.lines[p.line], p.at)
+    (Place { line: p.line, at: a }, Place { line: p.line, at: z })
+}
+/// A line with its end.
+fn Text.line_of(t: Text, line: u64) -> (Place, Place) { (Place { line, at: 0 }, if line + 1 < t.lines.len() { Place { line: line + 1, at: 0 } } else { t.end() }) }
+fn Text.left(t: Text, p: Place) -> Place { if p.at > 0 { Place { line: p.line, at: t.lines[p.line].floor_char_boundary(p.at - 1) } } else if p.line > 0 { Place { line: p.line - 1, at: t.lines[p.line - 1].len() } } else { p } }
+fn Text.right(t: Text, p: Place) -> Place {
+    let l = t.lines[p.line]
+    if p.at >= l.len() { return if p.line + 1 < t.lines.len() { Place { line: p.line + 1, at: 0 } } else { p } }
+    let at = p.at + 1
+    while at < l.len() && l.byte(at) & 0xc0 == 0x80 { at += 1 }
+    Place { line: p.line, at }
+}
+/// To the beginning of a word. A single sign between two words, as the dot in `a.b`, is gone past with the word. Several carets
+/// don't do that, or they would come to stand at different ones.
+priv fn Text.word_left(t: Text, p: Place, many: bool) -> Place {
+    let from = if p.at == 0 { t.left(p) } else { p }
+    let l = t.lines[from.line]
+    let r = run_before(l, from.at)
+    if r is .Some(x) { if !many && x.signs && x.z - x.a == 1 && x.beside == 1 { r = run_before(l, x.a) } }
+    Place { line: from.line, at: if r is .Some(x) { x.a } else { 0 } }
+}
+/// To the end of one.
+priv fn Text.word_right(t: Text, p: Place) -> Place {
+    let from = if p.at >= t.lines[p.line].len() { t.right(p) } else { p }
+    let l = t.lines[from.line]
+    let r = run_after(l, from.at)
+    if r is .Some(x) { if x.signs && x.z - x.a == 1 && x.beside == 1 { r = run_after(l, x.z) } }
+    Place { line: from.line, at: if r is .Some(x) { x.z } else { l.len() } }
+}
+
+/// The bracket that belongs to the one behind a place or before it. Answers both, the first one first.
+pub fn Text.couple(t: Text, p: Place) -> Option<(Place, Place)> {
+    if !t.tongue.code || p.line >= t.lines.len() { return .None }
+    for at in [p.at, if p.at > 0 { p.at - 1 } else { t.lines[p.line].len() }] {
+        let q = Place { line: p.line, at }
+        let c = t.byte(q)
+        if !is_bracket(c) || stuff_of(t.tongue, t.lines[p.line])[at] != 0 { continue }
+        if t.matching(q) is .Some(m) { return .Some(if q.before(m) { (q, m) } else { (m, q) }) }
+    }
+    .None
+}
+/// How many lines are looked through for it. It is drawn each time the window is.
+priv const COUPLE_MOST: u64 = 3000
+priv fn Text.matching(t: Text, p: Place) -> Option<Place> { t.seek(p, t.byte(p)) }
+/// What belongs to such a bracket at a place, which needn't be there yet.
+fn Text.seek(t: Text, p: Place, c: u8) -> Option<Place> {
+    let ahead = opens(c)
+    let other = if ahead { closer(c).byte(0) } else { closes(c) }
+    let (deep, line) = (1u64, p.line)
+    for _ in 0..COUPLE_MOST {
+        let l = t.lines[line]
+        let some = for k in 0..l.len() { if l.byte(k) == c || l.byte(k) == other { break true } } else { false }
+        if some {
+            let what = stuff_of(t.tongue, l)
+            for n in 0..l.len() {
+                let k = if ahead { n } else { l.len() - 1 - n }
+                if what[k] != 0 || line == p.line && (if ahead { k <= p.at } else { k >= p.at }) { continue }
+                if l.byte(k) == c { deep += 1 } else if l.byte(k) == other {
+                    deep -= 1
+                    if deep == 0 { return .Some(Place { line, at: k }) }
+                }
+            }
+        }
+        if if ahead { line + 1 >= t.lines.len() } else { line == 0 } { return .None }
+        if ahead { line += 1 } else { line -= 1 }
+    }
+    .None
+}
+/// From a bracket to its partner, or else to the end of what the place is in.
+priv fn Text.partner_of(t: Text, p: Place) -> Place {
+    if t.couple(p) is .Some((a, z)) { return if p.line == z.line && (p.at == z.at || p.at == z.at + 1) { a } else { z } }
+    let (all, _) = t.pairs()
+    let best: Option<Place> = .None
+    for x in all { if x.close is .Some(z) { if x.open.before(p) && !z.before(p) { best = .Some(z) } } }
+    if best is .Some(z) { return z }
+    for x in all { if !x.open.before(p) { return x.open } }
+    p
+}
+/// What is around what is chosen: the word, what stands in the brackets, the brackets too, the lines, and at last all.
+priv fn Text.wider(t: Text, c: Caret) -> Caret {
+    let (a, z) = c.span()
+    let all: Vec<(Place, Place)> = []
+    let l = t.lines[a.line]
+    if a.line == z.line { if name_in(l, a.at) is .Some((b, e)) {
+        let (s, n) = part_of(l, a.at, b, e)
+        all.push((Place { line: a.line, at: s }, Place { line: a.line, at: n }))
+        all.push((Place { line: a.line, at: b }, Place { line: a.line, at: e }))
+    } }
+    let what = stuff_of(t.tongue, l)
+    if a.line == z.line && t.tongue.code && a.at < l.len() && a.at > 0 && what[a.at - 1] == 1 {
+        let (b, e) = (a.at - 1, a.at - 1)
+        while b > 0 && what[b - 1] == 1 { b -= 1 }
+        while e + 1 < l.len() && what[e + 1] == 1 { e += 1 }
+        all.push((Place { line: a.line, at: b + 1 }, Place { line: a.line, at: e }))
+        all.push((Place { line: a.line, at: b }, Place { line: a.line, at: e + 1 }))
+    }
+    if t.tongue.code { for x in t.pairs().0 { if x.close is .Some(e) {
+        if z.before(x.open) || e.before(a) { continue }
+        let (inner, outer) = (Place { line: x.open.line, at: x.open.at + 1 }, Place { line: e.line, at: e.at + 1 })
+        all.push((inner, e))
+        all.push((x.open, outer))
+        // What begins the line of a block belongs to it.
+        if x.open.line != e.line { all.push((Place { line: x.open.line, at: spaces_in(t.lines[x.open.line]) }, outer)) }
+    } } }
+    all.push((Place { line: a.line, at: spaces_in(l) }, Place { line: z.line, at: t.lines[z.line].len() }))
+    all.push((Place { line: a.line, at: 0 }, Place { line: z.line, at: t.lines[z.line].len() }))
+    let best = (Place {}, t.end())
+    for (b, e) in all { if a.in_(b, e) && z.in_(b, e) && (a, z) != (b, e) && b.in_(best.0, best.1) && e.in_(best.0, best.1) { best = (b, e) } }
+    Caret { at: best.1, mark: best.0 }
+}
+priv fn is_big(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+/// The part of a name that a byte is in, as `bar` in `fooBar` and in `foo_bar`.
+priv fn part_of(l: str, at: u64, a: u64, z: u64) -> (u64, u64) {
+    let (b, e) = (at, at)
+    while b > a && l.byte(b - 1) != '_' && !(b < z && is_big(l.byte(b)) && !is_big(l.byte(b - 1))) { b -= 1 }
+    while e < z && l.byte(e) != '_' && !(e > b && is_big(l.byte(e)) && !is_big(l.byte(e - 1))) { e += 1 }
+    if b < e { (b, e) } else { (a, z) }
+}
+
+// Changes
+
+/// What takes a place along when a part of the text is another one. `stays`: it stays before what is put in right there.
+priv fn moved(p: Place, a: Place, z: Place, new: str, stays: bool) -> Place {
+    if p.before(a) || p == a && (a != z || stays) { return p }
+    let end = end_of(a, new)
+    if z.before(p) || p == z && a == z { return if p.line == z.line { Place { line: end.line, at: end.at + p.at - z.at } } else { Place { line: p.line - z.line + end.line, at: p.at } } }
+    // In what goes away. As far as something else comes there it stays in its column.
+    if p == z && !(a.line == z.line && end.line == a.line && z.before(end) && stays) { return end }
+    if a.line == p.line && end.line == a.line && p.before(end) { p } else { end }
+}
+/// Takes `old`, which stands at `from`, out and puts `new` there.
+priv fn Text.swap(mut t: Text, from: Place, old: str, new: str) {
+    let z = end_of(from, old)
+    for x in mut t.closed { for c in mut x { c = Closed { a: moved(c.a, from, z, new, false), at: moved(c.at, from, z, new, false), z: moved(c.z, from, z, new, true) } } }
+    let gone = old.split("\n")
+    let last = from.line + gone.len() - 1
+    let rows = "${t.lines[from.line][0..from.at]}$new".split("\n")
+    rows[rows.len() - 1].push(t.lines[last][z.at..].clone())
+    if gone.len() == 1 && rows.len() == 1 {
+        t.lines[from.line] = rows[0].clone()
+        return
+    }
+    let out: Vec<str> = []
+    let k: u64 = 0
+    for l in move std.mem.replace(mut t.lines, []) {
+        if k == from.line { out.append_move(std.mem.replace(mut rows, [])) }
+        if k < from.line || k > last { out.push(move l) }
+        k += 1
+    }
+    t.lines = out
+}
+priv fn end_of(from: Place, text: str) -> Place {
+    let rows = text.split("\n")
+    let last = rows[rows.len() - 1].len()
+    if rows.len() == 1 { Place { line: from.line, at: from.at + last } } else { Place { line: from.line + rows.len() - 1, at: last } }
+}
+
+/// Does what each caret wants as one step. `first` and `after`: nothing before it, or nothing after it, goes back with it.
+/// Answers whether there was anything to do.
+fn Text.run(mut t: Text, deeds: Vec<Deed>, kind: Kind, ties: Ties = Ties {}) -> bool {
+    if !ties.before { t.going = false }
+    let before = t.carets()
+    let lost = lost_of(deeds)
+    let some: Vec<(Place, Place, str)> = []
+    // For each of the carets which of them is the last of its own.
+    let own: Vec<Option<u64>> = [.None for _ in deeds]
+    for k in 0..deeds.len() { if !lost.contains(k) { for (a, z, new) in deeds[k].edits { if a != z || !new.is_empty() {
+        own[k] = .Some(some.len())
+        some.push((a, z, new.clone()))
+    } } } }
+    if some.is_empty() {
+        if !ties.after { t.going = false }
+        return false
+    }
+    for line in t.trimmed(some, before) { some.push((Place { line, at: 0 }, Place { line, at: t.lines[line].len() }, "")) }
+    let order: Vec<u64> = [k for k in 0..some.len()]
+    order.sort_by { a, b => match in_order(some[a].0, some[b].0) { .Equal => match in_order(some[a].1, some[b].1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+    let all = [some[k].clone() for k in order]
+    let parts = [Part { from: x.0, old: t.between(x.0, x.1), new: x.2.clone() } for x in all]
+    // Where the new text of each begins and ends, when all are done.
+    let ends: Vec<(Place, Place)> = [(Place {}, Place {}) for _ in order]
+    let (was, now) = (Place {}, Place {})
+    for k in order {
+        let (b, e, new) = some[k].clone()
+        let from = if b.line == was.line { Place { line: now.line, at: now.at + b.at - was.at } } else { Place { line: now.line + b.line - was.line, at: b.at } }
+        was = e
+        now = end_of(from, new)
+        ends[k] = (from, now)
+    }
+
+    let (out, airy): (Vec<Caret>, Vec<(u64, u64, str)>) = ([], [])
+    for k in 0..deeds.len() { if !lost.contains(k) {
+        let n = own[k]
+        out.push(t.comes_to(deeds[k], if k < before.len() { before[k] } else { before[0] }, if n is .Some(x) { .Some(ends[x]) } else { .None }, all))
+        if n is .Some(x) { if deeds[k].airy && some[x].0 == some[x].1 { airy.push((ends[x].0.line, ends[x].1.line, t.lines[some[x].0.line].clone())) } }
+    } }
+    for k in 0..parts.len() {
+        let p = parts[parts.len() - 1 - k]
+        t.swap(p.from, p.old, p.new)
+    }
+    t.airy = []
+    for (a, z, old) in airy { for line in a..=z { if (line > a || is_blank(old) && t.lines[line] != old) && !t.lines[line].is_empty() && is_blank(t.lines[line]) { t.airy.push(line) } } }
+
+    // Without its future, the saved state may be one of those that are gone.
+    if !t.undone.is_empty() { if t.saved is .Some(n) { if n > t.done.len() { t.saved = .None } } }
+    t.undone = []
+    let n = t.done.len()
+    if t.going && n > 0 { t.done[n - 1].steps.push(parts) } else { t.done.push(Change { steps: [parts], before, after: [] }) }
+    t.grip = .None
+    t.exact = false
+    t.placed = false
+    t.narrow = []
+    t.set([Caret { at: t.held(c.at), mark: t.held(c.mark) } for c in out])
+    t.keep_after()
+    t.last = kind
+    t.going = ties.after
+    true
+}
+priv fn Text.keep_after(mut t: Text) {
+    let n = t.done.len() - 1
+    t.done[n].after = t.carets()
+}
+/// `own`: where the last of its own new texts is.
+priv fn Text.comes_to(t: Text, d: Deed, c: Caret, own: Option<(Place, Place)>, all: Vec<(Place, Place, str)>) -> Caret {
+    if d.then is .Column(n) { if own is .Some((a, _)) { return only(Place { line: a.line, at: n }) } }
+    if d.then is .Stays(_) | .Moves || own.is_none() {
+        let more = if d.then is .Stays(n) { n } else { 0 }
+        let who = d.of ?? c
+        let (a, z) = who.span()
+        // Alone it stays behind what is before it at the end of a line, and else with the letter after it.
+        let open = who.is_open()
+        let (from, to) = (a, z)
+        for k in 0..all.len() {
+            let (b, e, new) = all[all.len() - 1 - k].clone()
+            let end = a.at == t.lines[a.line].len() && !(d.then is .Moves)
+            from = moved(from, b, e, new, !open && end)
+            to = moved(to, b, e, new, open || end)
+        }
+        if to.before(from) { to = from }
+        if d.pin && from.at > a.at { from.at = a.at }
+        from.at += more
+        to.at += more
+        if d.top > 0 { from = Place { line: from.line + d.top, at: 0 } }
+        if d.low > 0 { to = Place { line: to.line + d.low, at: 0 } }
+        return if who.at.before(who.mark) { Caret { at: from, mark: to } } else { Caret { at: to, mark: from } }
+    }
+    let (from, end) = own ?? (c.at, c.at)
+    if d.then is .Within(b, e) {
+        let new = d.edits[d.edits.len() - 1].2
+        return Caret { at: end_of(from, new[0..e].clone()), mark: end_of(from, new[0..b].clone()) }
+    }
+    only(end)
+}
+/// Two that want the same part of the text can't both have it. The one that came first does.
+priv fn lost_of(deeds: Vec<Deed>) -> std.Set<u64> {
+    let all: Vec<(Place, Place, u64)> = []
+    for k in 0..deeds.len() { for (a, z, new) in deeds[k].edits { if a != z || !new.is_empty() { all.push((a, z, k)) } } }
+    all.sort_by { a, b => match in_order(a.1, b.1) { .Equal => in_order(a.0, b.0), o => o } }
+    let lost: std.Set<u64> = std.Set.new()
+    let i = all.len()
+    // The one after, which hasn't lost.
+    let next: Option<(Place, Place, u64)> = .None
+    while i > 0 {
+        i -= 1
+        let now = all[i]
+        if lost.contains(now.2) { continue }
+        if next is .Some(x) { if x.0.before(now.1) && x.2 != now.2 {
+            let _ = lost.insert(std.num.max(x.2, now.2))
+            if x.2 < now.2 { continue }
+        } }
+        next = .Some(now)
+    }
+    lost
+}
+/// The lines that got their space by themselves and lose it again, since something else is written now.
+priv fn Text.trimmed(t: Text, all: Vec<(Place, Place, str)>, carets: Vec<Caret>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if t.airy.is_empty() || !carets.all({ c => all.any({ x => x.0.line <= c.span().1.line && c.span().0.line <= x.1.line }) }) { return out }
+    for line in t.airy {
+        if line >= t.lines.len() || t.lines[line].is_empty() || !is_blank(t.lines[line]) { continue }
+        let end = t.lines[line].len()
+        if all.all({ x => line < x.0.line || line > x.1.line || x.0 == x.1 && (x.0.at == end && x.2.starts_with("\n") || x.0.at == 0 && x.2.ends_with("\n")) }) { out.push(line) }
+    }
+    out
+}
+
+/// Takes the last change back, or does it again.
+fn Text.turn(mut t: Text, back: bool) -> bool {
+    let last: Option<Change> = if back { try t.done.pop() } else { try t.undone.pop() }
+    let c = last ?? return false
+    for n in 0..c.steps.len() {
+        let parts = if back { c.steps[c.steps.len() - 1 - n].clone() } else { c.steps[n].clone() }
+        if back { for p in parts { t.swap(p.from, p.new, p.old) } } else { for k in 0..parts.len() {
+            let p = parts[parts.len() - 1 - k]
+            t.swap(p.from, p.old, p.new)
+        } }
+    }
+    t.going = false
+    t.last = .Other
+    t.airy = []
+    t.grip = .None
+    t.exact = false
+    t.placed = false
+    t.narrow = []
+    t.set(if back { c.before.clone() } else { c.after.clone() })
+    if back { t.undone.push(move c) } else { t.done.push(move c) }
+    true
+}

@@ -1,0 +1,264 @@
+/// The terminals: one for each worktree, with a shell that was started in its folder. They go on while others are looked at.
+/// A turn of the window takes what they wrote; between the turns `watch` waits for more and wakes it.
+namespace codeblood.term
+
+pub linear struct Term { priv root: str, pub pane: ui.terminal.PaneState, priv session: ui.terminal.LocalSession, priv ended: bool, priv w: f32, priv h: f32, priv theme: codeblood.look.Theme }
+
+pub linear struct Terms { pub all: Vec<Term> }
+
+/// What a terminal wants of the window.
+@derive(Eq, Show)
+pub enum Wish {
+    Copy(str)
+    /// `Terms.put` with `.Paste` answers it.
+    Paste
+    Browse(str)
+    /// A place in a file as the shell wrote it.
+    Open { path: str, line: u64, col: u64 }
+    /// The shell is gone, and its terminal with it.
+    Ended(str)
+}
+
+/// How it is drawn: the letters, the font that has the icons, how much room a letter takes, and the colours.
+@derive(Copy, Eq)
+pub struct Fit { pub cell: f32, pub row: f32, pub size: f32, pub face: u8, pub icons: u8, pub theme: codeblood.look.Theme = .Own }
+
+/// So much is taken from one terminal in one turn: with more the window would stand still.
+priv const GULP: u64 = 1_000_000
+pub const PAD: f32 = 12.0
+
+pub fn Terms.new() -> Terms { Terms { all: [] } }
+pub fn Terms.close(move x: Terms) needs { pty.PtySys, std.os.Libc } {
+    let Terms { all } = move x
+    for t in move all { drop_one(move t) }
+}
+priv fn drop_one(move t: Term) needs { pty.PtySys, std.os.Libc } {
+    let Term { session, .. } = move t
+    let _ = ui.terminal.LocalSession.kill_and_close(move session)
+}
+
+/// Its place in `all`.
+pub fn Terms.find(x: Terms, root: str) -> Option<u64> { x.all.find_index({ t => t.root == root }) }
+pub fn Terms.has(x: Terms, root: str) -> bool { x.find(root).is_some() }
+pub fn Terms.is_empty(x: Terms) -> bool { x.all.is_empty() }
+
+/// Starts the shell of the person in `root`. What went wrong; "" for nothing.
+pub fn Terms.start(mut x: Terms, root: str, shell: str, env: [(str, str)], w: f32, h: f32, f: Fit) -> str needs { pty.PtySys, std.os.Libc } {
+    if x.has(root) { return "" }
+    let m = metrics(f)
+    let size = m.grid_for(w, h)
+    try {
+        // As a terminal of the computer starts it, so that it reads the same settings.
+        let session = ui.terminal.LocalSession.spawn_with_env(shell, ["-l"], root, size, env)?
+        let pane = ui.terminal.PaneState.new(size.rows, size.cols, .Dark)
+        pane.set_custom_theme(colours(f.theme), kind(f.theme))
+        pane.mono_face = f.face
+        pane.bold_face = f.face
+        pane.italic_face = f.face
+        // Bold and italic look as the rest, so that this one is free for `mark_icons`.
+        pane.bold_italic_face = f.icons
+        pane.cursor_blink_enabled = false
+        pane.set_option_as_alt(option_as_alt(std.os.macos()))
+        pane.set_metrics(m, f.size)
+        x.all.push(Term { root: root.clone(), pane: move pane, session: move session, ended: false, w: 0.0, h: 0.0, theme: f.theme })
+        ""
+    } catch { std.sys.IoError { .. } => "$shell could not be started in $root" }
+}
+/// Without this Option is dropped from the keys that are sent on, and with Backspace only a letter goes. What Option writes comes as text
+/// and isn't touched by it.
+pub fn option_as_alt(mac: bool) -> vt.OptionAsAlt { if mac { .Both } else { .None } }
+priv fn metrics(f: Fit) -> ui.terminal.CellMetrics { ui.terminal.CellMetrics { cell_w: f.cell, cell_h: f.row, ascent: std.f32.round(f.row * 0.74), descent: std.f32.round(f.row * 0.26), pad_x: PAD, pad_y: 4.0 } }
+
+/// Fits the terminal into its room, and tells the program in it. Whether anything is different.
+pub fn Terms.fit(mut x: Terms, root: str, w: f32, h: f32, f: Fit, held: bool, now: u64) -> bool needs { pty.PtySys, std.os.Libc } {
+    let i = x.find(root) ?? return false
+    let m = metrics(f)
+    let other = x.all[i].pane.metrics.cell_w != m.cell_w || x.all[i].pane.metrics.cell_h != m.cell_h || x.all[i].pane.font_size_pt != f.size
+    if other { x.all[i].pane.set_metrics(m, f.size) }
+    let painted = x.all[i].theme != f.theme
+    if painted {
+        x.all[i].theme = f.theme
+        x.all[i].pane.set_custom_theme(colours(f.theme), kind(f.theme))
+    }
+    let sized = other || x.all[i].w != w || x.all[i].h != h
+    if sized {
+        x.all[i].w = w
+        x.all[i].h = h
+        let _ = x.put(root, .Resize { width_pt: w, height_pt: h }, now)
+    }
+    let turned = x.all[i].pane.focused != held
+    if turned { let _ = x.put(root, .Focus(held), now) }
+    sized || turned || painted
+}
+
+/// What the keyboard and the pointer did.
+pub fn Terms.put(mut x: Terms, root: str, input: ui.terminal.PaneInput, now: u64) -> Vec<Wish> needs { pty.PtySys, std.os.Libc } {
+    let i = x.find(root) ?? return []
+    let acts: Vec<ui.terminal.PaneAction> = []
+    x.all[i].pane.handle_input(input, now, mut acts)
+    done(mut x.all[i], move acts)
+}
+pub fn Terms.clear(mut x: Terms, root: str, now: u64) needs { pty.PtySys, std.os.Libc } {
+    let i = x.find(root) ?? return
+    x.all[i].pane.clear_scrollback()
+    // The shell writes its line again at the top.
+    let _ = x.put(root, .Key(vt.KeyEvent { key: .Char('l'), mods: vt.KeyMods { ctrl: true } }), now)
+}
+
+/// Takes what all of them wrote. Whether the one of `shown` looks different, and what they want.
+pub fn Terms.turn(mut x: Terms, shown: str, now: u64) -> (bool, Vec<Wish>) needs { pty.PtySys, std.os.Libc } {
+    let out: Vec<Wish> = []
+    let fresh = false
+    for i in 0..x.all.len() {
+        let took: u64 = 0
+        while took < GULP && !x.all[i].ended {
+            let some = std.bytes.Bytes.new()
+            let more = try { ui.terminal.LocalSession.poll_read(mut x.all[i].session, mut some)? } catch { std.sys.IoError { .. } => .Eof }
+            if some.len() > 0 {
+                took += some.len()
+                let acts: Vec<ui.terminal.PaneAction> = []
+                x.all[i].pane.feed(some.view_of(), now, mut acts)
+                out.append_move(done(mut x.all[i], move acts))
+            }
+            if more is .Eof { x.all[i].ended = true }
+            if !(more is .Ready) { break }
+        }
+        let acts: Vec<ui.terminal.PaneAction> = []
+        x.all[i].pane.tick(now, mut acts)
+        out.append_move(done(mut x.all[i], move acts))
+        if x.all[i].session.has_pending_tx() { let _ = try { ui.terminal.LocalSession.flush_tx(mut x.all[i].session)? } catch { std.sys.IoError { .. } => 0 } }
+        if x.all[i].root == shown {
+            if x.all[i].pane.dirty { fresh = true }
+            let widths = x.all[i].pane.snap_width_method
+            for row in mut x.all[i].pane.snap.rows { mark_icons(mut row.runs, widths) }
+        }
+        x.all[i].pane.dirty = false
+        x.all[i].pane.mark_presented()
+    }
+    let k: u64 = 0
+    while k < x.all.len() {
+        if x.all[k].ended {
+            out.push(.Ended(x.all[k].root.clone()))
+            if (try x.all.remove(k)).ok() is .Some(t) { drop_one(move t) }
+        } else { k += 1 }
+    }
+    (fresh, out)
+}
+/// What a run is styled as to be drawn with the font of the icons.
+priv const AS_ICONS: u16 = vt.ATTR_BOLD | vt.ATTR_ITALIC
+
+/// The toolkit takes the font from how a run is styled, and on a Mac nothing else finds one that has the icons of a prompt. So
+/// icons become runs of their own that are bold and italic, and nothing else is both. A row that hasn't changed comes back from
+/// the toolkit as it was left here.
+fn mark_icons(mut runs: Vec<vt.CellRun>, widths: ui.tokens.WidthMethod) {
+    if runs.all({ r => is_marked(r) }) { return }
+    let out: Vec<vt.CellRun> = []
+    for r in runs {
+        if is_marked(r) {
+            out.push(r.clone())
+            continue
+        }
+        let (from, at, col): (u64, u64, u64) = (0, 0, r.start_col)
+        while at < r.text.len() {
+            let icon = is_icon(std.text.decode_char(r.text, at).c)
+            while at < r.text.len() && is_icon(std.text.decode_char(r.text, at).c) == icon { at += std.text.decode_char(r.text, at).len }
+            let text = r.text[from..at].clone()
+            let end = if at == r.text.len() { r.end_col } else { col + ui.tokens.str_width_with(text, widths) }
+            let attrs = if icon { r.style.attrs | AS_ICONS } else if r.style.attrs & AS_ICONS == AS_ICONS { r.style.attrs & ~vt.ATTR_ITALIC } else { r.style.attrs }
+            out.push(vt.CellRun { start_col: col, end_col: end, text, style: vt.Style { attrs, ..r.style }, pinned: r.pinned })
+            from = at
+            col = end
+        }
+    }
+    runs = move out
+}
+priv fn is_marked(r: vt.CellRun) -> bool {
+    let icons = r.style.attrs & AS_ICONS == AS_ICONS
+    if !r.pinned { return !icons }
+    for c in r.text.chars() { if is_icon(c) != icons { return false } }
+    true
+}
+/// Where fonts like Nerd Fonts have them. The last of the first range is Apple's own sign, which its fonts have.
+priv fn is_icon(c: u32) -> bool { c >= 0xe000 && c < 0xf8ff || c >= 0xf_0000 && c <= 0xf_fffd }
+
+/// When a turn has something to do again although nothing was written.
+pub fn Terms.due(x: Terms, root: str, now: u64) -> Option<u64> { if x.find(root) is .Some(i) { x.all[i].pane.next_tick_deadline_ns(now) } else { .None } }
+pub fn Terms.eyes(x: Terms) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..x.all.len() { if x.all[i].session.wait_handle().as_raw_fd() is .Some(fd) { out.push(fd) } }
+    out
+}
+
+priv fn done(mut t: Term, move acts: Vec<ui.terminal.PaneAction>) -> Vec<Wish> needs { pty.PtySys, std.os.Libc } {
+    let out: Vec<Wish> = []
+    for a in move acts {
+        match move a {
+            .SendBytes(b) => { let _ = try { ui.terminal.LocalSession.send(mut t.session, b.view_of())? } catch { std.sys.IoError { .. } => 0 } }
+            .ResizePty { size, pixels } => try { t.session.resize(size, pixels)? } catch { std.sys.IoError { .. } => {} }
+            .CopyText(s) => out.push(.Copy(s))
+            .OpenLink(.Url(u)) => out.push(.Browse(u))
+            .OpenLink(.File { path, line, col }) => out.push(.Open { path, line: line ?? 0, col: col ?? 0 })
+            .RequestPaste => out.push(.Paste)
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Waits until one of the terminals has something to read. Which ones there are comes over `eyes`, each time that all of them
+/// were read. False when that is closed.
+pub fn watch(eyes: std.sync.Channel<Vec<i32>>) -> bool needs { std.sys.Poll } {
+    let now: Vec<i32> = []
+    loop {
+        if now.is_empty() { now = (try eyes.recv()).ok() ?? return false }
+        loop {
+            let .Some(x) = std.Result.ok(eyes.try_recv()) else { break }
+            now = move x
+        }
+        if !now.is_empty() && speaks(now) { return true }
+        if std.sync.Channel.is_closed(eyes) { return false }
+    }
+}
+/// Within a quarter of a second.
+priv fn speaks(eyes: Vec<i32>) -> bool needs { std.sys.Poll } {
+    try {
+        let p = std.sys.Poll.open()?
+        let lost = false
+        for k in 0..eyes.len() { try { std.sys.Poll.register(mut p, eyes[k], std.sys.Token { raw: k }, std.sys.Interest.of(.Readable))? } catch { std.sys.IoError { .. } => lost = true } }
+        let got: Vec<std.sys.PollEvent> = []
+        let n = if lost { 1 } else { try { std.sys.Poll.wait(mut p, mut got, .Some(250_000_000))? } catch { std.sys.IoError { .. } => 1 } }
+        std.sys.Poll.close(mut p)?
+        n > 0
+    } catch { std.sys.IoError { .. } => true }
+}
+
+/// The programs that still run in the shells of the program `me`, as `ps -axo pid=,ppid=,tty=,comm=` lists all there are. A
+/// shell is a child of it that has a terminal of its own.
+pub fn running(ps: str, me: u64) -> Vec<str> {
+    let rows: Vec<(u64, u64, str, str)> = []
+    for l in ps.lines() {
+        let w = [x.clone() for x in l.split(" ") if !x.is_empty()]
+        if w.len() < 4 { continue }
+        rows.push((std.num.parse_u64(w[0]) ?? 0, std.num.parse_u64(w[1]) ?? 0, w[2].clone(), w[3].clone()))
+    }
+    let own = "?"
+    for r in rows { if r.0 == me { own = r.2.clone() } }
+    let shells = [r.0 for r in rows if r.1 == me && r.2 != own && !r.2.starts_with("?")]
+    let out: Vec<str> = []
+    for r in rows { if shells.contains(r.1) { out.push(codeblood.patch.name_of(r.3)) } }
+    out
+}
+
+priv fn rgb(n: u32) -> vt.Rgb { vt.Rgb { r: ((n >> 16) & 255).to_u8(), g: ((n >> 8) & 255).to_u8(), b: (n & 255).to_u8() } }
+/// The colours of the code around it.
+priv fn colours(t: codeblood.look.Theme) -> ui.terminal.Theme {
+    let (all, ansi) = (t.ansi(), [rgb(0); 16])
+    for i in 0..16 { ansi[i] = rgb(all[i]) }
+    ui.terminal.Theme {
+        fg: rgb(t.rgb(.Text)), bg: rgb(t.rgb(.Back)), cursor: rgb(t.rgb(.Caret)), cursor_text: rgb(t.rgb(.Back))
+        selection_bg: rgb(t.rgb(.Chosen)), selection_alpha: 0.28, match_bg: rgb(t.rgb(.Found)), active_match_bg: rgb(t.rgb(.Amber)), link_color: rgb(t.rgb(.Accent))
+        ansi
+    }
+}
+/// What a program in it is told when it asks whether the ground is light.
+priv fn kind(t: codeblood.look.Theme) -> ui.terminal.ThemeKind { if t.is_light() { .Light } else { .Dark } }

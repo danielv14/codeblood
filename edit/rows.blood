@@ -1,0 +1,321 @@
+/// What is done with whole lines.
+namespace codeblood.edit
+
+fn place(line: u64, at: u64) -> Place { Place { line, at } }
+/// The lines of a caret. A last line of which nothing is chosen isn't meant; then the caret is given without it, and true.
+priv fn Text.rows_of(t: Text, c: Caret) -> (Caret, bool) {
+    let (a, z) = c.span()
+    if z.at > 0 || z.line == a.line { return (c, false) }
+    let end = place(z.line - 1, t.lines[z.line - 1].len())
+    (if c.at.before(c.mark) { Caret { at: a, mark: end } } else { Caret { at: end, mark: a } }, true)
+}
+/// The carets in the order of the text. What is done with their lines leaves them so, and the first one is the first. With true when
+/// the line that it begins in is done for another already.
+fn Text.in_rows(t: Text) -> Vec<(Caret, bool)> {
+    let all = t.carets()
+    let order: Vec<u64> = [k for k in 0..all.len()]
+    order.sort_by { a, b => match in_order(all[a].span().0, all[b].span().0) { .Equal => match in_order(all[a].span().1, all[b].span().1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+    let out = [(all[k], false) for k in order]
+    let was: u64 = 0
+    for n in 1..order.len() {
+        if out[was].0.span().1.line == out[n].0.span().0.line && order[was] < order[n] { out[n].1 = true } else {
+            if out[was].0.span().1.line == out[n].0.span().0.line { out[was].1 = true }
+            was = n
+        }
+    }
+    out
+}
+
+/// The tabulator.
+fn Text.tabs(mut t: Text) -> bool {
+    let deeds = [{
+        let (a, z) = c.span()
+        let l = t.lines[a.line]
+        if a == z && is_blank(l) && !l.starts_with(t.good_space(a.line)) { Deed { edits: [(place(a.line, 0), place(a.line, l.len()), t.good_space(a.line))], airy: true } } else if a == z || a.line == z.line && (a.at > 0 || z.at < l.len()) {
+            let n = t.unit() - codeblood.patch.width(l[0..a.at].clone()) % t.unit()
+            Deed { edits: [(a, z, if t.tab == "\t" { "\t" } else { t.space(n) })], airy: a == z }
+        } else { t.shifted(c, true) }
+    } for c in t.carets()]
+    t.run(deeds, .Other)
+}
+/// What a line with nothing in it should have: as far in as those over it, or one step.
+priv fn Text.good_space(t: Text, line: u64) -> str {
+    let s = ""
+    if t.near(line, .None, false) is .Some(x) { s = if x.more { t.further(x.space) } else { lead(t.plain(x.space)) } } else {
+        let i = line
+        while i > 0 && is_blank(t.lines[i - 1]) { i -= 1 }
+        if i > 0 { if t.rule_after(i - 1) is .Some((_, x)) { s = lead(t.plain(x)) } }
+    }
+    if s.is_empty() { t.further("") } else { s }
+}
+/// What a line break at the end of a line gives the next one.
+priv fn Text.rule_after(t: Text, line: u64) -> Option<(Rule, str)> {
+    let r = rule_of(t.tongue, if line > 0 { t.bare_line(line - 1) } else { "" }, t.bare_line(line), "")?
+    let s = lead(t.lines[line])
+    s = s[0..s.len() - std.num.min(r.less, s.len())].clone()
+    let x = match r.turn {
+        .In => "${t.further(s)}${r.add}"
+        .Out => "${t.back(s)}${r.add}"
+        .Both => s
+        .Same => "$s${r.add}"
+    }
+    .Some((r, x))
+}
+fn Text.shift(mut t: Text, further: bool) -> bool { t.run([t.shifted(c, further) for c in t.carets()], .Other) }
+/// The lines of a caret, each at the next step in or out.
+priv fn Text.shifted(t: Text, c: Caret, further: bool) -> Deed {
+    let (a, z) = c.span()
+    let last = if z.at == 0 && z.line > a.line { z.line - 1 } else { z.line }
+    let edits: Vec<(Place, Place, str)> = []
+    let (pin, extra) = (false, 0u64)
+    for i in a.line..=last {
+        let l = t.lines[i]
+        let n = spaces_in(l)
+        let was = extra
+        extra = 0
+        if !further && n == 0 || further && l.is_empty() && a.line != last { continue }
+        // The one space more that a comment of several lines has is kept.
+        if i > 0 && codeblood.patch.width(l[0..n].clone()) % t.unit() != 0 { if t.rule_after(i - 1) is .Some((r, _)) {
+            extra = std.num.min(was + spaces_in(r.add), t.unit())
+            extra -= std.num.min(extra, r.less)
+            for _ in 0..extra { if n > 0 && l.byte(n - 1) == ' ' { n -= 1 } }
+        } }
+        if !further && n == 0 { continue }
+        let s = l[0..n].clone()
+        edits.push((place(i, 0), place(i, n), if further { t.further(s) } else { t.back(s) }))
+        if i == a.line && a != z { pin = a.at <= n }
+    }
+    Deed { edits, then: if a == z && is_blank(t.lines[a.line]) { .Behind } else { .Stays(0) }, of: .Some(c), pin }
+}
+
+fn Text.comment(mut t: Text) -> bool {
+    let g = t.tongue.clone()
+    if g.sign.is_empty() && g.open.is_empty() { return false }
+    let deeds: Vec<Deed> = []
+    for (own, double) in t.in_rows() {
+        let (c, low) = t.rows_of(own)
+        let (a, z) = c.span()
+        let d = Deed { edits: [], then: .Stays(0), of: .Some(c), low: if low { 1 } else { 0 } }
+        if !g.sign.is_empty() { t.comment_rows(mut d, c, if double { a.line + 1 } else { a.line }, z.line, g.sign) } else if !double { t.enclose(mut d, c, g.open, g.close) }
+        deeds.push(move d)
+    }
+    t.run(deeds, .Other)
+}
+priv fn Text.comment_rows(t: Text, mut d: Deed, c: Caret, first: u64, last: u64, sign: str) {
+    if first > last { return }
+    let full = [i for i in first..=last if !is_blank(t.lines[i])]
+    let off = !full.is_empty() && full.all({ i => t.lines[i][spaces_in(t.lines[i])..].starts_with(sign) })
+    if off {
+        for i in full {
+            let n = spaces_in(t.lines[i])
+            let z = n + sign.len()
+            if z < t.lines[i].len() && t.lines[i].byte(z) == ' ' { z += 1 }
+            d.edits.push((place(i, n), place(i, z), ""))
+        }
+        return
+    }
+    if full.is_empty() { full = [i for i in first..=last] }
+    let least = std.u64.MAX
+    for i in full { least = std.num.min(least, wide(t.lines[i])) }
+    least = least / t.unit() * t.unit()
+    for i in full {
+        let l = t.lines[i]
+        let (at, col) = (0u64, 0u64)
+        while at < spaces_in(l) && col < least {
+            col += codeblood.patch.step(l.byte(at), col)
+            at += 1
+        }
+        if col > least { at -= 1 }
+        d.edits.push((place(i, at), place(i, at), "$sign "))
+        if c.at == place(i, at) && at == l.len() { d.then = .Stays(sign.len() + 1) }
+    }
+}
+priv fn Text.enclose(t: Text, mut d: Deed, c: Caret, open: str, close: str) {
+    let (a, z) = c.span()
+    let (l, e) = (t.lines[a.line].clone(), t.lines[z.line].clone())
+    let n = spaces_in(l)
+    // One that is there already, around what is chosen or anywhere in the line.
+    let from: Option<u64> = try l.find(open)
+    if from is .Some(b) {
+        let end: Option<u64> = if z.line == a.line { try e.find_from(close, b + open.len()) } else { try e.find(close) }
+        if end is .Some(x) { if is_blank(l[0..b].clone()) || a == z || a.at >= b {
+            let (p, q) = (b + open.len(), x)
+            if p < l.len() && l.byte(p) == ' ' { p += 1 }
+            if q > 0 && e.byte(q - 1) == ' ' && !(a.line == z.line && q <= p) { q -= 1 }
+            if a.line == z.line && p >= q { d.edits.push((place(a.line, b), place(z.line, x + close.len()), "")) } else {
+                d.edits.push((place(a.line, b), place(a.line, p), ""))
+                d.edits.push((place(z.line, q), place(z.line, x + close.len()), ""))
+            }
+            return
+        } }
+    }
+    if a.line == z.line && n == l.len() {
+        d.edits.push((place(a.line, n), place(a.line, n), "$open  $close"))
+        d.then = .Within(open.len() + 1, open.len() + 1)
+        return
+    }
+    d.edits.push((place(a.line, n), place(a.line, n), "$open "))
+    d.edits.push((place(z.line, e.len()), place(z.line, e.len()), " $close"))
+}
+
+fn Text.move_rows(mut t: Text, down: bool) -> bool {
+    let deeds: Vec<Deed> = []
+    for own in t.carets() {
+        let (a, z) = own.span()
+        if if down { z.line + 1 == t.lines.len() } else { a.line == 0 } {
+            deeds.push(Deed { edits: [], then: .Stays(0), of: .Some(own) })
+            continue
+        }
+        let (c, low) = t.rows_of(own)
+        let (first, last) = (c.span().0.line, c.span().1.line)
+        let other = if down { last + 1 } else { first - 1 }
+        let l = t.lines[other]
+        let low_by: u64 = if low { 1 } else { 0 }
+        if first == last && t.lines[first].is_empty() && l.is_empty() {
+            // Nothing is another, but the caret goes along.
+            let n: u64 = if down { 1 } else { 0 }
+            deeds.push(Deed { edits: [(place(std.num.min(first, other), 0), place(std.num.max(first, other), 0), "\n")], then: .Within(n, n) })
+            continue
+        }
+        if first == last && t.lines[first].is_empty() {
+            deeds.push(Deed { edits: [(place(first, 0), place(first, 0), l.clone()), (place(other, 0), place(other, l.len()), "")], then: .Stays(0), of: .Some(only(place(other, 0))), low: low_by })
+            continue
+        }
+        let (edits, by): (Vec<(Place, Place, str)>, Option<i64>) = ([], .None)
+        if down {
+            let new = l.clone()
+            if t.tongue.curly {
+                let space: Option<u64> = if t.by_rule(other, first) is .Some(n) { .Some((wide(l).to_i64() + n).to_u64()) } else {
+                    let like = Text { lines: t.lines.clone(), tongue: t.tongue.clone(), tab: t.tab.clone() }
+                    like.lines[first] = l.clone()
+                    let s = like.fitting(first)
+                    if s is .Some(x) { .Some(codeblood.patch.width(x)) } else { .None }
+                }
+                if space is .Some(n) { if n != wide(l) { new = "${t.space(n)}${l[spaces_in(l)..]}" } }
+                by = if is_blank(new) { t.by_rule(first, first) } else { t.by_rule(first, other + 1) }
+                if by.is_none() {
+                    let like = Text { lines: t.lines.clone(), tongue: t.tongue.clone(), tab: t.tab.clone() }
+                    like.lines[first] = new.clone()
+                    for i in first..=last { like.lines[i + 1] = t.lines[i].clone() }
+                    if like.fitting(first + 1) is .Some(x) { by = .Some(codeblood.patch.width(x).to_i64() - wide(t.lines[first]).to_i64()) }
+                }
+            }
+            edits = [(place(last, t.lines[last].len()), place(other, l.len()), ""), (place(first, 0), place(first, 0), "$new\n")]
+        } else {
+            edits = [(place(other, 0), place(first, 0), ""), (place(last, t.lines[last].len()), place(last, t.lines[last].len()), "\n$l")]
+            if t.tongue.curly {
+                by = t.by_rule(first, other)
+                if by.is_none() {
+                    let like = Text { lines: t.lines.clone(), tongue: t.tongue.clone(), tab: t.tab.clone() }
+                    like.lines[other] = t.lines[first].clone()
+                    if like.fitting(other) is .Some(x) { by = .Some(codeblood.patch.width(x).to_i64() - wide(t.lines[first]).to_i64()) }
+                }
+            }
+        }
+        // The lines stand as far in as where they come to, and as they did to each other.
+        for i in first..=last {
+            let was = lead(t.lines[i])
+            let now = if by is .Some(n) { t.space(std.num.max(codeblood.patch.width(was).to_i64() + n, 0).to_u64()) } else { was.clone() }
+            if by is .Some(n) { if n != 0 && now != was { edits.push((place(i, 0), place(i, was.len()), now)) } }
+        }
+        deeds.push(Deed { edits, then: .Stays(0), of: .Some(c), low: low_by })
+    }
+    t.run(deeds, .Other)
+}
+/// How many columns a line goes in when the last line with something in it before `end` is the one over it, and that says so.
+priv fn Text.by_rule(t: Text, line: u64, end: u64) -> Option<i64> {
+    let i = end
+    while i > 0 && is_blank(t.lines[i - 1]) { i -= 1 }
+    if i == 0 { return .None }
+    let (_, x) = t.rule_after(i - 1)?
+    let l = t.lines[line]
+    if !l.contains(x[spaces_in(x)..].clone()) { return .None }
+    let s = lead(x)
+    if t.tongue.curly && goes_out(l) { s = t.back(s) }
+    .Some(codeblood.patch.width(s).to_i64() - wide(l).to_i64())
+}
+/// How many lines are chosen, or have a caret.
+pub fn Text.count_rows(t: Text) -> u64 {
+    let all: std.Set<u64> = std.Set.new()
+    for c in t.carets() {
+        let (a, z) = t.rows_of(c).0.span()
+        for n in a.line..=z.line { let _ = all.insert(n) }
+    }
+    all.len()
+}
+fn Text.twice(mut t: Text, down: bool) -> bool {
+    let deeds: Vec<Deed> = []
+    for (own, double) in t.in_rows() {
+        let (c, low) = t.rows_of(own)
+        let (a, z) = c.span()
+        let (from, end) = (place(a.line, 0), place(z.line, t.lines[z.line].len()))
+        let x = t.between(from, end)
+        let more: u64 = if x.is_empty() && down { 1 } else { 0 }
+        let edits: Vec<(Place, Place, str)> = if double { [] } else if down { [(from, from, "$x\n")] } else { [(end, end, "\n$x")] }
+        deeds.push(Deed { edits, then: .Stays(0), of: .Some(c), top: more, low: if low { more + 1 } else { more } })
+    }
+    t.run(deeds, .Other)
+}
+fn Text.drop_rows(mut t: Text) -> bool {
+    let all = [(t.rows_of(c).0.span().0.line, t.rows_of(c).0.span().1.line, c.at.at) for c in t.carets()]
+    all.sort_by { a, b => if a.0 == b.0 { std.Ord.cmp(a.1, b.1) } else { std.Ord.cmp(a.0, b.0) } }
+    let groups: Vec<(u64, u64, u64)> = []
+    for r in all {
+        let n = groups.len()
+        if n > 0 && r.0 <= groups[n - 1].1 + 1 { groups[n - 1].1 = r.1 } else { groups.push(r) }
+    }
+    let deeds: Vec<Deed> = []
+    for (first, last, col) in groups {
+        let (a, z) = (place(first, 0), place(last, t.lines[last].len()))
+        if last + 1 < t.lines.len() { z = place(last + 1, 0) } else if first > 0 { a = place(first - 1, t.lines[first - 1].len()) }
+        deeds.push(Deed { edits: [(a, z, "")], then: .Column(col), of: .Some(only(a)) })
+    }
+    t.run(deeds, .Other)
+}
+fn Text.join(mut t: Text) -> bool {
+    let all = t.carets()
+    let own = all[0]
+    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+    let out: Vec<Caret> = []
+    for c in all {
+        let n = out.len()
+        if n == 0 {
+            out.push(c)
+            continue
+        }
+        let was = out[n - 1]
+        let (a, z) = was.span()
+        let next = c.span().0.line
+        if !was.is_open() && a.line == next {
+            if own == was { own = c }
+            out[n - 1] = c
+        } else if next > z.line + (if was.is_open() { 0 } else { 1 }) { out.push(c) } else { out[n - 1] = Caret { at: c.span().1, mark: a } }
+    }
+    if out.find_index({ c => c.at == own.at }) is .Some(k) {
+        let x = out[k]
+        out[k] = out[0]
+        out[0] = x
+    }
+    let deeds: Vec<Deed> = []
+    for c in out {
+        let (a, z) = c.span()
+        let last = if a.line == z.line { std.num.min(a.line + 1, t.lines.len() - 1) } else { z.line }
+        let (x, back) = (t.lines[a.line].clone(), 0u64)
+        for i in a.line + 1..=last {
+            let l = t.lines[i][spaces_in(t.lines[i])..].clone()
+            back = 0
+            if l.is_empty() { continue }
+            let gap = !x.is_empty()
+            if gap && kind_of(x.byte(x.len() - 1)) == 0 {
+                gap = false
+                x = "${trim_end(x)} "
+            }
+            back = l.len() + (if gap { 1 } else { 0 })
+            x.push("${if gap { " " } else { "" }}$l")
+        }
+        let (b, e) = if a == z { (x.len() - back, x.len() - back) } else if a.line == z.line { (a.at, z.at) } else { (a.at, x.len() - (t.lines[z.line].len() - z.at)) }
+        let end = place(last, t.lines[last].len())
+        deeds.push(Deed { edits: if a.line == last { [] } else { [(place(a.line, 0), end, x)] }, then: .Within(b, e), of: .Some(c) })
+    }
+    t.run(deeds, .Other)
+}

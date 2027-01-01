@@ -1,0 +1,179 @@
+/// What the reader has done in each worktree: which files are read, and what was noted on their lines. It is kept from one
+/// start to the next in a file of the program's own, never in the project.
+namespace codeblood.memory
+
+/// A file counts as read only as long as its diff looks as it did then.
+@derive(Copy, Eq, Show)
+pub enum Reading { Unread, Read, ChangedSince }
+
+@derive(Eq, Show, std.Json)
+pub struct Note {
+    pub path: str
+    /// The number of the line, in the new file or, with `old`, in the old one.
+    pub line: u64
+    @std.Json(default: true) pub old: bool
+    /// What stood there when it was written.
+    @std.Json(default: true) pub code: str
+    pub words: str
+}
+
+@derive(std.Json)
+priv struct Mark { priv path: str, priv print: str }
+@derive(std.Json)
+priv struct Place { priv root: str, @std.Json(default: true) priv marks: Vec<Mark>, @std.Json(default: true) priv notes: Vec<Note> }
+@derive(std.Json)
+pub struct Memory {
+    @std.Json(default: true) priv places: Vec<Place>
+    /// Worktrees with the work of others, in which no tool of the project may run: they could do anything here.
+    @std.Json(default: true) priv strange: Vec<str>
+    /// What was kept here got lost, and with it who wrote what. Then only these are trusted.
+    @std.Json(default: true) priv wary: bool
+    @std.Json(default: true) priv known: Vec<str>
+    /// Branches that others wrote, whichever worktree they are in: the repository, a new line, and the branch.
+    @std.Json(default: true) priv theirs: Vec<str>
+    /// Repositories that were open, the latest first.
+    @std.Json(default: true) priv repos: Vec<str>
+}
+
+pub fn empty() -> Memory { Memory { places: [], strange: [], wary: false, known: [], theirs: [], repos: [] } }
+/// Reads what `text` wrote. Something else gives a memory that is empty and trusts nobody.
+pub fn Memory.from_text(s: str) -> Memory { if s.trim().is_empty() { empty() } else { (try std.json.decode<Memory>(s)).ok() ?? Memory { wary: true, ..empty() } } }
+/// Whether something was written there that can't be read.
+pub fn is_broken(s: str) -> bool { !s.trim().is_empty() && (try std.json.decode<Memory>(s)).ok().is_none() }
+pub fn Memory.text(m: Memory) -> str { std.json.encode(m) }
+
+pub fn Memory.reading(m: Memory, root: str, f: codeblood.patch.FileDiff) -> Reading {
+    let i = m.find(root) ?? return .Unread
+    for x in m.places[i].marks { if x.path == f.path { return if x.print == "${f.print}" { .Read } else { .ChangedSince } } }
+    .Unread
+}
+
+pub fn Memory.set_read(mut m: Memory, root: str, f: codeblood.patch.FileDiff, yes: bool) {
+    let i = m.place(root)
+    m.places[i].marks = [Mark { path: x.path.clone(), print: x.print.clone() } for x in m.places[i].marks if x.path != f.path]
+    if yes { m.places[i].marks.push(Mark { path: f.path.clone(), print: "${f.print}" }) }
+}
+
+pub fn Memory.trusts(m: Memory, root: str) -> bool { if m.wary { m.known.contains(root) } else { !m.strange.contains(root) } }
+pub fn Memory.set_trust(mut m: Memory, root: str, yes: bool) {
+    m.strange = [x.clone() for x in m.strange if x != root]
+    m.known = [x.clone() for x in m.known if x != root]
+    if yes { m.known.push(root.clone()) } else { m.strange.push(root.clone()) }
+}
+pub fn Memory.is_theirs(m: Memory, home: str, branch: str) -> bool { m.theirs.contains("$home\n$branch") }
+/// Whether others wrote a branch of the repository `home`.
+pub fn Memory.set_theirs(mut m: Memory, home: str, branch: str, yes: bool) {
+    m.theirs = [x.clone() for x in m.theirs if x != "$home\n$branch"]
+    if yes && !branch.is_empty() { m.theirs.push("$home\n$branch") }
+}
+/// The worktree `root` went from the branch `left` to `now`. The doubt is about a branch, so it stays with the one that was left
+/// and comes back with it. `new`: it came from the server just now, and nobody has said yes to it.
+pub fn Memory.switched(mut m: Memory, home: str, root: str, left: str, now: str, new: bool) {
+    let trusted = m.trusts(root)
+    m.set_theirs(home, left, !trusted)
+    if new { m.set_theirs(home, now, true) }
+    // On no branch there is nothing to remember it by, and when it got lost who wrote what nothing is known of the other one.
+    let sure = trusted || !left.is_empty() && !m.wary
+    m.set_trust(root, sure && !m.wary && !m.is_theirs(home, now))
+}
+
+const REPOS_MOST: u64 = 12
+pub fn Memory.repos(m: Memory) -> Vec<str> { m.repos.clone() }
+/// Whether that is news.
+pub fn Memory.was_in(mut m: Memory, root: str) -> bool {
+    if m.repos.len() > 0 && m.repos[0] == root { return false }
+    let all: Vec<str> = [root.clone()]
+    for x in m.repos { if x != root && all.len() < REPOS_MOST { all.push(x.clone()) } }
+    m.repos = all
+    true
+}
+
+/// What a kept text of a file goes by.
+pub fn slot(root: str, path: str) -> str { "${std.hash.xxh64(std.bytes.of_str("$root\0$path"), 0)}" }
+/// All that marks have now.
+pub fn Memory.slots(m: Memory) -> std.Set<str> {
+    let out: std.Set<str> = std.Set.new()
+    for p in m.places { for x in p.marks { let _ = out.insert(slot(p.root, x.path)) } }
+    out
+}
+
+/// Forgets what was read in worktrees that are gone, as `there` tells. Notes are the reader's own words, so they keep their place.
+/// Who wrote what stays too: another worktree may come to the same folder. Whether anything was forgotten.
+pub fn Memory.tidy(mut m: Memory, there: str -> bool) -> bool {
+    let n = m.places.len()
+    let left: Vec<Place> = []
+    for p in m.places {
+        // What isn't checked out is kept under its repository and "@".
+        let lives = !p.notes.is_empty() || there(p.root)
+        for i in 0..p.root.len() { if !lives && p.root.byte(i) == '@' { lives = there(p.root[0..i].clone()) } }
+        if lives { left.push(p.clone()) }
+    }
+    m.places = left
+    m.places.len() != n
+}
+
+/// The notes of a worktree, as they were written.
+pub fn Memory.notes(m: Memory, root: str) -> Vec<Note> {
+    let i = m.find(root) ?? return []
+    m.places[i].notes.clone()
+}
+
+/// Lines move when somebody writes above them. This goes along to where the same words stand now, the nearest if they are there
+/// more than once. When they are gone it stays where it was.
+pub fn Note.follow(mut n: Note, files: Vec<codeblood.patch.FileDiff>) -> bool {
+    // A lone bracket is everywhere.
+    if n.code.trim().len() < 4 { return false }
+    let best: Option<u64> = .None
+    for f in files { if f.path == n.path { for l in f.lines {
+        if (l.kind is .Gone) != n.old || l.text != n.code { continue }
+        let at = if n.old { l.old } else { l.new }
+        if best is .Some(b) { if away(b, n.line) <= away(at, n.line) { continue } }
+        best = .Some(at)
+    } } }
+    let to = best ?? return false
+    let moved = to != n.line
+    n.line = to
+    moved
+}
+priv fn away(a: u64, b: u64) -> u64 { std.num.max(a, b) - std.num.min(a, b) }
+/// Has all notes of a worktree go along. Whether one moved.
+pub fn Memory.follow(mut m: Memory, root: str, files: Vec<codeblood.patch.FileDiff>) -> bool {
+    let i = m.find(root) ?? return false
+    let moved = false
+    for k in 0..m.places[i].notes.len() { if m.places[i].notes[k].follow(files) { moved = true } }
+    moved
+}
+
+/// Puts a note on its line, in the place of the one that was there. Without words the line has none.
+pub fn Memory.write(mut m: Memory, root: str, move n: Note) {
+    let i = m.place(root)
+    let at: Option<u64> = .None
+    for k in 0..m.places[i].notes.len() { if m.places[i].notes[k].is_on(n) { at = .Some(k) } }
+    let empty = n.words.trim().is_empty()
+    match at {
+        .Some(k) => if empty { let _ = m.places[i].notes.remove(k) ?? return } else { m.places[i].notes[k] = move n }
+        .None => if !empty { m.places[i].notes.push(move n) }
+    }
+}
+priv fn Note.is_on(a: Note, b: Note) -> bool { a.path == b.path && a.line == b.line && a.old == b.old }
+
+pub fn Memory.clear_notes(mut m: Memory, root: str) { if m.find(root) is .Some(i) { m.places[i].notes = [] } }
+
+/// Takes away the notes that were sent, wherever their lines are now. Those that were written since stay.
+pub fn Memory.clear_sent(mut m: Memory, root: str, sent: Vec<Note>) { if m.find(root) is .Some(i) { m.places[i].notes = [n.clone() for n in m.places[i].notes if !sent.any({ x => x.path == n.path && x.old == n.old && x.code == n.code && x.words == n.words })] } }
+
+/// All notes of a worktree as one message for an agent, sorted by file and line.
+pub fn Memory.as_message(m: Memory, root: str, branch: str) -> str {
+    let all = m.notes(root)
+    all.sort_by { a, b => if a.path == b.path { std.Ord.cmp(a.line, b.line) } else { std.Ord.cmp(a.path, b.path) } }
+    let out = "I have reviewed the changes on `$branch` in `$root`. Please address these comments:\n"
+    for n in all { out.push("\n${n.path}:${n.line}${if n.old { " (removed line)" } else { "" }}\n> ${n.code.trim()}\n${n.words.trim()}\n") }
+    out
+}
+
+priv fn Memory.find(m: Memory, root: str) -> Option<u64> { m.places.find_index({ p => p.root == root }) }
+priv fn Memory.place(mut m: Memory, root: str) -> u64 {
+    if m.find(root) is .Some(i) { return i }
+    m.places.push(Place { root: root.clone(), marks: [], notes: [] })
+    m.places.len() - 1
+}

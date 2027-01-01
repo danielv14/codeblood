@@ -1,0 +1,119 @@
+/// What stands where there is nothing to show: what it is, why, and what can be done next.
+namespace codeblood
+
+/// A way out of it. The first one is the one to press when `main`.
+struct Deed { label: str, msg: Msg, main: bool = false }
+
+/// In the middle of its place, `w` wide. `more` takes as many lines as it needs, up to four.
+fn draw_empty(mut v: ui.View<Msg>, look: Signs, s: State, what: Option<Sign>, name: str, more: str, w: f32, deeds: Vec<Deed>) {
+    v.col("empty", ui.Box { h: .Fill, gap: s.z(6.0), align: .Center, justify: .Center }) { v =>
+        if what is .Some(x) {
+            sign(mut v, look, s, "i", x, 32.0, 26.0, FAINT)
+            gap(mut v, "under", s.z(4.0))
+        }
+        let most = std.f32.max(std.f32.min(w - s.z(48.0), s.z(460.0)), 40.0)
+        let head = type_of(s, 16.0, MEDIUM, TEXT)
+        line(mut v, "t", name, px(std.f32.min(wide(mut v, name, head.font), most)), head)
+        let st = type_of(s, 13.0, REGULAR, DIM)
+        let rows = lines_in(mut v, more, st.font, most)
+        v.col("more", ui.Box { w: .Hug, align: .Center }) { v => for k in 0..std.num.min(rows.len(), 4) { v.row_ix(k, ui.Box { w: .Hug, h: px(std.f32.ceil(st.font.size_pt * 1.5)), align: .Center }) { v => line(mut v, "m", rows[k], px(std.f32.min(wide(mut v, rows[k], st.font), most)), st) } } }
+        if deeds.is_empty() { return }
+        gap(mut v, "apart", s.z(8.0))
+        v.row("do", ui.Box { w: .Hug, h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v => for d in deeds { button(mut v, s, d.label, d.label, d.msg.clone(), Look_ { main: d.main }) } }
+    }
+}
+
+/// Words broken into lines that are at most `w` wide. A word that is wider than that has a line of its own.
+fn lines_in(mut v: ui.View<Msg>, words: str, font: ui.Font, w: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in words.trim().split("\n") {
+        let now = ""
+        for x in part.trim().split(" ") {
+            let longer = if now.is_empty() { x.clone() } else { "$now $x" }
+            if !now.is_empty() && v.measure_text(longer, font) + 2.0 > w {
+                out.push(now)
+                now = x.clone()
+            } else { now = longer }
+        }
+        if !now.is_empty() { out.push(now) }
+    }
+    out
+}
+
+/// It is on its way. `what`: what it is, when that is known already.
+fn draw_wait(mut v: ui.View<Msg>, look: Signs, s: State, words: str, what: str, w: f32) {
+    v.col("wait", ui.Box { h: .Fill, gap: s.z(8.0), align: .Center, justify: .Center }) { v =>
+        turning(mut v, look, s, "i", 32.0, 24.0)
+        let st = type_of(s, 16.0, MEDIUM, TEXT)
+        if !what.is_empty() { line(mut v, "n", what, px(std.f32.min(wide(mut v, what, st.font), w - s.z(48.0))), st) }
+        word(mut v, "t", words, type_of(s, 13.0, REGULAR, DIM))
+    }
+}
+
+/// A view without anything in it.
+fn draw_nothing(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    if x.loading && x.review.is_none() {
+        // Most is read before one would see the word for it.
+        v.col("reading", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { fade_enter: true, transition: .Curve(motion.Spring { duration: 0.6, bounce: 0.0 }) }) }) { v => draw_wait(mut v, look, s, "Reading…", if x.number() is .Some(n) { s.topic_title(n) } else { "" }, x.w) }
+        return
+    }
+    if x.gone {
+        draw_empty(mut v, look, s, .Some(.File), "This file doesn't exist", if x.goal.at().is_empty() { "${x.goal.path} is not on the disk. It may have been moved, or deleted." } else if x.number() is .Some(n) { "${x.goal.path} is not in #$n as it is now, or #$n could not be fetched." } else { "${x.goal.path} is not in this version." }, x.w, if x.goal.at().is_empty() { [Deed { label: "Close the tab", msg: .CloseTab(x.id) }] } else { [Deed { label: "Try again", msg: .Again(x.id), main: true }, Deed { label: "Close the tab", msg: .CloseTab(x.id) }] })
+        return
+    }
+    let r = x.review ?? {
+        draw_empty(mut v, look, s, .Some(.File), "Nothing here", "", x.w, [])
+        return
+    }
+    let commits: Vec<Deed> = if s.side is .Commits { [] } else { [Deed { label: "Show commits", msg: .Side(.Commits) }] }
+    if !r.problem.is_empty() { draw_empty(mut v, look, s, .None, "Nothing to show", r.problem, x.w, [Deed { label: "Try again", msg: .Again(x.id), main: true }]) } else if x.since && !r.files.is_empty() { draw_empty(mut v, look, s, .Some(.Check), "Nothing new", "You have read all of it as it is now.", x.w, [Deed { label: "Show all changes", msg: .ToggleSince }]) } else if r.is_unborn() { draw_empty(mut v, look, s, .Some(.Branch), "Nothing is committed yet", "Files that you add to this repository show up here.", x.w, []) } else if r.base is .Staged { draw_empty(mut v, look, s, .Some(.Check), "Nothing is staged", "", x.w, []) } else if r.base is .Uncommitted || r.against == "last commit" { draw_empty(mut v, look, s, .Some(.Check), "No changes", "Everything is committed.", x.w, commits) } else { draw_empty(mut v, look, s, .Some(.Check), "No changes", "Nothing differs from ${r.against}.", x.w, commits) }
+}
+
+/// Where no tab is open.
+fn draw_start(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
+    let root = s.root()
+    if !root.is_empty() {
+        draw_empty(mut v, look, s, .None, codeblood.patch.name_of(s.home(root)), "No tab is open.", w, [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: root.clone() }, keep: false }, main: true }, Deed { label: "Browse files", msg: .Side(.Files) }, Deed { label: "Pull requests and issues", msg: .Hub }])
+        return
+    }
+    let repos = s.memory.repos()
+    v.col("start", ui.Box { h: .Fill, gap: s.z(6.0), align: .Center, justify: .Center }) { v =>
+        let long = std.f32.min(s.z(420.0), std.f32.max(w - s.z(32.0), 40.0))
+        sign(mut v, look, s, "i", .Folder, 32.0, 26.0, FAINT)
+        gap(mut v, "under", s.z(4.0))
+        word(mut v, "t", "Open a repository", type_of(s, 16.0, MEDIUM, TEXT))
+        let st = type_of(s, 13.0, REGULAR, DIM)
+        let rows = lines_in(mut v, "Choose a folder that is a Git repository, or type codeblood in one.", st.font, long)
+        for k in 0..rows.len() { v.row_ix(k, ui.Box { w: .Hug, h: px(std.f32.ceil(st.font.size_pt * 1.5)), align: .Center }) { v => word(mut v, "l", rows[k], st) } }
+        gap(mut v, "g", s.z(8.0))
+        v.row("do", ui.Box { w: .Hug, h: px(s.z(BUTTON_H)), align: .Center }) { v => signed(mut v, look, s, "choose", .Folder, "Open a folder", .Choose, Look_ { main: true, tall: true }) }
+        v.col("in", ui.Box { w: px(long), gap: s.z(2.0) }) { v =>
+            if repos.is_empty() { return }
+            gap(mut v, "g2", s.z(10.0))
+            v.row("recent", ui.Box { h: px(s.z(24.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => line(mut v, "t", "Recent", .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
+            for k in 0..std.num.min(repos.len(), 6) {
+                v.row_ix(k, ui.Box { h: px(s.z(30.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(10.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), hover_bg: .Some(s.veil(ROW_OVER)) })) }) { v =>
+                    v.on_click(.Project(s.last_in(repos[k])))
+                    sign(mut v, look, s, "i", .Branch, 16.0, 13.0, FAINT)
+                    word(mut v, "n", codeblood.patch.name_of(repos[k]), type_of(s, 13.0, MEDIUM, TEXT))
+                    line(mut v, "d", codeblood.patch.dir_of(repos[k]), .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                }
+                v.describe_label("Open ${codeblood.patch.name_of(repos[k])}")
+            }
+        }
+    }
+}
+
+/// Why GitHub gave nothing, and the way out of that.
+fn draw_trouble(mut v: ui.View<Msg>, look: Signs, s: State, off: str, w: f32) {
+    let again = Deed { label: "Try again", msg: .Fetch }
+    if off.contains("gh auth login") { draw_empty(mut v, look, s, .Some(.Pull), "Sign in to GitHub", "Pull requests and issues come through gh, which isn't signed in.", w, [Deed { label: "Sign in from the terminal", msg: .SignIn, main: true }, again]) } else if off == codeblood.github.NO_ANSWER { draw_empty(mut v, look, s, .Some(.Alert), "GitHub didn't answer", "Check the network and try again.", w, [Deed { main: true, ..again }]) } else if off == codeblood.github.NOT_THERE { draw_empty(mut v, look, s, .Some(.Pull), "This repository isn't on GitHub", "Its pull requests and issues show up here when it is.", w, []) } else {
+        let (name, more, deeds): (str, str, Vec<Deed>) = match off {
+            _ if off == codeblood.github.NO_GH => ("GitHub's command gh isn't installed", "Pull requests and issues come through it. Install it with brew install gh, and then try again.", [Deed { main: true, ..again }])
+            _ if off == codeblood.github.NO_SUCH => ("There is nothing with that number", "It may belong to another repository, or have been deleted.", [Deed { label: "Show pull requests and issues", msg: .Hub, main: true }, again])
+            _ if off == codeblood.github.DOWN => ("GitHub has problems right now", "It is nothing here that is wrong. Try again in a moment.", [Deed { main: true, ..again }])
+            _ => ("GitHub couldn't answer", off.clone(), [Deed { main: true, ..again }])
+        }
+        draw_empty(mut v, look, s, .Some(.Alert), name, more, w, deeds)
+    }
+}

@@ -1,0 +1,45 @@
+namespace codeblood.look
+
+/// How clearly a colour stands out from another: 1 is not at all, and 4.5 is what small words need.
+priv fn apart(a: u32, b: u32) -> f32 {
+    let (x, y) = (light_of(a) + 0.05, light_of(b) + 0.05)
+    std.f32.max(x, y) / std.f32.min(x, y)
+}
+priv fn light_of(rgb: u32) -> f32 {
+    part(rgb >> 16 & 255) * 0.2126 + part(rgb >> 8 & 255) * 0.7152 + part(rgb & 255) * 0.0722
+}
+priv fn part(n: u32) -> f32 {
+    let c = n.to_f32() / 255.0
+    if c <= 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+test "words can be read in every theme" {
+    for t in THEMES {
+        for h in [Hue.Text, .Body, .Soft, .Dim, .Faint, .Accent, .Added, .Gone, .Amber, .Shifted, .Keyword, .Written, .Comment, .Constant, .Type, .Function, .Property, .Operator, .Punctuation] {
+            assert apart(t.rgb(h), t.rgb(.Back)) >= 4.4
+            assert apart(t.rgb(h), t.rgb(.Side)) >= 4.0
+            assert apart(t.rgb(h), t.rgb(.Raised)) >= 4.0
+            // Of what came and went too, where the ground has a colour of its own.
+            for band in [Hue.BandAdded, .BandGone] { assert apart(t.rgb(h), t.rgb(band)) >= 3.3 }
+        }
+        for band in [Hue.WordAdded, .WordGone, .Current, .Incoming, .Mark, .Badge] { assert apart(t.rgb(.Text), t.rgb(band)) >= 4.5 }
+        for ground in [Hue.Accent, .AccentOver, .AccentDown, .Gone, .GoneOver, .GoneDown, .Amber, .Added, .Pink, .Sky, .Clay] { assert apart(t.rgb(.OnAccent), t.rgb(ground)) >= 4.0 }
+        assert apart(t.rgb(.OnFound), t.rgb(.Found)) >= 4.5 && apart(t.rgb(.OnFoundNow), t.rgb(.Amber)) >= 4.5
+    }
+}
+
+test "the grounds of a theme can be told apart" {
+    for t in THEMES {
+        assert t.rgb(.Side) != t.rgb(.Back) && t.rgb(.Raised) != t.rgb(.Back) && t.rgb(.Raised) != t.rgb(.Side)
+        assert apart(t.rgb(.WordAdded), t.rgb(.BandAdded)) > 1.15 && apart(t.rgb(.WordGone), t.rgb(.BandGone)) > 1.15
+    }
+}
+
+test "a theme is kept, and one who never chose has the own" {
+    for t in THEMES { assert from_text(Look { theme: t }.text()).theme == t }
+    assert from_text("{\"code_size\":15}").theme == .Own
+}
+
+test "faded is the ground at nothing and the colour itself at all of it" {
+    for t in THEMES { assert t.faded(.Accent, 0.0) == t.rgb(.Back) && t.faded(.Accent, 1.0) == t.rgb(.Accent) }
+}

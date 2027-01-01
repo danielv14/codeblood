@@ -1,0 +1,59 @@
+/// Tells when something changes in a worktree, so that Git need not be asked every second whether it did. What Git keeps beside
+/// the files counts as well: a commit or a fetch changes nothing in the worktree itself.
+///
+/// It can miss something: a file that Git follows although `.gitignore` or `.ignore` names it, or a disk on another computer. So whoever
+/// listens still asks by itself now and then.
+namespace codeblood.stir
+
+@derive(Eq, Show)
+pub enum Stir {
+    /// From now on it is told. What happened before that isn't.
+    Watched(str)
+    Moved(str)
+    /// Nothing is told of any worktree.
+    Blind
+}
+
+/// How long a change may wait until it is told.
+const WAIT_MS: u64 = 300
+
+/// Watches the worktree that came last over `roots`, until that is closed.
+pub fn watch(roots: std.sync.Channel<str>, tell: |Stir| -> ()) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
+    let next: Option<str> = .None
+    loop {
+        let root = next ?? (try roots.recv()).ok() ?? return
+        next = (try follow(newest(root, roots), roots, tell)).ok() ?? .None
+        tell(.Blind)
+    }
+}
+priv fn newest(root: str, roots: std.sync.Channel<str>) -> str {
+    let out = root.clone()
+    loop { out = std.Result.ok(roots.try_recv()) ?? return out }
+}
+
+/// Until another one is asked for, which it gives back, or this one can't be watched any more.
+priv fn follow(root: str, roots: std.sync.Channel<str>, tell: |Stir| -> ()) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let dir = codeblood.repo.git_dir(root) ?? return .None
+    let files = watch.Watch.open(watch.Config { ignore: ["/.git", "/.claude/worktrees", "node_modules"], coalesce_ms: 100, gitignore: true })?
+    defer watch.Watch.close(move files)
+    let kept = watch.Watch.open(watch.Config { ignore: ["/objects", "/lfs", "logs", "*.lock", "fsmonitor--daemon*"], coalesce_ms: 100, gitignore: false })?
+    defer watch.Watch.close(move kept)
+    if files.attach(root).is_none() || kept.attach(dir).is_none() { return .None }
+    if files.watch_errors() + kept.watch_errors() > 0 { return .None }
+    tell(.Watched(root.clone()))
+    while !std.sync.Channel.is_closed(roots) {
+        let now = newest(root, roots)
+        if now != root { return .Some(now) }
+        let a = moved(mut files, WAIT_MS)?
+        let b = moved(mut kept, 0)?
+        if a || b { tell(.Moved(root.clone())) }
+        // A part of it that isn't watched would be missed without a word.
+        if files.watch_errors() + kept.watch_errors() > 0 || files.count() == 0 || kept.count() == 0 { return .None }
+    }
+    .None
+}
+priv fn moved(mut w: watch.Watch, ms: u64) -> bool needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let (all, lost): (Vec<watch.Event>, Vec<watch.Overflow>) = ([], [])
+    let n = w.next_batch(mut all, ms)?
+    w.take_overflow(mut lost) + n > 0
+}

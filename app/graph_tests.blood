@@ -1,0 +1,441 @@
+namespace codeblood
+
+/// `lane` uses `core`, and `core` once uses `lane`. What `lane/up.ts` uses is new.
+priv fn graph_open(w: f32 = 1096.0) -> State {
+    let s = State { project: "/r", w, h: 900.0 }
+    hear(mut s, .Chart(.Branch))
+    let paths: Vec<str> = ["src/core/exec.ts", "src/core/json.ts", "src/lane/down.ts", "src/lane/up.ts"]
+    let g = codeblood.graph.Graph { sign: 1 }
+    for p in paths { g.files.push(codeblood.graph.File { path: p.clone(), stand: if p == "src/lane/up.ts" { .Edited } else { .Same } }) }
+    g.links.push(codeblood.graph.Link { from: 2, to: 0, line: 1 })
+    g.links.push(codeblood.graph.Link { from: 2, to: 1, line: 2 })
+    g.links.push(codeblood.graph.Link { from: 3, to: 0, line: 1, stand: .Came })
+    g.links.push(codeblood.graph.Link { from: 1, to: 2, line: 4 })
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    for p in ["src/core", "src/lane"] { hear(mut s, .ChartOpen { view: page(s).id, path: p.clone() }) }
+    s
+}
+/// What stands on each box, in the order of the plan.
+priv fn boxes(s: State) -> Vec<str> { [g.path.clone() for g in s.charts[0].plan.groups] }
+priv fn group(s: State, path: str) -> u64 { s.charts[0].plan.find(path, false) ?? 999 }
+priv fn page(s: State) -> View { if s.here() is .Some(i) { s.views[i].clone() } else { View { id: 0, goal: Goal { root: "" } } } }
+priv fn graph_rows(s: State) -> Vec<str> { [match r {
+    .Head(words) => "# $words"
+    .Words(words) => words.clone()
+    .Line { label, right, .. } => "$label: $right"
+    .More { n, .. } => "and $n"
+    .Act { label, .. } => "[$label]"
+    .Gap => ""
+} for r in s.chart_rows(s.charts[0], page(s).id)] }
+priv fn graph_press(mut s: State, file: str, clicks: u32 = 1) {
+    let (c, v) = (s.charts[0].clone(), page(s))
+    let sheet = s.sheet(c, v)
+    let (x, y) = s.spot_of(c, sheet, c.graph.files.find_index({ f => f.path == file }) ?? 0) ?? return
+    hear(mut s, .ChartPress { view: v.id, x: x - s.corner(c, v, sheet).0, y: y + s.chart_head() - s.corner(c, v, sheet).1, clicks })
+}
+
+test "the graph tells what was changed and what goes against the flow" {
+    let s = graph_open()
+    assert page(s).goal.is_chart()
+    let rows = graph_rows(s)
+
+    assert rows.contains("src/lane: 1 of 2") && rows.contains("src/lane  →  src/core: +1") && rows.contains("src/core  →  src/lane: 1 back, 3 forth")
+    hear(mut s, .ChartMarks(page(s).id))
+    assert !graph_rows(s).contains("# This change")
+}
+
+test "a press chooses a file, another lets go of it, and two open it" {
+    let s = graph_open()
+    graph_press(mut s, "src/core/exec.ts")
+    assert s.charts[0].pick == .File(0)
+    assert graph_rows(s).contains("# Used by 2 files") && graph_rows(s).contains("[Open the file]")
+    graph_press(mut s, "src/core/exec.ts")
+    assert s.charts[0].pick is .Nothing
+    graph_press(mut s, "src/core/exec.ts", 2)
+    assert page(s).goal.path == "src/core/exec.ts"
+}
+
+test "the list stands beside the folders, and under them in a narrow pane" {
+    for w in [1400.0f32, 700.0] {
+        let s = graph_open(w)
+        let v = page(s)
+        let (list, room) = (s.chart_list(s.charts[0], v), s.chart_room(s.charts[0], v))
+        assert if s.chart_low(v) { list.0 == v.w && list.1 + room.1 + s.chart_foot(v) + s.chart_head() == v.h } else { list.0 + room.0 == v.w && list.1 == room.1 + s.chart_foot(v) }
+    }
+}
+
+test "in a narrow pane the list is one line until something is chosen or it is opened" {
+    let s = graph_open(700.0)
+    let v = page(s)
+    let low = s.chart_list(s.charts[0], v).1
+    hear(mut s, .ChartTold(v.id))
+    assert s.chart_list(s.charts[0], v).1 > low * 3.0
+    hear(mut s, .ChartTold(v.id))
+    assert s.chart_list(s.charts[0], v).1 == low
+    graph_press(mut s, "src/core/exec.ts")
+    assert s.chart_list(s.charts[0], v).1 > low * 3.0
+}
+
+test "an arrow can be pressed in either direction, and Escape lets go" {
+    for across in [false, true] {
+        let s = graph_open()
+        if across { hear(mut s, .ChartAcross) }
+        let (c, v) = (s.charts[0].clone(), page(s))
+        let sheet = s.sheet(c, v)
+        let all = s.ways(c, s.whole_sheet(c, v))
+        let (left, top) = s.corner(c, v, sheet)
+        let w = all[all.find_index({ w => w.kind is .Odd }) ?? 99].placed(sheet.scale, left, top)
+        let (legs, _, _, _) = w.legs()
+        // In the middle of the way, which a bent line passes as a straight one does.
+        let (x, y) = w.at((legs[0].x0 + legs[0].x1) * 0.5, (legs[0].y0 + legs[0].y1) * 0.5)
+        hear(mut s, .ChartOver { view: v.id, x, y: y + s.chart_head() })
+        let flow = s.charts[0].over
+        assert flow is .Flow { .. }
+        hear(mut s, .ChartPress { view: v.id, x, y: y + s.chart_head(), clicks: 1 })
+        assert s.charts[0].pick == flow
+        hear(mut s, .Close)
+        assert s.charts[0].pick is .Nothing
+    }
+}
+
+/// Presses on a box, on its name or on the sign that lights only its own.
+priv fn press_box(mut s: State, path: str, aim: bool = false) {
+    let (c, v) = (s.charts[0].clone(), page(s))
+    let x = s.sheet(c, v)
+    let t = x.stalls[x.stall(group(s, path)) ?? 0]
+    let (left, top) = s.corner(c, v, x)
+    hear(mut s, .ChartPress { view: v.id, x: t.x - left + (if aim { t.w - 10.0 * x.scale } else { 30.0 }), y: t.y - top + 10.0 * x.scale + s.chart_head(), clicks: 1 })
+}
+/// Folders in folders, the way `a/b/f.ts` is used.
+priv fn graph_deep() -> State {
+    let s = graph_open()
+    let g = codeblood.graph.Graph { sign: 9 }
+    for p in ["app/main.ts", "app/web/page.ts", "lib/one/deep/x.ts", "lib/one/y.ts", "lib/two/z.ts", "main.ts"] { g.files.push(codeblood.graph.File { path: p.clone() }) }
+    for (from, to) in [(5u64, 0u64), (0, 1), (1, 2), (3, 4), (2, 4)] { g.links.push(codeblood.graph.Link { from, to, line: 1 }) }
+    s.charts = []
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    s
+}
+
+test "it begins at the top with all shut, and a press opens a folder where it stands" {
+    let s = graph_deep()
+    assert boxes(s) == ["", "app", "lib"]
+    let (v, before) = (page(s), s.sheet(s.charts[0], page(s)))
+    let (was, corner_) = (before.stalls[before.stall(group(s, "lib")) ?? 0], s.corner(s.charts[0], v, before))
+    press_box(mut s, "lib")
+    assert boxes(s) == ["", "app", "lib", "lib/one", "lib/two"] && s.charts[0].pick is .Nothing
+    // What is in it stands in it, and nothing stands on anything else.
+    let x = s.sheet(s.charts[0], v)
+    for t in x.stalls { for o in x.stalls {
+        let up = s.charts[0].plan.groups[o.group].up
+        if up == t.group { assert o.x >= t.x && o.y >= t.y + x.head - 0.5 && o.x + o.w <= t.x + t.w && o.y + o.h <= t.y + t.h }
+        if o.group != t.group && up == s.charts[0].plan.groups[t.group].up { assert o.x >= t.x + t.w || t.x >= o.x + o.w || o.y >= t.y + t.h || t.y >= o.y + o.h }
+    } }
+    let (t, now) = (x.stalls[x.stall(group(s, "lib")) ?? 0], s.corner(s.charts[0], v, x))
+    assert t.w >= was.w && t.x - now.0 >= 0.0 && t.y - now.1 >= 0.0 && corner_.0 <= was.x
+    press_box(mut s, "lib/one")
+    assert boxes(s).contains("lib/one/deep")
+    // Closed and opened again, what was open in it is shut.
+    press_box(mut s, "lib")
+    press_box(mut s, "lib")
+    assert boxes(s) == ["", "app", "lib", "lib/one", "lib/two"]
+    press_box(mut s, "app", true)
+    assert s.charts[0].pick == .Group(group(s, "app"))
+    // What is chosen stays chosen when groups get other numbers.
+    press_box(mut s, "app")
+    assert s.charts[0].plan.groups[if s.charts[0].pick is .Group(g) { g } else { 0 }].path == "app" && boxes(s).contains("app/web")
+    hear(mut s, .ChartShut(v.id))
+    assert boxes(s) == ["", "app", "lib"]
+}
+
+test "a file that is looked for is opened all the way to, and lit" {
+    let s = graph_deep()
+    let v = page(s)
+    hear(mut s, .ChartFind { view: v.id, words: "x.ts" })
+    assert graph_rows(s) == ["# 1 found", "x.ts: lib/one/deep"]
+    hear(mut s, .ChartTake(v.id))
+    assert boxes(s).contains("lib/one/deep") && !boxes(s).contains("app/web") && s.charts[0].pick == .File(2) && s.charts[0].words.is_empty()
+    let x = s.sheet(s.charts[0], v)
+    let ((fx, fy), (left, top), (w, high)) = (s.spot_of(s.charts[0], x, 2) ?? (0.0, 0.0), s.corner(s.charts[0], v, x), s.chart_room(s.charts[0], v))
+    assert fx > left && fx < left + w && fy > top && fy < top + high
+    hear(mut s, .ChartShut(v.id))
+    hear(mut s, .ChartFind { view: v.id, words: "LIB one" })
+    assert graph_rows(s)[1] == "one/: lib"
+    hear(mut s, .ChartTake(v.id))
+    assert s.charts[0].pick == .Group(group(s, "lib/one")) && !boxes(s).contains("lib/one/deep")
+    hear(mut s, .ChartFind { view: v.id, words: "nowhere" })
+    hear(mut s, .Close)
+    assert s.charts[0].words.is_empty() && !(s.charts[0].pick is .Nothing)
+}
+
+test "a chosen line goes on inside open folders, to what it is about" {
+    let s = graph_deep()
+    let v = page(s)
+    for p in ["app", "app/web", "lib", "lib/one"] { hear(mut s, .ChartOpen { view: v.id, path: p.clone() }) }
+    for across in [false, true] {
+        if across { hear(mut s, .ChartAcross) }
+        hear(mut s, .ChartPick { view: v.id, pick: .Flow { from: group(s, "app"), to: group(s, "lib") } })
+        let all = s.ways(s.charts[0], s.whole_sheet(s.charts[0], v))
+        let p = s.charts[0].plan.clone()
+        // Out of `app`, over to `lib`, and through `lib` and `lib/one` to where the file is.
+        assert all.len() == 4 && all.all({ w => w.pair == (group(s, "app"), group(s, "lib")) })
+        assert [w.deep for w in all] == [0, 1, 1, 2]
+        assert all.any({ w => w.from.group == group(s, "app/web") && w.to.is_edge() && w.head() == 0.0 })
+        assert all.any({ w => w.to.group == group(s, "lib/one/deep") && w.from.is_edge() }) && p.groups.len() > 6
+        // Each part begins where the one before it ended.
+        for w in all { if w.from.is_edge() { assert all.any({ o => o.deep < w.deep && (o.x1 - w.x0).abs() < 0.5 }) } }
+    }
+}
+
+test "the layers can be put in another order, which is kept for the project" {
+    let s = graph_deep()
+    let v = page(s)
+    assert graph_rows(s).contains("1   Top folder: ") && graph_rows(s).contains("3   lib: ") && s.charts[0].plan.flows.all({ f => !f.against })
+    hear(mut s, .ChartPick { view: v.id, pick: .Group(group(s, "lib")) })
+    for _ in 0..2 { hear(mut s, .ChartMove { view: v.id, up: true }) }
+    assert s.charts[0].plan.levels[0].rows == [[0, group(s, "lib")], [group(s, "app")]] && s.charts[0].plan.flows.count({ f => f.against }) == 1
+    assert s.charts[0].pick == .Group(group(s, "lib")) && codeblood.look.from_text(s.look.text()).layers.len() == 1
+    // Another graph of the same project has them too.
+    hear(mut s, .Chart(.Uncommitted))
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Uncommitted, graph: .Some(s.charts[0].graph.clone()) }))
+    assert s.charts[1].plan.levels[0].set
+    hear(mut s, .ChartGuess { view: v.id, at: "" })
+    assert s.look.layers.is_empty() && s.charts.all({ c => !c.plan.levels[0].set && c.plan.flows.all({ f => !f.against }) })
+}
+
+/// Twelve folders beside each other, each with so many files.
+priv fn graph_wide(files: u64) -> State {
+    let s = graph_open()
+    let g = codeblood.graph.Graph { sign: 2 }
+    for k in 0..12u64 { for f in 0..(if k == 3 { files * 9 } else { files }) { g.files.push(codeblood.graph.File { path: "src/d${k + 10}/f${f + 100}.ts" }) } }
+    s.charts = []
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    for k in 0..12u64 { hear(mut s, .ChartOpen { view: page(s).id, path: "src/d${k + 10}" }) }
+    hear(mut s, .ChartFit(page(s).id))
+    s
+}
+
+test "all of it can be in sight, however much is open, and then names can be read by going nearer" {
+    for files in [3u64, 400] { for across in [false, true] {
+        let s = graph_wide(files)
+        if across { hear(mut s, .ChartAcross) }
+        hear(mut s, .ChartFit(page(s).id))
+        let v = page(s)
+        let (w, high) = s.chart_room(s.charts[0], v)
+        let sheet = s.sheet(s.charts[0], v)
+        assert sheet.w <= w + 0.5 && sheet.h <= high + 0.5 && !s.can_fit(s.charts[0], v)
+    } }
+}
+
+test "a new link against the flow is told first, and a press leads to where it is" {
+    let s = graph_open()
+    let g = s.charts[0].graph.clone()
+    for l in mut g.links { if l.from == 1 { l.stand = .Came } }
+    g.slips = codeblood.graph.slips(g)
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    let v = page(s)
+    let rows = graph_rows(s)
+    assert rows[0] == "# New against the flow  ·  1" && rows.contains("core/json.ts  →  lane/down.ts: ")
+    hear(mut s, .ChartShut(v.id))
+    hear(mut s, .ChartSlip { view: v.id, at: "src", from: 1, to: 2 })
+    assert s.charts[0].pick == .Flow { from: group(s, "src/core"), to: group(s, "src/lane") }
+    // Of a changed file one sees what was changed, and not only the file.
+    hear(mut s, .ChartPick { view: v.id, pick: .File(3) })
+    assert graph_rows(s).contains("[See changes]")
+    hear(mut s, .ChartChange { view: v.id, file: 3 })
+    assert page(s).goal.path.is_empty() && page(s).goal.base is .Branch
+}
+
+test "the map is zoomed around the pointer, pulled, and found again" {
+    for files in [4u64, 40, 400] {
+        let s = graph_wide(files)
+        let v = page(s)
+        // A file stays under the pointer, however far in one goes.
+        let f = files * 14 + files / 2
+        hear(mut s, .ChartZoom { view: v.id, by: 3.0, at: .None })
+        hear(mut s, .ChartPick { view: v.id, pick: .File(f) })
+        hear(mut s, .ChartPick { view: v.id, pick: .Nothing })
+        let before = s.sheet(s.charts[0], v)
+        let ((sx, sy), now) = (s.spot_of(s.charts[0], before, f) ?? (0.0, 0.0), s.corner(s.charts[0], v, before))
+        let (x, y) = (sx - now.0, sy - now.1)
+        for _ in 0..6 { hear(mut s, .ChartZoom { view: v.id, by: 1.3, at: .Some((x, y + s.chart_head())) }) }
+        let sheet = s.sheet(s.charts[0], v)
+        let ((fx, fy), (left, top)) = (s.spot_of(s.charts[0], sheet, f) ?? (0.0, 0.0), s.corner(s.charts[0], v, sheet))
+        assert (fx - left - x).abs() < 2.0 && (fy - top - y).abs() < 2.0 && sheet.names_files()
+        // Pulled, it goes along with the pointer, and nothing is chosen by that.
+        let by: f32 = if left > 100.0 { 40.0 } else { -40.0 }
+        // By a place where there is no file or name.
+        let free: Option<(f32, f32)> = .None
+        for a in 0..110u64 { for b in 0..90u64 { if free.is_none() && s.chart_at(s.charts[0], v, a.to_f32() * 7.0, b.to_f32() * 7.0).0 is .Nothing { free = .Some((a.to_f32() * 7.0, b.to_f32() * 7.0 + s.chart_head())) } } }
+        let (at_x, at_y) = free ?? (-1.0, -1.0)
+        assert at_x >= 0.0
+        hear(mut s, .ChartGrab { view: v.id, x: at_x, y: at_y, clicks: 1 })
+        hear(mut s, .ChartOver { view: v.id, x: at_x + by, y: at_y })
+        hear(mut s, .ChartDrop { view: v.id, press: true })
+        assert (s.corner(s.charts[0], v, s.sheet(s.charts[0], v)).0 - left + by).abs() < 1.0 && s.charts[0].pick is .Nothing
+        // Without being pulled it was a press.
+        hear(mut s, .ChartGrab { view: v.id, x: x - 40.0 + (40.0 + by), y: y + s.chart_head(), clicks: 1 })
+        hear(mut s, .ChartDrop { view: v.id, press: true })
+        assert s.charts[0].pick == .File(f)
+        hear(mut s, .ChartFit(v.id))
+        assert s.sees_all(s.charts[0], v)
+    }
+}
+
+test "what is chosen is brought into sight, and an arrow with both of its ends" {
+    let s = graph_wide(12)
+    let g = codeblood.graph.Graph { sign: 3 }
+    // Nine folders under each other, and the last uses the first.
+    for k in 0..9u64 { for f in 0..12u64 { g.files.push(codeblood.graph.File { path: "src/d${k + 10}/f${f + 10}.ts" }) } }
+    for k in 0..8u64 { for f in 0..3u64 { g.links.push(codeblood.graph.Link { from: k * 12 + f, to: k * 12 + 12, line: 1 }) } }
+    g.links.push(codeblood.graph.Link { from: 96, to: 0, line: 1 })
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    let v = page(s)
+    hear(mut s, .ChartZoom { view: v.id, by: 9.0, at: .None })
+    hear(mut s, .ChartPick { view: v.id, pick: .File(100) })
+    let sheet = s.sheet(s.charts[0], v)
+    let ((w, high), (x, y)) = (s.chart_room(s.charts[0], v), s.spot_of(s.charts[0], sheet, 100) ?? (0.0, 0.0))
+    let (left, top) = s.corner(s.charts[0], v, sheet)
+    assert x > left && x < left + w && y > top && y < top + high
+    hear(mut s, .ChartPick { view: v.id, pick: .Flow { from: group(s, "src/d12"), to: group(s, "src/d13") } })
+    let sheet = s.sheet(s.charts[0], v)
+    let (_, top) = s.corner(s.charts[0], v, sheet)
+    for p in ["src/d12", "src/d13"] {
+        let t = sheet.stalls[sheet.stall(group(s, p)) ?? 0]
+        assert t.y >= top - 1.0 && t.y + t.h <= top + high + 1.0
+    }
+}
+
+test "in a window a button zooms in a moment, and another press goes on from there" {
+    let s = graph_wide(40)
+    s.moves = true
+    let v = page(s)
+    hear(mut s, .ChartFit(v.id))
+    s.clock += 500_000_000
+    hear(mut s, .ChartGlide)
+    let from = s.sheet(s.charts[0], v).scale
+    hear(mut s, .ChartZoom { view: v.id, by: 1.2, at: .None })
+    hear(mut s, .ChartZoom { view: v.id, by: 1.2, at: .None })
+    assert s.sheet(s.charts[0], v).scale == from
+    s.clock += 50_000_000
+    hear(mut s, .ChartGlide)
+    assert s.sheet(s.charts[0], v).scale > from && s.sheet(s.charts[0], v).scale < from * 1.43
+    s.clock += 500_000_000
+    hear(mut s, .ChartGlide)
+    assert (s.sheet(s.charts[0], v).scale / from - 1.44).abs() < 0.01 && s.glide.is_none()
+}
+
+test "a line keeps its way when something is chosen, each that is lit has one, and two that lead to different places have none together" {
+    let s = graph_open()
+    let g = codeblood.graph.Graph { sign: 4 }
+    for k in 0..9u64 { for f in 0..2u64 { g.files.push(codeblood.graph.File { path: "d${k + 10}/f$f.ts" }) } }
+    for k in 0..9u64 { for to in k + 1..9 { if to == k + 1 || (k * 3 + to) % 4 == 0 { for line in 1..5u64 { g.links.push(codeblood.graph.Link { from: k * 2, to: to * 2, line }) } } } }
+    for (from, to) in [(8u64, 1u64), (6, 2), (5, 0)] { g.links.push(codeblood.graph.Link { from: from * 2, to: to * 2, line: 1 }) }
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    let (view, x) = (page(s).id, s.whole_sheet(s.charts[0], page(s)))
+    let rest = s.ways(s.charts[0], x)
+    assert rest.len() > 9
+    for i in 0..rest.len() { for j in 0..i { for a in rest[i].turns { for b in rest[j].turns {
+        if a.0 == b.0 && std.f32.min(a.1, a.2) == std.f32.min(b.1, b.2) { assert rest[i].to.group == rest[j].to.group && rest[i].like == rest[j].like }
+    } } } }
+    for g in 0..9u64 {
+        hear(mut s, .ChartPick { view, pick: .Group(g) })
+        if !s.charts[0].far { hear(mut s, .ChartFar(view)) }
+        let now = s.ways(s.charts[0], x)
+        for w in now { for r in rest { if w.from.group == r.from.group && w.to.group == r.to.group { assert w.x0 == r.x0 && w.x1 == r.x1 && w.turns == r.turns } } }
+        for k in 0..s.charts[0].stream.steps.len() { if s.charts[0].stream.steps[k] != codeblood.graph.NONE { assert now.any({ w => w.from.group == s.charts[0].plan.of[k] || w.to.group == s.charts[0].plan.of[k] }) } }
+    }
+}
+
+test "what is in the middle stays there when the room changes, and some folder is always in sight" {
+    for files in [4u64, 40, 400] { for (w, h) in [(1000.0f32, 620.0f32), (1900.0, 900.0)] {
+        let s = graph_wide(files)
+        let v = page(s)
+        for _ in 0..4 { hear(mut s, .ChartZoom { view: v.id, by: 2.2, at: .None }) }
+        hear(mut s, .ChartPan { view: v.id, dx: 90.0, dy: 120.0 })
+        let held = s.charts[0].mid
+        hear(mut s, .Resized { w, h, focused: true })
+        assert s.charts[0].mid == held
+        // Pulled far away it stops where the last folder is still seen.
+        for (dx, dy) in [(9000.0f32, 9000.0f32), (-90000.0, 0.0), (0.0, -90000.0), (90000.0, 0.0)] {
+            hear(mut s, .ChartPan { view: v.id, dx, dy })
+            let (c, now) = (s.charts[0].clone(), page(s))
+            let x = s.sheet(c, now)
+            let (left, top) = s.corner(c, now, x)
+            let (wide_, high) = s.chart_room(c, now)
+            assert x.stalls.any({ t => t.x < left + wide_ - 30.0 && t.x + t.w > left + 30.0 && t.y < top + high - 20.0 && t.y + t.h > top + 20.0 })
+        }
+    } }
+}
+
+test "what was changed is in sight from the start, where there is no room for all" {
+    let s = graph_wide(40)
+    for f in mut s.charts[0].graph.files { f.stand = .Same }
+    let last = s.charts[0].graph.files.len() - 1
+    s.charts[0].graph.files[last].stand = .Edited
+    s.charts[0].mid = .None
+    hear(mut s, .Resized { w: 320.0, h: 330.0, focused: true })
+    let (c, v) = (s.charts[0].clone(), page(s))
+    let x = s.sheet(c, v)
+    let t = x.stalls[x.stall(c.plan.of[last]) ?? 0]
+    let (_, high) = s.chart_room(c, v)
+    assert x.h > high && t.y >= s.corner(c, v, x).1 && t.y < s.corner(c, v, x).1 + high
+    assert s.can_fit(c, v)
+}
+
+test "what is chosen lights its whole flow, and Escape lights all again" {
+    let s = graph_open()
+    let v = page(s)
+    hear(mut s, .ChartPick { view: v.id, pick: .File(3) })
+    assert s.charts[0].stream.steps[3] == 0
+    assert s.charts[0].stream.steps[0] == 1 && s.charts[0].stream.steps[1] == codeblood.graph.NONE
+    hear(mut s, .ChartPick { view: v.id, pick: .File(1) })
+    // Used by `down`, and uses it itself, so `exec` comes through that one.
+    assert s.charts[0].stream.steps == [2, 0, 1, codeblood.graph.NONE]
+    assert graph_rows(s).contains("[1 more file through others]")
+    hear(mut s, .ChartFace { view: v.id, side: .In })
+    assert s.charts[0].stream.steps == [codeblood.graph.NONE, 0, 1, codeblood.graph.NONE]
+    assert s.chart_leave() && s.charts[0].stream.steps.is_empty()
+}
+
+priv fn odd_drawn(s: State) -> u64 { s.ways(s.charts[0], s.whole_sheet(s.charts[0], page(s))).count({ w => w.kind is .Odd && w.strong >= OLD_ODD }) }
+test "of many lines against the flow only the heaviest are drawn, until a folder is chosen" {
+    let s = graph_open()
+    let g = codeblood.graph.Graph { sign: 3 }
+    for k in 0..10u64 { for f in 0..3u64 { g.files.push(codeblood.graph.File { path: "d${k + 10}/f$f.ts" }) } }
+    // Each uses the next one a lot, and the first a little: nine ways back.
+    for k in 0..9u64 { for f in 0..9u64 { for line in 1..4u64 { g.links.push(codeblood.graph.Link { from: k * 3 + f % 3, to: k * 3 + 3 + f / 3, line }) } } }
+    for k in 1..10u64 { g.links.push(codeblood.graph.Link { from: k * 3, to: 0, line: 1 }) }
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    assert s.charts[0].plan.flows.count({ f => f.against }) == 9 && odd_drawn(s) == s.charts[0].clear_odd().len() && odd_drawn(s) < 9
+    hear(mut s, .ChartPick { view: page(s).id, pick: .Group(0) })
+    assert odd_drawn(s) == 9
+}
+
+test "a line finds its way past narrow openings, however large the text is" {
+    for size in codeblood.look.SIZE_LEAST..=codeblood.look.SIZE_MOST { for w in [700.0f32, 1096.0, 1660.0] {
+        let s = graph_open(w)
+        s.look.app_size = size
+        // `top` uses each folder of the row under it, and what they all use too, so that this line has to pass between them.
+        let g = codeblood.graph.Graph { sign: 2 }
+        g.files.push(codeblood.graph.File { path: "src/base/a.ts" })
+        for k in 0..6u64 { g.files.push(codeblood.graph.File { path: "src/mid$k/a.ts" }) }
+        g.files.push(codeblood.graph.File { path: "src/top/a.ts" })
+        g.links.push(codeblood.graph.Link { from: 7, to: 0, line: 1 })
+        for k in 1..7u64 {
+            g.links.push(codeblood.graph.Link { from: 7, to: k, line: k + 1 })
+            g.links.push(codeblood.graph.Link { from: k, to: 0, line: 1 })
+        }
+        hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+        // That line is left out until one of its ends is chosen.
+        hear(mut s, .ChartPick { view: page(s).id, pick: .File(7) })
+        let (c, v) = (s.charts[0].clone(), page(s))
+        let sheet = s.sheet(c, v)
+        let passed = false
+        for y in s.ways(c, sheet) { for (x, top, _) in y.turns {
+            passed = true
+            for t in sheet.stalls { assert t.y != top || x <= t.x || x >= t.x + t.w }
+        } }
+        assert passed
+    } }
+}

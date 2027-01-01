@@ -1,0 +1,344 @@
+/// The colours of a text, one line after the other. Code is left to the package `syntax`; Markdown, which it doesn't know, is read
+/// here, as it is written and not as it is meant to look.
+namespace codeblood.tint
+
+pub const MARKDOWN: str = "markdown"
+
+/// Where the reading stands after a line. Two that are equal give the same colours from there on.
+@derive(Eq)
+pub struct Tint { priv code: syntax.Lexer, priv place: Place = .Code }
+
+@derive(Copy, Eq)
+priv enum Place {
+    /// All of the text is code.
+    Code
+    /// Before the first line, the only one where settings can begin.
+    Top
+    Words
+    Settings
+    /// Between two rows of `count` or more `mark`. `quoted`: in a quote, and it ends with that too.
+    Fence { mark: u8, count: u64, quoted: bool }
+    Remark
+}
+
+/// `top`: what comes first is the first line of the file.
+pub fn start(lang: str, top: bool) -> Tint {
+    if lang == MARKDOWN { Tint { code: syntax.start(""), place: if top { .Top } else { .Words } } } else { Tint { code: syntax.start(lang) } }
+}
+
+/// The next line. `out` is emptied first; its parts follow on each other and reach to the end of the line.
+pub fn Tint.line(mut t: Tint, s: str, mut out: Vec<syntax.Span>) {
+    if t.place is .Code {
+        syntax.lex_line(mut t.code, s, mut out)
+        return
+    }
+    out.clear()
+    match t.place {
+        .Top if is_only(s, "---") => {
+            t = Tint { code: syntax.start("yaml"), place: .Settings }
+            put(mut out, s.len(), .Punctuation)
+        }
+        .Settings => if is_only(s, "---") || is_only(s, "...") {
+            t = start(MARKDOWN, false)
+            put(mut out, s.len(), .Punctuation)
+        } else { syntax.lex_line(mut t.code, s, mut out) }
+        .Fence { mark, count, quoted } => {
+            let from = if quoted { after_quotes(s) } else { 0 }
+            if quoted && from == 0 {
+                t = start(MARKDOWN, false)
+                t.words(s, mut out)
+                return
+            }
+            put(mut out, from, .Punctuation)
+            let a = skip(s, from)
+            let z = run_end(s, a)
+            if a < s.len() && s.byte(a) == mark && z - a >= count && skip(s, z) == s.len() {
+                t = start(MARKDOWN, false)
+                put(mut out, s.len(), .Punctuation)
+            } else if from == 0 { syntax.lex_line(mut t.code, s, mut out) } else {
+                let inner: Vec<syntax.Span> = []
+                syntax.lex_line(mut t.code, s[from..], mut inner)
+                for x in inner { put(mut out, from + x.end, x.tone) }
+            }
+        }
+        _ => {
+            if t.place is .Top { t.place = .Words }
+            t.words(s, mut out)
+        }
+    }
+}
+
+/// What a line begins with says what it is; what follows are words.
+priv fn Tint.words(mut t: Tint, s: str, mut out: Vec<syntax.Span>) {
+    let i: u64 = 0
+    let n = s.len()
+    if t.place is .Remark {
+        let z = s.find("-->") ?? {
+            put(mut out, n, .Comment)
+            return
+        }
+        i = z + 3
+        put(mut out, i, .Comment)
+        t.place = .Words
+    }
+    let quoted = false
+    loop {
+        let a = skip(s, i)
+        put(mut out, a, .Space)
+        if a == n { return }
+        let c = s.byte(a)
+        if is_rule(s, a) {
+            put(mut out, n, .Punctuation)
+            return
+        }
+        if c == '>' {
+            quoted = true
+            i = a + 1
+            put(mut out, i, .Punctuation)
+            continue
+        }
+        let z = run_end(s, a)
+        if (c == '`' || c == '~') && z - a >= 3 && (c == '~' || !s[z..].contains("`")) {
+            put(mut out, z, .Punctuation)
+            put(mut out, n, .Type)
+            t = Tint { code: syntax.start(code_of(s[z..])), place: .Fence { mark: c, count: z - a, quoted } }
+            return
+        }
+        // Further in it is code, and there such a line is a comment.
+        if c == '#' && z - a <= 6 && a - i < 4 && (z == n || is_space(s.byte(z))) {
+            put(mut out, z, .Punctuation)
+            t.inline(s, z, n, .Function, false, mut out)
+            return
+        }
+        let m = mark_end(s, a)
+        if m == a {
+            i = a
+            break
+        }
+        put(mut out, m, .Keyword)
+        i = m
+        let b = skip(s, m)
+        if b + 2 < n && s.byte(b) == '[' && s.byte(b + 2) == ']' && (b + 3 == n || is_space(s.byte(b + 3))) && (s.byte(b + 1) == ' ' || s.byte(b + 1) == 'x' || s.byte(b + 1) == 'X') {
+            i = b + 3
+            put(mut out, i, .Keyword)
+        }
+    }
+    // The address that a name stands for.
+    if s.byte(i) == '[' { if (try s.find_from("]:", i)).ok() is .Some(z) { if !s[i + 1..z].contains("]") {
+        put(mut out, z, .Type)
+        put(mut out, z + 2, .Punctuation)
+        put(mut out, n, .Comment)
+        return
+    } } }
+    t.inline(s, i, n, .Plain, s.byte(i) == '|', mut out)
+}
+
+/// Words from `from` to `to`, in `base` where nothing else is said.
+priv fn Tint.inline(mut t: Tint, s: str, from: u64, to: u64, base: syntax.Tone, table: bool, mut out: Vec<syntax.Span>) {
+    let i = from
+    // Marks that no other one follows, so that a line of many isn't searched once for each.
+    let alone: Vec<(u8, u64)> = []
+    while i < to {
+        let c = s.byte(i)
+        let z = std.num.min(run_end(s, i), to)
+        let end = i + 1
+        match c {
+            '\\' => if i + 1 < to && is_sign(s.byte(i + 1)) { end = i + 2 }
+            '|' if table => {
+                put(mut out, end, .Punctuation)
+                i = end
+                continue
+            }
+            '`' | '*' | '_' | '~' => {
+                end = z
+                let k = z - i
+                if !alone.contains((c, k)) {
+                    if closing(s, i, z, to) is .Some(e) {
+                        if c == '`' { put(mut out, e + k, .StringLit) } else {
+                            let tone: syntax.Tone = if c == '~' { .Comment } else if k == 1 { .Property } else { .Constant }
+                            put(mut out, z, tone)
+                            t.inline(s, z, e, tone, table, mut out)
+                            put(mut out, e + k, tone)
+                        }
+                        i = e + k
+                        continue
+                    }
+                    if opens(s, i, z, to) { alone.push((c, k)) }
+                }
+            }
+            '[' => if link_ends(s, i, to) is .Some((a, b)) {
+                put(mut out, i + 1, .Punctuation)
+                t.inline(s, i + 1, a, .Type, table, mut out)
+                put(mut out, a + 2, .Punctuation)
+                put(mut out, b, .Comment)
+                put(mut out, b + 1, .Punctuation)
+                i = b + 1
+                continue
+            }
+            '<' => {
+                if s[i..to].starts_with("<!--") {
+                    let e = s.find_from("-->", i + 4) ?? s.len()
+                    if e >= to {
+                        t.place = .Remark
+                        put(mut out, to, .Comment)
+                        return
+                    }
+                    put(mut out, e + 3, .Comment)
+                    i = e + 3
+                    continue
+                }
+                if i + 1 < to && (s.byte(i + 1) == '/' || is_letter(s.byte(i + 1))) {
+                    let e = s.find_from(">", i) ?? to
+                    if e < to {
+                        let link = s[i..e].contains("://") && !s[i..e].contains(" ")
+                        put(mut out, e + 1, if link { .Type } else { .Punctuation })
+                        i = e + 1
+                        continue
+                    }
+                }
+            }
+            'h' => if (i == from || !is_word(s.byte(i - 1))) && (s[i..to].starts_with("https://") || s[i..to].starts_with("http://")) {
+                end = address_end(s, i, to)
+                put(mut out, end, .Type)
+                i = end
+                continue
+            }
+            _ => {}
+        }
+        put(mut out, end, base)
+        i = end
+    }
+}
+
+/// Where the marks end what those from `a` to `z` began. Code takes all as it is; the others don't look into code.
+priv fn closing(s: str, a: u64, z: u64, to: u64) -> Option<u64> {
+    if !opens(s, a, z, to) { return .None }
+    let c = s.byte(a)
+    let k = z - a
+    let i = z
+    while i < to {
+        let x = s.byte(i)
+        if x == '\\' && c != '`' {
+            i += 2
+            continue
+        }
+        if x != c && (x != '`' || c == '`') {
+            i += 1
+            continue
+        }
+        let e = std.num.min(run_end(s, i), to)
+        if x != c {
+            i = closing(s, i, e, to).map({ move b => b + e - i }) ?? e
+            continue
+        }
+        if c == '`' { if e - i == k { return .Some(i) } } else if (e - i == k || e - i == 3) && !is_space(s.byte(i - 1)) && !(c == '_' && e < to && is_word(s.byte(e))) { return .Some(e - k) }
+        i = e
+    }
+    .None
+}
+/// Whether the marks from `a` to `z` can begin something.
+priv fn opens(s: str, a: u64, z: u64, to: u64) -> bool {
+    let c = s.byte(a)
+    if z >= to { return false }
+    if c == '`' { return true }
+    if z - a > 3 || (c == '~' && z - a != 2) || is_space(s.byte(z)) { return false }
+    c != '_' || a == 0 || !is_word(s.byte(a - 1))
+}
+
+/// Of `[words](address)` or `[words][name]` that begins at `i`: where the words end, and where all of it does.
+priv fn link_ends(s: str, i: u64, to: u64) -> Option<(u64, u64)> {
+    let a = pair_end(s, i, to, ']')?
+    if a + 1 >= to { return .None }
+    let b = match s.byte(a + 1) { '(' => pair_end(s, a + 1, to, ')')?, '[' => pair_end(s, a + 1, to, ']')?, _ => return .None }
+    .Some((a, b))
+}
+/// The `shut` that belongs to what is opened at `i`.
+priv fn pair_end(s: str, i: u64, to: u64, shut: u8) -> Option<u64> {
+    let open = s.byte(i)
+    let deep: u64 = 0
+    let k = i
+    while k < to {
+        let c = s.byte(k)
+        if c == '\\' { k += 1 } else if c == open { deep += 1 } else if c == shut {
+            deep -= 1
+            if deep == 0 { return .Some(k) }
+        }
+        k += 1
+    }
+    .None
+}
+/// A dot or a bracket after an address belongs to the sentence.
+priv fn address_end(s: str, i: u64, to: u64) -> u64 {
+    let z = i
+    while z < to && !is_space(s.byte(z)) && !is_of(s.byte(z), "<>\"`|)]") { z += 1 }
+    while z > i && is_of(s.byte(z - 1), ".,:;!?*_'") { z -= 1 }
+    z
+}
+
+/// A line across, the line under a heading, or the one between the head of a table and its rows.
+priv fn is_rule(s: str, a: u64) -> bool {
+    let c = s.byte(a)
+    let (same, other, bars) = (0u64, false, false)
+    for i in a..s.len() {
+        let x = s.byte(i)
+        if x == c { same += 1 } else if !is_space(x) { other = true }
+        if x == '|' { bars = true }
+    }
+    if !other && ((c == '-' || c == '*' || c == '_') && same >= 3 || c == '=' && same >= 2) { return true }
+    if !bars || !s[a..].contains("-") { return false }
+    for i in a..s.len() { if !is_space(s.byte(i)) && !is_of(s.byte(i), "|:-") { return false } }
+    true
+}
+/// Where the mark of a list ends that begins at `a`, or `a`.
+priv fn mark_end(s: str, a: u64) -> u64 {
+    let z = a
+    while z < s.len() && z - a < 9 && s.byte(z) >= '0' && s.byte(z) <= '9' { z += 1 }
+    if z == s.len() { return a }
+    let c = s.byte(z)
+    if if z > a { c != '.' && c != ')' } else { c != '-' && c != '*' && c != '+' } { return a }
+    if z + 1 == s.len() || is_space(s.byte(z + 1)) { z + 1 } else { a }
+}
+/// Behind the marks of a quote, or 0 when it isn't in one.
+priv fn after_quotes(s: str) -> u64 {
+    let z: u64 = 0
+    loop {
+        let a = skip(s, z)
+        if a == s.len() || s.byte(a) != '>' { return z }
+        z = a + 1
+    }
+}
+/// The name by which `syntax` knows what is said after a fence. What it doesn't know is code all the same.
+priv fn code_of(info: str) -> str {
+    let a = skip(info, 0)
+    let z = a
+    while z < info.len() && !is_space(info.byte(z)) && !is_of(info.byte(z), "{,:") { z += 1 }
+    let name = std.text.ascii_lower_str(info[a..z].clone())
+    match name { "" | "text" | "txt" | "plain" | "plaintext" | "md" | "markdown" | "mermaid" => "", _ => if syntax.lang_from_name(name) == syntax.Lang.Plain { "generic" } else { name.clone() } }
+}
+
+priv fn put(mut out: Vec<syntax.Span>, end: u64, tone: syntax.Tone) {
+    let n = out.len()
+    let from = if n == 0 { 0 } else { out[n - 1].end }
+    if end <= from { return }
+    if n > 0 && out[n - 1].tone == tone { out[n - 1].end = end } else { out.push(syntax.Span { start: from, end, tone }) }
+}
+priv fn skip(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && is_space(s.byte(i)) { i += 1 }
+    i
+}
+/// Behind the letters from `a` that are all the same.
+priv fn run_end(s: str, a: u64) -> u64 {
+    let z = a
+    while z < s.len() && s.byte(z) == s.byte(a) { z += 1 }
+    z
+}
+priv fn is_only(s: str, mark: str) -> bool { s.starts_with(mark) && skip(s, mark.len()) == s.len() }
+priv fn is_of(c: u8, signs: str) -> bool {
+    for i in 0..signs.len() { if signs.byte(i) == c { return true } }
+    false
+}
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' }
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+priv fn is_word(c: u8) -> bool { c >= 128 || is_letter(c) || (c >= '0' && c <= '9') }
+priv fn is_sign(c: u8) -> bool { c > ' ' && c < 127 && !is_word(c) }

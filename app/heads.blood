@@ -1,0 +1,158 @@
+/// The branch in the bar at the top, and the list under it that switches to another one.
+namespace codeblood
+
+/// Asks for the branches. What the server has come since is brought after that, and without it the list is as good as it was.
+fn State.ask_heads(mut s: State) {
+    let root = s.root()
+    if root.is_empty() { return }
+    if s.heads_of != root {
+        s.heads = []
+        s.heads_of = root.clone()
+        s.heads_loose = 0
+    }
+    for fetch in [false, true] { s.jobs.push(.Heads { root: root.clone(), fetch }) }
+}
+fn State.take_heads(mut s: State, root: str, all: Vec<codeblood.repo.Head>, loose: u64) {
+    s.heads_of = root.clone()
+    s.heads = all.clone()
+    s.heads_loose = loose
+    // The list may be open. The same one stays chosen in it.
+    let f = s.finder.clone() ?? return
+    if !(f.kind is .Heads) { return }
+    let chosen = if f.at < f.all.len() { f.all[f.at].label.clone() } else { "" }
+    s.open_finder(.Heads, f.text)
+    if std.mem.replace(mut s.finder, .None) is .Some(now) {
+        let at = if f.at == 0 { 0 } else { now.all.find_index({ x => x.label == chosen }) ?? 0 }
+        s.finder = .Some(Finder { at, ..now })
+    }
+}
+/// The one that it is on stands first, as where one is, and the way to a new one. Under it those that a click switches to, then those
+/// that it goes to another worktree for, and last those that have to come from the server.
+fn State.head_items(s: State) -> Vec<Item> {
+    let (out, free, there, far): (Vec<Item>, Vec<Item>, Vec<Item>, Vec<Item>) = ([], [], [], [])
+    for h in s.heads {
+        let item = Item { label: h.name.clone(), right: h.age.clone(), group: "Switch to", sign: .Some(.Branch), msg: .Switch { name: h.name.clone(), from: h.from.clone() } }
+        // Git lets a branch be in one worktree at a time.
+        let at = if s.trees.find_index({ t => t.name == h.name }) is .Some(i) { s.trees[i].root.clone() } else { h.at.clone() }
+        if h.here {
+            out.push(Item { right: "You are here", group: "", sign: .Some(.Check), msg: .Nothing, ..item })
+        } else if !at.is_empty() && h.from.is_empty() {
+            let name = codeblood.patch.name_of(at)
+            there.push(Item { right: if name == h.name { "Go there" } else { "Go to $name" }, group: "Open in other worktrees", sign: .Some(.Folder), msg: .Project(at), ..item })
+        } else if h.from.is_empty() { free.push(move item) } else { far.push(Item { group: "Only on GitHub", sign: .Some(.Cloud), ..item }) }
+    }
+    if !s.heads.is_empty() { out.push(Item { label: "New branch", group: "", sign: .Some(.Plus), msg: .Finder(.Make) }) }
+    out.append_move(move free)
+    out.append_move(move there)
+    out.append_move(move far)
+    out
+}
+/// What a name that nothing has yet can become. Git takes no spaces in it.
+fn State.new_heads(s: State, text: str) -> Vec<Item> {
+    let name = text.trim().replace(" ", "-")
+    if name.is_empty() || s.heads_of == s.root() && s.heads.any({ h => h.name == name }) { return [] }
+    let now = s.branch(s.root())
+    [Item { label: "New branch “$name”", right: if now.is_empty() { "From here" } else { "From ${if now.len() > 24 { "here" } else { now }}" }, sign: .Some(.Branch), group: "Make a new one", msg: .NewBranch(name) }]
+}
+/// Those with the best names first, but each group stays together.
+fn State.heads_with(s: State, text: str, most: u64) -> Vec<Item> {
+    let all = s.head_items()
+    let groups: Vec<str> = []
+    for x in all { if !groups.contains(x.group) { groups.push(x.group.clone()) } }
+    let found = ranked(text, all, most)
+    let out: Vec<Item> = []
+    for g in groups { for x in found { if x.group == g { out.push(x.clone()) } } }
+    if !text.trim().is_empty() { out.append_move(s.new_heads(text)) }
+    out
+}
+
+/// Whether the tools of the project may run there. While a branch is switched it isn't known yet whose files they would meet.
+fn State.runs_tools(s: State, root: str) -> bool { s.memory.trusts(root) && s.switching != root }
+
+/// Why it can't be done now; "" when it can.
+priv fn State.holds_branch(s: State, root: str) -> str {
+    let unsaved = s.unsaved_at(root)
+    if !unsaved.is_empty() { return "Not switched. $unsaved" }
+    // These write to the files too.
+    for x in s.busy { if x == "Pulling" || x == "Fixing" { return "Not switched. Wait for this first: $x" } }
+    if s.sending is .Some(x) { if x.root == root && (!x.busy.is_empty() || x.waits > 0) { return "Not switched. Wait for the commit first" } }
+    ""
+}
+fn State.switch_branch(mut s: State, name: str, from: str, sure: bool) {
+    let root = s.root()
+    if root.is_empty() || !s.switching.is_empty() { return }
+    let new = from == codeblood.repo.HERE
+    let doubt = !from.is_empty() && !new || s.memory.is_theirs(s.home(root), name)
+    let problem = s.holds_branch(root)
+    if problem.is_empty() && doubt && s.checked.any({ x => x.root == root && x.busy }) { problem = "Not switched. Others wrote $name, so wait until the checks here are done" }
+    if !problem.is_empty() {
+        s.say(problem)
+        return
+    }
+    // It would go on with its work on the other branch. What is known of it can be old, so it is no more than a warning.
+    if !sure && s.claude_in(root) is .Some(.Works) {
+        s.put(Ask { name: "Switch while Claude works here?", more: "Claude would go on with its work on $name.", yes: "Switch anyway", what: .Branch { name: name.clone(), from: from.clone() } })
+        return
+    }
+    s.switching = root.clone()
+    s.begin(if new { "Switching to the new $name" } else { "Switching to $name" })
+    // What runs already would take its settings from the new files.
+    s.jobs.push(if doubt { .Hush { root, name: name.clone(), from: from.clone() } } else { .Switch { root, name: name.clone(), from: from.clone() } })
+}
+fn State.switched(mut s: State, root: str, name: str, from: str, x: codeblood.repo.Switched) {
+    s.done("Switching to")
+    s.switching = ""
+    if !x.problem.is_empty() {
+        s.fault(x.problem)
+        return
+    }
+    // Before anything is read: the tools of the project look at what is read by themselves.
+    let new = from == codeblood.repo.HERE
+    // What others wrote is still theirs on a branch that was made of it.
+    s.memory.switched(s.home(root), root, x.left, name, if new { !s.memory.trusts(root) } else { !from.is_empty() })
+    s.save()
+    for i in 0..s.trees.len() { if s.trees[i].root == root { s.trees[i].name = name.clone() } }
+    s.checked = [c.clone() for c in s.checked if c.root != root]
+    if s.names_of == root { s.names_of = "" }
+    s.stirred = true
+    s.take_link(root, 0)
+    s.ask_link(root)
+    s.after_git(root)
+    let what = if new { "Made $name, and you are on it" } else { "Switched to $name" }
+    s.say(if x.loose == 0 { what } else { "$what. ${if x.loose == 1 { "1 file that isn't committed" } else { "${x.loose} files that aren't committed" }} came along" })
+}
+
+/// Asks before a worktree is taken away, or says why it can't be.
+fn State.ask_drop(mut s: State, root: str) {
+    let i = s.trees.find_index({ t => t.root == root }) ?? return
+    let t = s.trees[i]
+    let problem = s.keeps_tree(t)
+    if !problem.is_empty() {
+        s.say(problem)
+        return
+    }
+    // Git would say no. The way there is of more use than that.
+    if t.loose > 0 {
+        let one = t.loose == 1
+        s.put(Ask { name: "${codeblood.patch.name_of(root)} can't be removed yet", more: "${if one { "1 file in it isn't" } else { "${t.loose} files in it aren't" }} committed, and would be lost. Commit ${if one { "it" } else { "them" }} or undo the changes first.", yes: "See changes", bad: false, what: .Look(root.clone()) })
+        return
+    }
+    s.put(Ask { name: "Remove the worktree ${codeblood.patch.name_of(root)}?", more: "Its folder is deleted, with its packages and other files that Git ignores. The branch ${t.name} and its commits stay.", yes: "Remove worktree", what: .Tree(root.clone()) })
+}
+/// Why it can't be taken away now; "" when it can. Git says so itself when something in it isn't committed.
+priv fn State.keeps_tree(s: State, t: codeblood.repo.Worktree) -> str {
+    let why = if t.main { "It is the repository itself" } else if s.claude_in(t.root) is .Some(.Works | .Waits) { "Claude is at work in it" } else { s.unsaved_at(t.root) }
+    if why.is_empty() { "" } else { "Not removed. $why" }
+}
+fn State.drop_tree(mut s: State, root: str) {
+    let home = s.home(root)
+    // One can't stand in what goes away.
+    if s.project == root { s.visit(Goal { root: home.clone() }, true, .None) }
+    s.begin("Removing ${codeblood.patch.name_of(root)}")
+    s.jobs.push(.DropTree { home, root: root.clone() })
+}
+fn State.dropped(mut s: State, root: str, problem: str) {
+    s.done("Removing")
+    if problem.is_empty() { s.say("Removed the worktree ${codeblood.patch.name_of(root)}") } else { s.fault("Not removed. $problem") }
+    s.look_around()
+}

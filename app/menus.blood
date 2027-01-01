@@ -1,0 +1,158 @@
+/// What the other button of the pointer shows on a tab and on what is listed in the side bar: all that can be done with it, in words.
+namespace codeblood
+
+/// What it was pressed on.
+@derive(Eq, Show)
+pub enum Thing {
+    Tab(u64)
+    /// A file of the review, by its place in it.
+    Changed(u64)
+    Pending { staged: bool, at: u64 }
+    File(str)
+    Folder { path: str, open: bool }
+    Tree(u64)
+    /// The project itself: what is below the last file.
+    Root
+    /// By its place among those that are listed.
+    Commit(u64)
+}
+
+pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
+    match t {
+        .Tab(id) => s.on_tab(id)
+        .Changed(f) => {
+            let i = s.review_here() ?? return []
+            let x = s.views[i]
+            if f >= x.list.len() { return [] }
+            let (path, gone) = (x.list[f].path.clone(), x.list[f].status is .Deleted)
+            let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }]
+            if !gone { out.push(Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }) }
+            if !x.goal.is_part() { out.push(if s.memory.reading(s.place(x.goal), x.list[f]) is .Read { Item { label: "Mark as unread", sign: .Some(.Box), msg: .Read { view: x.id, file: f } } } else { Item { label: "Mark as read", sign: .Some(.Boxed), msg: .Read { view: x.id, file: f } } }) }
+            if s.works_here() { out.append_move(turns_of(path, s.parts_of(path), x.list[f].conflict || x.list[f].clashes)) }
+            out.append_move(s.about_path(path, gone))
+            out
+        }
+        .Pending { staged, at } => {
+            let .Some(x) = s.sending else { return [] }
+            let .Some(n) = x.now else { return [] }
+            let all = if staged { n.staged } else { n.loose }
+            if at >= all.len() { return [] }
+            let (path, gone) = (all[at].path.clone(), all[at].sign == "D")
+            let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .Part { path: path.clone(), staged } }]
+            if !gone { out.push(Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }) }
+            out.append_move(turns_of(path, (staged, !staged), all[at].sign == "U"))
+            out.append_move(s.about_path(path, gone))
+            out
+        }
+        .File(path) => {
+            let out: Vec<Item> = [Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }]
+            if s.review_here() is .Some(i) { if s.views[i].list.any({ f => f.path == path }) { out.push(Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }) } }
+            out.append_move(new_in(codeblood.patch.dir_of(path)))
+            out.append_move(other_for(path))
+            out.append_move(s.about_path(path, false))
+            out
+        }
+        .Root => new_in("")
+        .Folder { path, open } => {
+            let out: Vec<Item> = [Item { label: if open { "Close folder" } else { "Open folder" }, sign: .Some(.Folder), msg: .Folder(path.clone()) }]
+            // Among the files there is a sign before the path, which is no part of it.
+            let files = s.side is .Files && path.starts_with("+")
+            let dir = if files { path[1..].clone() } else { path.clone() }
+            if files {
+                out.append_move(new_in(dir))
+                out.append_move(other_for(dir))
+            }
+            out.append_move(s.about_path(dir, false))
+            out
+        }
+        .Tree(i) => {
+            if i >= s.trees.len() { return [] }
+            let t = s.trees[i]
+            let out: Vec<Item> = []
+            if t.root != s.project { out.push(Item { label: "Go to worktree", sign: .Some(.Branch), msg: .Project(t.root.clone()) }) }
+            out.push(Item { label: "Copy branch name", sign: .Some(.Copy), msg: .CopyText(t.name.clone()) })
+            out.push(Item { label: "Copy path", sign: .Some(.Copy), msg: .CopyText(t.root.clone()) })
+            out.push(Item { label: "Open in VS Code", sign: .Some(.Out), msg: .Browse(elsewhere_of(t.root)) })
+            if !t.main { out.push(Item { label: "Remove worktree", sign: .Some(.Bin), msg: .DropTree(t.root.clone()) }) }
+            out
+        }
+        .Commit(k) => {
+            if k >= s.commits.len() { return [] }
+            let c = s.commits[k]
+            let goal = Goal { root: s.root(), base: .Commit(c.id.clone()) }
+            let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .Visit { goal: goal.clone(), keep: false } }]
+            if !s.look.keep_commits { out.push(Item { label: "Open in a tab that stays", right: "Double-click", sign: .Some(.Window), msg: .Visit { goal, keep: true } }) }
+            out.push(Item { label: "Copy commit number", sign: .Some(.Copy), msg: .CopyText(c.id.clone()) })
+            out.push(Item { label: "Copy message", sign: .Some(.Copy), msg: .CopyText(c.title.clone()) })
+            out
+        }
+    }
+}
+/// What lies there and has a list of its own. While one is open nothing under it is told of the pointer.
+fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
+    for (p, r) in s.layout.areas(s.stage()) { if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + s.tabs_h() {
+        let (left, room) = s.tab_row(r)
+        let (from, all) = s.tabs_in(p, room)
+        for k in 0..all.len() {
+            if x >= left && x < left + all[k] { return .Some(.Tab(p.tabs[from + k])) }
+            left += all[k]
+        }
+        return .None
+    } }
+    if !s.side_open() || x < s.rail_w() || x >= s.left_w() { return .None }
+    let down = y - (s.h - s.side_room())
+    if down < 0.0 { return .None }
+    let all = s.side_list()
+    let k = ((down + s.side_top) / s.side_row()).to_u64()
+    if k >= all.len() { return if s.side is .Files && !s.project.is_empty() { .Some(.Root) } else { .None } }
+    match all[k] {
+        .Tree(n) => .Some(.Tree(n))
+        .Folder { path, open, .. } => .Some(.Folder { path: path.clone(), open })
+        .Changed { file, .. } => .Some(.Changed(file))
+        .File { path, .. } => .Some(.File(path.clone()))
+        .Commit(n) => .Some(.Commit(n))
+        .Pending { staged, at } => .Some(.Pending { staged, at })
+        _ => .None
+    }
+}
+priv fn new_in(dir: str) -> Vec<Item> { [Item { label: "New file", group: "new", sign: .Some(.FilePlus), msg: .NewFile { dir: dir.clone(), folder: false } }, Item { label: "New folder", group: "new", sign: .Some(.FolderPlus), msg: .NewFile { dir: dir.clone(), folder: true } }] }
+priv fn other_for(path: str) -> Vec<Item> { [Item { label: "Rename", group: "one", sign: .Some(.Pen), msg: .Rename(path.clone()) }, Item { label: "Move to Trash", group: "one", sign: .Some(.Bin), msg: .Trash(path.clone()) }] }
+/// Stage it or not, and take it back. `parts`: as `parts_of` has them.
+priv fn turns_of(path: str, parts: (bool, bool), clash: bool) -> Vec<Item> {
+    let (staged, loose) = parts
+    let out: Vec<Item> = []
+    if loose { out.push(Item { label: if clash { "Mark as solved" } else { "Stage" }, sign: .Some(.Plus), msg: .Stage { path: path.clone(), on: true } }) }
+    if staged { out.push(Item { label: "Unstage", sign: .Some(.Minus), msg: .Stage { path: path.clone(), on: false } }) }
+    if loose && !clash { out.push(Item { label: "Undo changes", sign: .Some(.Undo), msg: .Undo(path.clone()) }) }
+    out
+}
+priv fn State.about_path(s: State, path: str, gone: bool) -> Vec<Item> {
+    let out: Vec<Item> = [Item { label: "Copy path", sign: .Some(.Copy), msg: .CopyText(path.clone()) }]
+    if !gone && !s.project.is_empty() { out.push(Item { label: "Open in VS Code", sign: .Some(.Out), msg: .Browse(elsewhere_of("${s.project}/$path")) }) }
+    out
+}
+priv fn State.on_tab(s: State, id: u64) -> Vec<Item> {
+    let p = s.layout.pane_of(id) ?? return []
+    let out: Vec<Item> = []
+    if id == TERM_TAB { out.push(Item { label: "Move the terminal under the code", sign: .Some(.Under), msg: .TermMove }) }
+    let at = s.view_at(id)
+    if at is .Some(i) {
+        let g = s.views[i].goal
+        if !s.stays(s.views[i]) { out.push(Item { label: "Keep this tab", right: "Double-click", sign: .Some(.Check), msg: .Pin(id) }) }
+        if !g.path.is_empty() { out.append_move(s.about_path(g.path, false)) }
+    }
+    out.push(Item { label: "Close", sign: .Some(.Close), msg: .CloseTab(id) })
+    if p.tabs.len() > 1 { out.push(Item { label: "Close the others", sign: .Some(.Close), msg: .CloseOthers(id) }) }
+    out
+}
+/// Closes all tabs beside this one. Those with something that isn't saved stay.
+fn State.close_others(mut s: State, id: u64) {
+    let p = s.layout.pane_of(id) ?? return
+    let kept: u64 = 0
+    for t in p.tabs.clone() {
+        if t == id || t == TERM_TAB { continue }
+        if s.view_at(t) is .Some(i) { if s.views[i].is_dirty() { kept += 1 } else { s.close_view(t) } }
+    }
+    s.front(id)
+    if kept > 0 { s.say("${count(kept, "tab")} stayed open, with something that isn't saved") }
+}

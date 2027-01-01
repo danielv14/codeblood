@@ -1,0 +1,192 @@
+/// The palette.
+namespace codeblood
+
+const ROWS_MOST: u64 = 13
+
+/// Whether the row `k` has the name of its group over it, when `first` is the first one in sight.
+fn headed(all: Vec<Item>, k: u64, first: u64) -> bool { !all[k].group.is_empty() && (k == first || all[k].group != all[k - 1].group) }
+/// The rows that fit in `room` with the chosen one among them, and not as the last when there are more.
+fn in_room(all: Vec<Item>, at: u64, grouped: bool, row: f32, head: f32, room: f32) -> (u64, u64) {
+    let goal = std.num.min(at + 3, std.num.max(all.len(), 1) - 1)
+    let first: u64 = 0
+    loop {
+        let (k, used): (u64, f32) = (first, 0.0)
+        while k < all.len() {
+            used += row + (if grouped && headed(all, k, first) { head } else { 0.0 })
+            if used > room { break }
+            k += 1
+        }
+        if k > goal || first >= at || k >= all.len() { return (first, k) }
+        first += 1
+    }
+}
+/// What an action is about, for those that have a sign elsewhere in the window too.
+priv fn sign_for(m: Msg) -> Sign {
+    match m {
+        .Seek | .Finder(.Project) | .Finder(.Changes) | .ToName => .Search
+        .Hub | .Verdicts => .Pull
+        .Finder(.Trees) | .Finder(.Heads) | .Finder(.Make) => .Branch
+        .Finder(.Repos) | .Choose | .CloseFolders => .Folder
+        .Side(.Branches) => .Branch
+        .NewFile { folder, .. } => if folder { .FolderPlus } else { .FilePlus }
+        .Side(.Files) | .Write | .NextFile(_) => .File
+        .Side(.Commits) | .Sending => .Commits
+        .Side(.Changes) | .Visit { .. } => .Changes
+        .NextChange(true) => .Down
+        .NextChange(_) => .Up
+        .Side(.Problems) | .Refer | .Define => .Right
+        .Term | .TermHide | .TermMove | .AskReview => .Terminal
+        .Settings => .Gear
+        .SettingsPage(.Fonts) => .Letters
+        .SettingsPage(.Theme) => .Paint
+        .ToggleOrder => .Letters
+        .ToggleSplit => .Beside
+        .Split(.Right) => .SplitRight
+        .Split(_) => .SplitDown
+        .CloseTab(_) | .ClearNotes => .Close
+        .CopyNotes | .CopyPlace | .CopyTopic => .Copy
+        .Browse(_) | .Elsewhere => .Out
+        .Fetch | .PullIn | .LookForUpdate => .Fetch
+        .ReadOn => .Check
+        .PutBack => .Undo
+        .ToggleSide => .Bar
+        .Say | .Topic { .. } => .Talk
+        _ => .Command
+    }
+}
+
+fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
+    // The branches come up from where the one that is open stands, and the code stays in sight.
+    let low = f.kind is .Heads | .Make | .Repos
+    behind(mut v, s, if low { 0.15 } else { 0.4 })
+    let w = std.f32.min(s.z(if low { 460.0 } else { 720.0 }), s.w - (if low { 32.0 } else { std.f32.max(s.lights, 16.0) * 2.0 }))
+    let row = s.z(32.0)
+    let ask = s.z(50.0)
+    let turns = if f.kind is .Repos | .Heads | .Make { 0.0 } else { s.z(36.0) }
+    // It takes the place of the field in the bar.
+    let y = s.z(6.0)
+    let fits = std.num.clamp(((s.h - y - ask - turns - s.z(60.0)) / row).to_u64(), 3, ROWS_MOST)
+    // Files and actions have the name of their group over them, and lines of code that of their file.
+    let code = f.kind is .Project | .Changes
+    let grouped = code || f.kind is .All | .Heads
+    let head = s.z(if code { 30.0 } else if low { 34.0 } else { 26.0 })
+    let row = if code { s.z(24.0) } else { row }
+    let (first, end) = in_room(f.all, f.at, grouped, row, head, fits.to_f32() * s.z(32.0))
+    let shown = end - first
+    let heads = if grouped { [1u64 for k in first..end if headed(f.all, k, first)].len() } else { 0 }
+    let busy = f.kind is .Project && f.asked.is_some() && f.all.is_empty() && f.text.len() >= 2 || f.kind is .Heads && s.heads.is_empty()
+    let told = if f.kind is .Project { if f.text.len() < 2 { "Type at least two letters to search all files" } else if f.asked.is_some() && f.all.is_empty() { "Searching…" } else if f.all.is_empty() { "Nothing in this project contains “${f.text}”" } else { "" } } else if f.all.is_empty() { if f.kind is .Make { if f.text.trim().is_empty() { "Type its name. It begins where you are" } else { "There is a branch with that name already" } } else if low && s.heads.is_empty() { "Reading…" } else if f.kind is .Changes && f.text.is_empty() { "Type to search the lines that are added or removed" } else { "Nothing matches “${f.text}”" } } else { "" }
+    let list = shown.to_f32() * row + heads.to_f32() * head + (if shown > 0 { s.z(12.0) } else { 0.0 })
+    let h = ask + turns + list + (if told.is_empty() { 0.0 } else { s.z(38.0) })
+    let (x, top) = if f.kind is .Make && s.shows_trees() {
+        // Under the button for it, in the panel of branches.
+        (std.f32.max(s.left_w() - w - s.z(EDGE), s.rail_w() + s.z(EDGE)), s.top_h() + s.side_head_h())
+    } else if low { (s.top_row().left, s.top_h()) } else {
+        // In the middle over the field that it takes the place of.
+        let bar = s.top_row()
+        (std.f32.clamp(std.f32.round(bar.field_x + (bar.field_w - w) * 0.5), 8.0, std.f32.max(s.w - w - 8.0, 8.0)), y)
+    }
+    float(mut v, s, "finder", x, top, w, h) { v =>
+        v.col("in", ui.Box { h: .Fill }) { v =>
+            v.row("ask", ui.Box { h: px(ask), gap: s.z(4.0), align: .Center, pad: insets(s.z(14.0)) }) { v =>
+                sign(mut v, look, s, "i", .Search, 18.0, 15.0, FAINT)
+                let high = s.z(36.0)
+                v.field("f", f.kind.label(), f.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 15.0, f.text.is_empty()) }) { move t => .FinderText(t) }
+                v.on_key(.Down, ui.Mods {}, .FinderMove(1))
+                v.on_key(.Up, ui.Mods {}, .FinderMove(-1))
+                v.on_key(.PageDown, ui.Mods {}, .FinderMove(10))
+                v.on_key(.PageUp, ui.Mods {}, .FinderMove(-10))
+                v.on_key(.Tab, ui.Mods {}, .FinderTurn(true))
+                v.on_key(.Tab, ui.Mods { shift: true }, .FinderTurn(false))
+                v.on_key(.Enter, ui.Mods {}, .FinderTake(.None))
+                v.on_key(.Escape, ui.Mods {}, .Close)
+            }
+            if turns > 0.0 {
+                v.row("kinds", ui.Box { h: px(turns), gap: s.z(2.0), pad: insets(s.z(12.0)) }) { v =>
+                    for k in KINDS { button(mut v, s, k.label(), k.label(), .Finder(k), Look_ { on: k == f.kind, quiet: k != f.kind, rgb: FAINT }) }
+                    v.space()
+                    if f.kind is .Project {
+                        if !f.all.is_empty() {
+                            let files: u64 = 0
+                            for k in 0..f.all.len() { if k == 0 || f.all[k].group != f.all[k - 1].group { files += 1 } }
+                            v.row("sum", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center, pad: insets(s.z(6.0)) }) { v => word(mut v, "t", "${if f.found.len() > f.all.len() { "First " } else { "" }}${count(f.all.len(), "line")} in ${count(files, "file")}", type_of(s, 12.0, REGULAR, DIM)) }
+                        }
+                        draw_match(mut v, s)
+                    }
+                }
+            }
+            if shown > 0 {
+                v.col("list", ui.Box { h: px(list), pad: insets(s.z(8.0)) }) { v =>
+                    for k in first..end {
+                        let x = f.all[k]
+                        let on = k == f.at
+                        if grouped && headed(f.all, k, first) { draw_group(mut v, look, s, f, k, head, code) }
+                        v.row_ix(k, ui.Box { h: px(row), gap: s.z(10.0), align: .Center, pad: insets(s.z(10.0)), style: row_style(mut v, s, on) }) { v =>
+                            v.on_click(.FinderTake(.Some(k)))
+                            if x.code {
+                                let st = ui.Style { color: .Some(s.ink(TEXT)), font: font_of(s, 12.0, MONO) }
+                                let cell = v.measure_text("0000000000", st.font) / 10.0
+                                v.row("n", ui.Box { w: px(s.z(42.0)), align: .Center, justify: .End }) { v => word(mut v, "d", x.detail, type_of(s, 12.0, REGULAR, FAINT)) }
+                                if f.kind is .Changes && !x.right.is_empty() { line(mut v, "r", x.right, px(s.z(10.0)), type_of(s, 12.0, REGULAR, if x.right == "+" { ADDED } else { GONE })) }
+                                v.stack("c", ui.Box { h: px(row), style: v.style(ui.Style { clip_children: true, blocks_input: false }) }) { v =>
+                                    for at in seek_in(x.label, f.text) { box(mut v, codeblood.patch.between_cols(x.label, 0, at).to_f32() * cell, s.z(3.0), codeblood.patch.width(f.text).to_f32() * cell, row - s.z(6.0), s.ink(.Glow, 0.34), 3.0) }
+                                    v.row("l", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "l", x.label, .Fill, st) }
+                                }
+                                return
+                            }
+                            let what: Option<Sign> = if x.sign is .Some(a) { .Some(a) } else if x.group == "Actions" { .Some(sign_for(x.msg)) } else if x.group == "Search" { .Some(.Search) } else if x.group == "GitHub" { .Some(.Pull) } else if x.group.is_empty() { .None } else { .Some(.File) }
+                            if what is .Some(a) { sign(mut v, look, s, "i", a, 14.0, 13.0, if a is .Check { ACCENT } else { DIM }) }
+                            // The name of a branch can be longer than there is room.
+                            if low { line(mut v, "l", x.label, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, TEXT)) } else {
+                                let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, TEXT)
+                                let name = short_of(mut v, x.label, st.font, w * 0.6)
+                                let long = wide(mut v, name, st.font)
+                                v.stack("l", ui.Box { w: px(long), h: px(row), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+                                    if x.group != "Search" { for at in seek_in(name, std.text.ascii_lower_str(f.text.trim())) {
+                                        let left = v.measure_text(name[..at], st.font)
+                                        box(mut v, left, s.z(7.0), v.measure_text(name[..at + f.text.trim().len()], st.font) - left, row - s.z(14.0), s.ink(.Glow, 0.34), 3.0)
+                                    } }
+                                    v.row("t", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "t", name, .Fill, st) }
+                                }
+                                line(mut v, "d", x.detail, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                            }
+                            if !x.right.is_empty() { word(mut v, "r", x.right, type_of(s, 12.0, REGULAR, FAINT)) }
+                            if x.tally is .Some((a, g)) { counts(mut v, s, a, g) }
+                        }
+                        v.describe_label(x.label)
+                        if on { v.describe(ui.SELECTED, "") }
+                    }
+                }
+                v.on_input { move e => if e.kind is .Wheel { dy, .. } { .Send(.FinderMove(if dy > 0.0 { 1 } else { -1 })) } else { .Pass } }
+            }
+            if !told.is_empty() { v.row("told", ui.Box { h: px(s.z(38.0)), align: .Center, gap: s.z(8.0), pad: insets(s.z(18.0)) }) { v =>
+                if busy { turning(mut v, look, s, "i") }
+                line(mut v, "t", told, .Fill, type_of(s, 13.0, REGULAR, DIM))
+            } }
+        }
+        // There is more than what is in sight, and how much.
+        if shown < f.all.len() {
+            let room = list - s.z(16.0)
+            let thumb = std.f32.max(room * shown.to_f32() / f.all.len().to_f32(), s.z(24.0))
+            let at = first.to_f32() / (f.all.len() - shown).to_f32() * (room - thumb)
+            v.col("more", ui.Box { w: px(w - s.z(3.0)), h: px(ask + turns + at + thumb), pad: corner(w - s.z(7.0), ask + turns + at), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(thumb), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
+        }
+    }
+}
+
+/// Over the rows of a group: what they have in common, and of a file also how many there are.
+priv fn draw_group(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder, k: u64, h: f32, code: bool) {
+    let name = f.all[k].group.clone()
+    v.row("g$k", ui.Box { h: px(h), gap: s.z(8.0), align: .End, pad: ui.Insets { left: s.z(10.0), top: 0.0, right: s.z(10.0), bottom: s.z(5.0) } }) { v =>
+        if !code {
+            line(mut v, "t", name, .Fill, type_of(s, 12.0, MEDIUM, FAINT))
+            // Only a switch brings them along.
+            if f.kind is .Heads && s.heads_loose > 0 && name == "Switch to" { word(mut v, "along", "${count(s.heads_loose, "uncommitted file")} will come along", type_of(s, 12.0, REGULAR, AMBER)) }
+            return
+        }
+        sign(mut v, look, s, "i", file_sign(name), 14.0, 13.0, FAINT)
+        word(mut v, "n", codeblood.patch.name_of(name), type_of(s, 13.0, MEDIUM, TEXT))
+        line(mut v, "d", codeblood.patch.dir_of(name), .Fill, type_of(s, 12.0, REGULAR, FAINT))
+        word(mut v, "c", count([1u64 for x in f.all if x.group == name].len(), "line"), type_of(s, 12.0, REGULAR, FAINT))
+    }
+}

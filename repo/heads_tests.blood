@@ -1,0 +1,50 @@
+namespace codeblood.repo
+
+test "a worktree is put on another branch, and nothing that isn't committed gets lost" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let root = "$top/main"
+        sh(top, "git init -q -b main main && cd main && echo one > a.txt && echo one > b.txt && echo .env > .gitignore && git add . && git commit -qm first && git branch other && git worktree add -q ../fix -b fix && git switch -qc odd && echo two > a.txt && echo two > new.txt && echo theirs > .env && git add -f . && git commit -qm odd && git switch -q main && git clone -q . ../server && git -C ../server branch far && git remote add origin ../server && git fetch -q origin")
+        let all = heads(root)
+        assert [h.name.clone() for h in all if h.here] == ["main"] && [h.name.clone() for h in all if !h.from.is_empty()] == ["far"]
+        assert [h.at.clone() for h in all if h.name == "fix"] == ["$top/fix"] && [h.at.clone() for h in all if h.name == "other"] == [""]
+
+        // What is in nobody's way comes along.
+        sh(root, "echo mine > b.txt && echo n > n.txt")
+        assert switch_to(root, "other", "") == Switched { left: "main", loose: 2 }
+        assert branch_of(root) == "other" && text(root, "b.txt") == .Some("mine\n")
+        sh(root, "rm n.txt && git checkout -q b.txt")
+
+        // A file that was changed, one that Git doesn't have, and one that it was told to ignore.
+        sh(root, "echo mine > a.txt")
+        assert switch_to(root, "odd", "").problem == "Not switched. a.txt isn't committed, and is different on odd"
+        sh(root, "git checkout -q a.txt && echo mine > new.txt")
+        assert switch_to(root, "odd", "").problem.contains("new.txt")
+        sh(root, "rm new.txt && echo mine > .env")
+        assert switch_to(root, "odd", "").problem.contains(".env") && text(root, ".env") == .Some("mine\n")
+        assert branch_of(root) == "other"
+        sh(root, "rm .env")
+
+        // Git has a branch in one worktree only.
+        assert switch_to(root, "fix", "").problem.contains("fix") && branch_of(root) == "other"
+        assert switch_to(root, "far", "origin/far").problem.is_empty() && branch_of(root) == "far"
+        sh(root, "test \"$(git rev-parse --abbrev-ref far@{u})\" = origin/far")
+
+        // Commits on no branch would be found by nobody.
+        sh(root, "git switch -q --detach && echo x > x.txt && git add . && git commit -qm lone")
+        assert switch_to(root, "main", "").problem.contains("1 commit here is on no branch")
+        sh(root, "git branch kept")
+        assert switch_to(root, "main", "") == Switched { left: "" }
+
+        // In the middle of a merge Git stays where it is.
+        sh(root, "echo c > a.txt && git commit -qam c && ! git merge -q odd >/dev/null 2>&1")
+        assert switch_to(root, "other", "").problem.starts_with("Not switched. ") && branch_of(root) == "main"
+        t.close()?
+    }
+}
+
+test "what stands in the way of a switch is named" {
+    assert refusal("error: Your local changes to the following files would be overwritten by checkout:\n\tsrc/a.ts\n\tb.ts\nPlease commit", "x") == "a.ts and 1 more aren't committed, and are different on x"
+    assert refusal("fatal: cannot switch branch while merging", "x") == "cannot switch branch while merging"
+}

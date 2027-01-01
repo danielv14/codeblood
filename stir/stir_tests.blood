@@ -1,0 +1,49 @@
+namespace codeblood.stir
+
+priv fn sh(dir: str, line: str) needs { std.sys.Process } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", line.clone()]
+    c.cwd = dir.clone()
+    assert try { std.sys.Process.run_status(c)?.status is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+}
+test "files and commits are told of, and what Git ignores is not" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-stir")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        sh(top, "git init -q -b main main && cd main && echo out > .gitignore && mkdir -p src out && echo a > src/a.ts && git config user.name t && git config user.email t@t && git add . && git commit -qm first && git worktree add -q ../fix -b fix")
+        let roots: std.sync.Channel<str> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move roots)
+        let _ = roots.try_send("$top/fix")
+        let told: Vec<Stir> = []
+        watch(roots) { x =>
+            told.push(x.clone())
+            match x {
+                .Watched(root) => if root.ends_with("/fix") { sh(root, "mkdir -p out && echo b > src/new.ts") } else { std.sync.Channel.close(roots) }
+                // The next thing is done only when the last one was told.
+                .Moved(root) => match told.len() {
+                    2 => sh(root, "git commit -q --allow-empty -m second")
+                    _ => { let _ = roots.try_send("$top/main") }
+                }
+                .Blind => {}
+            }
+        }
+        assert told[0] == .Watched("$top/fix") && told[1] == .Moved("$top/fix") && told[2] == .Moved("$top/fix")
+        assert told.contains(.Watched("$top/main")) && told[told.len() - 1] == .Blind
+    }
+}
+test "a folder without Git is not watched" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-stir")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let roots: std.sync.Channel<str> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move roots)
+        let _ = roots.try_send(t.path())
+        let told: Vec<Stir> = []
+        watch(roots) { x =>
+            told.push(x.clone())
+            std.sync.Channel.close(roots)
+        }
+        assert told == [.Blind]
+    }
+}

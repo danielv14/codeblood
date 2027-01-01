@@ -1,0 +1,68 @@
+namespace codeblood.github
+
+const PULLS: str = """
+{"data":{"viewer":{"login":"me"},"repository":{"pullRequests":{"totalCount":140,"pageInfo":{"hasNextPage":true,"endCursor":"Y3"},"nodes":[
+{"number":3,"title":"Later","isDraft":true,"pullState":"OPEN","url":"https://github.com/o/r/pull/3","updatedAt":"2026-12-30T15:41:37Z","headRefName":"later","baseRefName":"main","headRefOid":"aa","isCrossRepository":false,"additions":29,"deletions":4,"viewerDidAuthor":true,"author":{"login":"ada"},"reviewRequests":{"nodes":[]},"comments":{"totalCount":4},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}},
+{"number":2,"title":"Look \\"here\\"","isDraft":false,"pullState":"OPEN","url":"u","updatedAt":"2026-12-29T15:41:37Z","headRefName":"look","baseRefName":"main","headRefOid":"cc","isCrossRepository":true,"viewerDidAuthor":false,"author":null,"reviewRequests":{"nodes":[{"requestedReviewer":{"login":"me"}}]},"comments":{"totalCount":0},"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}]}},
+"search":{"nodes":[{"number":1,"title":"Old","headRefName":"old"}]}}}
+"""
+
+test "those that wait for me come first, also when they are far down" {
+    let r = pulls_in(Json { raw: PULLS.trim() }, 1_798_632_000)
+    let ps = r.all
+    assert [p.number for p in ps] == [1, 2, 3] && ps[0].wanted && r.total == 140 && r.next == "Y3"
+    assert ps[1].wanted && ps[1].fork && ps[1].who == "ghost" && ps[1].title == "Look \"here\"" && ps[1].went is .Nothing
+    assert ps[2].draft && !ps[2].fork && ps[2].mine && ps[2].updated == "2026-12-30" && ps[2].went is .Badly && ps[2].talks == 4
+    assert ps[2].added == 29 && ps[2].gone == 4 && ps[1].age == "20h"
+    assert pulls_in(Json { raw: "oops" }, 0).all.is_empty()
+}
+
+const TOPIC: str = """
+{"data":{"viewer":{"login":"me"},"repository":{"issueOrPullRequest":{"__typename":"PullRequest","number":3,"title":"Later","body":"Why","createdAt":"2026-12-28T12:00:00Z","pullState":"MERGED","author":{"login":"ada"},"comments":{"totalCount":102},"reviewDecision":"APPROVED","mergeable":"CONFLICTING","viewerCanUpdate":true,
+"said":{"nodes":[{"author":{"login":"bo"},"body":"Hi","createdAt":"2026-12-30T11:00:00Z"}]},
+"reviews":{"nodes":[{"author":{"login":"me"},"body":"","state":"APPROVED","submittedAt":"2026-12-29T12:00:00Z"},{"author":{"login":"me"},"body":"","state":"COMMENTED","submittedAt":"2026-12-29T12:00:00Z"}]},
+"reviewThreads":{"nodes":[{"id":"T1","isResolved":false,"isOutdated":false,"path":"a.ts","line":2,"originalLine":2,"diffSide":"LEFT","comments":{"nodes":[{"databaseId":77,"author":{"login":"bo"},"body":"Why?","createdAt":"2026-12-30T11:59:00Z"}]}},{"id":"T2","isResolved":true,"isOutdated":true,"path":"a.ts","line":null,"originalLine":9,"diffSide":"RIGHT","comments":{"nodes":[{"databaseId":78,"author":{"login":"bo"},"body":"Old","createdAt":"2026-12-30T11:59:00Z"}]}}]},
+"checks":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{"nodes":[{"__typename":"CheckRun","name":"test","conclusion":"SUCCESS","status":"COMPLETED","detailsUrl":"x"},{"__typename":"CheckRun","name":"mac","conclusion":null,"status":"IN_PROGRESS","detailsUrl":"y"},{"__typename":"StatusContext","context":"deploy","state":"ERROR","targetUrl":null}]}}}}]}}}}}
+"""
+
+test "all that is said about a pull request is put in order" {
+    // The 30th of December 2026, at noon.
+    let t = topic_in(Json { raw: TOPIC.trim() }, 3, 1_798_632_000)
+    assert t.stand is .Merged && t.pull.is_some() && t.age == "2d" && t.decision == "Approved" && t.conflict && t.closes && t.more == 101
+    assert [x.verdict.clone() for x in t.says] == ["approved", ""] && t.says[0].mine && t.says[1].age == "1h"
+    assert t.threads.len() == 2 && t.threads[0].old && t.threads[0].line == 2 && t.threads[0].reply == 77 && t.threads[0].says[0].age == "1m"
+    assert t.threads[1].done && t.threads[1].line == 0 && t.threads[1].was == 9
+    assert [c.went for c in t.checks] == [.Well, .Running, .Badly] && t.count() == 4
+    assert !topic_in(Json { raw: "{}" }, 3, 0).off.is_empty()
+}
+
+priv fn note(line: u64, old: bool, words: str) -> codeblood.memory.Note { codeblood.memory.Note { path: "a.ts", line, old, code: "", words: words.clone() } }
+
+test "a review comments on lines of the diff and tells the rest" {
+    let fs = codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -2,2 +2,2 @@\n-x\n+y\n z\n")
+    fs[0].reveal(0, "first\ny\nz\n")
+    let s = review_text("cc", .Changes, "", [note(2, true, "why"), note(2, false, "ok"), note(1, false, "far")], fs)
+    assert s == "{\"commit_id\":\"cc\",\"event\":\"REQUEST_CHANGES\",\"body\":\"`a.ts:1` far\",\"comments\":[{\"path\":\"a.ts\",\"line\":2,\"side\":\"LEFT\",\"body\":\"why\"},{\"path\":\"a.ts\",\"line\":2,\"side\":\"RIGHT\",\"body\":\"ok\"}]}"
+}
+
+test "what gh says is told in a few words" {
+    assert reason("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)") == DOWN
+    assert reason("gh: Something else") == "Something else"
+    assert reason("To get started with GitHub CLI, please run:  gh auth login\nx") == "Sign in first: gh auth login"
+    assert reason("") == "GitHub didn't answer."
+}
+
+test "a branch has a pull request, none, or nobody knows" {
+    assert first_number("[{\"number\":12,\"title\":\"x\"}]") == .Some(12)
+    assert first_number("[]") == .Some(0)
+    assert first_number("{\"message\":\"Not Found\"}").is_none()
+}
+
+test "the closed ones are asked for with the same question" {
+    assert of_closed(ASK_PULLS).contains("states: [CLOSED, MERGED],") && of_closed(ASK_ISSUES).contains("states: CLOSED,")
+    assert !of_closed(ASK_PULLS).contains("states: OPEN") && !of_closed(ASK_ISSUES).contains("states: OPEN")
+}
+test "what is found is both open and closed" {
+    let (pulls, issues) = found_in(Json { raw: "{\"data\":{\"open\":{\"nodes\":[{\"__typename\":\"Issue\",\"number\":1,\"state\":\"OPEN\"}]},\"closed\":{\"nodes\":[{\"__typename\":\"PullRequest\",\"number\":2,\"pullState\":\"MERGED\"}]}}}" }, 0)
+    assert issues.len() == 1 && issues[0].stand is .Open && pulls.len() == 1 && pulls[0].stand is .Merged
+}

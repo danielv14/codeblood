@@ -1,0 +1,42 @@
+namespace codeblood.checks
+
+test "type errors are read" {
+    let all = tsc_in("src/b.ts(2,7): error TS2322: Type 'number' is not assignable to type 'string'.\n  more about it\n../x/a(b).ts(10,1): error TS1: Odd: yes.\n", "apps/web")
+    assert all.len() == 2
+    assert all[0] == Problem { path: "apps/web/src/b.ts", line: 2, col: 7, grave: .Wrong, words: "Type 'number' is not assignable to type 'string'.", by: "TS2322" }
+    assert all[1].path == "apps/x/a(b).ts" && all[1].line == 10 && all[1].words == "Odd: yes."
+}
+
+test "what ESLint, oxlint and Prettier say is read" {
+    let e = eslint_in("[{\"filePath\":\"/private/r/src/b.ts\",\"messages\":[{\"ruleId\":\"no-var\",\"severity\":2,\"message\":\"Unexpected var.\",\"line\":3,\"column\":1,\"endLine\":3,\"endColumn\":17,\"fix\":{\"range\":[1,2],\"text\":\"\"}},{\"ruleId\":null,\"severity\":1,\"message\":\"File ignored because of a matching ignore pattern.\"}],\"errorCount\":1}]", "/r")
+    assert e.len() == 1
+    assert e[0] == Problem { path: "src/b.ts", line: 3, col: 1, end: 17, grave: .Wrong, words: "Unexpected var.", by: "no-var" }
+    let o = oxlint_in("{ \"diagnostics\": [{\"message\": \"Never used.\",\"code\": \"eslint(no-unused-vars)\",\"severity\": \"warning\",\"url\": \"\",\"filename\": \"src/b.ts\",\"labels\": [{\"label\": \"here\",\"span\": {\"offset\": 60,\"length\": 6,\"line\": 3,\"column\": 5}}]}], \"number_of_files\": 1 }")
+    assert o[0].line == 3 && o[0].end == 11 && o[0].grave is .Careful
+    assert prettier_in("src/a.ts\n\n")[0].path == "src/a.ts"
+    assert eslint_in("Oops", "/r").is_empty()
+}
+
+priv fn sh(dir: str, line: str) needs { std.sys.Process } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", line.clone()]
+    c.cwd = dir.clone()
+    let ok = try { std.sys.Process.run_status(c)?.status is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+    assert ok
+}
+test "a tool that took too long rests until somebody asks for it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "mkdir -p node_modules/.bin && echo '{}' > tsconfig.json && echo x > a.ts")
+        // One that doesn't start is the same to us as one that doesn't end.
+        sh(root, "echo '#!/nowhere' > node_modules/.bin/tsc && chmod 755 node_modules/.bin/tsc")
+        assert look(root, ["a.ts"], root, [], false).slow == ["TypeScript"]
+        sh(root, "printf '#!/bin/sh\\necho \"a.ts(1,1): error TS1: No.\"\\n' > node_modules/.bin/tsc")
+        let rests = look(root, ["a.ts"], root, ["TypeScript"], false)
+        assert rests.problems.is_empty() && rests.slow == ["TypeScript"] && rests.lacks.contains("too long")
+        let asked = look(root, ["a.ts"], root, [], true)
+        assert asked.problems.len() == 1 && asked.slow.is_empty() && asked.lacks.is_empty()
+        t.close()?
+    }
+}

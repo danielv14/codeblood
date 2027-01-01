@@ -1,0 +1,218 @@
+/// The box with the references of a name: the files that have them at the left, and the code at the chosen one at the right.
+namespace codeblood
+
+fn draw_refs(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
+    behind(mut v, s, 0.5)
+    let b = s.refs_box()
+    let list = s.refs_list_w()
+    float(mut v, s, "refs", b.x, b.y, b.w, b.h) { v =>
+        v.stack("in", ui.Box { h: px(b.h) }) { v =>
+            unseen(mut v, s, "keys", "References to ${r.word.name}", .Nothing)
+            v.on_input { move e => match e.kind {
+                .Key { key, .. } if !e.mods.cmd && !e.mods.ctrl => match key {
+                    .Up => .Send(.RefsAt(-1))
+                    .Down => .Send(.RefsAt(1))
+                    .PageUp => .Send(.RefsAt(-10))
+                    .PageDown => .Send(.RefsAt(10))
+                    .Enter => .Send(.RefsOpen { line: 0 })
+                    .Escape => .Send(.Close)
+                    _ => .Pass
+                }
+                // A press beside all that can be pressed would take the keyboard away.
+                .Down { .. } => .Send(.RefsHold)
+                _ => .Pass
+            } }
+            v.col("over", ui.Box { w: px(b.w), h: px(b.h), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+                draw_refs_head(mut v, look, s, r)
+                if s.refs_cares(r) {
+                    v.row("care", ui.Box { h: px(s.refs_care_h() - s.z(8.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(18.0)) }) { v => draw_refs_care(mut v, look, s, r) }
+                    v.spacer("apart", px(1.0), px(s.z(8.0)))
+                }
+                if s.refs_narrow() {
+                    draw_refs_list(mut v, look, s, r, list)
+                    v.spacer("under", px(1.0), px(s.z(8.0)))
+                    draw_refs_file(mut v, look, s, r, b.w)
+                } else { v.row("body", ui.Box { h: .Fill }) { v =>
+                    draw_refs_list(mut v, look, s, r, list)
+                    draw_refs_file(mut v, look, s, r, b.w - list)
+                } }
+            }
+        }
+        // There is more than what is in sight, and how much.
+        let (most, room) = (s.refs_most(r), s.refs_room(r))
+        if most > 0.0 {
+            let thumb = std.f32.max(room * room / (most + room), s.z(24.0))
+            let y = s.refs_head_h(r) + std.f32.min(r.top, most) / most * (room - thumb)
+            v.col("more", ui.Box { w: px(list - s.z(2.0)), h: px(y + thumb), pad: corner(list - s.z(6.0), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(thumb), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
+        }
+    }
+}
+
+priv fn draw_refs_file(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f32) {
+    v.col("file", ui.Box { w: px(w), h: .Fill, style: v.style(ui.Style { bg: .Some(s.ink(BACK)) }) }) { v =>
+        draw_refs_bar(mut v, look, s, r)
+        draw_refs_code(mut v, s, r, w)
+    }
+}
+
+priv fn draw_refs_head(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
+    v.row("head", ui.Box { h: px(s.z(48.0)), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(18.0), top: 0.0, right: s.z(12.0), bottom: 0.0 } }) { v =>
+        let st = type_of(s, 15.0, HALF, TEXT)
+        word(mut v, "t", "References to", type_of(s, 15.0, REGULAR, DIM))
+        word(mut v, "name", short_of(mut v, r.word.name, st.font, s.refs_box().w * 0.3), st)
+        v.spacer("apart", px(s.z(4.0)), px(1.0))
+        line(mut v, "n", "${count(r.all.len(), "place")} in ${count(r.files(), "file")}", .Fill, type_of(s, 13.0, REGULAR, DIM))
+        if !r.served && !s.refs_cares(r) { draw_refs_care(mut v, look, s, r) }
+        icon(mut v, look, s, "x", .Close, "Close", .Close, 12.0, 24.0, "Esc")
+    }
+}
+
+/// Without a server it is only the same letters, which may be another thing of that name.
+priv fn draw_refs_care(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
+    sign(mut v, look, s, "care", .Warning, 14.0, 13.0, AMBER)
+    let (words, st) = (if r.lacks.is_empty() { "Found by name only" } else { "Found by name only, because ${r.lacks}" }, type_of(s, 12.0, REGULAR, DIM))
+    if s.refs_cares(r) { line(mut v, "how", words, .Fill, st) } else { word(mut v, "how", words, st) }
+    // With what the project itself is installed with, as Problems has it.
+    let cure = if s.report(r.goal.root) is .Some(c) { if c.report is .Some(p) { p.cure.clone() } else { "" } } else { "" }
+    if r.lacks.starts_with("the packages") && !cure.is_empty() { button(mut v, s, "npm", "Run $cure in the terminal", .InTerminal(cure)) }
+}
+
+/// Over the code: what file it is, and the way to it.
+priv fn draw_refs_bar(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
+    v.row("bar", ui.Box { h: px(s.refs_bar_h()), gap: s.z(8.0), align: .Center, pad: insets(s.z(14.0)) }) { v =>
+        if r.at >= r.all.len() { return }
+        let p = r.all[r.at]
+        sign(mut v, look, s, "i", file_sign(p.path), 14.0, 13.0, FAINT)
+        word(mut v, "f", codeblood.patch.name_of(p.path), type_of(s, 13.0, HALF, TEXT))
+        line(mut v, "d", codeblood.patch.dir_of(p.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
+        signed(mut v, look, s, "open", .After, "Open file", .RefsOpen { line: 0 }, Look_ { main: true }, "Enter")
+    }
+}
+
+priv fn draw_refs_code(mut v: ui.View<Msg>, s: State, r: Refs, w: f32) {
+    let row = s.row()
+    let h = s.refs_code_h(r)
+    let top = r.from
+    v.stack("code", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        let f = r.file.clone() ?? {
+            line(mut v, "wait", "", .Fill, type_of(s, 12.0, REGULAR, FAINT))
+            return
+        }
+        let marked = r.all[r.at].line
+        let numbers = "${f.lines.len()}".len().to_f32() * s.cell
+        let left = std.f32.round(s.z(14.0) + numbers + s.cell * 2.0)
+        let first = top.to_u64()
+        for n in first..std.num.min(first + (h / row).to_u64() + 2, f.lines.len()) {
+            let ln = f.lines[n]
+            let y = std.f32.round((n.to_f32() - top) * row)
+            if ln.new == marked { box(mut v, 0.0, y, w, row, s.ink(ACCENT, 0.09)) }
+            number(mut v, s, ln.new, s.z(14.0), y, numbers, if ln.new == marked { DIM } else { FAINT })
+            let hits = if r.has(r.all[r.at].path, ln.new) { codeblood.find.all_in(ln.text, r.word.name) } else { [] }
+            for a in hits { box(mut v, left + codeblood.patch.between_cols(ln.text, 0, a).to_f32() * s.cell - 1.0, y + 1.0, codeblood.patch.width(r.word.name).to_f32() * s.cell + 2.0, row - 2.0, if ln.new == marked { s.ink(ACCENT, 0.32) } else { s.veil(0.27) }, 3.0) }
+            // Only as much of a line as fits.
+            write_runs(mut v, s, ln, 0, codeblood.patch.byte_at(ln.text, ((w - left) / s.cell).to_u64() + 1, 0), left, y)
+            // The name is as clear in a comment as in code.
+            for a in hits { write_plain(mut v, s, ln, a, a + r.word.name.len(), left + codeblood.patch.between_cols(ln.text, 0, a).to_f32() * s.cell, y, .OnFound) }
+        }
+        v.col("touch", ui.Box { h: .Fill, w: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(clear()) }) }) { _v => {} }
+        v.on_input { move e => match e.kind {
+            .Wheel { dy, .. } => .Send(.RefsRoll { dy, code: true })
+            .Down { button: .Left, clicks: 2 } => .Send(.RefsOpen { line: (top + e.y / row).to_u64() + 1 })
+            .Down { .. } => .Send(.RefsHold)
+            _ => .Pass
+        } }
+    }
+}
+
+priv fn draw_refs_list(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f32) {
+    let row = s.side_row()
+    let room = s.refs_room(r)
+    let top = std.f32.min(r.top, s.refs_most(r))
+    let (first, y) = (0u64, 0.0f32)
+    while first < r.rows.len() && y + s.refs_gap(r, first) + row <= top {
+        y += s.refs_gap(r, first) + row
+        first += 1
+    }
+    let end = std.num.min(first + (room / row).to_u64() + 2, r.rows.len())
+    let mono = font_of(s, 12.0, MONO)
+    let cell = v.measure_text("0000000000", mono) / 10.0
+    v.list("list", ui.Box { w: px(w), h: px(room), pad: insets(s.z(8.0)) }, ui.ListAt { first, end, anchor: first, top: y - top, sticky: .None, count: r.rows.len() }) { v =>
+        for n in first..end {
+            match r.rows[n] {
+                .File { first: k, count: many } => {
+                    let p = r.all[k]
+                    let (shut, over) = (r.shut.contains(p.path), s.refs_gap(r, n))
+                    v.col_ix(n, ui.Box { h: px(over + row), pad: corner(0.0, over) }) { v =>
+                        v.row("f", ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false) }) { v =>
+                            v.on_click(.RefsFold(k))
+                            sign(mut v, look, s, "i", if shut { .Right } else { .Down }, 14.0, 11.0, FAINT)
+                            sign(mut v, look, s, "k", file_sign(p.path), 14.0, 13.0, FAINT)
+                            let st = type_of(s, 13.0, MEDIUM, TEXT)
+                            word(mut v, "f", short_of(mut v, codeblood.patch.name_of(p.path), st.font, w * 0.55), st)
+                            line(mut v, "d", codeblood.patch.dir_of(p.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                            // How many there are is seen already where they are.
+                            if shut { word(mut v, "n", "$many", type_of(s, 12.0, REGULAR, FAINT)) }
+                        }
+                        v.describe_label("${if shut { "Show" } else { "Hide" }} the ${count(many, "place")} in ${p.path}")
+                    }
+                }
+                .Place(k) => draw_ref(mut v, s, r, n, k, w, cell, mono)
+            }
+        }
+    }
+    v.on_input { move e => match e.kind {
+        .Wheel { dy, .. } => .Send(.RefsRoll { dy, code: false })
+        .Down { .. } => .Send(.RefsHold)
+        _ => .Pass
+    } }
+}
+/// One place, with its line cut so that the name is always in sight. The code begins under the name of its file, and an import is
+/// fainter than what uses the name.
+priv fn draw_ref(mut v: ui.View<Msg>, s: State, r: Refs, n: u64, k: u64, w: f32, cell: f32, mono: ui.Font) {
+    let p = r.all[k]
+    let (on, row, left) = (k == r.at, s.side_row(), s.z(28.0))
+    let small = type_of(s, 12.0, REGULAR, if on { TEXT } else { FAINT })
+    let made = type_of(s, 12.0, REGULAR, ACCENT)
+    let side = wide(mut v, "${p.line}", small.font) + s.z(12.0) + (if p.makes { wide(mut v, "Definition", made.font) + s.z(12.0) } else { 0.0 })
+    v.row_ix(n, ui.Box { h: px(row), gap: s.z(12.0), align: .Center, pad: ui.Insets { left, top: 0.0, right: s.z(8.0), bottom: 0.0 }, style: row_style(mut v, s, on) }) { v =>
+        let fits = (std.f32.max(w - s.z(24.0) - left - side, cell) / cell).to_u64()
+        let hits = codeblood.find.all_in(p.code, r.word.name)
+        let (code, hit) = around(p.code, if hits.is_empty() { 0 } else { hits[0] }, r.word.name.len(), fits)
+        let long = codeblood.patch.width(r.word.name)
+        v.stack("c", ui.Box { h: px(row), style: v.style(ui.Style { clip_children: true, blocks_input: false }) }) { v =>
+            // The name can stand there more than once.
+            let seen = if hits.is_empty() { [] } else { [hit + codeblood.patch.between_cols(p.code, hits[0], a) for a in hits] }
+            if on { for x in seen { box(mut v, x.to_f32() * cell - 1.0, s.z(4.0), long.to_f32() * cell + 2.0, row - s.z(8.0), s.ink(ACCENT, 0.32), 3.0) } }
+            v.row("l", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "l", code, .Fill, ui.Style { color: .Some(s.ink(if on { TEXT } else { FAINT })), font: mono }) }
+            // It stands out by its colour alone, as all rows have the same name. Where the line is cut there is the sign for that.
+            if !on { for i in 0..seen.len() { if seen[i] + long < fits || codeblood.patch.width(code) <= fits {
+                v.row_ix(i, ui.Box { h: px(row), align: .Center, pad: corner(seen[i].to_f32() * cell, 0.0) }) { v => word(mut v, "n", r.word.name, ui.Style { color: .Some(s.ink(if p.import { DIM } else { TEXT })), font: mono }) }
+            } } }
+        }
+        if p.makes { word(mut v, "m", "Definition", made) }
+        word(mut v, "n", "${p.line}", small)
+    }
+    v.on_input { move e => match e.kind {
+        .Down { button: .Left, clicks } => .Send(if clicks == 2 { .RefsOpen { line: 0 } } else { .RefsTake(k) })
+        _ => .Pass
+    } }
+    v.describe_label("${if p.makes { "Definition" } else if p.import { "Import" } else { "Use" }} in ${p.path}, line ${p.line}")
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+/// A line cut so that what stands at `at` is seen in `fits` letters, and the column where that is then.
+fn around(code: str, at: u64, long: u64, fits: u64) -> (str, u64) {
+    let col = codeblood.patch.between_cols(code, 0, at)
+    // The sign that the line goes on takes the place of a letter too.
+    if col + long < fits || codeblood.patch.width(code) <= fits { return (code.clone(), col) }
+    let from = code.floor_char_boundary(at - std.num.min(at, std.num.max(fits, long + 5) - long - 4))
+    ("…${code[from..]}", codeblood.patch.between_cols(code, from, at) + 1)
+}
+
+test "a line of the references is cut before the name, and not at it" {
+    assert around("let a = name(b)", 8, 4, 40) == ("let a = name(b)", 8)
+    // The name just fits, but not with what comes after it.
+    assert around("import { name, other }", 9, 4, 13).1 < 9 && around("import { name", 9, 4, 13).1 == 9
+    let (code, at) = around("import { one, two, three, name } from 'x'", 26, 4, 14)
+    assert code.starts_with("…") && code[("…".len() + at - 1)..].starts_with("name") && at + 4 <= 14
+}

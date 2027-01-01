@@ -1,0 +1,90 @@
+/// Pictures: a file that is one, and the old and the new one of a file that was changed.
+namespace codeblood
+
+/// One at a place of its own. Until the window has its pixels there is only its ground.
+fn draw_hung(mut v: ui.View<Msg>, s: State, key: str, k: u64, x: Hung, label: str, px_: f32, py: f32, size: Size, ground: bool) {
+    v.col_at(key, k, ui.Box { w: px(px_ + size.w), h: px(py + size.h), pad: corner(px_, py), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("in", ui.Box { w: px(size.w), h: px(size.h), style: v.style(ui.Style { bg: .Some(if x.id.is_none() { s.veil(0.12) } else if ground && x.clear { s.ink(.Ground) } else { clear() }), blocks_input: false }) }) { v =>
+            if x.id.is_none() { return }
+            if ground && x.clear {
+                // Squares, as where nothing is in a picture.
+                let side: f32 = 8.0
+                let (cols, rows) = (std.num.min((size.w / side).to_u64() + 1, 200), std.num.min((size.h / side).to_u64() + 1, 200))
+                for r in 0..rows { for c in 0..cols { if (r + c) % 2 == 0 { box(mut v, c.to_f32() * side, r.to_f32() * side, std.f32.min(side, size.w - c.to_f32() * side), std.f32.min(side, size.h - r.to_f32() * side), s.ink(.Squares)) } } }
+            }
+            v.image("i", ui.Size { w: size.w, h: size.h }, x.id)
+            v.describe_image(label)
+            // So that one sees where a picture ends that is as dark as the page.
+            if ground { v.col("rim", ui.Box { w: px(size.w), h: px(size.h), style: v.style(ui.Style { overlay: true, blocks_input: false, border_w: 1.0, border: .Some(s.veil(0.4)) }) }) { _v => } }
+        }
+    }
+}
+
+/// A file that is a picture, as large as it is or as there is room for.
+fn draw_picture(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
+    let x = s.views[i]
+    let id = x.id
+    let path = x.goal.path
+    let known = s.picture(x.goal.picture())
+    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+        unseen(mut v, s, "keys", s.title(x), .Front(id))
+        v.col("over", ui.Box { h: .Fill }) { v =>
+            let head = s.row() * 2.0
+            v.row("head", ui.Box { h: px(head), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
+                sign(mut v, look, s, "i", file_sign(path), 14.0, 13.0, FAINT)
+                word(mut v, "n", codeblood.patch.name_of(path), type_of(s, 13.0, HALF, TEXT))
+                line(mut v, "d", codeblood.patch.dir_of(path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                if known is .Some(k) { if k.why.is_empty() { word(mut v, "s", k.told(), type_of(s, 12.0, REGULAR, FAINT)) } }
+                if codeblood.picture.is_drawn(path) { sides_of(mut v, s, true) }
+            }
+            let k = known ?? return
+            if !k.why.is_empty() {
+                v.col("none", ui.Box { h: .Fill, gap: s.z(6.0), align: .Center, justify: .Center }) { v =>
+                    word(mut v, "t", "Nothing to show", type_of(s, 16.0, MEDIUM, DIM))
+                    word(mut v, "w", k.why, type_of(s, 13.0, REGULAR, FAINT))
+                }
+                return
+            }
+            let (w, h) = (std.f32.max(x.w - s.z(48.0), 20.0), std.f32.max(x.h - head - s.z(48.0), 20.0))
+            let size = fitted(k.size, w, h)
+            // A very long one would be too narrow to see anything in. It is rolled instead.
+            if size.w < std.f32.min(w, k.size.w) * 0.5 { size = fitted(k.size, w, 1_000_000.0) }
+            v.scroll("page", ui.Box { h: .Fill }) { v =>
+                let high = std.f32.max(size.h + s.z(48.0), x.h - head)
+                v.stack("sheet", ui.Box { w: px(x.w), h: px(high) }) { v => draw_hung(mut v, s, "p", 0, k, codeblood.patch.name_of(path), std.f32.round((x.w - size.w) * 0.5), std.f32.round((high - size.h) * 0.5), size, true) }
+            }
+        }
+    }
+}
+
+/// In the rows that the page keeps free for it. `y`: where these begin in the pane.
+fn draw_changed(mut v: ui.View<Msg>, s: State, x: View, f: u64, y: f32) {
+    let d = x.list[f]
+    let all = x.sides(d)
+    if all.is_empty() { return }
+    let high = s.picture_rows(x, d).to_f32() * s.row()
+    let w = s.picture_w(x, all.len())
+    let (slim, top) = (s.picture_slim(w), s.picture_top(w))
+    // The toolkit puts nothing above the pane it is in. Only what is below the edge has room here, and the whole hangs from its bottom.
+    let above = std.f32.max(-y, 0.0)
+    v.col_at("pictures", f, ui.Box { w: px(x.w), h: px(y + high), pad: corner(0.0, std.f32.max(y, 0.0)), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("edge", ui.Box { w: px(x.w), h: px(high - above), align: .End, style: v.style(ui.Style { blocks_input: false }) }) { v =>
+            v.stack("all", ui.Box { w: px(x.w), h: px(high), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+                for k in 0..all.len() {
+                    let (old, place) = all[k]
+                    let left = s.z(18.0) + k.to_f32() * (w + s.z(18.0))
+                    let name = if all.len() == 1 { if d.status is .Added { "New  " } else if d.status is .Deleted { "Deleted  " } else { "" } } else if old { "Before  " } else { "After  " }
+                    let known = s.picture(place)
+                    let words = if known is .Some(p) { if p.why.is_empty() { if slim { p.told() } else { "$name${p.told()}" } } else if slim { p.why.clone() } else { "$name${p.why}" } } else if slim { "Reading…" } else { "${name}Reading…" }
+                    let rgb = if all.len() == 1 { FAINT } else if old { GONE } else { ADDED }
+                    v.col_at("told", k, ui.Box { w: px(left + w), h: px(top), pad: corner(left, s.z(8.0)), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+                        if slim && !name.is_empty() { line(mut v, "n", name.trim(), .Fill, type_of(s, 12.0, REGULAR, rgb)) }
+                        line(mut v, "t", words, .Fill, type_of(s, 12.0, REGULAR, if slim { FAINT } else { rgb }))
+                    }
+                    let p = known ?? continue
+                    if p.size.w > 0.0 { draw_hung(mut v, s, "picture", k, p, "$name${d.path}", left, top, s.picture_fit(x, d, p.size), true) }
+                }
+            }
+        }
+    }
+}

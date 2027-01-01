@@ -1,0 +1,67 @@
+/// The pull request of a worktree. It is found by its branch, so it doesn't matter who checked it out. What is said about its
+/// lines stands on them in the review of the worktree too, where they are now.
+namespace codeblood
+
+/// `head`: the commit that `shifts` begin at, or "" before they are known.
+pub struct Linked { pub root: str, pub number: u64, pub head: str = "", pub shifts: Vec<codeblood.repo.Shift> = [] }
+
+/// The number of the pull request or issue that a view is about.
+pub fn State.number_of(s: State, v: View) -> Option<u64> {
+    if v.number() is .Some(n) { return .Some(n) }
+    if !v.goal.path.is_empty() || !(v.goal.base is .Branch | .Uncommitted) { return .None }
+    s.linked(v.goal.root)
+}
+priv fn State.link_ix(s: State, root: str) -> Option<u64> {
+    for k in 0..s.links.len() { if s.links[k].root == root { return .Some(k) } }
+    .None
+}
+pub fn State.linked(s: State, root: str) -> Option<u64> { if s.link_ix(root) is .Some(k) { .Some(s.links[k].number) } else { .None } }
+
+fn State.ask_link(mut s: State, root: str) { if !root.is_empty() { s.jobs.push(.Link { root: root.clone() }) } }
+/// `number`: 0 when it has none.
+fn State.take_link(mut s: State, root: str, number: u64) {
+    let was = s.linked(root) ?? 0
+    if was != number {
+        s.links = [Linked { root: x.root.clone(), number: x.number, head: x.head.clone(), shifts: x.shifts.clone() } for x in s.links if x.root != root]
+        if number > 0 { s.links.push(Linked { root: root.clone(), number }) }
+        s.lay_place(root)
+    }
+    if number > 0 && root == s.project {
+        s.ask_topic(number)
+        s.ask_shifts(root)
+    }
+}
+/// The worktree has changed, or its pull request has.
+fn State.ask_shifts(mut s: State, root: str) {
+    let t = s.topic(s.linked(root) ?? return) ?? return
+    let p = t.pull ?? return
+    let paths: Vec<str> = []
+    for x in t.threads { if x.line > 0 && !x.old && !paths.contains(x.path) { paths.push(x.path.clone()) } }
+    if !paths.is_empty() { s.jobs.push(.Shifts { root: root.clone(), head: p.head.clone(), paths }) } else { s.lay_place(root) }
+}
+fn State.take_shifts(mut s: State, root: str, head: str, all: Vec<codeblood.repo.Shift>) {
+    let k = s.link_ix(root) ?? return
+    s.links[k].head = head.clone()
+    s.links[k].shifts = all.clone()
+    s.lay_place(root)
+}
+
+/// It is a pull request of somebody else, checked out here.
+pub fn State.theirs(s: State, v: View) -> bool {
+    if v.number().is_some() { return false }
+    let t = s.topic(s.number_of(v) ?? return false) ?? return false
+    if t.pull is .Some(p) { !p.mine } else { false }
+}
+/// An answer to somebody is being written.
+pub fn State.replies(s: State) -> bool { if s.draft is .Some(d) { d.to.is_some() } else { false } }
+
+/// What is said about the lines of a review. The line is 0 where it isn't in the review any more, or not known yet.
+fn State.threads_in(s: State, v: View) -> Vec<codeblood.github.Thread> {
+    if !v.goal.path.is_empty() { return [] }
+    let t = s.topic(s.number_of(v) ?? return []) ?? return []
+    if v.number().is_some() { return t.threads.clone() }
+    let k = s.link_ix(v.goal.root) ?? return []
+    let known = if t.pull is .Some(p) { p.head == s.links[k].head } else { false }
+    let whole = v.goal.base is .Branch
+    [codeblood.github.Thread { line: if x.old { if whole { x.line } else { 0 } } else if known { codeblood.repo.shifted(s.links[k].shifts, x.path, x.line) } else { 0 }, ..x.clone() } for x in t.threads]
+}

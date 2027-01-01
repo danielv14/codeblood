@@ -1,0 +1,89 @@
+namespace codeblood.talk
+
+test "messages are taken out one by one" {
+    let b = std.bytes.Bytes.new()
+    b.push_bytes(std.bytes.of_str("Content-Length: 2\r\n\r\n{}\nContent-Length: 4\r\nX: y\r\n\r\n[1"))
+    assert frame(mut b) == .Some("{}")
+    assert frame(mut b).is_none()
+    b.push_bytes(std.bytes.of_str(",]"))
+    assert frame(mut b) == .Some("[1,]")
+}
+
+test "answers are read in both ways" {
+    let body = "{\"id\":2,\"result\":[{\"uri\":\"file:///r/a%20b/%C3%A5.ts\",\"range\":{\"start\":{\"line\":0,\"character\":16},\"end\":{\"line\":0,\"character\":19}}},{\"uri\":\"file:///r/node_modules/x.d.ts\",\"range\":{\"start\":{\"line\":0,\"character\":0}}}]}"
+    let all = (try spots_in(body, "/r")).ok() ?? []
+    assert all == [Spot { path: "a b/å.ts", line: 1, col: 17 }]
+    assert path_of(uri_of("/r/a b/å.ts")) == "/r/a b/å.ts"
+    let old = "{\"seq\":0,\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"refs\":[{\"file\":\"/private/r/b.ts\",\"start\":{\"line\":4,\"offset\":2},\"lineText\":\"x\"}],\"symbolName\":\"x\"}}"
+    assert ((try spots_in_old(old, "/r")).ok() ?? []) == [Spot { path: "b.ts", line: 4, col: 2 }]
+    assert (try about_in("{\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```ts\\nconst x: 1\\n```\\nhello\"}}}")).ok() == .Some("const x: 1\nhello")
+    assert (try about_in("{\"result\":null}")).ok() == .Some("")
+}
+
+/// Answers with how many questions it was asked. One in column 99 it answers only when the next one comes.
+const SLOW: str = """
+let n = 0, late = ''
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l)
+  if (q.command !== 'definition') return
+  const body = JSON.stringify({ type: 'response', request_seq: q.seq, body: [{ file: q.arguments.file, start: { line: ++n, offset: 1 } }] })
+  const all = 'Content-Length: ' + body.length + '\\r\\n\\r\\n' + body
+  if (q.arguments.offset === 99) { late += all; return }
+  process.stdout.write(late + all)
+  late = ''
+})
+"""
+priv fn asked(mut s: Servers, root: str, col: u64) -> u64 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    match s.ask(root, "a.ts", 1, col, .Made, []) {
+        .Spots(all) => if all.len() == 1 { all[0].line } else { 0 }
+        _ => 0
+    }
+}
+test "a server that is slow once is kept, and one that stays silent is not" {
+    provide { std.sys.Host } {
+        assert codeblood.tools.find("node").is_some()
+        let t = std.r#test.TempDir.with_prefix("codeblood-talk")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let made = try {
+            std.sys.Fs.make_dir_all("$root/node_modules/typescript/lib")?
+            std.sys.write_text("$root/node_modules/typescript/lib/tsserver.js", SLOW)?
+            std.sys.write_text("$root/a.ts", "x")?
+        }
+        assert made.is_ok()
+        let s = Servers.new()
+        // It is given all the time it needs, but for the questions that it will not answer.
+        assert asked(mut s, root, 1) == 1
+        s.all[0].patience = 100_000_000
+        assert asked(mut s, root, 99) == 0
+        s.all[0].patience = PATIENCE_NS
+        assert asked(mut s, root, 1) == 3
+        s.all[0].patience = 100_000_000
+        assert asked(mut s, root, 99) == 0 && asked(mut s, root, 99) == 0
+        assert asked(mut s, root, 1) == 1
+        s.close()
+    }
+}
+priv fn way_of(x: Option<Found>) -> Option<Way> { if x is .Some(.Runs(p)) { .Some(p.way) } else { .None } }
+test "an older TypeScript is never asked in the new way, and without node it says so" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-talk")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        assert typescript_in(root, .Some("/n/node")).is_none()
+        let made = try {
+            std.sys.Fs.make_dir_all("$root/node_modules/.bin")?
+            std.sys.write_text("$root/node_modules/.bin/tsc", "")?
+        }
+        assert made.is_ok()
+        assert way_of(typescript_in(root, .Some("/n/node"))) == .Some(.Lsp)
+        assert typescript_in(root, .None) == .Some(.Lacks("node was not found"))
+        let older = try {
+            std.sys.Fs.make_dir_all("$root/node_modules/typescript/lib")?
+            std.sys.write_text("$root/node_modules/typescript/lib/tsserver.js", "")?
+        }
+        assert older.is_ok()
+        assert way_of(typescript_in(root, .Some("/n/node"))) == .Some(.Tsserver)
+        assert typescript_in(root, .None) == .Some(.Lacks("node was not found"))
+    }
+}

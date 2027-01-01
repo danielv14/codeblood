@@ -1,0 +1,405 @@
+/// Commits, pushes and pulls: what is known of that, and what happens before and after the work. The message is written over the list
+/// of changes, which stays as it is.
+namespace codeblood
+
+priv fn paths_of(all: Vec<codeblood.repo.Pending>) -> Vec<str> { [p.path.clone() for p in all] }
+/// What a commit takes now, and whether it has to be staged first: with nothing staged it is everything.
+pub fn Sending.takes(x: Sending) -> (Vec<str>, bool) {
+    let .Some(n) = x.now else { return ([], false) }
+    if n.staged.is_empty() { (paths_of(n.loose), true) } else { (paths_of(n.staged), false) }
+}
+
+/// How many files have something that isn't committed.
+pub fn Sending.open(x: Sending) -> u64 {
+    let .Some(n) = x.now else { return 0 }
+    n.staged.len() + [1u64 for p in n.loose if !n.staged.any({ q => q.path == p.path })].len()
+}
+
+/// Somebody has to choose between the two sides of a merge before anything can be committed.
+pub fn Sending.clashes(x: Sending) -> bool { if x.now is .Some(n) { n.loose.any({ p => p.sign == "U" }) } else { false } }
+
+fn State.panel_for(mut s: State, root: str) {
+    if s.sending is .Some(x) { if x.root == root { return } }
+    if std.mem.replace(mut s.sending, .None) is .Some(x) { if !x.text.text().trim().is_empty() { s.unsent.insert(x.root.clone(), x.text.text()) } }
+    let text = codeblood.edit.Text.new("")
+    if s.unsent.remove(root) is .Some(words) { let _ = text.do(.Put(words.clone())) }
+    s.sending = .Some(Sending { root: root.clone(), text })
+}
+fn State.begin_send(mut s: State, mut c: ui.Cmds<Msg>) {
+    let root = s.disk_root()
+    if root.is_empty() {
+        s.say("Only a worktree can be committed")
+        return
+    }
+    if !s.done_drafting() { return }
+    s.draft = .None
+    s.panel_for(root)
+    s.finder = .None
+    s.settings = .None
+    if !s.side_open() {
+        if !s.side_shown { if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(Sending { hid: true, ..x }) } }
+        s.show_side()
+        s.arrange()
+    }
+    if !(s.side is .Changes) {
+        s.side = .Changes
+        s.side_top = 0.0
+        s.sift_for("")
+    }
+    s.list_changes()
+    s.send_held = true
+    s.ask_standing()
+    c.focus(send_id())
+}
+/// The keyboard goes back to the code, and the panel away when it was only there for the message.
+fn State.end_send(mut s: State) {
+    s.shut_panel()
+    s.arrange()
+}
+/// Without a look at what stands in the panes.
+fn State.shut_panel(mut s: State) {
+    if s.lent_side() { s.side_shown = false }
+    s.side_by = 0
+    s.keep_side()
+}
+/// The panel is wanted for something else, so it stays also when it was hidden before.
+fn State.keep_side(mut s: State) {
+    s.send_held = false
+    if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(Sending { hid: false, ..x }) }
+}
+/// Whether the panel was hidden until a message was to be written.
+fn State.lent_side(s: State) -> bool { s.side_shown && (if s.sending is .Some(x) { x.hid } else { false }) }
+/// Back to what was read before a part of the commit was looked at.
+fn State.leave_parts(mut s: State) {
+    let i = s.here() ?? return
+    if !s.views[i].goal.is_part() { return }
+    let to = Goal { root: s.project.clone() }
+    if s.sending is .Some(x) { if x.from is .Some(g) { if g.root == s.project && !g.is_part() { to = g.clone() } } }
+    let id = s.views[i].id
+    s.visit(to, false, .None)
+    // It had a tab of its own when the review was kept in another one.
+    if s.view_at(id).is_some() {
+        s.close_view(id)
+        s.arrange()
+    }
+}
+fn State.ask_standing(mut s: State) { if s.sending is .Some(x) { s.jobs.push(.Standing { root: x.root.clone(), turns: x.turns }) } }
+
+/// What isn't committed: what is staged, and what isn't.
+pub fn State.send_list(s: State) -> Vec<SideRow> {
+    let .Some(x) = s.sending else { return [] }
+    let .Some(n) = x.now else { return [.Word("Looking")] }
+    if n.staged.is_empty() && n.loose.is_empty() { return [.Word("Nothing to commit")] }
+    let out: Vec<SideRow> = []
+    for (staged, all) in [(true, n.staged.len()), (false, n.loose.len())] {
+        if all == 0 { continue }
+        out.push(.Pile { staged, count: all })
+        for at in 0..all { out.push(.Pending { staged, at }) }
+    }
+    out
+}
+
+/// The part of a file that is staged, or the one that isn't, in the pane in front.
+fn State.show_part(mut s: State, path: str, staged: bool) {
+    s.keep_spot()
+    let part = if s.here() is .Some(i) { s.views[i].goal.is_part() } else { false }
+    if !part { if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(Sending { from: s.spot(), ..x }) } }
+    s.visit(Goal { root: s.project.clone(), base: if staged { .Staged } else { .Unstaged } }, false, .None)
+    let i = s.here() ?? return
+    let a = codeblood.page.Anchor { path: path.clone(), old: false, line: 0, into: 0 }
+    if s.views[i].list.any({ f => f.path == path }) { s.to_line(i, a) } else {
+        // It was staged a moment ago.
+        s.views[i].want = .Some(a)
+        s.refresh(i)
+    }
+}
+
+fn State.stage_files(mut s: State, path: str, on: bool) {
+    let x = s.sending.clone() ?? return
+    let n = x.now.clone() ?? return
+    if !x.busy.is_empty() { return }
+    let paths: Vec<str> = if path.is_empty() { paths_of(if on { n.loose } else { n.staged }) } else { [path.clone()] }
+    if paths.is_empty() { return }
+    let unsaved = if on { s.unsaved_in(x.root, paths) } else { "" }
+    if !unsaved.is_empty() {
+        s.sending = .Some(Sending { problem: unsaved, ..x })
+        return
+    }
+    s.jobs.push(.Stage { root: x.root.clone(), paths, on })
+    s.sending = .Some(Sending { problem: "", turns: x.turns + 1, waits: x.waits + 1, ..x })
+}
+/// The change in a review that begins with a line, as long as its files are those on the disk.
+pub fn State.block_at(s: State, i: u64, file: u64, line: u64) -> Option<codeblood.repo.Block> {
+    let v = s.views[i]
+    // What is new since it was read is compared with what Git doesn't know.
+    if !v.goal.path.is_empty() || !v.goal.is_here() || v.since || file >= v.list.len() || line >= v.list[file].lines.len() { return .None }
+    codeblood.repo.block_at(v.list[file], line)
+}
+fn State.stage_block(mut s: State, view: u64, file: u64, line: u64, on: bool) {
+    let i = s.view_at(view) ?? return
+    let block = s.block_at(i, file, line) ?? return
+    let x = s.sending.clone() ?? return
+    if !x.busy.is_empty() || x.root != s.project { return }
+    s.jobs.push(.StageBlock { root: x.root.clone(), block, on })
+    s.sending = .Some(Sending { problem: "", turns: x.turns + 1, waits: x.waits + 1, ..x })
+}
+fn State.undo_file(mut s: State, path: str) {
+    let unsaved = s.unsaved_in(s.project, [path.clone()])
+    if unsaved.is_empty() { s.jobs.push(.Undo { root: s.project.clone(), path: path.clone() }) } else { s.fault(unsaved) }
+}
+fn State.undo_block(mut s: State, view: u64, file: u64, line: u64) {
+    let i = s.view_at(view) ?? return
+    let base = s.views[i].goal.base.clone()
+    let block = s.block_at(i, file, line) ?? return
+    // That part isn't on the disk.
+    if base is .Staged { return }
+    let unsaved = s.unsaved_in(s.project, [block.path.clone()])
+    if unsaved.is_empty() { s.jobs.push(.UndoBlock { root: s.project.clone(), base, block }) } else { s.fault(unsaved) }
+}
+fn State.solve(mut s: State, view: u64, path: str, line: u64, keep: codeblood.repo.Keep) {
+    let i = s.view_at(view) ?? return
+    let root = s.views[i].goal.root.clone()
+    let unsaved = s.unsaved_in(root, [path.clone()])
+    if unsaved.is_empty() { s.jobs.push(.Solve { root, path: path.clone(), line, keep }) } else { s.fault(unsaved) }
+}
+fn State.solved(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>, problem: str) {
+    if !problem.is_empty() { s.fault(problem) } else if !all.is_empty() {
+        let left = if all[0].now is .Some(raw) { std.text.from_utf8_lossy(raw).contains("\n<<<<<<< ") } else { false }
+        s.say(if left { "Solved one conflict in ${codeblood.patch.name_of(path)}" } else { "Solved ${codeblood.patch.name_of(path)}. Stage it when it reads right" })
+        s.regret = .Some(Regret { root: root.clone(), words: s.toast.clone(), all: all.clone() })
+        s.toast_due = s.clock + 12_000_000_000
+    }
+    s.after_disk(root)
+}
+fn State.undone(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>, problem: str) {
+    let name = codeblood.patch.name_of(path)
+    if all.is_empty() { if problem.is_empty() { s.say("Nothing is left to undo in $name") } else { s.fault(problem) } } else {
+        // What was committed stays so until the undoing of it is committed too.
+        s.say(if all[0].now.is_none() { "Deleted $name" } else if s.is_committed(root, path) { "Undid the change in $name. Commit it to keep it that way" } else { "Undid the change in $name" })
+        s.regret = .Some(Regret { root: root.clone(), words: s.toast.clone(), all: all.clone() })
+        // Long enough to see what became of it.
+        s.toast_due = s.clock + 12_000_000_000
+    }
+    s.after_disk(root)
+}
+/// Whether the words at the bottom are about something that can be put back.
+pub fn State.regrets(s: State) -> bool { if s.regret is .Some(r) { !s.toast.is_empty() && r.words == s.toast } else { false } }
+/// Files were written from here.
+fn State.after_disk(mut s: State, root: str) {
+    for i in 0..s.views.len() { if s.views[i].goal.root == root { s.refresh(i) } }
+    // One that was being read may be from before.
+    s.stirred = true
+    s.ask_standing()
+    s.look_around()
+}
+/// Under the message there is room for what went wrong. Without one it is said at the bottom.
+fn State.tell_problem(mut s: State) {
+    if s.writes() { return }
+    let x = s.sending.clone() ?? return
+    if x.problem.is_empty() { return }
+    s.sending = .Some(Sending { problem: "", ..x })
+    s.say(x.problem.replace("\n", ". "))
+}
+/// Whether the list is that of the worktree in front, so that what is done over it is done there.
+fn State.works_here(s: State) -> bool {
+    let .Some(x) = s.sending else { return false }
+    if x.root != s.project || !s.lists_changes() { return false }
+    if s.review_here() is .Some(i) { s.views[i].goal.is_here() } else { false }
+}
+/// Whether the message stands over the list: as long as there is something to commit, or something is written.
+pub fn State.writes(s: State) -> bool {
+    let .Some(x) = s.sending else { return false }
+    s.works_here() && (s.send_held || s.has_turns() || !x.problem.is_empty() || !x.text.text().trim().is_empty())
+}
+/// Whether the list is of what isn't committed, in its two parts. Beside all that a branch has done it is of that.
+pub fn State.lists_parts(s: State) -> bool {
+    if !s.works_here() || !s.has_turns() { return false }
+    if s.review_here() is .Some(i) { s.views[i].goal.base is .Uncommitted | .Staged | .Unstaged } else { false }
+}
+/// Whether anything there can be staged or taken back.
+pub fn State.has_turns(s: State) -> bool {
+    let .Some(x) = s.sending else { return false }
+    let .Some(n) = x.now else { return false }
+    !n.staged.is_empty() || !n.loose.is_empty()
+}
+/// Whether a file has something staged, and something that isn't.
+pub fn State.parts_of(s: State, path: str) -> (bool, bool) {
+    let .Some(x) = s.sending else { return (false, false) }
+    let .Some(n) = x.now else { return (false, false) }
+    if x.root != s.project { return (false, false) }
+    (n.staged.any({ p => p.path == path }), n.loose.any({ p => p.path == path }))
+}
+/// What the name of a file in the worktree, or of a folder, tells by its colour. Once all of it is committed it is like the others. A
+/// folder is new only when nothing that was there before is changed in it.
+pub fn State.pending_in(s: State, path: str, folder: bool = false) -> Uncommitted {
+    let .Some(x) = s.sending else { return .Nothing }
+    let .Some(n) = x.now else { return .Nothing }
+    if x.root != s.project { return .Nothing }
+    let under = "$path/"
+    let out: Uncommitted = .Nothing
+    for all in [n.staged.view_of(), n.loose.view_of()] { for p in all {
+        if !(if folder { p.path.starts_with(under) } else { p.path == path }) { continue }
+        // One that is staged as new can be changed since.
+        if p.sign != "A" && !n.staged.any({ q => q.sign == "A" && q.path == p.path }) { return .Changed }
+        out = .New
+    } }
+    out
+}
+@derive(Copy, Eq, Show)
+pub enum Uncommitted { Nothing, New, Changed }
+/// Whether Git has all of a file of the worktree in front, so that taking something of it back is a new change.
+pub fn State.is_committed(s: State, root: str, path: str) -> bool {
+    let known = if s.sending is .Some(x) { x.root == root && x.now.is_some() } else { false }
+    known && root == s.project && s.parts_of(path) == (false, false)
+}
+/// What there is to do with the worktree, over the list of its changes: commit, push or pull. "" when that is nothing.
+pub fn State.work_told(s: State) -> str {
+    if !s.works_here() { return "" }
+    let .Some(x) = s.sending else { return "" }
+    let .Some(n) = x.now else { return "" }
+    if !x.busy.is_empty() { return x.busy.clone() }
+    let clashes = [1u64 for p in n.loose if p.sign == "U"].len()
+    if clashes > 0 { return "${count(clashes, "conflict")} to solve" }
+    // Only what is staged is committed then.
+    if !n.staged.is_empty() && !n.loose.is_empty() { return "${n.staged.len()} of ${count(n.files(), "file")} staged" }
+    if !n.staged.is_empty() || !n.loose.is_empty() { return "${count(n.files(), "file")} to commit" }
+    if n.ahead == 0 && n.behind == 0 || n.branch.is_empty() { "" } else if n.new { "${count(n.ahead, "commit")} not pushed" } else { x.news() }
+}
+/// Only where no message stands, which has the same under it.
+pub fn State.work_h(s: State) -> f32 { if s.writes() || s.work_told().is_empty() { 0.0 } else { s.z(40.0) } }
+
+fn State.staged(mut s: State, root: str, now: codeblood.repo.Standing, problem: str) {
+    let x = std.mem.replace(mut s.sending, .None) ?? return
+    if x.root != root {
+        s.sending = .Some(x)
+        return
+    }
+    let waits = std.num.max(x.waits, 1) - 1
+    let then: Option<Errand> = if problem.is_empty() { x.then } else { .None }
+    // What was asked while Git was at it may be from before.
+    s.sending = .Some(Sending { waits, turns: x.turns + 1, now: if waits == 0 { .Some(now.clone()) } else { x.now.clone() }, problem: if problem.is_empty() { x.problem.clone() } else { problem.clone() }, then: if waits == 0 { .None } else { then }, ..x })
+    for i in 0..s.views.len() { if s.views[i].goal.is_part() && s.views[i].goal.root == root { s.refresh(i) } }
+    if waits == 0 { if then is .Some(what) { s.send(what) } }
+}
+/// Git takes a file from the disk, and what was written here isn't there yet.
+priv fn State.unsaved_in(s: State, root: str, paths: Vec<str>) -> str {
+    for v in s.views { if v.goal.root == root && v.is_dirty() && paths.contains(v.goal.path) { return "${codeblood.patch.name_of(v.goal.path)} is not saved" } }
+    ""
+}
+
+/// Why it can't be done now; "" when it can. Hooks are code of the project, and with somebody else's branch they come from there.
+priv fn State.hinders(s: State, root: str) -> str {
+    if !s.memory.trusts(root) { return "Somebody else wrote this branch, and Git would run its hooks. Trust it under Problems first" }
+    if s.switching == root { return "Wait until the branch is switched" }
+    s.unsaved_at(root)
+}
+fn State.unsaved_at(s: State, root: str) -> str {
+    for v in s.views { if v.goal.root == root && v.is_dirty() { return "${codeblood.patch.name_of(v.goal.path)} is not saved" } }
+    ""
+}
+
+fn State.send(mut s: State, what: Errand) {
+    let commit = !(what is .Push)
+    let x = s.sending.clone() ?? return
+    if !x.busy.is_empty() { return }
+    if x.waits > 0 {
+        s.sending = .Some(Sending { then: .Some(what), ..x })
+        return
+    }
+    let now = x.now.clone() ?? return
+    let (paths, all): (Vec<str>, bool) = if commit { x.takes() } else { ([], false) }
+    if commit && paths.is_empty() || !commit && now.ahead == 0 && !now.new { return }
+    let words = x.text.text()
+    let problem = s.hinders(x.root)
+    if problem.is_empty() && commit && words.trim().is_empty() { problem = "Write what was done first" }
+    if problem.is_empty() { s.jobs.push(.Send { root: x.root.clone(), paths, all, sign: now.sign, words, push: !(what is .Commit) }) }
+    let busy = if !problem.is_empty() { "" } else if commit { "Committing" } else { "Pushing" }
+    s.sending = .Some(Sending { busy, problem, ..x })
+}
+fn State.sent(mut s: State, root: str, committed: bool, pushed: bool, problem: str) {
+    // Somebody may commit in another worktree by now.
+    if committed { let _ = s.unsent.remove(root) }
+    let pushing = if s.sending is .Some(x) { x.root == root && x.busy == "Pushing" } else { false }
+    if std.mem.replace(mut s.sending, .None) is .Some(x) { if x.root == root {
+        let rest = if x.now is .Some(n) { !n.staged.is_empty() && !n.loose.is_empty() } else { false }
+        s.sending = .Some(Sending { text: if committed { codeblood.edit.Text.new("") } else { x.text.clone() }, busy: "", problem: if problem.is_empty() { "" } else if committed { "Committed, but not pushed. $problem" } else { "Not ${if pushing { "pushed" } else { "committed" }}\n$problem" }, ..x })
+        // What is committed is no part any more. Without a push one may still want that.
+        if committed { s.leave_parts() }
+        if pushed && !rest { s.end_send() } else if committed && !rest { s.send_held = false }
+    } else { s.sending = .Some(x) } }
+    let seen = s.writes() && (if s.sending is .Some(x) { x.root == root } else { false })
+    if problem.is_empty() { s.say(if committed && pushed { "Committed and pushed" } else if pushed { "Pushed" } else { "Committed" }) } else if !seen { s.fault(if committed { "Committed, but not pushed" } else { "Not ${if pushing { "pushed" } else { "committed" }}. ${problem.split("\n")[0]}" }) }
+    s.after_git(root)
+}
+
+fn State.pull_in(mut s: State) {
+    let root = s.disk_root()
+    if root.is_empty() { return }
+    let problem = s.hinders(root)
+    if !problem.is_empty() {
+        s.fault(problem)
+        return
+    }
+    s.begin("Pulling")
+    s.jobs.push(.PullIn { root })
+}
+fn State.pulled_in(mut s: State, root: str, problem: str) {
+    s.done("Pulling")
+    if problem.is_empty() { s.say("Up to date with the server") } else { s.fault(problem) }
+    s.after_git(root)
+}
+/// The worktree and what is known of its commits are others now.
+fn State.after_git(mut s: State, root: str) {
+    for i in 0..s.views.len() { if s.views[i].goal.root == root { s.refresh(i) } }
+    if s.commits_of == root { s.commits_of = "" }
+    if s.root() == root { s.fill_side() }
+    s.look_around()
+    s.ask_standing()
+}
+
+// How high its parts are
+
+/// The rows of its message.
+const WORDS_MOST: u64 = 8
+const WORDS_LEAST: u64 = 1
+pub fn State.words_w(s: State) -> f32 { s.side_w() - s.z(44.0) }
+/// What went wrong, in as many rows as it takes. A hook can have a lot to say, and the end of it is what counts.
+pub fn State.send_told(s: State, x: Sending) -> Vec<str> {
+    let lines = [l.clone() for l in x.problem.split("\n") if !l.trim().is_empty()]
+    if lines.is_empty() && x.clashes() { lines.push("Choose a side in each conflict, and then press + on the file to mark it as solved") }
+    if lines.is_empty() { return [] }
+    let all = [lines[l][a..z].clone() for (l, a, z) in codeblood.page.broken(lines, std.num.max((s.words_w() / s.cell).to_u64(), 10))]
+    let out = [all[k].clone() for k in (all.len() - std.num.min(all.len(), 10))..all.len()]
+    // What became of the commit stands first, also when a hook said much.
+    if all.len() > out.len() && lines[0].starts_with("Not ") { out[0] = lines[0].clone() }
+    out
+}
+pub fn State.words_h(s: State, x: Sending) -> f32 { std.num.clamp(pad_rows(s, x.text, s.words_w()).len(), WORDS_LEAST, WORDS_MOST).to_f32() * s.row() + s.z(16.0) }
+pub fn State.send_h(s: State) -> f32 {
+    if !s.writes() { return 0.0 }
+    let .Some(x) = s.sending else { return 0.0 }
+    let told = s.send_told(x).len().to_f32()
+    s.words_h(x) + s.z(40.0) + (if told > 0.0 { told * s.row() + s.z(8.0) } else { 0.0 }) + (if x.news().is_empty() { 0.0 } else { s.z(32.0) })
+}
+/// How the branch stands against the server, when that is something to do; "" when it isn't.
+pub fn Sending.news(x: Sending) -> str {
+    let .Some(n) = x.now else { return "" }
+    if n.branch.is_empty() { return "On no branch" }
+    if n.new { return "Not on GitHub yet" }
+    if n.behind == 0 { return if n.ahead == 0 { "" } else { "${count(n.ahead, "commit")} not pushed" } }
+    if n.ahead == 0 { "${count(n.behind, "commit")} to pull" } else { "${n.ahead} not pushed, ${n.behind} to pull" }
+}
+
+/// Folders of the list that is shown: those of the files are open when they are named, those of the changes when they aren't.
+pub fn State.has_open_folders(s: State) -> bool {
+    for p in s.folders.items_view() { if p.starts_with("+") { return true } }
+    false
+}
+fn State.close_folders(mut s: State) {
+    let shut: std.Set<str> = std.Set.new()
+    for p in s.folders.items_view() { if !p.starts_with("+") { let _ = shut.insert(p.clone()) } }
+    if s.side is .Changes { for r in s.side_list() { if r is .Folder { path, .. } { let _ = shut.insert(path.clone()) } } }
+    s.folders = shut
+    s.lay_names()
+    s.side_top = 0.0
+}
