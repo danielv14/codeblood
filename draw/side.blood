@@ -31,15 +31,11 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
                 }
             }
         }
-        let all = s.side_list()
-        let row = s.side_row()
-        let room = s.side_room()
-        let top = std.f32.clamp(s.side_top, 0.0, std.f32.max(all.len().to_f32() * row - room, 0.0))
-        let first = std.num.min((top / row).to_u64(), all.len())
-        let end = std.num.min(first + (room / row).to_u64() + 2, all.len())
-        let here = s.here()
-        let tally = tally_w(mut v, s)
-        v.list("list", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * row - top, sticky: .None, count: all.len() }) { v => for k in first..end { draw_side_row(mut v, look, s, all[k], k, here, tally) } }
+        match s.side {
+            .Hub => draw_hub(mut v, look, s)
+            .Graph => draw_beside(mut v, look, s)
+            _ => draw_side_rows(mut v, look, s)
+        }
         v.on_input { move e => match e.kind {
             .Wheel { dy, .. } => .Send(.RollSide { dy, x: e.rect.x + e.x, y: e.rect.y + e.y })
             // Below the last row.
@@ -48,6 +44,18 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
         } }
     }
 }
+/// The rows of a list whose rows are equally high.
+priv fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
+    let all = s.side_list()
+    let row = s.side_row()
+    let room = s.side_room()
+    let top = std.f32.clamp(s.side_top, 0.0, std.f32.max(all.len().to_f32() * row - room, 0.0))
+    let first = std.num.min((top / row).to_u64(), all.len())
+    let end = std.num.min(first + (room / row).to_u64() + 2, all.len())
+    let here = s.here()
+    let tally = tally_w(mut v, s)
+    v.list("list", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top: first.to_f32() * row - top, sticky: .None, count: all.len() }) { v => for k in first..end { draw_side_row(mut v, look, s, all[k], k, here, tally) } }
+}
 
 /// What the list is rolled with, at the edge of the side bar.
 fn draw_side_thumb(mut v: ui.View<Msg>, s: State) {
@@ -55,7 +63,7 @@ fn draw_side_thumb(mut v: ui.View<Msg>, s: State) {
     if most <= 0.0 { return }
     let thumb = s.side_thumb()
     let y = s.h - room
-    let at = std.f32.min(s.side_top, most) / most * (room - thumb)
+    let at = std.f32.min(s.side_at(), most) / most * (room - thumb)
     let held = s.side_hold
     let w: f32 = 9.0
     let x = s.left_w() - w
@@ -104,11 +112,11 @@ fn status_sign(f: codeblood.patch.FileDiff) -> (Sign, codeblood.look.Hue, str) {
 fn draw_side_end(mut v: ui.View<Msg>, s: State) {
     let w = s.side_w()
     // The same at the top, once rows went up under it.
-    if s.side_top > 0.0 {
+    if s.side_at() > 0.0 {
         let (y, h) = (s.h - s.side_room(), s.side_row())
         v.col("side start", ui.Box { w: px(s.left_w()), h: px(y + h), pad: corner(s.rail_w(), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("fade", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(clear()), blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(SIDE), to: s.ink(SIDE, 0.0), vertical: true }) }) }) }
     }
-    if s.side_top >= s.side_most() { return }
+    if s.side_at() >= s.side_most() { return }
     let h = std.f32.round(s.side_row() * 1.5)
     let y = s.h - h
     v.col("side end", ui.Box { w: px(s.left_w()), h: px(y + h), pad: corner(s.rail_w(), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("fade", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(clear()), blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(SIDE, 0.0), to: s.ink(SIDE), vertical: true }) }) }) }
@@ -178,7 +186,7 @@ priv fn draw_number(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.git
     if p.went is .Badly { sign(mut v, look, s, "bad", .Alert, 14.0, 12.0, GONE) }
     word(mut v, "p", "#${p.number}", type_of(s, 12.0, REGULAR, FAINT))
 }
-priv fn went_told(p: codeblood.github.Pull) -> str { match p.went { .Badly => ", checks failed", .Running => ", checks running", .Well => ", checks passed", .Nothing => "" } }
+fn went_told(p: codeblood.github.Pull) -> str { match p.went { .Badly => ", checks failed", .Running => ", checks running", .Well => ", checks passed", .Nothing => "" } }
 fn counts(mut v: ui.View<Msg>, s: State, added: u64, gone: u64) {
     if added > 0 { word(mut v, "a", "+$added", type_of(s, 12.0, REGULAR, ADDED)) }
     if gone > 0 { word(mut v, "g", "−$gone", type_of(s, 12.0, REGULAR, GONE)) }

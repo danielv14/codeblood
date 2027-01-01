@@ -50,10 +50,10 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
     if root.is_empty() { return out }
     match s.side {
         .Branches => return s.branch_list()
+        // Their rows aren't equally high: see `hub_rows` and `chart_rows`.
+        .Hub | .Graph => {}
         .Changes => {
             if s.lists_parts() { return s.send_list() }
-            // Beside the list of pull requests they would be taken for the changes of one of these.
-            let over = if s.hub_here() { "In ${s.branch(root)}" } else { "" }
             let i = s.review_here() ?? {
                 let base: codeblood.repo.Base = if s.here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }
                 return [.Word("No changes are open here"), .Deed { label: "Show the changes", msg: .Visit { goal: Goal { root, base }, keep: false } }]
@@ -66,10 +66,9 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
             }
             if v.groups.len() == v.list.len() {
                 // One group needs no name.
-                if v.groups.all({ g => g == v.groups[0] }) && !over.is_empty() { out.push(.Label(over.clone())) }
                 let one = v.groups.all({ g => g == v.groups[0] })
                 for f in 0..v.list.len() {
-                    if !one && (f == 0 || v.groups[f] != v.groups[f - 1]) { out.push(.Label(if f == 0 && !over.is_empty() { "$over  ·  ${v.groups[f].label()}" } else { v.groups[f].label() })) }
+                    if !one && (f == 0 || v.groups[f] != v.groups[f - 1]) { out.push(.Label(v.groups[f].label())) }
                     out.push(.Changed { depth: 0, name: codeblood.patch.name_of(v.list[f].path), dir: codeblood.patch.dir_of(v.list[f].path), file: f })
                 }
                 return out
@@ -168,9 +167,16 @@ pub const READING: str = "Reading…"
 
 fn low(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
 
-/// How high the field is that looks through the list, where there is one.
+/// How high the field is that looks through the list, where there is one, with all else that stands over the rows.
 pub fn State.sifts(s: State) -> bool { s.side is .Commits }
-pub fn State.sift_h(s: State) -> f32 { if s.sifts() { s.z(40.0) } else { 0.0 } }
+pub fn State.sift_h(s: State) -> f32 {
+    match s.side {
+        .Commits => s.z(40.0)
+        .Hub => s.hub_head()
+        .Graph => if s.chart_here() is .Some(k) { s.beside_head(s.charts[k]) } else { 0.0 }
+        _ => 0.0
+    }
+}
 
 /// How many worktrees are counted each time. The others take turns.
 pub const TREES_MOST: u64 = 6
@@ -202,7 +208,7 @@ priv fn State.branch_list(s: State) -> Vec<SideRow> {
         out.push(.Label("Pull requests"))
         out.push(.Word(off.clone()))
         if off.contains("gh auth login") { out.push(.Deed { label: "Sign in from the terminal", msg: .SignIn }) } else if off == codeblood.github.NO_ANSWER { out.push(.Deed { label: "Try again", msg: .Fetch }) }
-    } else if s.pulls is .Some(p) { if p.total > p.all.len() { out.push(.Deed { label: "All ${p.total} pull requests", msg: .Hub }) } }
+    } else if s.pulls is .Some(p) { if p.total > p.all.len() { out.push(.Deed { label: "All ${p.total} pull requests", msg: .Side(.Hub) }) } }
     out
 }
 priv fn pulls_under(mut out: Vec<SideRow>, name: str, all: Vec<u64>) {
@@ -211,10 +217,10 @@ priv fn pulls_under(mut out: Vec<SideRow>, name: str, all: Vec<u64>) {
     for i in all { out.push(.Pull(i)) }
 }
 /// Whether the worktrees are in sight.
-pub fn State.shows_trees(s: State) -> bool { s.side_open() && s.side is .Branches }
+pub fn State.shows_trees(s: State) -> bool { s.side_shown && s.side is .Branches }
 /// The head of the panel: what it shows, and what can be done with all of it.
 pub fn State.side_head_h(s: State) -> f32 { s.z(40.0) }
-pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => "Commits", .Problems => "Problems" } }
+pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => "Commits", .Problems => "Problems", .Graph => "Graph", .Hub => "GitHub" } }
 /// Whose changes these are, when they aren't those of the worktree.
 pub fn State.changes_of(s: State) -> str {
     let i = s.review_here() ?? return ""
@@ -222,7 +228,31 @@ pub fn State.changes_of(s: State) -> str {
     if s.views[i].goal.base is .Commit(id) { "in ${codeblood.repo.brief(id)}" } else { "" }
 }
 /// How far the list can be rolled.
-pub fn State.side_most(s: State) -> f32 { std.f32.max(s.side_list().len().to_f32() * s.side_row() - s.side_room(), 0.0) }
+pub fn State.side_most(s: State) -> f32 {
+    match s.side {
+        .Hub => s.hub_most()
+        .Graph => if s.chart_here() is .Some(k) { std.f32.max(s.chart_long(s.charts[k]) - s.side_room(), 0.0) } else { 0.0 }
+        _ => std.f32.max(s.side_list().len().to_f32() * s.side_row() - s.side_room(), 0.0)
+    }
+}
+/// How far it is. The hub and each graph keep a place of their own, so that `side_top` is still that of the code when one comes back.
+pub fn State.side_at(s: State) -> f32 {
+    match s.side {
+        .Hub => s.hub.top
+        .Graph => if s.chart_here() is .Some(k) { s.charts[k].list_top } else { 0.0 }
+        _ => s.side_top
+    }
+}
+fn State.roll_side(mut s: State, to: f32) {
+    match s.side {
+        .Hub => s.hub_roll(to)
+        .Graph => if s.chart_here() is .Some(k) { s.charts[k].list_top = std.f32.clamp(to, 0.0, s.side_most()) }
+        _ => {
+            s.side_top = std.f32.clamp(to, 0.0, s.side_most())
+            s.more_side()
+        }
+    }
+}
 /// The thumb beside the list, as high as the part of it that is in sight.
 pub fn State.side_thumb(s: State) -> f32 {
     let (room, most) = (s.side_room(), s.side_most())
@@ -231,8 +261,7 @@ pub fn State.side_thumb(s: State) -> f32 {
 /// Rolls the list so that its thumb begins at `y`.
 fn State.roll_side_to(mut s: State, y: f32) {
     let most = s.side_most()
-    s.side_top = std.f32.clamp(y / std.f32.max(s.side_room() - s.side_thumb(), 1.0), 0.0, 1.0) * most
-    s.more_side()
+    s.roll_side(y / std.f32.max(s.side_room() - s.side_thumb(), 1.0) * most)
 }
 /// The room for the rows.
 pub fn State.side_room(s: State) -> f32 { std.f32.max(s.h - s.top_h() - s.side_head_h() - s.sift_h() - s.send_h() - s.work_h(), s.side_row()) }

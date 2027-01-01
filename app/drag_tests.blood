@@ -100,7 +100,7 @@ test "what is let go of nowhere, or with Escape, stays, and the map is pulled by
     // Near an edge the map rolls on by itself.
     for _ in 0..3 { hear(mut s, .ChartZoom { view: id, by: 2.0, at: .None }) }
     hear(mut s, .ChartPick { view: id, pick: .File(3) })
-    let (w, high) = s.chart_room(s.charts[0], drag_page(s))
+    let (w, high) = s.chart_room(drag_page(s))
     let (x, y) = spot(s, "src/lane/up.ts")
     hear(mut s, .ChartGrab { view: id, x, y, clicks: 1 })
     hear(mut s, .ChartOver { view: id, x: x + 9.0, y })
@@ -123,7 +123,7 @@ test "a shut folder opens when one waits over it, and moves that were made on di
         pull(mut t, "src/lane/up.ts", x, y + down * t.sheet(t.charts[0], drag_page(t)).scale - 10.0)
         let at = y + down * t.sheet(t.charts[0], drag_page(t)).scale - 10.0 - t.chart_head()
         // Near an edge the map rolls instead.
-        if x < 40.0 || at < 40.0 || at > t.chart_room(t.charts[0], drag_page(t)).1 - 40.0 { continue }
+        if x < 40.0 || at < 40.0 || at > t.chart_room(drag_page(t)).1 - 40.0 { continue }
         for _ in 0..3 {
             t.clock += 2000000000
             hear(mut t, .ChartTug)

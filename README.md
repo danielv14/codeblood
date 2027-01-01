@@ -35,7 +35,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Notes:** write on the lines, and copy them as one message for Claude or send them as a review on GitHub.
 - **Branches and worktrees:** all in one list, with what Claude Code is doing in each. Each keeps its own tabs and terminal.
 - **Commit, push and pull:** stage files or single changes, and undo them. A push is never forced, and a pull never merges.
-- **GitHub:** read, review and answer pull requests and issues, open or closed, with nothing checked out.
+- **GitHub:** read, review and answer pull requests and issues, open or closed, with nothing checked out. They are listed in the panel to the left, and the one you choose is beside it.
 - **Files:** all of the project, where the other button of the pointer, or the buttons over the list, make new files and folders, rename them, and move them to the Trash. Write `a/b.ts` to make the folder too.
 - **Code:** definitions and references, search, and editing with many carets.
 - **Problems:** the project's own type check, ESLint and Prettier, run on what changed.

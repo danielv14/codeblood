@@ -1,5 +1,4 @@
-/// The page with all pull requests, issues and branches of the repository. It is a tab like any other, and what is opened from
-/// it gets a tab beside it.
+/// The hub: all pull requests, issues and branches of the repository, as a list in the panel. What is chosen in it is shown beside it.
 namespace codeblood
 
 @derive(Copy, Eq, Show)
@@ -25,15 +24,11 @@ pub enum HubRow {
     Deed { label: str, msg: Msg }
 }
 
-/// It has no file, so it goes by "#", as what is said about number 12 goes by "#12".
-pub fn hub_goal(root: str) -> Goal { Goal { root: root.clone(), path: "#", shown: true } }
-pub fn Goal.is_hub(g: Goal) -> bool { g.shown && g.path == "#" }
-/// The hub, or what is said about one, or the graph: there is no code in it.
-pub fn Goal.is_talk(g: Goal) -> bool { g.is_hub() || g.topic().is_some() || g.is_chart() }
-/// The hub or something that is opened from it.
-pub fn Goal.is_remote(g: Goal) -> bool { g.is_talk() && !g.is_chart() || g.path.is_empty() && g.base is .Ref { .. } }
-pub fn State.hub_here(s: State) -> bool { if s.here() is .Some(i) { s.views[i].goal.is_hub() } else { false } }
-fn State.hub_seen(s: State) -> bool { s.layout.panes().any({ p => if s.view_at(p.shown() ?? 0) is .Some(i) { s.views[i].goal.is_hub() } else { false } }) }
+/// What is said about a pull request or an issue, or the graph: there is no code in it.
+pub fn Goal.is_talk(g: Goal) -> bool { g.topic().is_some() || g.is_chart() }
+/// Something that is on GitHub.
+pub fn Goal.is_remote(g: Goal) -> bool { g.topic().is_some() || g.path.is_empty() && g.base is .Ref { .. } }
+pub fn State.hub_here(s: State) -> bool { s.side_shown && s.side is .Hub }
 
 /// What is known about the list that the hub shows, of the open ones or of the closed, but not those in it. None before GitHub answered.
 struct Page { total: u64, next: str, off: str }
@@ -190,21 +185,16 @@ pub fn State.opens(s: State, r: HubRow) -> Option<Msg> {
 
 // Where the rows are
 
-pub fn State.hub_head(s: State) -> f32 { s.z(56.0) + s.hub_sieve() }
+/// What stands over the rows: the kinds, the field that looks through them, and the sieve.
+pub fn State.hub_head(s: State) -> f32 { s.z(72.0) + s.hub_sieve() }
 /// The row under the tabs, with the choice between open and closed. A branch is neither.
 pub fn State.hub_sieve(s: State) -> f32 { if s.hub.kind is .Branches { 0.0 } else { s.z(32.0) } }
-pub fn State.hub_row_h(s: State, r: HubRow) -> f32 { match r { .Head(_) => s.z(40.0), .Pull(_) | .Issue(_) | .Branch(_) | .Tree(_) => s.z(54.0), .Word(_) | .Deed { .. } => s.z(34.0) } }
-/// The room for the rows: of the lowest pane that shows them, when there are more.
-priv fn State.hub_room(s: State) -> f32 {
-    let out: f32 = 0.0
-    for p in s.layout.panes() { if s.view_at(p.shown() ?? continue) is .Some(i) { if s.views[i].goal.is_hub() && (out == 0.0 || s.views[i].h < out) { out = s.views[i].h } } }
-    std.f32.max(out - s.hub_head(), s.z(54.0))
-}
+pub fn State.hub_row_h(s: State, r: HubRow) -> f32 { match r { .Head(_) => s.z(34.0), .Pull(_) | .Issue(_) | .Branch(_) | .Tree(_) => s.z(46.0), .Word(_) | .Deed { .. } => s.z(28.0) } }
 /// How far the list can be rolled.
-priv fn State.hub_most(s: State) -> f32 {
+fn State.hub_most(s: State) -> f32 {
     let high: f32 = s.z(HUB_END)
     for r in s.hub_rows() { high += s.hub_row_h(r) }
-    std.f32.max(high - s.hub_room(), 0.0)
+    std.f32.max(high - s.side_room(), 0.0)
 }
 /// Keeps rows in sight when there are fewer of them, or more room.
 fn State.hub_hold(mut s: State) { if s.hub.top > 0.0 { s.hub.top = std.f32.min(s.hub.top, s.hub_most()) } }
@@ -212,21 +202,13 @@ fn State.hub_roll(mut s: State, to: f32) {
     let most = s.hub_most()
     s.hub.top = std.f32.clamp(to, 0.0, most)
     // The next page is asked for when the end comes near.
-    if most - s.hub.top < s.hub_room() { s.more_hub() }
+    if most - s.hub.top < s.side_room() { s.more_hub() }
 }
 /// What is left free under the last row.
 const HUB_END: f32 = 24.0
 
 // What happens there
 
-fn State.open_hub(mut s: State, mut c: ui.Cmds<Msg>) {
-    if s.root().is_empty() { return }
-    s.keep_side()
-    s.keep_spot()
-    s.visit(hub_goal(s.root()), true, .None)
-    s.term_held = false
-    s.type_into(mut c)
-}
 /// The lists, as far as they aren't here or may be old. Far down they stay as they are: a new first page
 /// throws away the others.
 fn State.ask_hub(mut s: State) {
@@ -234,10 +216,10 @@ fn State.ask_hub(mut s: State) {
     if root.is_empty() { return }
     // The branches that are known are there at once. Those that came since take a while.
     if s.branches.is_empty() && !s.jobs.any({ j => if j is .Branches { root: r, .. } { r == root } else { false } }) { for fetch in [false, true] { s.jobs.push(.Branches { root: root.clone(), fetch }) } }
-    if s.hub.top <= s.hub_room() && !s.jobs.any({ j => if j is .Pulls { root: r, .. } { r == root } else { false } }) { s.ask_lists() }
+    if s.hub.top <= s.side_room() && !s.jobs.any({ j => if j is .Pulls { root: r, .. } { r == root } else { false } }) { s.ask_lists() }
 }
 /// What others do is seen without asking for it.
-fn State.hear_hub(mut s: State) { if s.hub_seen() && s.pulls.is_some() { s.ask_hub() } }
+fn State.hear_hub(mut s: State) { if s.hub_here() && s.pulls.is_some() { s.ask_hub() } }
 
 fn State.hub_for(mut s: State, words: str) {
     s.hub.words = words.clone()
@@ -276,7 +258,7 @@ fn State.hub_move(mut s: State, by: i64) {
         let h = s.hub_row_h(r)
         if s.opens(r).is_some() {
             if k == s.hub.at {
-                let room = s.hub_room()
+                let room = s.side_room()
                 // Above the first one stands its heading.
                 s.hub_roll(if k == 0 { 0.0 } else if y < s.hub.top { y } else if y + h > s.hub.top + room { y + h - room } else { s.hub.top })
                 return

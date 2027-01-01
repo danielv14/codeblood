@@ -55,25 +55,10 @@ test "a press chooses a file, another lets go of it, and two open it" {
     assert page(s).goal.path == "src/core/exec.ts"
 }
 
-test "the list stands beside the folders, and under them in a narrow pane" {
-    for w in [1400.0f32, 700.0] {
-        let s = graph_open(w)
-        let v = page(s)
-        let (list, room) = (s.chart_list(s.charts[0], v), s.chart_room(s.charts[0], v))
-        assert if s.chart_low(v) { list.0 == v.w && list.1 + room.1 + s.chart_foot(v) + s.chart_head() == v.h } else { list.0 + room.0 == v.w && list.1 == room.1 + s.chart_foot(v) }
-    }
-}
-
-test "in a narrow pane the list is one line until something is chosen or it is opened" {
-    let s = graph_open(700.0)
+test "the list is in the panel, and the map has all of the pane" {
+    let s = graph_open()
     let v = page(s)
-    let low = s.chart_list(s.charts[0], v).1
-    hear(mut s, .ChartTold(v.id))
-    assert s.chart_list(s.charts[0], v).1 > low * 3.0
-    hear(mut s, .ChartTold(v.id))
-    assert s.chart_list(s.charts[0], v).1 == low
-    graph_press(mut s, "src/core/exec.ts")
-    assert s.chart_list(s.charts[0], v).1 > low * 3.0
+    assert s.side is .Graph && s.chart_room(v).0 == v.w && v.x == s.left_w()
 }
 
 test "an arrow can be pressed in either direction, and Escape lets go" {
@@ -156,7 +141,7 @@ test "a file that is looked for is opened all the way to, and lit" {
     hear(mut s, .ChartTake(v.id))
     assert boxes(s).contains("lib/one/deep") && !boxes(s).contains("app/web") && s.charts[0].pick == .File(2) && s.charts[0].words.is_empty()
     let x = s.sheet(s.charts[0], v)
-    let ((fx, fy), (left, top), (w, high)) = (s.spot_of(s.charts[0], x, 2) ?? (0.0, 0.0), s.corner(s.charts[0], v, x), s.chart_room(s.charts[0], v))
+    let ((fx, fy), (left, top), (w, high)) = (s.spot_of(s.charts[0], x, 2) ?? (0.0, 0.0), s.corner(s.charts[0], v, x), s.chart_room(v))
     assert fx > left && fx < left + w && fy > top && fy < top + high
     hear(mut s, .ChartShut(v.id))
     hear(mut s, .ChartFind { view: v.id, words: "LIB one" })
@@ -221,7 +206,7 @@ test "all of it can be in sight, however much is open, and then names can be rea
         if across { hear(mut s, .ChartAcross) }
         hear(mut s, .ChartFit(page(s).id))
         let v = page(s)
-        let (w, high) = s.chart_room(s.charts[0], v)
+        let (w, high) = s.chart_room(v)
         let sheet = s.sheet(s.charts[0], v)
         assert sheet.w <= w + 0.5 && sheet.h <= high + 0.5 && !s.can_fit(s.charts[0], v)
     } }
@@ -294,7 +279,7 @@ test "what is chosen is brought into sight, and an arrow with both of its ends" 
     hear(mut s, .ChartZoom { view: v.id, by: 9.0, at: .None })
     hear(mut s, .ChartPick { view: v.id, pick: .File(100) })
     let sheet = s.sheet(s.charts[0], v)
-    let ((w, high), (x, y)) = (s.chart_room(s.charts[0], v), s.spot_of(s.charts[0], sheet, 100) ?? (0.0, 0.0))
+    let ((w, high), (x, y)) = (s.chart_room(v), s.spot_of(s.charts[0], sheet, 100) ?? (0.0, 0.0))
     let (left, top) = s.corner(s.charts[0], v, sheet)
     assert x > left && x < left + w && y > top && y < top + high
     hear(mut s, .ChartPick { view: v.id, pick: .Flow { from: group(s, "src/d12"), to: group(s, "src/d13") } })
@@ -362,7 +347,7 @@ test "what is in the middle stays there when the room changes, and some folder i
             let (c, now) = (s.charts[0].clone(), page(s))
             let x = s.sheet(c, now)
             let (left, top) = s.corner(c, now, x)
-            let (wide_, high) = s.chart_room(c, now)
+            let (wide_, high) = s.chart_room(now)
             assert x.stalls.any({ t => t.x < left + wide_ - 30.0 && t.x + t.w > left + 30.0 && t.y < top + high - 20.0 && t.y + t.h > top + 20.0 })
         }
     } }
@@ -378,7 +363,7 @@ test "what was changed is in sight from the start, where there is no room for al
     let (c, v) = (s.charts[0].clone(), page(s))
     let x = s.sheet(c, v)
     let t = x.stalls[x.stall(c.plan.of[last]) ?? 0]
-    let (_, high) = s.chart_room(c, v)
+    let (_, high) = s.chart_room(v)
     assert x.h > high && t.y >= s.corner(c, v, x).1 && t.y < s.corner(c, v, x).1 + high
     assert s.can_fit(c, v)
 }

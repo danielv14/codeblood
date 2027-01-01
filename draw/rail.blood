@@ -27,11 +27,17 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
                 let asked = s.asked_of_me()
                 draw_stop(mut v, look, s, s.panel(.Files, "Files", .File, key("1"), 0, DIM))
                 draw_stop(mut v, look, s, s.panel(.Changes, "Changes", .Changes, key("2"), changed, DIM, if changed > 0 { count(changed, "changed file") } else { "" }))
-                let graphs = s.charts_here()
-                draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: .Chart(.Branch), keys: "", tip: "Graph  ·  How the code is built, and where the changes are in it", open: graphs, front: graphs && s.settings.is_none() })
+                // The list that is shown is lit, and without the panel what the page is of.
+                let graphs = s.side_shown && s.side is .Graph || !s.side_shown && s.page_side() == .Some(.Graph)
+                // That of the branch is there already, so that only its list may be lacking.
+                let listed = s.side_shown && s.side is .Graph
+                let here = if s.here() is .Some(i) { s.views[i].goal.same(chart_goal(s.root(), .Branch)) } else { false }
+                draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: if !here { .Chart(.Branch) } else if listed { .ToggleSide } else { .Side(.Graph) }, keys: "", tip: if !here { "Graph  ·  How the code is built, and where the changes are in it" } else if listed { "Hide the list of the graph" } else { "Show the list of the graph" }, open: graphs, front: graphs && s.settings.is_none() })
                 gap(mut v, "apart", s.z(APART))
                 draw_stop(mut v, look, s, s.panel(.Branches, "Branches", .Branch, key("3"), asked, ACCENT, if asked == 1 { "1 waits for your review" } else if asked > 1 { "$asked wait for your review" } else { "" }))
-                draw_stop(mut v, look, s, Stop { name: "GitHub", what: OCTOCAT, msg: .Hub, keys: key("4"), tip: "GitHub  ·  Pull requests and issues", open: s.talks_here(), front: s.talks_here() && s.settings.is_none() })
+                let talks = !s.side_shown && s.page_side() == .Some(.Hub)
+                let hub = s.panel(.Hub, "GitHub", OCTOCAT, key("4"), 0, DIM)
+                draw_stop(mut v, look, s, Stop { tip: if s.hub_here() { "Hide the list from GitHub" } else { "GitHub  ·  Pull requests and issues" }, open: hub.open || talks, front: hub.front || talks && s.settings.is_none(), ..hub })
             }
             v.space()
             if !s.root().is_empty() {
@@ -48,14 +54,11 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
 }
 /// What is in the panel already puts it away with another click.
 priv fn State.panel(s: State, t: Tab, name: str, what: Sign, keys: str, n: u64, rgb: codeblood.look.Hue, more: str = "") -> Stop {
-    let open = s.side_open() && s.side == t
+    let open = s.side_shown && s.side == t
     // From a page of GitHub, a commit or a pull request one goes back to the code with it.
-    let back = open && t is .Changes && (s.talks_here() || s.charts_here() || !s.changes_of().is_empty()) && !s.project.is_empty()
-    Stop { name: name.clone(), what, msg: if back { .Project(s.project.clone()) } else if open { .ToggleSide } else { .Side(t) }, keys: keys.clone(), tip: "${if open && !back { "Hide ${std.text.ascii_lower_str(name)}" } else if back { "Show the changes of the branch" } else { "Show ${std.text.ascii_lower_str(name)}" }}${if more.is_empty() { "" } else { "  ·  $more" }}", open, front: open && !s.talks_here() && !s.charts_here() && s.settings.is_none(), n, rgb }
+    let back = open && t is .Changes && (s.page_side().is_some() || !s.changes_of().is_empty()) && !s.project.is_empty()
+    Stop { name: name.clone(), what, msg: if back { .Project(s.project.clone()) } else if open { .ToggleSide } else { .Side(t) }, keys: keys.clone(), tip: "${if open && !back { "Hide ${std.text.ascii_lower_str(name)}" } else if back { "Show the changes of the branch" } else { "Show ${std.text.ascii_lower_str(name)}" }}${if more.is_empty() { "" } else { "  ·  $more" }}", open, front: open && s.settings.is_none(), n, rgb }
 }
-priv fn State.charts_here(s: State) -> bool { if s.here() is .Some(i) { s.views[i].goal.is_chart() } else { false } }
-priv fn State.talks_here(s: State) -> bool { if s.here() is .Some(i) { s.views[i].goal.is_talk() && !s.views[i].goal.is_chart() } else { false } }
-
 priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {
     let h = s.stop_h(x.small)
     let (w, rgb) = (s.rail_w() - s.z(8.0), if x.open { TEXT } else { DIM })

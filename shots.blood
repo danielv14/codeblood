@@ -19,8 +19,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
             .Nothing
         }
         "wait" => .Nothing
-        "side" => .Side(match with { "branches" => .Branches, "files" => .Files, "problems" => .Problems, "commits" => .Commits, _ => .Changes })
-        "hub" => .Hub
+        "side" => .Side(match with { "branches" => .Branches, "files" => .Files, "problems" => .Problems, "commits" => .Commits, "hub" => .Hub, "graph" => .Graph, _ => .Changes })
         "graph" => .Chart(match with { "uncommitted" => .Uncommitted, "commit" => .Commit("HEAD"), _ => if with.is_empty() { .Branch } else { .Commit(with) } })
         "graph-open" => .ChartOpen { view, path: with }
         "graph-show" => .ChartShow { view, path: with }
@@ -36,14 +35,12 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "graph-drop" => .ChartDrop { view, press: true }
         "graph-press" => .ChartPress { view, x, y, clicks: 1 }
         "graph-over" => .ChartOver { view, x, y }
-        "graph-roll" => .ChartRoll { view, dy: x }
         // `graph-zoom=3` in the middle, and `graph-zoom=3,400,300` at a place.
         "graph-zoom" => .ChartZoom { view, by: x, at: if with.split(",").len() == 3 { .Some(pair(with[(with.find(",") ?? 0) + 1..])) } else { .None } }
         "graph-pan" => .ChartPan { view, dx: x, dy: y }
         "graph-fit" => .ChartFit(view)
         "graph-far" => .ChartFar(view)
         "graph-face" => .ChartFace { view, side: if with == "out" { .Out } else if with == "in" { .In } else { .Both } }
-        "graph-list" => .ChartTold(view)
         "graph-tests" => .ChartTests(view)
         "graph-marks" => .ChartMarks(view)
         // `graph-file=src/a.ts`, and `graph-file=src/core src/lane` for what leads from one to the other.
@@ -83,6 +80,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
             .MenuOn { x: 200.0, y: 300.0, on: match p[0] { "tab" => .Tab(view), "tree" => .Tree(n), "commit" => .Commit(n), "root" => .Root, "file" => .File(p[1].clone()), "folder" => .Folder { path: "+${p[1]}", open: true }, "staged" => .Pending { staged: true, at: n }, "loose" => .Pending { staged: false, at: n }, _ => .Changed(n) } }
         }
         "side-w" => .SideGrow(x)
+        "side-roll" => .RollSide { dy: x, x: 0.0, y: 0.0 }
         "rested" => .Rested
         "read" => .ReadOn
         "note" => .NoteHere

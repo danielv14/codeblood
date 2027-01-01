@@ -1236,12 +1236,12 @@ test "a page of a list that GitHub didn't give is asked for again" {
 }
 
 priv fn listed(number: u64, wanted: bool, mine: bool) -> codeblood.github.Pull { codeblood.github.Pull { number, title: "P$number", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted, mine } }
-test "the hub stays open beside what is opened from it" {
+test "the hub stays in the panel beside what is opened from it" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r" }
     on(mut s, .Visit { goal: Goal { root: "/r" }, keep: false }, mut c)
-    on(mut s, .Hub, mut c)
-    assert s.hub_here() && s.views.len() == 2 && s.jobs.any({ j => j is .Pulls { .. } }) && s.jobs.any({ j => j is .Issues { .. } })
+    on(mut s, .Side(.Hub), mut c)
+    assert s.hub_here() && s.views.len() == 1 && s.jobs.any({ j => j is .Pulls { .. } }) && s.jobs.any({ j => j is .Issues { .. } })
     on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, true, false), listed(9, false, false), listed(7, false, true)], total: 3 } }), mut c)
     let heads: Vec<str> = []
     for r in s.hub_rows() { if r is .Head(x) { heads.push(x.clone()) } }
@@ -1252,13 +1252,13 @@ test "the hub stays open beside what is opened from it" {
     assert s.hub.keyed && s.hub.at == 0
     on(mut s, .HubMove(1), mut c)
     on(mut s, .HubTake, mut c)
-    assert s.views.len() == 3 && s.talks() && s.views[s.here() ?? 0].number() == .Some(7)
+    assert s.views.len() == 2 && s.talks() && s.hub_here() && s.views[s.here() ?? 0].number() == .Some(7)
     // Its code is in the same tab. Another one gets its own, and that of the worktree is left alone.
     on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(7) }, keep: false }, mut c)
-    assert s.views.len() == 3 && !s.talks() && s.views[s.here() ?? 0].number() == .Some(7)
-    on(mut s, .Hub, mut c)
+    assert s.views.len() == 2 && !s.talks() && s.views[s.here() ?? 0].number() == .Some(7)
+    on(mut s, .Side(.Hub), mut c)
     on(mut s, .Topic { number: 9 }, mut c)
-    assert s.views.len() == 4 && s.views.any({ v => v.goal.is_hub() }) && s.views.any({ v => v.goal == Goal { root: "/r" } })
+    assert s.views.len() == 3 && s.hub_here() && s.views.any({ v => v.goal == Goal { root: "/r" } })
     // What is known about one is there at once the next time.
     on(mut s, .Heard(.Topic { root: "/r", topic: topic(9, "1", false) }), mut c)
     on(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(9) }, keep: false }, mut c)
@@ -1269,7 +1269,7 @@ test "the hub stays open beside what is opened from it" {
 test "the hub shows those that are open or those that are closed" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r" }
-    on(mut s, .Hub, mut c)
+    on(mut s, .Side(.Hub), mut c)
     on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, true, false)], total: 1 } }), mut c)
     s.jobs = []
     on(mut s, .HubClosed(true), mut c)
@@ -1281,7 +1281,7 @@ test "the hub shows those that are open or those that are closed" {
     // The side bar tells only of the open ones.
     assert s.branch_pulls().len() == 1 && s.asked_of_me() == 1
     s.jobs = []
-    on(mut s, .HubRoll { dy: 10.0, x: 0.0, y: 0.0 }, mut c)
+    on(mut s, .RollSide { dy: 10.0, x: 0.0, y: 0.0 }, mut c)
     assert s.jobs.any({ j => if j is .Pulls { after, closed, .. } { closed && after == "N" } else { false } })
     on(mut s, .Heard(.Pulls { root: "/r", after: "N", page: codeblood.github.Pulls { all: [codeblood.github.Pull { stand: .Merged, ..listed(2, false, false) }], total: 70 }, closed: true }), mut c)
     assert numbers(s) == [4, 3, 2]
@@ -1291,7 +1291,7 @@ test "the hub shows those that are open or those that are closed" {
 test "a search leads on to the closed ones that have the words" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r" }
-    on(mut s, .Hub, mut c)
+    on(mut s, .Side(.Hub), mut c)
     on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(5, false, false)], total: 1 } }), mut c)
     on(mut s, .HubFind("P4"), mut c)
     on(mut s, .Heard(.Hunt { root: "/r", words: "P4", pulls: [codeblood.github.Pull { stand: .Merged, ..listed(4, false, false) }], issues: [] }), mut c)
@@ -1310,64 +1310,81 @@ priv fn numbers(s: State) -> Vec<u64> {
     for r in s.hub_rows() { if r is .Pull(i) { if s.pull_ix(i) is .Some(p) { out.push(p.number) } } }
     out
 }
-test "the panel goes away beside pages that have no use for it, and comes back with the code" {
+test "the panel keeps its place beside every page, and only its list changes" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
         let top = t.path().clone()
         project(top)
         let r = rig("$top/own")
         r.open("$top/fix", [])
-        let (code, wide) = (r.front().id, r.s.side_w())
-        assert wide > 0.0
-        for page in [Msg.Hub, .Chart(.Branch), .Topic { number: 12 }] {
+        let (code, wide, x) = (r.front().id, r.s.side_w(), r.front().x)
+        assert wide > 0.0 && x == r.s.left_w()
+        r.cmd('1')
+        for (page, list) in [(Msg.Chart(.Branch), Tab.Graph), (.Topic { number: 12 }, .Hub), (.Visit { goal: Goal { root: r.s.root(), base: .Ref { name: "origin/x", onto: "" } }, keep: false }, .Files), (.Visit { goal: Goal { root: r.s.root(), base: .Commit("HEAD") }, keep: false }, .Files)] {
             r.tell(page.clone())
             r.settle()
             r.show()
-            assert r.s.side_w() == 0.0 && r.front().x == r.s.rail_w()
-            // Its button leads to them, also when they are what the panel had last.
-            r.cmd('2')
-            r.settle()
-            assert r.front().id == code && r.s.side_w() == wide && r.front().x == r.s.left_w()
+            assert r.s.side == list && r.s.side_w() == wide && r.front().x == x
+            // Back in the code is what was listed there.
+            r.tell(.Front(code))
+            r.show()
+            assert r.s.side is .Files && r.s.side_w() == wide && r.front().x == x
         }
-        // Asked for there it stands beside the page, until one has been somewhere else.
-        r.tell(.Hub)
+        // The lists of GitHub are only another list, and what is read stays.
+        r.cmd('4')
+        r.show()
+        assert r.s.hub_here() && r.front().id == code && r.front().x == x
+        // One that is chosen beside a page stays until one goes back to code or from it.
+        r.tell(.Chart(.Branch))
         r.cmd('1')
-        assert r.s.hub_here() && r.s.side is .Files && r.s.side_w() == wide
+        r.show()
+        assert r.front().goal.is_chart() && r.s.side is .Files && r.front().x == x
+        r.tell(.Side(.Graph))
+        assert r.s.side is .Graph
+        // From there the changes are those of the branch.
+        r.cmd('2')
+        r.settle()
+        assert r.front().id == code && r.s.side is .Changes
+        // A message is written in it, and then the page has its own again.
+        r.tell(.Topic { number: 12 })
+        r.tell(.Sending)
+        assert r.s.writes() && r.s.side is .Changes && r.s.side_w() == wide
+        r.hit(.Escape)
+        assert r.s.side is .Hub && r.s.side_w() == wide
+        // One that was hidden stays so, whatever comes in front.
         r.cmd('b')
-        assert r.s.side_w() == 0.0 && r.s.side_shown
+        for page in [Msg.Front(code), .Chart(.Branch), .Topic { number: 12 }, .Front(code)] {
+            r.tell(page.clone())
+            r.show()
+            assert r.s.side_w() == 0.0 && !r.s.side_shown && r.front().x == r.s.rail_w()
+        }
         r.cmd('b')
         assert r.s.side_w() == wide
-        r.tell(.ToFile("src/b.ts"))
-        r.settle()
-        assert !r.s.hub_here() && r.s.side_w() == wide
-        r.tell(.Hub)
-        assert r.s.side_w() == 0.0
-        // A message is written in it, and then it goes again.
-        r.hit(.Enter, ui.Mods { cmd: true })
-        assert r.s.writes() && r.s.side_w() == wide
-        r.hit(.Escape)
-        assert r.s.side_w() == 0.0
-        // Code in another pane still has use for it.
-        r.tell(.Split(.Right))
-        r.tell(.ToFile("src/b.ts"))
-        r.tell(.NextPane)
-        assert r.s.layout.panes().len() == 2 && r.s.hub_here() && r.s.side_w() == wide
-        // One that was hidden stays so.
-        r.cmd('b')
-        r.tell(.NextPane)
-        assert r.s.side_w() == 0.0 && !r.s.side_shown
         t.close()?
     }
+}
+test "where the list of the code was rolled to is kept while a page has its own there" {
+    let c = ui.Cmds.new<Msg>()
+    let s = State { project: "/r", names_of: "/r", names: ["f$k.ts" for k in 0..200] }
+    s.lay_names()
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: false }, mut c)
+    on(mut s, .Side(.Files), mut c)
+    let code = s.here_id()
+    on(mut s, .RollSide { dy: 900.0, x: 0.0, y: 0.0 }, mut c)
+    on(mut s, .Topic { number: 12 }, mut c)
+    assert s.side is .Hub && s.side_at() == 0.0
+    on(mut s, .Front(code), mut c)
+    assert s.side is .Files && s.side_at() == 900.0
 }
 test "the wheel rolls the hub where an entry is under the pointer" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let r = rig("")
         r.s.project = "/r"
-        r.tell(.Hub)
+        r.tell(.Side(.Hub))
         r.tell(.Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [listed(n, false, false) for n in 1..40], total: 39 } }))
         r.s.jobs = []
         r.show()
-        r.turn(.Wheel { x: 760.0, y: 300.0, dy: 12.0 })
+        r.turn(.Wheel { x: r.s.rail_w() + 100.0, y: 300.0, dy: 12.0 })
         assert r.s.hub.top == 12.0
     }
 }
@@ -1432,25 +1449,27 @@ test "an answer that is being written keeps its tab" {
 test "another repository asks for its own lists and branches, and a shorter list stays in sight" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/a" }
-    on(mut s, .Hub, mut c)
+    on(mut s, .Side(.Hub), mut c)
     s.branches = [codeblood.repo.Branch { name: "x", who: "ada", age: "1d" }]
     on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { all: [listed(k, false, false) for k in 1..=40], total: 40 } }), mut c)
-    on(mut s, .HubRoll { dy: 9000.0, x: 0.0, y: 0.0 }, mut c)
+    on(mut s, .RollSide { dy: 9000.0, x: 0.0, y: 0.0 }, mut c)
     assert s.hub.top > 500.0
     on(mut s, .Heard(.Pulls { root: "/a", after: "", page: codeblood.github.Pulls { all: [listed(1, false, false)], total: 1 } }), mut c)
     assert s.hub.top == 0.0
-    on(mut s, .Visit { goal: hub_goal("/b"), keep: false }, mut c)
+    on(mut s, .Visit { goal: Goal { root: "/b" }, keep: false }, mut c)
     s.jobs = []
-    on(mut s, .Visit { goal: hub_goal("/a"), keep: false }, mut c)
-    assert s.views[0].pinned && s.jobs.any({ j => if j is .Branches { root, .. } { root == "/a" } else { false } }) && s.jobs.any({ j => if j is .Pulls { root, .. } { root == "/a" } else { false } })
+    on(mut s, .Visit { goal: Goal { root: "/a" }, keep: false }, mut c)
+    on(mut s, .Side(.Hub), mut c)
+    assert s.jobs.any({ j => if j is .Branches { root, .. } { root == "/a" } else { false } }) && s.jobs.any({ j => if j is .Pulls { root, .. } { root == "/a" } else { false } })
 }
-test "the hub comes back with the other tabs, and asks again" {
+test "a tab with the list of pull requests from an earlier version is left out" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r" }
-    on(mut s, .Hub, mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
+    on(mut s, .Visit { goal: Goal { root: "/r", path: "#", shown: true }, keep: true }, mut c)
     let back = State {}
     assert back.come_back(s.desk_text())
-    assert back.hub_here() && !back.views[0].loading && back.jobs.any({ j => j is .Pulls { .. } })
+    assert back.views.len() == 1 && back.layout.focused().tabs.len() == 1 && back.views[back.here() ?? 9].goal == Goal { root: "/r", line: back.views[0].goal.line }
 }
 
 test "a list is looked through here first and then on GitHub" {
@@ -3483,7 +3502,7 @@ test "the pointer chooses, lights and rolls in the graph" {
         for by in [5.0f32, 12.0] { r.turn(.Move { x: x + by, y }) }
         let d = r.s.charts[0].drag ?? Drag { path: "", file: .None, x: 0.0, y: 0.0 }
         assert d.path == "src/a.ts"
-        let (tx, ty, tw, th) = r.s.top_place(d, r.s.chart_room(r.s.charts[0], v).1) ?? (0.0, 0.0, 0.0, 0.0)
+        let (tx, ty, tw, th) = r.s.top_place(d, r.s.chart_room(v).1) ?? (0.0, 0.0, 0.0, 0.0)
         let (to_x, to_y) = (v.x + tx + tw * 0.5, v.y + r.s.chart_head() + ty + th * 0.5)
         r.turn(.Move { x: to_x, y: to_y })
         // A file that is saved meanwhile changes nothing of that.
@@ -3495,17 +3514,15 @@ test "the pointer chooses, lights and rolls in the graph" {
         assert r.s.charts[0].drag.is_none() && r.s.charts[0].moves == [codeblood.graph.Shift { from: "src/a.ts", to: "a.ts" }]
         r.tell(.Back)
         assert r.s.charts[0].moves.is_empty() && r.front().goal.is_chart()
-        // In a low window the folders and the list each roll by themselves.
+        // In a low window the list rolls by itself, in the panel.
         r.s.h = 260.0
         r.s.arrange()
         r.w = ui.Scene.open<Msg>(1024, 1280.0, 260.0)
         r.show()
         r.tell(.ChartPick { view: v.id, pick: .File(a) })
-        let low = r.front()
-        let (w, _) = r.s.chart_room(r.s.charts[0], low)
         let before = r.s.charts[0].mid
         r.show()
-        r.turn(.Wheel { x: low.x + w + 40.0, y: low.y + 160.0, dy: 12.0 })
+        r.turn(.Wheel { x: r.s.rail_w() + 100.0, y: 220.0, dy: 12.0 })
         assert r.s.charts[0].list_top > 0.0 && r.s.charts[0].mid == before
         t.close()?
     }

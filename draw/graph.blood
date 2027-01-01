@@ -1,4 +1,4 @@
-/// The graph of the code: folders in layers, those that are open with what is in them, lines for who uses whom, and beside it what is worth a look.
+/// The graph of the code: folders in layers, those that are open with what is in them, lines for who uses whom, and in the panel what is worth a look.
 namespace codeblood
 
 fn draw_chart(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
@@ -16,22 +16,14 @@ fn draw_chart(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                 draw_empty(mut v, look, s, .Some(.Graph), "No code to show here", "It reads the imports of TypeScript, JavaScript, Python, C and Blood.", x.w, [])
                 return
             }
-            if s.chart_low(x) {
-                draw_field(mut v, s, x, c)
-                draw_beside(mut v, look, s, x, c)
-                return
-            }
-            v.row("page", ui.Box { h: .Fill }) { v =>
-                draw_field(mut v, s, x, c)
-                draw_beside(mut v, look, s, x, c)
-            }
+            draw_field(mut v, s, x, c)
         }
     }
 }
 
 /// The map, a small one in its corner when it is zoomed, and what its colours mean under it.
 priv fn draw_field(mut v: ui.View<Msg>, s: State, x: View, c: Chart) {
-    let (w, high) = s.chart_room(c, x)
+    let (w, high) = s.chart_room(x)
     v.col("field", ui.Box { w: px(w), h: px(high + s.chart_foot(x)) }) { v =>
         v.stack("in", ui.Box { w: px(w), h: px(high) }) { v =>
             draw_stalls(mut v, s, x, c)
@@ -73,7 +65,7 @@ priv fn stand_rgb(x: codeblood.graph.Stand) -> codeblood.look.Hue { match x { .S
 priv fn draw_stalls(mut v: ui.View<Msg>, s: State, x: View, c: Chart) {
     let sheet = s.sheet(c, x)
     let (id, head) = (x.id, s.chart_head())
-    let (wide_, high) = s.chart_room(c, x)
+    let (wide_, high) = s.chart_room(x)
     let near = lit(c)
     let (left, top) = s.corner(c, x, sheet)
     v.stack("sheet", ui.Box { w: px(wide_), h: px(high), style: v.style(ui.Style { clip_children: true }) }) { v =>
@@ -218,30 +210,6 @@ priv fn draw_small(mut v: ui.View<Msg>, s: State, x: View, c: Chart, w: f32, hig
             .Down { button: .Left, .. } => .Send(.ChartGo { view: id, x: e.x / part, y: e.y / part })
             .Up { button: .Left } | .Cancel => .Send(.ChartDrop { view: id, press: false })
             .Move => if small { .Send(.ChartGo { view: id, x: e.x / part, y: e.y / part }) } else { .Send(.ChartOver { view: id, x: -1.0, y: -1.0 }) }
-            _ => .Pass
-        } }
-    }
-}
-
-/// The roll bar of the list. It can be pulled.
-priv fn draw_roll(mut v: ui.View<Msg>, s: State, x: View, c: Chart, w: f32, h: f32) {
-    let (all, room) = s.chart_long(c, x)
-    let most = all - room
-    if most <= 0.5 || h < s.z(40.0) { return }
-    let (id, strip) = (x.id, s.z(11.0))
-    let thumb = std.f32.max(h * h / (h + most), s.z(24.0))
-    let at = std.f32.clamp(c.list_top / most, 0.0, 1.0) * (h - thumb)
-    let held = c.held
-    v.col("roll", ui.Box { w: px(w), h: px(h), pad: corner(w - strip, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
-        v.stack("strip", ui.Box { w: px(strip), h: px(h) }) { v =>
-            v.col("at", ui.Box { w: px(strip), h: px(at + thumb), pad: corner(s.z(3.0), at) }) { v => v.rect("thumb", ui.Box { w: px(s.z(5.0)), h: px(thumb), style: v.style(ui.Style { radius: 2.5, bg: .Some(s.veil(if held.is_some() { 0.5 } else { 0.3 })), hover_bg: .Some(s.veil(0.5)) }) }) }
-            v.decorative()
-        }
-        v.on_input { move e => match e.kind {
-            .Down { button: .Left, .. } => .Send(.ChartHold { view: id, held: .Some(if e.y >= at && e.y <= at + thumb { e.y - at } else { thumb * 0.5 }) })
-            .Move => if held is .Some(from) { .Send(.ChartScroll { view: id, top: (e.y - from) / (h - thumb) * most }) } else { .Pass }
-            .Up { button: .Left } | .Cancel => if held.is_some() { .Send(.ChartHold { view: id, held: .None }) } else { .Pass }
-            .Wheel { dy, .. } => .Send(.ChartRoll { view: id, dy })
             _ => .Pass
         } }
     }
@@ -483,62 +451,54 @@ priv fn way_rgb(k: WayKind) -> codeblood.look.Hue { match k { .Plain => .Grey(7)
 /// The head of an arrow that points along `dx`, `dy`.
 priv fn tip(mut k: ui.canvas.Ctx, at: ui.canvas.Pt, dx: f32, dy: f32, rgb: ui.Color, size: f32) { k.tri_solid(at, ui.canvas.Pt.new(at.x - dx * size * 1.5 - dy * size * 0.8, at.y - dy * size * 1.5 + dx * size * 0.8), ui.canvas.Pt.new(at.x - dx * size * 1.5 + dy * size * 0.8, at.y - dy * size * 1.5 - dx * size * 0.8), rgb, 0) }
 
-priv fn draw_beside(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Chart) {
-    let id = x.id
-    let (w, room) = s.chart_list(c, x)
-    let low_ = s.chart_low(x)
-    if low_ && !c.is_told() {
-        v.row("told", ui.Box { w: px(w), h: px(room), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
-            signed(mut v, look, s, "open", .Up, c.brief(), .ChartTold(id), Look_ { quiet: true, rgb: TEXT })
-            v.space()
-            signed(mut v, look, s, "find", .Search, "Find", .ChartTold(id), Look_ { quiet: true })
-        }
+/// The list of the graph in front, in the panel.
+fn draw_beside(mut v: ui.View<Msg>, look: Signs, s: State) {
+    let w = s.side_w()
+    let c = s.charts[s.chart_here() ?? {
+        draw_wait(mut v, look, s, "Reading…", "", w)
         return
+    }]
+    let (id, room, high) = (s.here_id(), s.side_room(), s.z(30.0))
+    v.col("seek", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
+        v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
+            sign(mut v, look, s, "i", .Search, 16.0, 13.0, FAINT)
+            v.field("f", "Find a file or a folder", c.words, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, c.words.is_empty()) }) { move t => .ChartFind { view: id, words: t } }
+            v.on_key(.Enter, ui.Mods {}, .ChartTake(id))
+            v.on_key(.Escape, ui.Mods {}, .Close)
+            if !c.words.is_empty() { icon(mut v, look, s, "x", .Close, "Clear the search", .ChartFind { view: id, words: "" }, 10.0, 20.0) }
+        }
     }
-    let head = s.beside_head(c, x)
+    let back = s.beside_head(c) - s.z(40.0)
+    if back > 0.0 { v.row("back", ui.Box { h: px(back), align: .Center, pad: insets(s.z(EDGE)) }) { v => signed(mut v, look, s, "b", .Before, "Overview", .ChartPick { view: id, pick: .Nothing }, Look_ { quiet: true }) } }
     let all = s.chart_rows(c, id)
-    let (first, top) = (0u64, -c.list_top)
+    let (first, top) = (0u64, -std.f32.min(c.list_top, s.side_most()))
     while first < all.len() && top + s.chart_row_h(all[first]) <= 0.0 {
         top += s.chart_row_h(all[first])
         first += 1
     }
     let (end, low) = (first, top)
-    while end < all.len() && low < room - head {
+    while end < all.len() && low < room {
         low += s.chart_row_h(all[end])
         end += 1
     }
-    v.col("told", ui.Box { w: px(w), h: px(room), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)), clip_children: true }) }) { v =>
-        v.row("find", ui.Box { h: px(s.z(48.0)), gap: s.z(6.0), align: .Center, pad: insets(s.z(12.0)) }) { v =>
-            let high = s.z(30.0)
-            v.field("f", "Find a file or a folder", c.words, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, c.words.is_empty()) }) { move t => .ChartFind { view: id, words: t } }
-            v.on_key(.Enter, ui.Mods {}, .ChartTake(id))
-            v.on_key(.Escape, ui.Mods {}, .Close)
-            if !c.words.is_empty() { icon(mut v, look, s, "x", .Close, "Clear the search", .ChartFind { view: id, words: "" }, 11.0) } else if low_ && c.pick is .Nothing { icon(mut v, look, s, "fold", .Down, "Fold the list", .ChartTold(id)) }
+    v.list("rows", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top, sticky: .None, count: all.len() }) { v => for k in first..end {
+        let row = s.chart_row_h(all[k])
+        match all[k] {
+        .Head(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, HALF, TEXT)) }
+        .Words(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, REGULAR, FAINT)) }
+        .Act { what, label, msg } => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(4.0)) }) { v => signed(mut v, look, s, "a", what, label, msg.clone()) }
+        .More { n, msg } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
+            v.on_click(msg.clone())
+            line(mut v, "t", "Show $n more", .Fill, type_of(s, 12.0, MEDIUM, ACCENT))
         }
-        if head > s.z(50.0) { v.row("back", ui.Box { h: px(head - s.z(48.0)), align: .Center, pad: insets(s.z(8.0)) }) { v => signed(mut v, look, s, "b", .Before, "Overview", .ChartPick { view: id, pick: .Nothing }, Look_ { quiet: true }) } }
-        v.stack("roller", ui.Box { w: px(w), h: px(room - head) }) { v =>
-        v.list("rows", ui.Box { h: .Fill, pad: insets(s.z(8.0)) }, ui.ListAt { first, end, anchor: first, top, sticky: .None, count: all.len() }) { v => for k in first..end {
-            let row = s.chart_row_h(all[k])
-            match all[k] {
-            .Head(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, HALF, TEXT)) }
-            .Words(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, REGULAR, FAINT)) }
-            .Act { what, label, msg } => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(4.0)) }) { v => signed(mut v, look, s, "a", what, label, msg.clone()) }
-            .More { n, msg } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
-                v.on_click(msg.clone())
-                line(mut v, "t", "Show $n more", .Fill, type_of(s, 12.0, MEDIUM, ACCENT))
-            }
-            .Gap => v.row_ix(k, ui.Box { h: px(row) }) { _v => }
-            .Line { label, right, tell, msg } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
-                v.on_click(msg.clone())
-                let st = type_of(s, 12.0, REGULAR, rgb_of(tell))
-                let free = w - s.z(40.0) - (if right.is_empty() { 0.0 } else { wide(mut v, right, st.font) })
-                line(mut v, "t", ended(mut v, label, st.font, free), .Fill, st)
-                if !right.is_empty() { word(mut v, "r", right, type_of(s, 12.0, REGULAR, FAINT)) }
-            }
-        }
-        } }
-        v.on_input { move e => if e.kind is .Wheel { dy, .. } { .Send(.ChartRoll { view: id, dy }) } else { .Pass } }
-        draw_roll(mut v, s, x, c, w, room - head)
+        .Gap => v.row_ix(k, ui.Box { h: px(row) }) { _v => }
+        .Line { label, right, tell, msg } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
+            v.on_click(msg.clone())
+            let st = type_of(s, 12.0, REGULAR, rgb_of(tell))
+            let free = w - s.z(EDGE * 2.0 + 24.0) - (if right.is_empty() { 0.0 } else { wide(mut v, right, st.font) })
+            line(mut v, "t", ended(mut v, label, st.font, free), .Fill, st)
+            if !right.is_empty() { word(mut v, "r", right, type_of(s, 12.0, REGULAR, FAINT)) }
         }
     }
+    } }
 }

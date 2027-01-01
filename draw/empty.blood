@@ -73,7 +73,7 @@ fn draw_nothing(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
 fn draw_start(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
     let root = s.root()
     if !root.is_empty() {
-        draw_empty(mut v, look, s, .None, codeblood.patch.name_of(s.home(root)), "No tab is open.", w, [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: root.clone() }, keep: false }, main: true }, Deed { label: "Browse files", msg: .Side(.Files) }, Deed { label: "Pull requests and issues", msg: .Hub }])
+        draw_empty(mut v, look, s, .None, codeblood.patch.name_of(s.home(root)), "No tab is open.", w, [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: root.clone() }, keep: false }, main: true }, Deed { label: "Browse files", msg: .Side(.Files) }, Deed { label: "Pull requests and issues", msg: .Side(.Hub) }])
         return
     }
     let repos = s.memory.repos()
@@ -110,7 +110,7 @@ fn draw_trouble(mut v: ui.View<Msg>, look: Signs, s: State, off: str, w: f32) {
     if off.contains("gh auth login") { draw_empty(mut v, look, s, .Some(.Pull), "Sign in to GitHub", "Pull requests and issues come through gh, which isn't signed in.", w, [Deed { label: "Sign in from the terminal", msg: .SignIn, main: true }, again]) } else if off == codeblood.github.NO_ANSWER { draw_empty(mut v, look, s, .Some(.Alert), "GitHub didn't answer", "Check the network and try again.", w, [Deed { main: true, ..again }]) } else if off == codeblood.github.NOT_THERE { draw_empty(mut v, look, s, .Some(.Pull), "This repository isn't on GitHub", "Its pull requests and issues show up here when it is.", w, []) } else {
         let (name, more, deeds): (str, str, Vec<Deed>) = match off {
             _ if off == codeblood.github.NO_GH => ("GitHub's command gh isn't installed", "Pull requests and issues come through it. Install it with brew install gh, and then try again.", [Deed { main: true, ..again }])
-            _ if off == codeblood.github.NO_SUCH => ("There is nothing with that number", "It may belong to another repository, or have been deleted.", [Deed { label: "Show pull requests and issues", msg: .Hub, main: true }, again])
+            _ if off == codeblood.github.NO_SUCH => ("There is nothing with that number", "It may belong to another repository, or have been deleted.", [Deed { label: "Show pull requests and issues", msg: .Side(.Hub), main: true }, again])
             _ if off == codeblood.github.DOWN => ("GitHub has problems right now", "It is nothing here that is wrong. Try again in a moment.", [Deed { main: true, ..again }])
             _ => ("GitHub couldn't answer", off.clone(), [Deed { main: true, ..again }])
         }

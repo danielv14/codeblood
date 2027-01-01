@@ -7,7 +7,7 @@ pub enum Pick { Nothing, Group(u64), File(u64), Flow { from: u64, to: u64 } }
 
 /// A graph as it is looked at. `open`: the folders that one sees into. `marks`: what changed is shown.
 /// `zoom`: how large it is beside its natural size, or 0 for as large as lets all of it be seen. `mid`: what is in the middle of the picture, as a place on the map in
-/// its natural size, once it was moved. `list_top`: how far the list beside it is rolled.
+/// its natural size, once it was moved. `list_top`: how far its list in the panel is rolled.
 pub struct Chart {
     pub root: str
     pub base: codeblood.repo.Base
@@ -55,11 +55,8 @@ pub struct Chart {
     pub list_top: f32 = 0.0
     /// What is looked for among the names.
     pub words: str = ""
-    /// `listed`: in a narrow pane the list is open. `more`: which parts of the list are told to the end.
-    pub listed: bool = false
+    /// Which parts of the list are told to the end.
     pub more: Vec<Part> = []
-    /// Where the pointer holds the roll bar of the list, from the top of it.
-    pub held: Option<f32> = .None
 }
 /// The map as it is held: where the pointer took it, what was out of sight then, and whether it was pulled since. If not, it was a press.
 @derive(Copy)
@@ -186,7 +183,7 @@ fn State.chart_open(mut s: State, view: u64, path: str) {
     s.plan_chart(k)
     s.glide = .None
     let n = s.charts[k].plan.find(path, false) ?? return
-    let (w, high) = s.chart_room(s.charts[k], v)
+    let (w, high) = s.chart_room(v)
     // So that one can take in what came, as long as it can still be read.
     let whole = s.whole_sheet(s.charts[k], v)
     if opens { if whole.stall(n) is .Some(q) { s.charts[k].zoom = std.f32.min(old.scale, std.f32.max(std.f32.min(w / (whole.stalls[q].w + s.z(24.0)), high / (whole.stalls[q].h + s.z(24.0))), OPENED_AT)) } }
@@ -296,7 +293,7 @@ fn State.chart_pick(mut s: State, view: u64, pick: Pick) {
     s.charts[k].more = []
     let v = s.views[i].clone()
     // What is chosen in the list is brought into sight. Of an arrow that is both ends, from further away if need be.
-    let (w, high) = s.chart_room(s.charts[k], v)
+    let (w, high) = s.chart_room(v)
     for _ in 0..12 {
         let sheet = s.sheet(s.charts[k], v)
         let (x0, y0, x1, y1) = s.place_of(s.charts[k], sheet, pick) ?? return
@@ -380,7 +377,7 @@ fn State.chart_move(mut s: State, view: u64, up: bool) {
     // It stays in sight where it goes.
     let x = s.sheet(s.charts[k], s.views[i])
     let (x0, y0, x1, y1) = s.place_of(s.charts[k], x, s.charts[k].pick) ?? return
-    let ((left, top), (w, high)) = (s.corner(s.charts[k], s.views[i], x), s.chart_room(s.charts[k], s.views[i]))
+    let ((left, top), (w, high)) = (s.corner(s.charts[k], s.views[i], x), s.chart_room(s.views[i]))
     let to = (into_sight(x0, x1, left, w), into_sight(y0, y1, top, high))
     if to != (left, top) { s.chart_place(i, k, to.0, to.1) }
 }
@@ -443,13 +440,6 @@ fn State.chart_take(mut s: State, view: u64) {
 pub const ZOOM_STEP: f32 = 1.5
 /// Out again, until all of the map is in sight.
 fn State.chart_fit(mut s: State, view: u64) {
-    let (i, k) = s.chart_in(view) ?? return
-    // A list that lies over a part of it is folded.
-    if s.chart_low(s.views[i]) && s.charts[k].is_told() {
-        s.charts[k].listed = false
-        s.charts[k].pick = .Nothing
-        s.charts[k].words = ""
-    }
     s.chart_step(view, 0.0)
 }
 /// What a button does to the scale. In a window it takes a moment, so that the eye can follow where it goes.
@@ -484,7 +474,7 @@ fn State.chart_zoom(mut s: State, view: u64, by: f32, at: Option<(f32, f32)>) {
     let old = s.sheet(s.charts[k], s.views[i])
     let zoom = std.f32.clamp(old.scale * by, s.fits_at(s.charts[k], s.views[i], old.scaled(1.0 / old.scale)), ZOOM_MOST)
     if zoom == old.scale { return }
-    let (w, high) = s.chart_room(s.charts[k], s.views[i])
+    let (w, high) = s.chart_room(s.views[i])
     let (x, y) = if at is .Some(p) { (std.f32.clamp(p.0, 0.0, w), std.f32.clamp(p.1 - s.chart_head(), 0.0, high)) } else { (w * 0.5, high * 0.5) }
     let (left, top) = s.corner(s.charts[k], s.views[i], old)
     s.charts[k].zoom = zoom
@@ -523,7 +513,7 @@ pub fn State.pinched(s: State, by: f32) -> Option<Msg> {
 /// Brings a place on all of the map into the middle.
 fn State.chart_go(mut s: State, view: u64, x: f32, y: f32) {
     let (i, k) = s.chart_in(view) ?? return
-    let (w, high) = s.chart_room(s.charts[k], s.views[i])
+    let (w, high) = s.chart_room(s.views[i])
     let z = s.sheet(s.charts[k], s.views[i]).scale
     s.charts[k].small = true
     s.chart_place(i, k, x * z - w * 0.5, y * z - high * 0.5)
@@ -537,13 +527,6 @@ fn State.chart_face(mut s: State, view: u64, side: Facing) {
     let (_, k) = s.chart_in(view) ?? return
     s.charts[k].side = side
     s.charts[k].stream = s.charts[k].streamed()
-}
-/// Opens the list in a narrow pane, or folds it.
-fn State.chart_told(mut s: State, view: u64) {
-    let (_, k) = s.chart_in(view) ?? return
-    s.charts[k].listed = !s.charts[k].listed
-    s.charts[k].list_top = 0.0
-    s.charts[k].words = ""
 }
 fn State.chart_more(mut s: State, view: u64, part: Part) {
     let (_, k) = s.chart_in(view) ?? return
@@ -579,27 +562,19 @@ fn State.chart_turn(mut s: State, view: u64, tests: bool) {
     s.charts[k].tests = !s.charts[k].tests
     s.plan_chart(k)
 }
-/// How much there is in all of the list, and how much of that is in sight.
-pub fn State.chart_long(s: State, c: Chart, v: View) -> (f32, f32) {
+/// The graph in front, whose list the panel shows.
+pub fn State.chart_here(s: State) -> Option<u64> {
+    let g = s.views[s.here() ?? return .None].goal
+    if g.is_chart() { s.chart_of(g) } else { .None }
+}
+/// How high all of the list is.
+pub fn State.chart_long(s: State, c: Chart) -> f32 {
     let all: f32 = s.z(12.0)
-    for r in s.chart_rows(c, v.id) { all += s.chart_row_h(r) }
-    (all, std.f32.max(s.chart_list(c, v).1 - s.beside_head(c, v), 0.0))
+    for r in s.chart_rows(c, s.here_id()) { all += s.chart_row_h(r) }
+    all
 }
 /// What stands over the list: the field to find something in, and under it the way back from what is chosen.
-pub fn State.beside_head(s: State, c: Chart, v: View) -> f32 { s.z(if c.pick is .Nothing || !c.words.is_empty() { 48.0 } else { 80.0 }) }
-fn State.chart_roll(mut s: State, view: u64, dy: f32) {
-    let (_, k) = s.chart_in(view) ?? return
-    s.chart_scroll(view, s.charts[k].list_top + dy)
-}
-fn State.chart_scroll(mut s: State, view: u64, top: f32) {
-    let (i, k) = s.chart_in(view) ?? return
-    let (all, room) = s.chart_long(s.charts[k], s.views[i])
-    s.charts[k].list_top = std.f32.clamp(top, 0.0, std.f32.max(all - room, 0.0))
-}
-fn State.chart_hold(mut s: State, view: u64, held: Option<f32>) {
-    let (_, k) = s.chart_in(view) ?? return
-    s.charts[k].held = held
-}
+pub fn State.beside_head(s: State, c: Chart) -> f32 { s.z(if c.pick is .Nothing || !c.words.is_empty() { 40.0 } else { 70.0 }) }
 /// A press opens a folder, and chooses a file, an arrow, or a folder by the sign on it.
 fn State.chart_press(mut s: State, view: u64, x: f32, y: f32, clicks: u32) -> Option<Msg> {
     let (i, k) = s.chart_in(view) ?? return .None
@@ -747,25 +722,11 @@ fn Chart.near(c: Chart, f: u64) -> str {
 /// Whether there is something changed that is to be seen.
 pub fn Chart.changed(c: Chart) -> bool { c.graph.others > 0 || c.graph.files.any({ f => !(f.stand is .Same) }) }
 
-/// The most that is worth a look, in one line.
-pub fn Chart.brief(c: Chart) -> str {
-    let parts: Vec<str> = []
-    if !c.moves.is_empty() { parts.push(count(c.moves.len(), "move")) }
-    let here = [f for f in 0..c.graph.files.len() if c.plan.of[f] != codeblood.graph.NONE && !(c.graph.files[f].stand is .Same)].len()
-    let slips = c.graph.slips.len()
-    if c.marks && slips > 0 { parts.push("$slips new against the flow") }
-    if c.marks && here > 0 { parts.push("${count(here, "file")} changed") }
-    let odd = c.plan.flows.count({ f => f.against && f.n > 0 }) + [n for n in c.inside if n > 0].len()
-    if parts.len() < 2 && odd > 0 { parts.push("$odd against the flow") }
-    if parts.len() < 2 && !c.plan.astray.is_empty() { parts.push("${c.plan.astray.len()} maybe in the wrong folder") }
-    if parts.is_empty() { "Nothing goes against the flow" } else { std.text.join(parts, "  ·  ") }
-}
-
 /// So many of each kind are told at first.
 const TELL_MOST: u64 = 6
 pub fn State.chart_rows(s: State, c: Chart, view: u64) -> Vec<ChartRow> {
     let out: Vec<ChartRow> = []
-    let wide = if s.view_at(view) is .Some(i) { s.chart_list(c, s.views[i]).0 } else { s.z(300.0) }
+    let wide = s.side_w()
     let fits = std.num.clamp(((wide - s.z(32.0)) / s.z(5.9)).to_u64(), 20u64, 90u64)
     if !c.words.is_empty() {
         c.tell_found(mut out, view)

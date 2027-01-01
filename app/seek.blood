@@ -31,11 +31,12 @@ pub fn State.seek_in_view(s: State, v: View) -> Option<Seek> {
 /// Whether there is a search that can be seen. One stays with its tab when another comes in front of it.
 fn State.seeks(s: State) -> bool { if s.seek is .Some(x) { s.in_sight(x.view) } else { false } }
 fn State.begin_seek(mut s: State, mut c: ui.Cmds<Msg>) {
-    let i = s.here() ?? return
-    if s.hub_here() {
-        s.type_into(mut c)
+    // Beside the hub and what is opened from it that is what one looks through.
+    if s.hub_here() && (s.here().is_none() || s.page_side() == .Some(.Hub)) {
+        c.focus(hub_id())
         return
     }
+    let i = s.here() ?? return
     if s.views[i].goal.shown { return }
     let text = if s.seek is .Some(x) { x.text.clone() } else { "" }
     if s.views[i].text is .Some(t) { if !t.chosen().is_empty() && !t.chosen().contains("\n") { text = t.chosen() } }

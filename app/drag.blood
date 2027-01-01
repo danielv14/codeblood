@@ -46,7 +46,7 @@ priv fn State.drag_from(s: State, c: Chart, v: View, x: f32, y: f32) -> Option<D
 /// Where it would go if it were let go of now.
 priv fn State.drag_to(s: State, c: Chart, v: View, d: Drag) -> Goes {
     let (x, y) = (d.x, d.y - s.chart_head())
-    let (w, high) = s.chart_room(c, v)
+    let (w, high) = s.chart_room(v)
     if x < 0.0 || y < 0.0 || x >= w || y >= high { return .Nowhere("") }
     if s.top_place(d, high) is .Some(p) { if x >= p.0 && y >= p.1 && x < p.0 + p.2 && y < p.1 + p.3 { return s.drag_into(c, d, "") } }
     let sheet = s.sheet(c, v)
@@ -150,7 +150,7 @@ fn State.drag_tug(mut s: State) {
         return
     }
     let d = (s.charts[k].drag ?? return).clone()
-    let (w, high) = s.chart_room(s.charts[k], s.views[i])
+    let (w, high) = s.chart_room(s.views[i])
     let (x, y) = (d.x, d.y - s.chart_head())
     let (dx, dy) = (tug(x, w, s.z(36.0)), tug(y, high, s.z(36.0)))
     if dx != 0.0 || dy != 0.0 {
@@ -355,7 +355,7 @@ priv fn State.chart_seen(mut s: State, view: u64, path: str) {
     let pick: Pick = if c.graph.files.find_index({ f => f.path == path }) is .Some(f) { .File(f) } else if c.plan.find(path, false) is .Some(g) { .Group(g) } else { c.home_of(path) }
     let x = s.sheet(c, s.views[i])
     let (x0, y0, x1, y1) = s.place_of(c, x, pick) ?? return
-    let ((left, top), (w, high)) = (s.corner(c, s.views[i], x), s.chart_room(c, s.views[i]))
+    let ((left, top), (w, high)) = (s.corner(c, s.views[i], x), s.chart_room(s.views[i]))
     let to = (into_sight(x0, x1, left, w), into_sight(y0, y1, top, high))
     if to != (left, top) { s.chart_place(i, k, to.0, to.1) }
 }

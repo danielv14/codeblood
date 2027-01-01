@@ -14,7 +14,7 @@ pub fn send_id() -> ui.Id { ui.key("window").child("side").child("commit").child
 pub fn seek_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("seek").child("in").child("f") }
 pub fn code_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("keys") }
 
-pub fn hub_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("over").child("head").child("find").child("f") }
+pub fn hub_id() -> ui.Id { ui.key("window").child("side").child("find").child("in").child("f") }
 
 /// The lists that Tab goes through.
 pub const KINDS: [FinderKind; 5] = [.All, .Project, .Changes, .Actions, .Trees]
@@ -223,7 +223,7 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, "Show files", key("1"), .Side(.Files))
     act(mut out, "Show changes", key("2"), .Side(.Changes))
     act(mut out, "Show the graph of the code", "", .Chart(if s.review_here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }))
-    act(mut out, "Show pull requests, issues and branches", key("4"), .Hub)
+    act(mut out, "Show pull requests, issues and branches", key("4"), .Side(.Hub))
     act(mut out, "Show commits", key("5"), .Side(.Commits))
     act(mut out, "Show problems", key("6"), .Side(.Problems))
     if !s.disk_root().is_empty() {
@@ -240,7 +240,7 @@ fn State.actions(s: State) -> Vec<Item> {
     }
     act(mut out, "Close all folders", "", .CloseFolders)
     act(mut out, "Fetch from GitHub", "", .Fetch)
-    act(mut out, if s.side_open() { "Hide the side bar" } else { "Show the side bar" }, key("B"), .ToggleSide)
+    act(mut out, if s.side_shown { "Hide the side bar" } else { "Show the side bar" }, key("B"), .ToggleSide)
     act(mut out, if s.look.inline { "Hide errors in the code" } else { "Show errors in the code" }, "", .SetLook(codeblood.look.Look { inline: !s.look.inline, ..s.look.clone() }))
     act(mut out, if s.look.map { "Hide the minimap" } else { "Show the minimap" }, "", .SetLook(codeblood.look.Look { map: !s.look.map, ..s.look.clone() }))
     act(mut out, "Settings", key(","), .Settings)
