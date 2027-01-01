@@ -1,0 +1,112 @@
+/* The colours are the app's own, its dark theme and Latte for a light computer, with the red of the icon. */
+@font-face { font-family: Geist; font-weight: 400; src: url(/fonts/geist-400.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: Geist; font-weight: 500; src: url(/fonts/geist-500.woff2) format("woff2"); font-display: swap }
+@font-face { font-family: "Geist Mono"; src: url(/fonts/geist-mono-400.woff2) format("woff2"); font-display: swap }
+
+:root {
+  color-scheme: dark light;
+  --blood: #98142c; --deep: #780d20;
+  --side: #0a0b0c; --back: #0e0f11; --raised: #16181b; --line: #24272d;
+  --text: #e4e6ea; --dim: #a8aeb8; --accent: #d63a50; --glass: #565b64;
+  --added: #56c08d; --gone: #f07178; --band-added: #11211a; --band-gone: #27161a;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --side: #dce0e8; --back: #eff1f5; --raised: #e6e9ef; --line: #ccd0da;
+    --text: #3c3f57; --dim: #565973; --accent: #d63a50; --glass: #9ca0b0;
+    --added: #40a02b; --gone: #d20f39; --band-added: #d5e6d5; --band-gone: #efd0d8;
+  }
+}
+* { box-sizing: border-box; min-width: 0 }
+body { margin: 0; background: var(--side); color: var(--text); font: 17px/1.55 Geist, system-ui, sans-serif; -webkit-font-smoothing: antialiased }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--dim) }
+a:hover { text-decoration-color: currentColor }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px }
+h1, h2, p, dl, dd, pre { margin: 0 }
+h1, h2 { font-weight: 500; text-wrap: balance }
+h1 { font-size: clamp(32px, 5.2vw, 62px); line-height: 1.04; letter-spacing: -.035em; max-width: 13em }
+h2 { font-size: clamp(20px, 2.2vw, 26px); line-height: 1.25; letter-spacing: -.015em }
+img { display: block; max-width: 100%; height: auto }
+code { font: .92em/1.6 "Geist Mono", ui-monospace, monospace }
+
+pre { overflow-x: auto; padding: 20px 24px; border-left: 3px solid var(--added); background: var(--band-added); font-size: 15px }
+
+.top > div, main > section:not(.hero), .window, footer { width: min(1200px, 100% - 40px); margin-inline: auto }
+.top { background: var(--blood); color: #fff }
+.top > div { display: flex; justify-content: space-between; align-items: center; padding-block: 16px }
+.top a { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 500; text-decoration: none }
+.top a + a { font-weight: 400 }
+.top a + a:hover { text-decoration: underline }
+
+/* The red is the same on a dark and a light computer. The window of the app stands with its foot outside it. */
+.hero { position: relative; overflow: hidden; padding: clamp(24px, 4vw, 56px) max(20px, 50% - 600px) clamp(150px, 20vw, 280px); background: linear-gradient(var(--blood), var(--deep)); color: #fff }
+.say { position: relative; z-index: 1; max-width: 720px }
+.say h1 span { display: block }
+.lead { max-width: 33em; margin-top: 22px; color: #f6d9dd; font-size: clamp(17px, 1.5vw, 19px) }
+.install { width: fit-content; max-width: 100%; margin-top: 28px; padding: 15px 18px; border: 0; border-radius: 10px; background: #3d0611; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all }
+.install::before { content: "$ "; color: #ff8d9b; user-select: none }
+.needs { margin-top: 14px; color: #f6d9dd; font-size: 15px }
+.stream { position: absolute; top: -10px; left: calc(50% + 70px); width: min(600px, 47vw) }
+.drift { animation: drift 11s ease-in-out infinite alternate }
+.drift.b { animation-duration: 15s; animation-direction: alternate-reverse }
+.drift.c { animation-duration: 19s }
+@keyframes drift { from { transform: translate(-16px, 12px) rotate(-10deg) } to { transform: translate(18px, -14px) rotate(14deg) } }
+.beat { animation: beat 2.4s ease-out infinite }
+@keyframes beat { 0%, 36%, 100% { transform: none } 8% { transform: scale(1.07) } 16% { transform: scale(1.01) } 24% { transform: scale(1.045) } }
+@media (prefers-reduced-motion: reduce) { .drift, .beat { animation: none } .tube i { transition: none !important } }
+.window { position: relative; z-index: 1; margin-top: calc(-1 * clamp(110px, 16vw, 220px)) }
+picture { display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--back) }
+.lost { min-height: 78vh }
+.lost .beat { animation: none }
+
+/* The page can be read as a change is in the app. A part that is marked folds, and the line above counts them. */
+.review { --a: 0; --b: 0; --c: 0; margin-top: clamp(72px, 10vw, 136px) !important }
+.review:has(#read-changes:checked) { --a: 1 }
+.review:has(#read-notes:checked) { --b: 1 }
+.review:has(#read-graph:checked) { --c: 1 }
+.vial { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 20px }
+.tube { flex: 1 1 260px; height: 30px; padding: 4px; border: 2px solid var(--glass); border-left-width: 7px; border-radius: 4px 17px 17px 4px }
+.tube i { display: block; width: calc((var(--a) + var(--b) + var(--c)) * 100% / 3); height: 100%; border-radius: 1px 11px 11px 1px; background: linear-gradient(#ec5468, #b9243c 55%, #8f1429); transition: width .7s cubic-bezier(.3, 1.3, .5, 1) }
+.count { counter-reset: read calc(var(--a) + var(--b) + var(--c)); color: var(--dim); font-size: 15px }
+.count::before { content: counter(read) " " }
+.full { display: none; flex-basis: 100%; align-items: center; gap: 10px }
+.review:has(#read-changes:checked):has(#read-notes:checked):has(#read-graph:checked) .full { display: flex }
+.part { overflow: hidden; margin-bottom: 16px; border-radius: 12px; background: var(--back) }
+.part header { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; padding: 14px 16px 14px 24px; background: var(--raised) }
+.part label { display: flex; flex: none; align-items: center; gap: 9px; min-height: 44px; padding-inline: 12px; border-radius: 8px; color: var(--dim); font-size: 15px; cursor: pointer; user-select: none }
+.part label:hover { background: var(--line); color: var(--text) }
+.part input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent) }
+.body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr); gap: 32px; padding: 28px 0 0 24px }
+.body picture { border-width: 1px 0 0 1px; border-radius: 10px 0 0 0 }
+.words { display: grid; align-content: start; gap: 14px; padding-bottom: 28px; color: var(--dim) }
+.part:has(input:checked) .body { display: none }
+.part:has(input:checked) h2 { color: var(--dim) }
+
+.agent { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 28px 56px; align-items: center; margin-top: clamp(72px, 10vw, 136px) !important }
+.agent p { margin-top: 12px; color: var(--dim) }
+.agent p code { color: var(--text) }
+
+.also { margin-top: clamp(72px, 10vw, 136px) !important }
+dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 32px 40px; margin-top: 28px }
+dt { font-weight: 500 }
+dd { margin-top: 4px; color: var(--dim); font-size: 16px }
+
+footer { display: grid; gap: 6px; margin-top: clamp(72px, 10vw, 136px); padding-block: 28px 48px; border-top: 1px solid var(--line); color: var(--dim); font-size: 15px }
+
+@media (max-width: 900px) {
+  .hero { display: flex; flex-direction: column-reverse; padding-top: 0 }
+  .stream { position: static; width: min(300px, 76%); margin: 0 auto 20px }
+}
+@media (max-width: 760px) {
+  .body, .agent { grid-template-columns: minmax(0, 1fr) }
+  .body { gap: 0; padding: 20px 0 0 16px }
+  .words { padding: 0 16px 24px 0 }
+  .part header { flex-wrap: wrap; padding-left: 16px }
+  .part h2 { flex-basis: 100% }
+  .part label { margin-left: -12px }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere }
+  /* The whole window would be too small to read, so a part of it is shown. */
+  .window picture { width: calc(100% + 20px); border-right: 0; border-radius: 10px 0 0 10px }
+  .window img { width: 250%; max-width: none; margin-left: -80% }
+  .body img { width: 170%; max-width: none }
+}

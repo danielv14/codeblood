@@ -1,0 +1,10 @@
+/// Builds the pages of the site. It writes files and does nothing else; Cloudflare serves them as they are.
+Package {
+    name: "codeblood_site"
+    version: "0.1.0"
+    entry: "site.main"
+    deps: [
+        Dep { name: "html", source: .Blood, caps: [] }
+    ]
+    caps: [.Env, .Fs]
+}

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "codeblood",
+  "compatibility_date": "2026-12-01",
+  // Only files: there is no code to run, so nothing to pay for or keep alive.
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" },
+  // Cloudflare makes the address and its certificate itself, as long as the domain is in the same account.
+  "routes": [{ "pattern": "codeblood.wernberg.dev", "custom_domain": true }],
+  "workers_dev": false
+}

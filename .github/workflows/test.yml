@@ -2,10 +2,10 @@ name: Test
 
 on:
   pull_request:
-    paths-ignore: [RELEASE.md]
+    paths-ignore: [RELEASE.md, "site/**"]
   push:
     branches: [main]
-    paths-ignore: [RELEASE.md]
+    paths-ignore: [RELEASE.md, "site/**"]
   workflow_dispatch:
 
 permissions:

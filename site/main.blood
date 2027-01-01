@@ -1,0 +1,12 @@
+/// `site DIR` writes the pages into DIR, where the files of `public` already are. `build.sh` does both.
+namespace site
+
+pub fn main() fails { std.sys.IoError, html.Error } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let dir = if args.is_empty() { "dist" } else { args[0].clone() }
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text("$dir/index.html", site.home()?.into_str())?
+        std.sys.write_text("$dir/404.html", site.missing()?.into_str())?
+    }
+}

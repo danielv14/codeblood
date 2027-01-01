@@ -1,0 +1,97 @@
+/// The pages, put together from `words.blood`. `html` escapes what is put into them.
+namespace site
+
+pub fn home() -> html.Html fails { html.Error } {
+    let picture = shot(hero(), true)?
+    let blood = stream()
+    let tube = vial()?
+    let shown = [part(p)? for p in parts()]
+    let more = [html"<div><dt>${a.title}</dt><dd>${a.words}</dd></div>" for a in also()]
+    frame(NAME, html.strict"""
+<section class="hero">
+<div class="say"><h1><span>Agents bleed code.</span> <span>Someone has to read it.</span></h1>
+<p class="lead">$LEAD</p>
+<pre class="install"><code>$INSTALL</code></pre>
+<p class="needs">$NEEDS</p></div>
+$blood
+</section>
+<div class="window">$picture</div>
+<section class="review" aria-label="What it does">
+$tube
+$shown
+</section>
+<section class="agent">
+<div><h2>Hook your agent up to it</h2>
+<p>The app has a command, and it opens in the window you already have. Put this in your <code>~/.claude/CLAUDE.md</code>, and Claude can show you the line it means.</p></div>
+<pre><code>To show me code, run `$COMMAND &lt;path of the worktree&gt;`
+or `$COMMAND &lt;path&gt;:&lt;line&gt;`. It opens in my editor.</code></pre>
+</section>
+<section class="also">
+<h2>Also in its veins</h2>
+<dl>$more</dl>
+</section>
+"""?)?
+}
+
+pub fn missing() -> html.Html fails { html.Error } {
+    let blood = stream()
+    frame("No pulse · $NAME", html.strict"""
+<section class="hero lost"><div class="say"><h1>No pulse</h1><p class="lead">There is no page here. <a href="/">Go back to the start</a></p></div>$blood</section>
+"""?)?
+}
+
+fn part(p: Part) -> html.Html fails { html.Error } {
+    let words = [html"<p>$w</p>" for w in p.words]
+    let picture = shot(p.shot, false)?
+    html.strict"""
+<article class="part" id="${p.id}">
+<header><h2>${p.title}</h2><label><input type="checkbox" id="read-${p.id}" autocomplete="off"> Mark as read</label></header>
+<div class="body"><div class="words">$words</div>$picture</div>
+</article>
+"""?
+}
+
+/// In the light theme for whoever has a light computer. The first one is fetched at once, the others when they come near.
+fn shot(s: Shot, first: bool) -> html.Html fails { html.Error } {
+    let light = sizes(s, "light")?
+    let dark = sizes(s, "dark")?
+    let wide = if first { "(min-width: 1240px) 1200px, 100vw" } else { "(min-width: 1240px) 800px, 100vw" }
+    let when = if first { "eager" } else { "lazy" }
+    html.strict"""
+<picture><source media="(prefers-color-scheme: light)" srcset="$light" sizes="$wide"><img src="/img/${s.name}-dark.webp" srcset="$dark" sizes="$wide" width="${s.w}" height="${s.h}" loading="$when" alt="${s.alt}"></picture>
+"""?
+}
+fn sizes(s: Shot, theme: str) -> html.Srcset fails { html.Error } {
+    html.Srcset.new().width(file(s, theme, "-1100")?, 1100).width(file(s, theme, "")?, s.w)
+}
+fn file(s: Shot, theme: str, end: str) -> html.Url fails { html.Error } { html.Url.parse("/img/${s.name}-$theme$end.webp")? }
+
+fn frame(title: str, body: html.Html) -> html.Html fails { html.Error } {
+    html.strict"""
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>$title</title>
+<meta name="description" content="$LEAD">
+<meta property="og:title" content="$title">
+<meta property="og:description" content="$LEAD">
+<meta property="og:image" content="$HOME/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/favicon-32.png" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/geist-500.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<header class="top"><div><a href="/"><img src="/icon.svg" width="32" height="32" alt="">$NAME</a> <a href="$SOURCE">GitHub</a></div></header>
+<main>$body</main>
+<footer><p>Blood type: <a href="https://github.com/anomalyco/blood">Blood</a>, with a trace of C. That is the language that the app and this page are written in.</p>
+<p>The pictures show a change in <a href="https://github.com/honojs/hono">Hono</a>, which is open source and has nothing to do with $NAME.</p></footer>
+</body>
+</html>
+"""?
+}
