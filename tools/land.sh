@@ -30,7 +30,7 @@ sha=$(git rev-parse HEAD)
 there=$(git ls-remote origin "refs/heads/$branch" | cut -f1)
 if [ "$there" != "$sha" ]; then
     # Somebody else may have put something there. What we have had ourselves is in the reflog.
-    if [ -n "$there" ] && ! git merge-base --is-ancestor "$there" "$main" 2>/dev/null && ! git reflog --format=%H "$branch" | grep -q "$there"; then stop "$branch on GitHub has $there, which didn't come from here."; fi
+    if [ -n "$there" ] && ! git merge-base --is-ancestor "$there" "$main" 2>/dev/null && ! git reflog --format=%H "$branch" | grep "$there" >/dev/null; then stop "$branch on GitHub has $there, which didn't come from here."; fi
     git push -q --force-with-lease="refs/heads/$branch:$there" origin "HEAD:refs/heads/$branch"
 fi
 pull=$(gh api "$REPO/pulls?state=open&head=danielv14:$branch" --jq '.[0].number // empty')

@@ -28,6 +28,10 @@ What is drawn or pressed is also looked at, with `tools/shots.sh`, in the smalle
 
 In `app` the folders only sort: a name comes from the `namespace` in the file, never from its path. All of `window` and `draw` is the one namespace `codeblood`, and every other folder with code in it has its own. `window` holds what the window knows and does, and `draw` draws it, with the same folders in both.
 
+`window/on.blood` is the table of which message does what. What takes more than a few lines is a `fn State.…` in the file that it is about, and that is where a new one goes.
+
+No file of code is longer than 600 lines, which `tools/size.sh` checks. Divide one before it gets there, by what changes together. A `priv fn Type.name` is known only in its own file, so it loses its `priv` when the file it is used from becomes another one.
+
 Tests of the window stand in the folder of what they try, such as `window/side/side_tests.blood`, and share the window of `window/rig_tests.blood`. Put a new one beside those it is like, and not last in the file, where that of every other branch goes.
 
 `tools/get.sh` stays where it is: the site, the README and people's notes fetch it from main by that address.

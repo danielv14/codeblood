@@ -6,7 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$here/../app"
-names=(check test lint scripts)
+names=(check test lint size scripts)
 run() {
     # Each has a store of its own. In one they share, a test run gives up when another of them writes there: "superseded K2 test run".
     export BLOOD_DB=${XDG_CACHE_HOME:-$HOME/.cache}/codeblood-check/$(pwd -P | cksum | cut -d ' ' -f 1)-$1
@@ -16,6 +16,7 @@ run() {
         # A test that waits for ever would else hold everything.
         test) timeout 400 blood test ;;
         lint) "$here/lint.sh" ;;
+        size) "$here/size.sh" ;;
         scripts) "$here/next_test.sh" && "$here/bundle.sh" --parts ;;
     esac
 }
