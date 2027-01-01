@@ -1,0 +1,56 @@
+/// The smallest window with the largest letters that are usual, where buttons lay on each other.
+namespace codeblood
+
+priv fn smallest(home: str) -> Rig needs { pty.PtySys, std.os.Libc } {
+    let r = Rig { w: ui.Scene.open<Msg>(1024, 640.0, 520.0), s: State {}, home: home.clone() }
+    r.s.look.app_size = 18
+    r.s.look.code_size = 18
+    r.tell(.Resized { w: 640.0, h: 520.0, focused: true })
+    r.show()
+    r
+}
+/// Whether `keys` stand in `row` from left to right, each with a width of its own, and all of them in it.
+priv fn in_a_row(r: Rig, row: ui.Id, keys: Vec<str>) -> bool {
+    let .Some(all) = r.w.rect_of(row) else { return false }
+    let at = all.x
+    for k in keys {
+        let .Some(b) = r.w.rect_of(row.child(k)) else { return false }
+        if b.w < 1.0 || b.x < at - 0.5 { return false }
+        at = b.x + b.w
+    }
+    at <= all.x + all.w + 0.5
+}
+
+test "in a small window with large letters no button lies on another" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = smallest("$top/own")
+        r.open("$top/fix", [])
+        let window = ui.key("window")
+        // The list gives way, so that the page has half.
+        assert std.f32.abs(r.s.side_w() - (640.0 - r.s.rail_w()) * 0.5) < 1.0
+        r.tell(.ToFile("src/a.ts"))
+        r.settle()
+        r.show()
+        assert in_a_row(r, window.child("side").child("commit").child("do"), ["one", "both"])
+        r.tell(.OpenFrom { view: r.front().id, file: 0 })
+        r.settle()
+        r.show()
+        let code = window.child("stage").index(r.front().id).child("code")
+        assert r.front().goal.path == "src/a.ts"
+        let head = code.child("head").index(0).child("in")
+        assert in_a_row(r, head, ["i", "n", "diff", "seek"])
+        // What was written but not saved has its button there too.
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.type_("x")
+        r.show()
+        assert r.front().is_dirty() && in_a_row(r, head, ["i", "n", "save"])
+        r.tell(.Finder(.Project))
+        r.settle()
+        r.show()
+        assert in_a_row(r, window.child("finder").child("panel").child("in").child("kinds"), ["Files and actions", "Search project", "Search changes", "Actions", "Worktrees"])
+        t.close()?
+    }
+}

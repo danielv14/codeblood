@@ -35,26 +35,25 @@ priv fn draw_field(mut v: ui.View<Msg>, s: State, x: View, c: Chart) {
 
 /// What is chosen, which way it goes, how large it is, and what is shown.
 priv fn draw_chart_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Chart) {
-    let id = x.id
-    let (slim, tiny) = (x.w < s.z(900.0), x.w < s.z(560.0))
-    v.row("head", ui.Box { h: px(s.chart_head()), gap: s.z(4.0), align: .Center, pad: insets(s.z(EDGE)) }) { v =>
-        // What the rest gave way for, and the way back to all of it.
-        if s.picked_name(c) is .Some(name) { signed(mut v, look, s, "free", .Close, short_of(mut v, name, font_of(s, 13.0, MEDIUM), s.z(if tiny { 64.0 } else if slim { 150.0 } else { 260.0 })), .ChartPick { view: id, pick: .Nothing }, Look_ { on: true }, "esc") } else if !tiny { line(mut v, "name", short_of(mut v, codeblood.patch.name_of(s.home(c.root)), font_of(s, 13.0, MEDIUM), s.z(if slim { 110.0 } else { 260.0 })), .Hug, type_of(s, 13.0, MEDIUM, TEXT)) }
-        v.space()
-        if !c.plan.groups.is_empty() {
-            if c.open.len() > c.opens_first().len() { if slim { icon(mut v, look, s, "shut", .FoldAll, "Close all folders", .ChartShut(id)) } else { signed(mut v, look, s, "shut", .FoldAll, "Close all", .ChartShut(id), Look_ { quiet: true }) } }
-            let across = s.look.graph_across
-            if slim { icon(mut v, look, s, "turn", if across { .Below } else { .After }, if across { "Turn to top down" } else { "Turn to left to right" }, .ChartAcross) } else { signed(mut v, look, s, "turn", if across { .Below } else { .After }, if across { "Turn to top down" } else { "Turn to left to right" }, .ChartAcross, Look_ { quiet: true }) }
-            if s.can_fit(c, x) { if slim { icon(mut v, look, s, "fit", .Full, "Whole map", .ChartFit(id)) } else { signed(mut v, look, s, "fit", .Full, "Whole map", .ChartFit(id), Look_ { quiet: true }) } }
-            let whole = s.whole_sheet(c, x)
-            let z = s.scale_of(c, x, whole)
-            if z > s.fits_at(c, x, whole) * 1.001 { icon(mut v, look, s, "out", .Minus, "Zoom out", .ChartZoom { view: id, by: 1.0 / ZOOM_STEP, at: .None }, 14.0, 24.0, "⌘ and scroll, or pinch") } else { resting(mut v, look, s, "out", .Minus, "All of it is in sight") }
-            if z < ZOOM_MOST { icon(mut v, look, s, "in", .Plus, "Zoom in", .ChartZoom { view: id, by: ZOOM_STEP, at: .None }, 14.0, 24.0, "⌘ and scroll, or pinch") } else { resting(mut v, look, s, "in", .Plus, "It can't be larger") }
-            v.spacer("apart", px(s.z(6.0)), px(1.0))
-        }
-        if c.changed() { signed(mut v, look, s, "marks", if c.marks { .Boxed } else { .Box }, "Changes", .ChartMarks(id), Look_ { quiet: true, rgb: if c.marks { TEXT } else { DIM } }) }
-        signed(mut v, look, s, "tests", if c.tests { .Boxed } else { .Box }, "Tests", .ChartTests(id), Look_ { quiet: true, rgb: if c.tests { TEXT } else { DIM } })
+    let (id, tiny) = (x.id, x.w < s.z(560.0))
+    let quiet = Look_ { quiet: true }
+    let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
+    // What the rest gave way for, and the way back to all of it.
+    if s.picked_name(c) is .Some(name) { left.push(Tool { key: "free", label: short_of(mut v, name, font_of(s, 13.0, MEDIUM), s.z(if tiny { 64.0 } else { 260.0 })), what: .Some(.Close), msg: .ChartPick { view: id, pick: .Nothing }, how: Look_ { on: true }, keys: "esc", rank: 9 }) } else if !tiny { left.push(Tool { key: "name", label: short_of(mut v, codeblood.patch.name_of(s.home(c.root)), font_of(s, 13.0, MEDIUM), s.z(260.0)), how: Look_ { rgb: TEXT }, rank: 1 }) }
+    if !c.plan.groups.is_empty() {
+        let across = s.look.graph_across
+        if c.open.len() > c.opens_first().len() { right.push(Tool { key: "shut", label: "Close all folders", what: .Some(.FoldAll), msg: .ChartShut(id), how: quiet, rank: 4 }) }
+        right.push(Tool { key: "turn", label: if across { "Turn to top down" } else { "Turn to left to right" }, what: .Some(if across { .Below } else { .After }), msg: .ChartAcross, how: quiet, rank: 2 })
+        if s.can_fit(c, x) { right.push(Tool { key: "fit", label: "Whole map", what: .Some(.Full), msg: .ChartFit(id), how: quiet, rank: 5 }) }
+        let whole = s.whole_sheet(c, x)
+        let z = s.scale_of(c, x, whole)
+        let (out, in_) = (z > s.fits_at(c, x, whole) * 1.001, z < ZOOM_MOST)
+        right.push(Tool { key: "out", what: .Some(.Minus), msg: .ChartZoom { view: id, by: 1.0 / ZOOM_STEP, at: .None }, tip: if out { "Zoom out" } else { "All of it is in sight" }, keys: "⌘ and scroll, or pinch", how: Look_ { off: !out }, rank: 6 })
+        right.push(Tool { key: "in", what: .Some(.Plus), msg: .ChartZoom { view: id, by: ZOOM_STEP, at: .None }, tip: if in_ { "Zoom in" } else { "It can't be larger" }, keys: "⌘ and scroll, or pinch", how: Look_ { off: !in_ }, rank: 6 })
     }
+    if c.changed() { right.push(Tool { key: "marks", label: "Changes", what: .Some(if c.marks { .Boxed } else { .Box }), whole: true, msg: .ChartMarks(id), how: Look_ { quiet: true, rgb: if c.marks { TEXT } else { DIM } }, rank: 8 }) }
+    right.push(Tool { key: "tests", label: "Tests", what: .Some(if c.tests { .Boxed } else { .Box }), whole: true, msg: .ChartTests(id), how: Look_ { quiet: true, rgb: if c.tests { TEXT } else { DIM } }, rank: 7 })
+    draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
 }
 
 /// What was moved. Blue is for what is chosen and its flow.

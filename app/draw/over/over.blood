@@ -135,11 +135,25 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                 if !f.text.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear the search", .FinderText(""), 12.0, 24.0) }
             }
             if turns > 0.0 {
+                // The names are shorter where they don't fit, and then how many there are goes.
+                let small = font_of(s, 12.0, MEDIUM)
+                let (full, less) = (s.z(24.0), s.z(24.0))
+                for k in KINDS {
+                    full += wide(mut v, k.label(), small) + s.z(20.0)
+                    less += wide(mut v, k.brief(), small) + s.z(20.0)
+                }
+                let sum = if code && !f.all.is_empty() { wide(mut v, f.sum(), small) + s.z(20.0) } else { 0.0 }
+                let match_w = if f.kind is .Project { wide(mut v, "Aa", small) + wide(mut v, "Word", small) + s.z(40.0) } else { 0.0 }
+                let brief = full + sum + match_w > w
+                let at_all = less + sum + match_w <= w
                 v.row("kinds", ui.Box { h: px(turns), gap: s.z(2.0), pad: insets(s.z(12.0)) }) { v =>
-                    for k in KINDS { button(mut v, s, k.label(), k.label(), .Finder(k), Look_ { on: k == f.kind, quiet: k != f.kind, rgb: FAINT }) }
+                    for k in KINDS {
+                        button(mut v, s, k.label(), if brief { k.brief() } else { k.label() }, .Finder(k), Look_ { on: k == f.kind, quiet: k != f.kind, rgb: FAINT })
+                        if brief { hinted(mut v, s, k.label()) }
+                    }
                     v.space()
                     if code {
-                        if !f.all.is_empty() {
+                        if !f.all.is_empty() && at_all {
                             v.row("sum", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center, pad: insets(s.z(8.0)) }) { v => word(mut v, "t", f.sum(), type_of(s, 12.0, REGULAR, DIM)) }
                         }
                         if f.kind is .Project { draw_match(mut v, s) }

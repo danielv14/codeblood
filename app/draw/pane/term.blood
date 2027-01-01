@@ -11,8 +11,9 @@ priv fn draw_term(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms,
                 if !tab { box(mut v, 0.0, 0.0, r.w, 1.0, s.veil(0.24)) }
                 if !tab { v.row("head", ui.Box { h: px(head), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: codeblood.term.PAD, top: 0.0, right: s.z(8.0), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
                     sign(mut v, look, s, "i", .Terminal, 14.0, 13.0, DIM)
-                    word(mut v, "t", "Terminal", type_of(s, 12.0, MEDIUM, if s.term_held { TEXT } else { DIM }))
-                    line(mut v, "r", "in ${s.branch(s.project)}", .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                    // The buttons come first in a narrow one.
+                    if r.w >= s.z(260.0) { word(mut v, "t", "Terminal", type_of(s, 12.0, MEDIUM, if s.term_held { TEXT } else { DIM })) }
+                    line(mut v, "r", if r.w >= s.z(330.0) { "in ${s.branch(s.project)}" } else { "" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
                     icon(mut v, look, s, "c", .Erase, "Clear the terminal", .TermClear, 13.0, 22.0, if std.os.macos() { "⌘K" } else { "Ctrl ⇧K" })
                     icon(mut v, look, s, "h", .Tall, if s.term_tall { "Make the terminal smaller" } else { "Make the terminal larger" }, .TermTall, 13.0, 22.0)
                     icon(mut v, look, s, "m", .Window, "Move the terminal to a tab", .TermMove, 13.0, 22.0)

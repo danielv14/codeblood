@@ -13,8 +13,9 @@ fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
             v.on_key(.Enter, ui.Mods {}, .SeekNext(true))
             v.on_key(.Enter, ui.Mods { shift: true }, .SeekNext(false))
             v.on_key(.Escape, ui.Mods {}, .SeekEnd)
-            if !k.text.is_empty() { word(mut v, "n", if k.hits.is_empty() { "None" } else { "${k.at + 1} of ${k.hits.len()}" }, type_of(s, 12.0, REGULAR, if k.hits.is_empty() { GONE } else { DIM })) }
-            draw_match(mut v, s)
+            if !k.text.is_empty() && w >= s.z(230.0) { word(mut v, "n", if k.hits.is_empty() { "None" } else { "${k.at + 1} of ${k.hits.len()}" }, type_of(s, 12.0, REGULAR, if k.hits.is_empty() { GONE } else { DIM })) }
+            // What one writes needs the room first.
+            if w >= s.z(330.0) { draw_match(mut v, s) }
             if k.hits.is_empty() {
                 // There is nowhere to go.
                 for (key, what) in [("up", Sign.Up), ("down", .Down)] { sign(mut v, look, s, key, what, 24.0, 13.0, OUT) }

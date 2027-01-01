@@ -28,15 +28,21 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
             let why = if stuck { "Solve the conflict first" } else if !some { "There is nothing to commit" } else if silent { "Write a message first" } else { "" }
             if !x.busy.is_empty() { word(mut v, "busy", x.busy, type_of(s, 13.0, REGULAR, ACCENT)) } else {
                 let full = if !some { "Commit" } else if all && paths.len() > 1 { "Commit all ${paths.len()} files" } else if open > paths.len() { "Commit ${paths.len()} of $open files" } else { "Commit ${count(paths.len(), "file")}" }
-                // In a narrow panel there is no room for the last word.
-                let font = font_of(s, 13.0, MEDIUM)
-                let tight = some && !now.branch.is_empty() && wide(mut v, full, font) + wide(mut v, "Commit and push", font) + s.z(EDGE * 2.0 + 62.0) > s.side_w()
-                let label = if !tight { full } else if open > paths.len() { "Commit ${paths.len()} of $open" } else { "Commit" }
+                // In a narrow panel there is no room for the last word, in a narrower one not for the whole name of the other button, and with large
+                // letters in a small window not for how many there are either. The hints say it all.
+                let (font, two) = (font_of(s, 13.0, MEDIUM), some && !now.branch.is_empty())
+                let (label, both) = (full.clone(), "Commit and push")
+                let few = if open > paths.len() { "Commit ${paths.len()}" } else { "Commit" }
+                for (a, b) in [(if open > paths.len() { "$few of $open" } else { few.clone() }, both.clone()), (if open > paths.len() { "$few of $open" } else { few.clone() }, "And push"), (few.clone(), "And push")] {
+                    if !two || wide(mut v, label, font) + wide(mut v, both, font) + s.z(EDGE * 2.0 + 52.0) <= s.side_w() { break }
+                    label = a.clone()
+                    both = b.clone()
+                }
                 signed(mut v, look, s, "one", .Check, label, .Send(.Commit), Look_ { main: some && main, off: !why.is_empty() }, if why.is_empty() { key("Enter") } else { "" })
-                if !why.is_empty() { hinted(mut v, s, why) }
+                if !why.is_empty() { hinted(mut v, s, why) } else if label != full { hinted(mut v, s, full, key("Enter")) }
                 if some && !now.branch.is_empty() {
-                    button(mut v, s, "both", "Commit and push", .Send(.Both), Look_ { off: !why.is_empty() })
-                    hinted(mut v, s, why, if why.is_empty() { key("⇧Enter") } else { "" })
+                    button(mut v, s, "both", both, .Send(.Both), Look_ { off: !why.is_empty() })
+                    hinted(mut v, s, if why.is_empty() && both == "And push" { "Commit and push" } else { why }, if why.is_empty() { key("⇧Enter") } else { "" })
                 }
             }
         }

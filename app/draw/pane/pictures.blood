@@ -31,11 +31,7 @@ fn draw_picture(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         v.col("over", ui.Box { h: .Fill }) { v =>
             let head = s.row() * 2.0
             v.row("head", ui.Box { h: px(head), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
-                sign(mut v, look, s, "i", file_sign(path), 14.0, 13.0, FAINT)
-                word(mut v, "n", codeblood.patch.name_of(path), type_of(s, 13.0, HALF, TEXT))
-                line(mut v, "d", codeblood.patch.dir_of(path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
-                if known is .Some(k) { if k.why.is_empty() { word(mut v, "s", k.told(), type_of(s, 12.0, REGULAR, FAINT)) } }
-                if codeblood.picture.is_drawn(path) { sides_of(mut v, s, true) }
+                draw_own_head(mut v, look, s, x, true, if known is .Some(k) { if k.why.is_empty() { k.told() } else { "" } } else { "" })
             }
             let k = known ?? return
             if !k.why.is_empty() {

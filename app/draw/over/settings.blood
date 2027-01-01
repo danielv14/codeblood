@@ -15,7 +15,10 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     // It stands clear of the signs at the left edge, or they would be cut in half.
     let left = s.rail_w() + 16.0
     let w = std.f32.min(s.z(840.0), s.w - left - 16.0)
-    let room = w - s.z(PAGES_W) - s.z(PAGE_X) * 2.0
+    // In a small window the pages have only their signs, so that what stands on them has room.
+    let signs = w < s.z(520.0)
+    let pages = s.z(if signs { 56.0 } else { PAGES_W })
+    let room = w - pages - s.z(PAGE_X) * 2.0
     let inner = match page {
         .General => general_h(mut v, s, room)
         .Theme => codeblood.look.THEMES.len().to_f32() * s.z(THEME_H)
@@ -29,18 +32,19 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     let rolls = match page { .General | .Theme => need > h, .Fonts => !beside(s, room), .Updates => false }
     float(mut v, s, "settings", std.f32.max(std.f32.round((s.w - w) * 0.5), left), std.f32.round(top), w, h) { v =>
         v.row("in", ui.Box { h: .Fill }) { v =>
-            v.col("pages", ui.Box { w: px(s.z(PAGES_W)), h: .Fill, gap: s.z(2.0), pad: insets(s.z(10.0), s.z(PAGE_Y)), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
-                v.row("head", ui.Box { h: px(s.z(26.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => line(mut v, "t", "Settings", .Fill, type_of(s, 13.0, HALF, TEXT)) }
+            v.col("pages", ui.Box { w: px(pages), h: .Fill, gap: s.z(2.0), pad: insets(s.z(10.0), s.z(PAGE_Y)), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
+                v.row("head", ui.Box { h: px(s.z(26.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => if !signs { line(mut v, "t", "Settings", .Fill, type_of(s, 13.0, HALF, TEXT)) } }
                 gap(mut v, "g", s.z(8.0))
                 for (p, label, what) in [(SettingsPage.General, "General", Sign.Gear), (SettingsPage.Theme, "Theme", Sign.Paint), (SettingsPage.Fonts, "Fonts and sizes", Sign.Letters), (SettingsPage.Updates, "Software update", Sign.Fetch)] {
                     let on = p == page
                     v.row(label, ui.Box { h: px(s.z(28.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(10.0)), style: row_style(mut v, s, on) }) { v =>
                         v.on_click(.SettingsPage(p))
                         sign(mut v, look, s, "i", what, 16.0, 14.0, if on { TEXT } else { DIM })
-                        line(mut v, "t", label, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on { TEXT } else { DIM }))
-                        if p is .Updates { if s.offer.is_some() { sign(mut v, look, s, "new", .Dot, 10.0, 9.0, ACCENT) } }
+                        if !signs { line(mut v, "t", label, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on { TEXT } else { DIM })) }
+                        if p is .Updates && !signs { if s.offer.is_some() { sign(mut v, look, s, "new", .Dot, 10.0, 9.0, ACCENT) } }
                     }
                     v.describe_label(label)
+                    if signs { hinted(mut v, s, label) }
                     if on { v.describe(ui.SELECTED, "") }
                 }
             }
@@ -59,7 +63,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
         }
         // That there is more under the edge.
         if rolls {
-            let (x, high) = (s.z(PAGES_W), s.z(36.0))
+            let (x, high) = (pages, s.z(36.0))
             v.col("end", ui.Box { w: px(w - s.z(10.0)), h: px(h - 1.0), pad: corner(x, h - 1.0 - high), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("fade", ui.Box { w: px(w - s.z(10.0) - x), h: px(high), style: v.style(ui.Style { bg: .Some(clear()), blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(OVER, 0.0), to: s.ink(OVER), vertical: true }) }) }) }
         }
     }

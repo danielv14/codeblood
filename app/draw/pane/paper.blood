@@ -14,15 +14,7 @@ fn draw_paper(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         if x.list.is_empty() || x.paper.is_empty() { return }
         v.col("over", ui.Box { h: .Fill }) { v =>
             v.row("head", ui.Box { h: px(s.row() * 2.0), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
-                sign(mut v, look, s, "i", file_sign(x.goal.path), 14.0, 13.0, FAINT)
-                word(mut v, "n", codeblood.patch.name_of(x.goal.path), type_of(s, 13.0, HALF, TEXT))
-                line(mut v, "d", codeblood.patch.dir_of(x.goal.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
-                draw_version(mut v, look, s, x)
-                if s.changed_here(x) is .Some(c) {
-                    counts(mut v, s, c.added, c.gone)
-                    signed(mut v, look, s, "diff", .Changes, "See changes", .ToFile(x.goal.path.clone()), Look_ { quiet: true })
-                }
-                sides_of(mut v, s, true)
+                draw_own_head(mut v, look, s, x, true)
             }
             let w = std.f32.min(s.z(PAPER_W), x.w - s.z(56.0))
             draw_sheet(mut v, look, s, x, w)

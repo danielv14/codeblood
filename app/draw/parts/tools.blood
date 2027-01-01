@@ -3,8 +3,8 @@ namespace codeblood
 
 /// A button of a bar, or only words when `msg` is `.Nothing`. `rank`: the lowest gives way first when the pane is narrow. `tip`: what it is
 /// when its words don't say so, or when they aren't shown. `widest`: the widest that the words get, for those that change while one reads.
-/// Their room is kept, so that nothing beside them moves.
-struct Tool { key: str, label: str = "", widest: str = "", what: Option<Sign> = .None, msg: Msg = .Nothing, how: Look_ = Look_ {}, rank: u8 = 5, tip: str = "", keys: str = "" }
+/// Their room is kept, so that nothing beside them moves. `whole`: it is never only its sign, such as a box to tick.
+struct Tool { key: str, label: str = "", widest: str = "", what: Option<Sign> = .None, whole: bool = false, msg: Msg = .Nothing, how: Look_ = Look_ {}, rank: u8 = 5, tip: str = "", keys: str = "" }
 /// The rank of what keeps its words as long as it can: what the page shows is chosen there.
 const CHOICE: u8 = 10
 /// How much of it is shown.
@@ -40,13 +40,7 @@ fn draw_tools(mut v: ui.View<Msg>, look: Signs, s: State, x: f32, y: f32, w: f32
     let all: Vec<Tool> = left.clone()
     all.append_cloned(right)
     let (box_, apart) = (s.z(24.0), s.z(8.0))
-    let font = font_of(s, 12.0, MEDIUM)
-    let sizes: Vec<(u8, f32, f32)> = []
-    for t in all {
-        let small = if t.what.is_some() { box_ } else { 0.0 }
-        let words = if t.label.is_empty() { 0.0 } else { words_w(mut v, t, font) + (if t.acts() { s.z(18.0) } else { s.z(4.0) }) + (if t.what.is_some() { s.z(19.0) } else { 0.0 }) }
-        sizes.push((t.rank, if t.label.is_empty() { small } else { words }, small))
-    }
+    let sizes = tool_sizes(mut v, s, all)
     // Words begin where the name of a tab and of a file do. A button has that air in itself.
     let bare = !left.is_empty() && !left[0].acts()
     // Between the two sides there is always some air.
@@ -58,11 +52,63 @@ fn draw_tools(mut v: ui.View<Msg>, look: Signs, s: State, x: f32, y: f32, w: f32
             draw_one(mut v, look, s, all[k], how[k])
         }
         if left.len() == all.len() { v.space() }
-        // One that can't be pressed now keeps the dots where they are.
-        let hides = [k for k in 0..all.len()].any({ k => how[k] is .Gone && all[k].acts() })
-        let rest = [Item { label: if all[k].label.is_empty() { all[k].name() } else { all[k].label.clone() }, right: all[k].keys.clone(), sign: all[k].what, msg: all[k].msg.clone() } for k in 0..all.len() if how[k] is .Gone && all[k].acts() && !all[k].how.off]
-        if !rest.is_empty() { icon(mut v, look, s, "rest", .More, "More", .MenuWith(Menu { x: x + w - s.z(EDGE), y: y + 2.0, all: rest, ends: true }), 14.0, 24.0) } else if hides { resting(mut v, look, s, "rest", .More, "More") }
+        draw_rest(mut v, look, s, all, how, x + w - s.z(EDGE), y + 2.0)
     }
+}
+/// How wide each is: its rank, with its words, and with only its sign.
+fn tool_sizes(mut v: ui.View<Msg>, s: State, all: Vec<Tool>) -> Vec<(u8, f32, f32)> {
+    let font = font_of(s, 12.0, MEDIUM)
+    let out: Vec<(u8, f32, f32)> = []
+    for t in all {
+        let small = if t.what.is_some() && !t.whole { s.z(24.0) } else { 0.0 }
+        let words = if t.label.is_empty() { 0.0 } else { words_w(mut v, t, font) + (if t.acts() { s.z(18.0) } else { s.z(4.0) }) + (if t.what.is_some() { s.z(19.0) } else { 0.0 }) }
+        out.push((t.rank, if t.label.is_empty() { small } else { words }, small))
+    }
+    out
+}
+/// The dots, with what there was no room for behind them. `x`, `y`: where its list ends at the right and begins, in the window.
+fn draw_rest(mut v: ui.View<Msg>, look: Signs, s: State, all: Vec<Tool>, how: Vec<Shown>, x: f32, y: f32) {
+    // One that can't be pressed now keeps the dots where they are.
+    let hides = [k for k in 0..all.len()].any({ k => how[k] is .Gone && all[k].acts() })
+    let rest = [Item { label: if all[k].label.is_empty() { all[k].name() } else { all[k].label.clone() }, right: all[k].keys.clone(), sign: all[k].what, msg: all[k].msg.clone() } for k in 0..all.len() if how[k] is .Gone && all[k].acts() && !all[k].how.off]
+    if !rest.is_empty() { icon(mut v, look, s, "rest", .More, "More", .MenuWith(Menu { x, y, all: rest, ends: true }), 14.0, 24.0) } else if hides { resting(mut v, look, s, "rest", .More, "More") }
+}
+/// The name of the file that a page is of, and what can be done with it. `shown`: it is drawn, and not written in. `more`: what
+/// else there is to say of it, such as how large a picture is.
+fn draw_own_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, shown: bool, more: str = "") {
+    let (path, apart) = (x.goal.path.clone(), s.z(8.0))
+    let (name, dir) = (codeblood.patch.name_of(path), codeblood.patch.dir_of(path))
+    let head = type_of(s, 13.0, HALF, TEXT)
+    let all: Vec<Tool> = []
+    if !more.is_empty() { all.push(Tool { key: "more", label: more.clone(), rank: 0 }) }
+    if !x.goal.is_here() {
+        all.push(Tool { key: "version", label: match x.goal.base { .Commit(id) => "As it was in ${codeblood.repo.brief(id)}", .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "As it is in #$n" } else { "As it is on ${name.replace("origin/", "")}" }, _ => "" }, how: Look_ { rgb: AMBER }, rank: 1 })
+        all.push(Tool { key: "now", label: "Open your copy", what: .Some(.File), msg: .OpenNow { path: path.clone(), line: 0, col: 0 }, tip: "Opens the file as it is in this worktree now", rank: 4 })
+    }
+    if x.torn { all.push(Tool { key: "torn", label: "Changed on the disk too", how: Look_ { rgb: AMBER }, rank: 2 }) }
+    if x.is_dirty() { all.push(Tool { key: "save", label: "Save", msg: .Write, how: Look_ { main: true }, rank: 9 }) }
+    let changed = s.changed_here(x)
+    let tally = changed.is_some() && x.w > s.z(420.0)
+    if changed.is_some() { all.push(Tool { key: "diff", label: "See changes", what: .Some(.Changes), msg: .ToFile(path.clone()), how: Look_ { quiet: true }, rank: 5 }) }
+    if !shown { all.push(Tool { key: "seek", what: .Some(.Search), msg: .Seek, tip: "Search in this file", keys: key("F"), rank: 3 }) }
+    // The two ways to see it stand beside each other where there is room, and else the other one is a button.
+    let both = has_preview(path) && x.w > s.z(520.0)
+    if has_preview(path) && !both { all.push(Tool { key: "side", label: if shown { "Edit" } else { "Preview" }, what: .Some(if shown { .Pen } else { .Picture }), msg: .Preview, how: Look_ { quiet: true }, rank: 6 }) }
+    let sizes = tool_sizes(mut v, s, all)
+    let room = x.w - s.z(EDGE * 2.0 + INSET + 14.0) - apart * 2.0 - (if tally { s.z(64.0) + apart } else { 0.0 }) - (if both { s.z(130.0) + apart } else { 0.0 })
+    let long = wide(mut v, name, head.font)
+    let how = that_fits(sizes, room - std.f32.min(long, room * 0.35) - apart, apart, s.z(24.0))
+    let used: f32 = if how.contains(.Gone) { s.z(24.0) + apart } else { 0.0 }
+    for k in 0..all.len() { used += match how[k] { .All => sizes[k].1 + apart, .Sign => sizes[k].2 + apart, .Gone => 0.0 } }
+    sign(mut v, look, s, "i", file_sign(path), 14.0, 13.0, FAINT)
+    line(mut v, "n", name, px(std.f32.clamp(room - used, 0.0, long)), head)
+    line(mut v, "d", dir, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+    for k in 0..all.len() {
+        if all[k].key == "diff" { if tally && changed is .Some(c) { counts(mut v, s, c.added, c.gone) } }
+        draw_one(mut v, look, s, all[k], how[k])
+    }
+    draw_rest(mut v, look, s, all, how, x.x + x.w - s.z(EDGE), x.y + s.row() * 1.5)
+    if both { sides_of(mut v, s, shown) }
 }
 priv fn words_w(mut v: ui.View<Msg>, t: Tool, font: ui.Font) -> f32 { std.f32.max(wide(mut v, t.label, font), if t.widest.is_empty() { 0.0 } else { wide(mut v, t.widest, font) }) }
 priv fn draw_one(mut v: ui.View<Msg>, look: Signs, s: State, t: Tool, how: Shown) {

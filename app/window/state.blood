@@ -1057,8 +1057,13 @@ pub fn State.rail_w(s: State) -> f32 { s.z(48.0) }
 pub fn State.left_w(s: State) -> f32 { s.rail_w() + s.side_w() }
 /// What the panel leaves for the code, as long as it has its own least width.
 const CODE_LEAST: f32 = 360.0
-/// The code keeps the larger part, also in a small window.
-pub fn State.side_w(s: State) -> f32 { if s.side_shown && !s.root().is_empty() { std.f32.clamp(s.z(s.look.side.to_f32()), s.z(codeblood.look.SIDE_LEAST.to_f32()), std.f32.max(std.f32.min((s.w - s.rail_w()) * 0.6, s.w - s.rail_w() - s.z(CODE_LEAST)), s.z(codeblood.look.SIDE_LEAST.to_f32()))) } else { 0.0 } }
+/// The code keeps the larger part, also in a small window. With large letters there the list gives way too, so that the page has half.
+pub fn State.side_w(s: State) -> f32 {
+    if !s.side_shown || s.root().is_empty() { return 0.0 }
+    let room = s.w - s.rail_w()
+    let least = std.f32.min(s.z(codeblood.look.SIDE_LEAST.to_f32()), room * 0.5)
+    std.f32.clamp(s.z(s.look.side.to_f32()), least, std.f32.max(std.f32.min(room * 0.6, room - s.z(CODE_LEAST)), least))
+}
 
 /// The room for the panes. A terminal that has all of it lies over them, so that they are as they were when it gives it back.
 pub fn State.stage(s: State) -> codeblood.panes.Rect {
@@ -1083,6 +1088,9 @@ pub fn State.term_head(s: State) -> f32 { if s.term_docked() { 0.0 } else { s.z(
 /// The worktree on the disk that is read now; "" for a commit or something that isn't checked out.
 pub fn State.disk_root(s: State) -> str { if s.here() is .Some(i) { if s.views[i].goal.is_here() { s.project.clone() } else { "" } } else { s.project.clone() } }
 
+/// Whether what can be done with one change stands beside it. In a very narrow pane the code needs the room.
+pub fn State.has_block_turns(s: State, v: View) -> bool { v.goal.path.is_empty() && v.goal.is_here() && v.w >= s.z(330.0) }
+
 /// Where the columns of the code are, from the left of the pane. Side by side the right half is `half` further in. `room`: for the
 /// code of one side, in points. `turns`: what is kept free beside it for the buttons of a change, or for
 /// the map of a file.
@@ -1093,7 +1101,7 @@ pub fn State.columns(s: State, v: View) -> Columns {
     let split = s.is_split(v)
     let half = if split { std.f32.floor(v.w * 0.5) } else { 0.0 }
     let code = std.f32.round((if split || !v.goal.path.is_empty() { number } else { number * 2.0 }) + s.cell * 2.0 + 10.0)
-    let turns = if v.goal.path.is_empty() && v.goal.is_here() { s.row() * (if v.goal.base is .Unstaged { 2.0 } else { 1.0 }) + s.z(10.0) + RULER } else if s.map_w(v) > 0.0 { s.map_w(v) + RULER } else { 0.0 }
+    let turns = if s.has_block_turns(v) { s.row() * (if v.goal.base is .Unstaged { 2.0 } else { 1.0 }) + s.z(10.0) + RULER } else if s.map_w(v) > 0.0 { s.map_w(v) + RULER } else { 0.0 }
     let room = std.f32.max((if split { half } else { v.w }) - code - 18.0 - turns, s.cell)
     Columns { number, code, half, turns, room, cols: std.num.max((room / s.cell).to_u64(), 10) }
 }

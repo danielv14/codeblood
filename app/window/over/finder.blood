@@ -20,6 +20,8 @@ pub fn hub_id() -> ui.Id { ui.key("window").child("side").child("find").child("i
 pub const KINDS: [FinderKind; 5] = [.All, .Project, .Changes, .Actions, .Trees]
 /// Whether Tab goes to it.
 pub fn FinderKind.is_turned(k: FinderKind) -> bool { !(k is .Repos | .Heads | .Make) }
+/// The same where there is little room, for those that stand beside each other.
+pub fn FinderKind.brief(k: FinderKind) -> str { match k { .All => "Files", .Project => "Project", .Changes => "Changes", _ => k.label() } }
 pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and actions", .Project => "Search project", .Changes => "Search changes", .Actions => "Actions", .Trees => "Worktrees", .Repos => "Repositories", .Heads => "Find a branch, or name a new one", .Make => "Name of the new branch" } }
 
 const SHOWN_MOST: u64 = 400
