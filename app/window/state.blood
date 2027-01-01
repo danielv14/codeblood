@@ -1321,6 +1321,8 @@ pub fn State.progress(s: State, v: View) -> (u64, u64) {
     for f in r.files { if s.memory.reading(at, f) is .Read { n += 1 } }
     (n, r.files.len())
 }
+/// Whether something was marked as read, also when it has changed since.
+pub fn State.has_read(s: State, v: View) -> bool { if v.review is .Some(r) { r.files.any({ f => !(s.memory.reading(s.place(v.goal), f) is .Unread) }) } else { false } }
 /// Only its name is shown: it was read, unless it was opened again.
 pub fn State.is_shut(s: State, v: View, f: codeblood.patch.FileDiff) -> bool {
     if !v.goal.path.is_empty() || v.goal.is_part() { return false }

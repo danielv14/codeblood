@@ -92,32 +92,6 @@ fn wide(mut v: ui.View<Msg>, words: str, font: ui.Font) -> f32 { std.f32.ceil(v.
 fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, px(h)) }
 fn box(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32 = 0.0) { if w > 0.0 && h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h }, fill, radius }) } }
 
-/// As much of a line as there is room for, so that the first place where `text` stands is in it.
-fn around_hit(mut v: ui.View<Msg>, line: str, text: str, how: Match, font: ui.Font, room: f32) -> str {
-    if wide(mut v, line, font) <= room { return line.clone() }
-    let out = line.clone()
-    let hits = seek_in(line, text, how)
-    if !hits.is_empty() {
-        let at = hits[0]
-        if wide(mut v, line[..at + text.len()], font) > room * 0.8 {
-            // Some of what stands before it is left, to see where one is.
-            let before = [c for c in line[..at].chars()]
-            out = "…"
-            for c in before[before.len() - std.num.min(before.len(), 12)..] { out.push_char(c) }
-            out.push(line[at..])
-        }
-    }
-    let all = [c for c in out.chars()]
-    let keep = all.len()
-    while wide(mut v, out, font) > room && keep > 1 {
-        keep -= 1
-        out = ""
-        for c in all[..keep] { out.push_char(c) }
-        out.push("…")
-    }
-    out
-}
-
 /// Lights the places in `words` where `text` stands, over the letters, which are written again: on so strong a ground fainter ones can't be read.
 fn mark_found(mut v: ui.View<Msg>, s: State, words: str, text: str, font: ui.Font, row: f32, how: Match = Match {}) {
     let high = std.f32.ceil(font.size_pt * 1.42)

@@ -260,7 +260,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         if !x.goal.is_part() {
             right.push(Tool { key: "n", label: "$done of $all read", widest: "${"0".repeat("$all".len())} of $all read", how: Look_ { rgb: if done == all { ADDED } else { DIM } }, rank: 3 })
             // It has its place also when nothing is read, or the buttons would move when a file is marked.
-            let none = done == 0 && !x.since
+            let none = !x.since && !s.has_read(x)
             right.push(Tool { key: "since", label: "Only unread", what: .Some(.Sift), msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since, off: none }, rank: 1, tip: if none { "Nothing is marked as read" } else if x.since { "Show all of it" } else { "Hide what is marked as read" } })
         }
         right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "Where in the code these changes are" })

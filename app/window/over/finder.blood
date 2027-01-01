@@ -105,11 +105,13 @@ priv fn State.deeds(s: State, text: str) -> Vec<Item> {
     [x.clone() for x in s.actions() if words.all({ w => std.text.ascii_lower_str(x.label).contains(w) })]
 }
 
+/// The files of a review in the order they are read, also those that are read when the page leaves them out.
+priv fn State.all_changed(s: State, i: u64) -> Vec<codeblood.patch.FileDiff> { if s.views[i].since && s.views[i].review is .Some(r) { if s.look.smart { [r.files[k].clone() for (k, _) in r.order if k < r.files.len()] } else { r.files.clone() } } else { s.views[i].list.clone() } }
 /// The changed files, for these are what one is here for, and all others.
 priv fn State.file_items(s: State) -> (Vec<Item>, Vec<Item>) {
     let (out, rest): (Vec<Item>, Vec<Item>) = ([], [])
     let seen: std.Set<str> = std.Set.new()
-    if s.review_here() is .Some(i) { for f in s.views[i].list {
+    if s.review_here() is .Some(i) { for f in s.all_changed(i) {
         let _ = seen.insert(f.path.clone())
         out.push(Item { label: codeblood.patch.name_of(f.path), detail: codeblood.patch.dir_of(f.path), tally: .Some((f.added, f.gone)), group: "Changed files", sign: .Some(file_sign(f.path)), msg: .ToFile(f.path.clone()) })
     } }
@@ -275,9 +277,7 @@ priv fn State.changes_with(s: State, text: str) -> Vec<Item> {
     let low = std.text.ascii_lower_str(text)
     let exact = low != text
     let own = !s.views[i].goal.path.is_empty()
-    // Also what is read, when the page leaves that out.
-    let all = if s.views[i].since && s.views[i].review is .Some(r) { if s.look.smart { [r.files[k].clone() for (k, _) in r.order if k < r.files.len()] } else { r.files.clone() } } else { s.views[i].list.clone() }
-    for f in all { for l in f.lines { if !own && l.kind is .Same { continue } else if (if exact { l.text.contains(text) } else { std.text.ascii_lower_str(l.text).contains(low) }) {
+    for f in s.all_changed(i) { for l in f.lines { if !own && l.kind is .Same { continue } else if (if exact { l.text.contains(text) } else { std.text.ascii_lower_str(l.text).contains(low) }) {
         let (old, line) = codeblood.page.place_of(l)
         out.push(Item { label: l.text.trim(), detail: "$line", right: if own { "" } else if old { "−" } else { "+" }, group: f.path.clone(), code: true, msg: if own { .Open { path: f.path.clone(), line, col: 1 } } else { .ToLine { path: f.path.clone(), old, line } } })
         if out.len() >= SHOWN_MOST { return out }

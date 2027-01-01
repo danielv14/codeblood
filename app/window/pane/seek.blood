@@ -22,6 +22,33 @@ pub fn seek_in(line: str, text: str, how: Match = Match {}) -> Vec<u64> {
         i += text.len()
     }
 }
+/// As much of a line as `cols` letters have room for, with the first place where `text` stands in it. No more goes before that than it
+/// takes, and whole words: half of "neither" says the opposite. Only where a word is very long is it cut in the middle.
+fn around_hit(line: str, text: str, how: Match, cols: u64) -> str {
+    let all = [c for c in line.chars()]
+    if all.len() <= cols || cols < 8 { return line.clone() }
+    let hits = seek_in(line, text, how)
+    let from: u64 = 0
+    if !hits.is_empty() {
+        let at = [c for c in line[..hits[0]].chars()].len()
+        let end = at + [c for c in text.chars()].len()
+        // The place ends within most of the room, unless the line itself ends before that.
+        let need = std.num.min(end - std.num.min(end, cols * 4 / 5), all.len() + 1 - cols)
+        if end > cols * 4 / 5 && need > 0 {
+            from = std.num.min(need + 1, at)
+            for k in from..at + 1 { if all[k - 1] == ' ' {
+                if k - from < 24 { from = k }
+                break
+            } }
+        }
+    }
+    let out = if from > 0 { "…" } else { "" }
+    let room = cols - (if from > 0 { 1 } else { 0 })
+    let to = if all.len() - from <= room { all.len() } else { from + room - 1 }
+    for c in all[from..to] { out.push_char(c) }
+    if to < all.len() { out.push("…") }
+    out
+}
 priv fn is_part(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c >= 128 }
 pub fn State.seek_in_view(s: State, v: View) -> Option<Seek> {
     if s.seek is .Some(x) { if x.view == v.id { return .Some(x.clone()) } }

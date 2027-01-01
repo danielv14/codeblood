@@ -1912,6 +1912,14 @@ test "the side bar is as wide as it is drawn, and a conflict has to be solved be
         let r = rig("$top/own")
         r.open("$top/fix", [])
         assert r.s.work_told() == "1 conflict to solve" && (if r.s.sending is .Some(x) { x.clashes() } else { false })
+        // It was read, and another line came. Among the unread all of it is there, or there would be no side to choose.
+        for n in 0..r.names().len() { if r.names()[n] == "src/a.ts" { r.tell(.Read { view: r.front().id, file: n }) } }
+        sh("$top/fix", "echo '// more' >> src/a.ts")
+        let _ = r.asks()
+        r.tell(.ToggleSince)
+        r.settle()
+        assert r.front().since && r.front().list.any({ f => f.path == "src/a.ts" && f.clashes }) && !r.s.half_shown("src/a.ts")
+        r.tell(.ToggleSince)
         let (w, x) = (r.s.side_w(), r.s.left_w())
         r.turn(.Move { x, y: 400.0 })
         r.turn(.Down { x, y: 400.0 })
@@ -4190,3 +4198,53 @@ test "no two who wrote in the same list have the same colour" {
     for k in 0..got.len() { for n in 0..k { assert got[n] != got[k] } }
     assert face_of("ada", []) == face_of("ada", ["ada"].to_vec())
 }
+
+test "a long line is cut between words, and no more than it takes to see what was searched for" {
+    let line = "one two three four five six seven eight neither the plan nor the rest of what is said here"
+    assert around_hit("the plan", "plan", Match {}, 20) == "the plan"
+    // It is in sight already.
+    assert around_hit(line, "two", Match {}, 30) == "one two three four five six s…"
+    let got = around_hit(line, "plan", Match {}, 40)
+    assert got.starts_with("…") && got.ends_with("…") && got.contains("neither the plan") && [c for c in got.chars()].len() == 40
+    assert " ${line}".contains(" ${got.replace("…", "")}")
+    // Near the end the room is filled from before it.
+    let end = around_hit(line, "said", Match {}, 40)
+    assert end.ends_with("is said here") && [c for c in end.chars()].len() > 30 && [c for c in end.chars()].len() <= 40
+    // One long word, where there is nowhere else to cut.
+    let long = "${"x".repeat(60)}plan${"y".repeat(60)}"
+    assert around_hit(long, "plan", Match {}, 40).contains("plan")
+}
+
+test "where only what is new is shown, an undo says that it takes all of the file" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo '// one' >> src/c.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        for n in 0..r.names().len() { if r.names()[n] == "src/c.ts" { r.tell(.Read { view: r.front().id, file: n }) } }
+        r.settle()
+        assert r.s.progress(r.front()).0 == 1 && r.s.has_read(r.front())
+        sh("$top/fix", "echo '// two' >> src/c.ts")
+        let _ = r.asks()
+        r.settle()
+        // None is read as it stands, and still there is something new to ask for.
+        assert r.s.progress(r.front()).0 == 0 && r.s.has_read(r.front()) && !r.s.half_shown("src/c.ts")
+        r.tell(.ToggleSince)
+        r.settle()
+        assert r.s.half_shown("src/c.ts") && !r.s.half_shown("src/a.ts")
+        let k = r.front().list.find_index({ f => f.path == "src/c.ts" }) ?? 99
+        assert r.front().list[k].added == 1 && !([n for n in 0..r.front().list[k].lines.len()].any({ n => r.s.block_at(r.s.here() ?? 0, k, n).is_some() }))
+        r.tell(.Undo("src/c.ts"))
+        r.settle()
+        assert r.s.toast.contains("Undid all changes in c.ts, also those you have read") && !on_disk("$top/fix", "src/c.ts").contains("one")
+        std.r#test.TempDir.close(move t)?
+    }
+}
+
+test "a problem right after the end of a line is shown at its last letter" {
+    assert place_of_problem("let a =", problem_at(8)) == (6, 7) && place_of_problem("let a =", problem_at(99)) == (6, 7) && place_of_problem("let a", problem_at(5)) == (4, 5)
+    assert place_of_problem("å", problem_at(2)) == (0, 2) && place_of_problem("", problem_at(1)) == (0, 0)
+}
+priv fn problem_at(col: u64) -> codeblood.checks.Problem { codeblood.checks.Problem { col, ..problem(1, "x") } }

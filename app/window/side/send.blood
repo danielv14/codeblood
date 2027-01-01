@@ -173,7 +173,8 @@ fn State.undone(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undo
     let name = codeblood.patch.name_of(path)
     if all.is_empty() { if problem.is_empty() { s.say("Nothing is left to undo in $name") } else { s.fault(problem) } } else {
         // What was committed stays so until the undoing of it is committed too.
-        s.say(if all[0].now.is_none() { "$name is in the Trash" } else if s.is_committed(root, path) { "Undid the change in $name. Commit it to keep it that way" } else { "Undid the change in $name" })
+        let what = if s.half_shown(path) { "all changes in $name, also those you have read" } else { "the change in $name" }
+        s.say(if all[0].now.is_none() { "$name is in the Trash" } else if s.is_committed(root, path) { "Undid $what. Commit it to keep it that way" } else { "Undid $what" })
         s.can_go_back(root, path, all)
     }
     s.after_disk(root)
