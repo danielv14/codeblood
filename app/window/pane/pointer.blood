@@ -388,3 +388,37 @@ fn State.rest_done(mut s: State) {
         s.jobs.push(.About { root: s.views[i].goal.root.clone(), word: r.word.clone(), changed: s.changed_in(s.views[i].goal.root) })
     }
 }
+/// A part of the lines of a file, from where the button went down. `right`: of what is after, when both sides are beside each other.
+/// `print`: of the file, which may be another one since. `grip`: what two clicks chose, or with `true` three, and grows by.
+pub struct Picked { pub view: u64, pub file: u64, pub print: u64, pub right: bool, pub from: codeblood.edit.Place, pub to: codeblood.edit.Place, pub grip: Option<(codeblood.edit.Place, codeblood.edit.Place, bool)> = .None }
+/// From where to where, the first one first.
+pub fn Picked.span(p: Picked) -> (codeblood.edit.Place, codeblood.edit.Place) { if p.to.line < p.from.line || p.to.line == p.from.line && p.to.at < p.from.at { (p.to, p.from) } else { (p.from, p.to) } }
+/// What is chosen in a view that has no text to write in. None when that is nothing.
+pub fn State.picked_in(s: State, v: View) -> Option<Picked> {
+    let p = s.picked.clone() ?? return .None
+    if p.view != v.id || p.file >= v.list.len() || p.from == p.to { return .None }
+    if v.list[p.file].print == p.print { .Some(p) } else { .None }
+}
+/// What is lit wherever it stands on the page, and whether only whole words count: what is chosen, or else the name that was
+/// pressed or that the caret is in.
+pub fn State.same_as(s: State, v: View) -> codeblood.edit.Sought {
+    if v.text is .Some(t) { return t.sought(codeblood.edit.How { cased: s.match_.capitals, words: s.match_.whole }) ?? codeblood.edit.Sought {} }
+    if s.picked_in(v) is .Some(p) {
+        let words = if p.from.line == p.to.line { s.picked_words(v) } else { "" }
+        return codeblood.edit.Sought { text: if words.trim().is_empty() || words.len() > 200 { "" } else { words }, cased: s.match_.capitals, whole: s.match_.whole }
+    }
+    if v.word is .Some(w) { codeblood.edit.Sought { text: w.name.clone() } } else { codeblood.edit.Sought {} }
+}
+/// Its words. Side by side only what stands on that side counts.
+pub fn State.picked_words(s: State, v: View) -> str {
+    let p = s.picked_in(v) ?? return ""
+    let (b, e) = p.span()
+    let split = s.is_split(v)
+    let out: Vec<str> = []
+    for k in b.line..std.num.min(e.line + 1, v.list[p.file].lines.len()) {
+        let l = v.list[p.file].lines[k]
+        if split && (if p.right { l.kind is .Gone } else { l.kind is .Added }) { continue }
+        out.push(l.text[(if k == b.line { b.at } else { 0 })..(if k == e.line { e.at } else { l.text.len() })].clone())
+    }
+    std.text.join(out, "\n")
+}

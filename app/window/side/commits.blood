@@ -1,0 +1,36 @@
+/// The list of commits: what is looked for in it, and its pages.
+namespace codeblood
+
+/// Looks through what is here at once, and asks GitHub or Git for the rest.
+fn State.sift_for(mut s: State, words: str) {
+    s.sift = words.clone()
+    s.side_top = 0.0
+    if s.side is .Commits { s.ask_commits(false) }
+}
+/// The first of what is left in the list.
+fn State.first_hit(s: State) -> Msg { if s.side is .Commits && !s.commits.is_empty() { .Visit { goal: Goal { root: s.root(), base: .Commit(s.commits[0].id.clone()) }, keep: false } } else { .Nothing } }
+/// `more`: those after the ones that are here.
+fn State.ask_commits(mut s: State, more: bool) {
+    if s.commits_busy { return }
+    s.commits_busy = true
+    s.jobs.push(.Commits { root: s.root(), words: s.sift.trim(), page: if more { s.commits_page + 1 } else { 0 } })
+}
+fn State.take_commits(mut s: State, words: str, page: u64, all: Vec<codeblood.repo.Commit>) {
+    s.commits_busy = false
+    if page == 0 { s.commits = all.clone() } else if words == s.commits_for {
+        // The same one may be found by its words and by its name.
+        let known: std.Set<str> = std.Set.new()
+        for c in s.commits { let _ = known.insert(c.id.clone()) }
+        for c in all { if !known.contains(c.id) { s.commits.push(c.clone()) } }
+    }
+    s.commits_page = page
+    s.commits_for = words.clone()
+    s.commits_of = s.root()
+    s.commits_more = all.len() >= codeblood.repo.COMMITS_PAGE
+    if s.side is .Commits && s.sift.trim() != words { s.ask_commits(false) }
+}
+/// Asks for the next page when the end of a list comes near.
+fn State.more_side(mut s: State) {
+    if s.side_most() - s.side_top > s.side_room() { return }
+    if s.side is .Commits && s.commits_more { s.ask_commits(true) }
+}

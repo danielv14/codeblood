@@ -278,3 +278,5 @@ fn State.drop_tab(mut s: State) {
         s.arrange()
     }
 }
+/// Whether the tab is there until it is closed, or gives its place to the next one of its kind.
+pub fn State.stays(s: State, v: View) -> bool { v.pinned || (match v.goal.kind() { .File => s.look.keep_files, .Commit => s.look.keep_commits, .Pull | .Run => s.look.keep_pulls, .Own => true }) }

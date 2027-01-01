@@ -1,0 +1,67 @@
+/// What stands on a tab.
+namespace codeblood
+
+/// What a tab is called and what it is about, for when only the place is known: after a start, and for one of another repository.
+@derive(Eq, Show)
+pub struct Label { pub title: str = "", pub kind: Option<TalkKind> = .None }
+/// What a number on GitHub stands for, or how a run there went.
+@derive(Copy, Eq, Show, std.Json)
+pub enum TalkKind { Pull, Merged, Issue, Passed, Failed }
+/// What stands on a tab.
+pub fn State.tab_title(s: State, tab: u64) -> str { if tab == TERM_TAB { "Terminal" } else if s.view_at(tab) is .Some(i) { s.title(s.views[i]) } else { "" } }
+/// What is read, in a few words.
+pub fn State.title(s: State, v: View) -> str {
+    let now = s.title_now(v)
+    // A name or a number alone says that the title isn't known here.
+    if !v.label.title.is_empty() && now == bare_title(v.goal) { v.label.title.clone() } else { now }
+}
+priv fn bare_title(g: Goal) -> str {
+    if g.topic() is .Some(n) { return "#$n" }
+    if g.run().is_some() { return "Run" }
+    match g.base {
+        .Commit(id) => codeblood.repo.brief(id)
+        .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "#$n" } else { "" }
+        _ => ""
+    }
+}
+/// Whether it is a pull request or an issue, or how the run went, as far as is known.
+pub fn State.talk_kind(s: State, v: View) -> Option<TalkKind> {
+    if v.goal.run() is .Some(id) { if s.run_known(id) is .Some(r) { return match r.went { .Well => .Some(.Passed), .Badly => .Some(.Failed), _ => .None } } }
+    let n = v.goal.topic() ?? return v.label.kind
+    if s.topic(n) is .Some(t) { if t.off.is_empty() { return .Some(if t.pull.is_none() { .Issue } else if t.stand is .Merged { .Merged } else { .Pull }) } }
+    v.label.kind
+}
+fn State.label_of(s: State, v: View) -> Label {
+    let title = s.title(v)
+    Label { title: if title == bare_title(v.goal) || bare_title(v.goal).is_empty() || !v.goal.path.is_empty() && v.goal.topic().is_none() && v.goal.run().is_none() { "" } else { title }, kind: s.talk_kind(v) }
+}
+/// Keeps in each tab what stands on it, while what tells it is here.
+fn State.label_tabs(mut s: State) {
+    for i in 0..s.views.len() {
+        let now = s.label_of(s.views[i])
+        if now != s.views[i].label { s.views[i].label = now }
+    }
+}
+priv fn State.title_now(s: State, v: View) -> str {
+    if v.goal.is_chart() { return "Graph: ${s.base_title(v.goal)}" }
+    if v.goal.topic() is .Some(n) { return s.topic_title(n) }
+    if v.goal.run() is .Some(id) { return s.run_title(id) }
+    if !v.goal.path.is_empty() { return "${codeblood.patch.name_of(v.goal.path)}${if v.goal.shown { " (preview)" } else { "" }}" }
+    if v.pull is .Some(p) { return "#${p.number} ${p.title}" }
+    if v.review is .Some(r) { if r.about is .Some(a) { if !a.words.trim().is_empty() { return a.words.trim().split("\n")[0].clone() } } }
+    s.base_title(v.goal)
+}
+/// What a review is of.
+priv fn State.base_title(s: State, g: Goal) -> str {
+    match g.base {
+        .Branch | .Uncommitted => s.branch(g.root)
+        .Staged => "Staged"
+        .Unstaged => "Not staged"
+        .Commit(id) => {
+            for c in s.commits { if c.id == id { return c.title.clone() } }
+            if s.chart_of(chart_goal(g.root, g.base)) is .Some(k) { if !s.charts[k].graph.about.is_empty() { return s.charts[k].graph.about.clone() } }
+            codeblood.repo.brief(id)
+        }
+        .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "#$n" } else { name.replace("origin/", "") }
+    }
+}

@@ -1,0 +1,356 @@
+/// All that can happen to the window. `on` says what each does.
+namespace codeblood
+
+pub enum Msg {
+    Nothing
+    Resized { w: f32, h: f32, focused: bool }
+    /// How wide a letter of the code is.
+    Cell(f32)
+    /// The same of the letters of the program, as `State.letters` has them.
+    Letters(Vec<f32>)
+    /// Every other second, to see what the agents have done since.
+    Beat
+    /// Something changed in the worktree in front, or it is watched from now on, or it isn't any more.
+    Stir(codeblood.stir.Stir)
+    Heard(News)
+    /// What was said at the bottom has stood there long enough.
+    Quiet
+    /// It is closed by hand.
+    Hush
+
+    /// To a place: its tab, if it is open, or else in this pane. `keep`: in a tab that the next one doesn't take, whatever the settings say.
+    Visit { goal: Goal, keep: bool }
+    /// To another worktree, as it was left.
+    Project(str)
+    Front(u64)
+    /// The tab stays when another place is gone to.
+    Pin(u64)
+    /// Does this, and the tab that it leads to stays.
+    Keep(Msg)
+    CloseTab(u64)
+    /// All but this one, in its pane.
+    CloseOthers(u64)
+    NextTab(bool)
+    NextPane
+    Split(codeblood.panes.Side)
+    /// A tab under the pointer, which may become a drag.
+    Grab { view: u64, x: f32, y: f32 }
+    Drag { x: f32, y: f32 }
+    Drop
+    PullEdge { edge: u64, x: f32, y: f32 }
+
+    Side(Tab)
+    /// The code of a pull request, by its number. Nothing is checked out for it.
+    SeePull(u64)
+    ToggleSide
+    /// Its edge is pulled to there.
+    SideGrow(f32)
+    ToggleSplit
+    ToggleOrder
+    ToggleSince
+    Agent(codeblood.agent.Heard)
+    Spin(u64)
+    Folder(str)
+    CloseFolders
+    /// Asks for the name of a file, or of a folder, to make in the folder `dir`: in the list of files, where it will stand.
+    NewFile { dir: str, folder: bool }
+    /// Asks for another name for a file or a folder, in its own row.
+    Rename(str)
+    /// Puts it in the computer's trash.
+    Trash(str)
+    /// What is written there.
+    Naming(str)
+    NamingDone
+    NamingEnd
+    /// `x` and `y`: where in the window the pointer is.
+    RollSide { dy: f32, x: f32, y: f32 }
+    /// A command that somebody pressed a button for. It is written in the terminal, where they see it and start it.
+    InTerminal(str)
+    /// The strip beside the list is taken, where on its thumb and how far down, or let go.
+    HoldSide(Option<f32>, f32)
+    /// It is pulled to a part of the way.
+    PullSide(f32)
+
+    /// The page of a conversation rolls by itself under the pointer, and by this with the keys.
+    Scroll { view: u64, dy: f32 }
+    /// Sideways, in the file that is at `y` in the pane.
+    Slide { view: u64, y: f32, dx: f32 }
+    /// To the top of a file of the review.
+    ToFile(str)
+    /// To a line of the review.
+    ToLine { path: str, old: bool, line: u64 }
+    /// In the same version as what is in front, and `OpenNow` the one that is on the disk.
+    Open { path: str, line: u64, col: u64 }
+    OpenNow { path: str, line: u64, col: u64 }
+    NextChange(bool)
+    NextFile(bool)
+    Fold { view: u64, file: u64 }
+    /// Opens a file of the review by itself.
+    OpenFrom { view: u64, file: u64 }
+    Read { view: u64, file: u64 }
+    /// Marks the file here as read and goes on to the next that isn't.
+    ReadOn
+    /// The pointer in the code, from the corner of the pane.
+    Press { view: u64, x: f32, y: f32, clicks: u32, follow: bool, keep: bool }
+    /// One more caret, or one less where there is one.
+    Plant { view: u64, x: f32, y: f32, clicks: u32 }
+    /// The corner of a box that is pulled up over the lines.
+    Frame { view: u64, x: f32, y: f32 }
+    /// With the button held: what lies between is chosen.
+    Sweep { view: u64, x: f32, y: f32 }
+    Release
+    /// What is pulled is let go, and with `copy` it stays where it was too.
+    Let { copy: bool }
+    /// What can be done with what is under the pointer, as a list beside it. Then one of these is taken.
+    Menu { view: u64, x: f32, y: f32 }
+    MenuTake(u64)
+    MenuWith(Menu)
+    Hover { view: u64, x: f32, y: f32 }
+    HoverOut
+    /// The pointer is on something that tells its name when it stays there, and then it does.
+    Point { words: str, keys: str, at: ui.Rect, x: f32 = -1.0, y: f32 = -1.0 }
+    PointOut
+    Pointed
+    /// The pointer has rested on a name.
+    Rested
+    /// What is chosen is pulled over the edge, and the code comes along.
+    Roll
+
+    /// Puts the terminal in a tab beside the code, or back under it. What runs in it goes on.
+    TermMove
+    /// Opens the terminal, gives it the keyboard, or closes it: the first of these that can be done.
+    Term
+    /// Writes the command for a review in the terminal. It is started by hand.
+    AskReview
+    /// Signs in to GitHub, in the terminal.
+    SignIn
+    /// Reads a review again that couldn't be read.
+    Again(u64)
+    /// Lets one point at a folder.
+    Choose
+    TermHide
+    /// Its shell runs. Before that there was nothing that could have the keyboard.
+    TermReady
+    TermClear
+    TermHeld(bool)
+    TermGrow(f32)
+    /// As high as it can be, or as it was before that.
+    TermTall
+    TermKeys(ui.terminal.PaneInput)
+    TermWheel { dy: f32, col: u64, row: u64, x: f32, y: f32, mods: vt.KeyMods }
+    TermWish(codeblood.term.Wish)
+    /// These programs still run in terminals, and the window is to be closed.
+    LeaveNow(Vec<str>)
+
+    Type(codeblood.edit.Step)
+    Copy
+    Cut
+    Paste
+    Pasted(str)
+    Write
+    /// Shows a Markdown file as it is meant to look, in a tab of its own.
+    Preview
+
+    /// The search in the page.
+    Seek
+    SeekText(str)
+    /// What counts as the same: capitals, or only whole words.
+    SeekHow(Match)
+    /// All that was written about a commit, or only the beginning.
+    MoreAbout(u64)
+    /// The list that the other button of the pointer opens on something in the side bar or on a tab.
+    MenuOn { x: f32, y: f32, on: Thing }
+    /// The same, for whatever is there.
+    MenuAt { x: f32, y: f32 }
+    SeekNext(bool)
+    SeekEnd
+    /// The palette with only the lines, or only the names that are made in this file.
+    ToNumber
+    ToName
+    Comment
+
+    Define
+    Refer
+    RefsAt(i64)
+    /// The list of the references, or the code beside it.
+    RefsRoll { dy: f32, code: bool }
+    RefsTake(u64)
+    /// Folds the places of a file together, or out again. By the number of its first place.
+    RefsFold(u64)
+    /// The keys go to the box again.
+    RefsHold
+    /// The box with them again.
+    RefsAgain
+    /// Opens the file of the chosen one, there or at another line.
+    RefsOpen { line: u64 }
+    Back
+    Ahead
+    Finder(FinderKind)
+    /// Searches the project for the text in the list that is open.
+    FinderFor(str)
+    /// The pointer moved over the row `at`, when `from` was the first one in sight.
+    FinderOver { at: u64, from: u64, x: f32, y: f32 }
+    FinderText(str)
+    FinderMove(i64)
+    /// To the next of the palette's lists.
+    FinderTurn(bool)
+    FinderTake(Option<u64>)
+
+    NoteHere
+    /// On a row of the page; `right`: on what it is now, where both stand there.
+    NoteAt { view: u64, row: u64, right: bool }
+    NoteDone
+    /// What is being written is thrown away.
+    NoteCancel
+    /// Those that are kept, by their place in the list of them.
+    NoteEdit { view: u64, note: u64 }
+    NoteDrop { view: u64, note: u64 }
+    /// Shows what was said and dealt with, or hides it again.
+    Unfold { view: u64, thread: str }
+    /// Sends the note that is being written, or an answer, at once and by itself.
+    NoteNow
+    /// To a place in the words that are being written.
+    PadAt { view: u64, place: codeblood.edit.Place, clicks: u32, keep: bool }
+    /// All that is said about a pull request or an issue.
+    Topic { number: u64 }
+    /// A run of GitHub Actions, by its id.
+    Run(u64)
+    /// Sends the words that stand under it.
+    Say
+    /// Closes the topic in front, or opens it again.
+    Reopen(bool)
+    /// What was said about a line is dealt with, or isn't.
+    Settle { number: u64, thread: str, done: bool }
+    Reply { view: u64, thread: str }
+    /// The same under the conversation in front. "": a comment of its own again.
+    Answers { view: u64, thread: str }
+    CopyTopic
+    /// A link in a text.
+    Follow(str)
+    /// The words that the list at the side is looked through for.
+    Sift(str)
+    /// Opens the first that was found.
+    SiftTake
+    SiftEnd
+    /// How the code is built, with the changes of this review in it.
+    Chart(codeblood.repo.Base)
+    /// Opens a folder of it where it stands, or closes it.
+    ChartOpen { view: u64, path: str }
+    /// Opens the way to a file or a folder, and chooses it.
+    ChartShow { view: u64, path: str }
+    /// Opens the way to all that was changed.
+    ChartChanges(u64)
+    ChartShut(u64)
+    /// What its files and folders are looked through for, and the first that was found.
+    ChartFind { view: u64, words: str }
+    ChartTake(u64)
+    /// Moves the folder that is chosen to another layer, or puts the layers of a folder back as the imports tell them.
+    ChartMove { view: u64, up: bool }
+    ChartGuess { view: u64, at: str }
+    ChartAcross
+    ChartPick { view: u64, pick: Pick }
+    /// The pointer on it, from the corner of the pane.
+    ChartPress { view: u64, x: f32, y: f32, clicks: u32 }
+    ChartOver { view: u64, x: f32, y: f32 }
+    /// `at`: what stays where it is, as a place on the page, or else the middle does.
+    ChartZoom { view: u64, by: f32, at: Option<(f32, f32)> }
+    ChartPan { view: u64, dx: f32, dy: f32 }
+    ChartGlide
+    ChartGrab { view: u64, x: f32, y: f32, clicks: u32 }
+    ChartDrop { view: u64, press: bool }
+    /// To a place on the small map.
+    ChartGo { view: u64, x: f32, y: f32 }
+    /// To a new link against the flow, where its two ends part.
+    ChartSlip { view: u64, at: str, from: u64, to: u64 }
+    /// To what was changed in a file.
+    ChartChange { view: u64, file: u64 }
+    /// Tells all of a part of the list.
+    ChartMore { view: u64, part: Part }
+    ChartFar(u64)
+    ChartFace { view: u64, side: Facing }
+    /// All of it in sight, or as large as is good to read.
+    ChartFit(u64)
+    /// Shows the tests in it too, or the changes, or hides them.
+    ChartTests(u64)
+    ChartMarks(u64)
+    /// Puts a file or a folder into another folder, only in the graph, and takes the last one back, or all.
+    ChartPut { view: u64, path: str, dir: str }
+    ChartBack { view: u64, all: bool }
+    /// A moment later with something in the hand.
+    ChartTug
+    HubTurn(HubKind)
+    /// Shows those that are closed, or those that are open.
+    HubClosed(bool)
+    /// Shows only the runs that failed, or all.
+    HubFailed(bool)
+    /// Reads the page after those that are here.
+    HubMore
+    HubFind(str)
+    HubMove(i64)
+    /// Opens the chosen one.
+    HubTake
+    CopyNotes
+    ClearNotes
+    /// Puts the worktree in front on another branch. `from`: what it begins at when only the server has it.
+    Switch { name: str, from: str }
+    /// A branch that isn't there yet, from where one is.
+    NewBranch(str)
+    /// Takes a worktree away. Its branch stays.
+    DropTree(str)
+    /// Opens or closes the panel for commits.
+    Sending
+    /// Its message got the keyboard, or lost it.
+    SendHeld(bool)
+    /// Shows all that was said about what went wrong, or less again.
+    SendFull
+    /// Stages a file, or takes it out again. Without a path: all of them.
+    Stage { path: str, on: bool }
+    /// Takes back what isn't staged of a file, or one change in a review, which begins with this line.
+    Undo(str)
+    UndoBlock { view: u64, file: u64, line: u64 }
+    /// Chooses a side of a conflict, which begins on this line of the file.
+    Solve { view: u64, path: str, line: u64, keep: codeblood.repo.Keep }
+    /// Puts there again what was taken back last.
+    PutBack(u64)
+    StageBlock { view: u64, file: u64, line: u64, on: bool }
+    /// Shows the staged part of a file, or the other one.
+    Part { path: str, staged: bool }
+    /// A commit takes what is staged, or all when nothing is.
+    Send(Errand)
+    PullIn
+    Verdicts
+    Answer(Answer)
+    Submit(codeblood.github.Verdict)
+    Fetch
+
+    /// Says why not all of the review is shown.
+    Lacks
+    /// Has the project's tools put right what they can.
+    Fix
+    /// Lets the project's tools run in this worktree, though somebody else wrote it.
+    Trust
+    /// In the browser, or in another editor.
+    Browse(str)
+    Elsewhere
+    CopyPlace
+    CopyText(str)
+    /// The same for what is long and meant for an agent.
+    CopyTask(str)
+    Settings
+    /// The window is being closed.
+    Leave
+    /// Looks whether there is a new version of this program.
+    LookForUpdate
+    /// Opens the settings at a page.
+    SettingsPage(SettingsPage)
+    /// Fetches the latest version and puts it in place of this one.
+    Update
+    /// Takes the box about a new version away.
+    UpdateLater
+    /// Closes the window and opens it again, with the version that is in place now.
+    Restart
+    /// Which of the usual fonts are on this computer.
+    Fonts { app: Vec<str>, code: Vec<str> }
+    SetLook(codeblood.look.Look)
+    Close
+}

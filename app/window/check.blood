@@ -43,3 +43,27 @@ fn State.trust(mut s: State) {
     s.save()
     s.check(root, true)
 }
+/// What the tools said about a worktree. `sign`: of the review that they looked at.
+pub struct Checked { pub root: str, pub sign: u64, pub busy: bool, pub report: Option<codeblood.checks.Report> = .None }
+/// What the tools found in a worktree. Of a commit nothing is known.
+pub fn State.report(s: State, root: str) -> Option<Checked> {
+    for c in s.checked { if c.root == root { return .Some(c.clone()) } }
+    .None
+}
+pub fn State.problems(s: State, g: Goal, path: str) -> Vec<codeblood.checks.Problem> {
+    if !g.at().is_empty() { return [] }
+    for c in s.checked { if c.root == g.root { if c.report is .Some(r) { return [p.clone() for p in r.problems if p.path == path] } } }
+    []
+}
+/// One row, with the name that the tool has for it.
+pub fn words_of(p: codeblood.checks.Problem) -> str { "${p.words.replace("\n", " ")}  ${p.by}" }
+/// What is told about a line in the code: the first of what was found there. How a line is written isn't told.
+pub fn first_told(known: Vec<codeblood.checks.Problem>, line: u64) -> Option<codeblood.checks.Problem> {
+    for p in known { if p.line == line && !(p.grave is .Form) { return .Some(p.clone()) } }
+    .None
+}
+/// The same for all lines of a file, for the page to make room. What was written since then has moved the lines.
+pub fn State.remarks(s: State, v: View, path: str) -> Vec<codeblood.page.Remark> {
+    if !s.look.inline || v.is_dirty() { return [] }
+    [codeblood.page.Remark { line: p.line, words: words_of(p) } for p in s.problems(v.goal, path) if !(p.grave is .Form)]
+}

@@ -1,0 +1,43 @@
+/// A place that can be gone to: a file, a commit, a pull request, a run or what a worktree has changed.
+namespace codeblood
+
+/// A place to be: a review, or with `path` one file of the project.
+@derive(Eq, Show, std.Json)
+pub struct Goal {
+    pub root: str
+    pub base: codeblood.repo.Base = .Branch
+    pub path: str = ""
+    /// The Markdown file as it is meant to look.
+    pub shown: bool = false
+    /// Where in it; a review can also be gone to at the place where it was left.
+    pub line: u64 = 0
+    pub col: u64 = 0
+    /// In the graph: the folder that is looked into.
+    @std.Json(omit_empty)
+    pub folder: str = ""
+}
+/// The kinds of tabs that can be told how to behave. `Own`: there is only one of it, so it always stays.
+@derive(Copy, Eq)
+pub enum TabKind { File, Commit, Pull, Run, Own }
+pub fn Goal.kind(g: Goal) -> TabKind {
+    if g.is_chart() { return .Own }
+    if g.topic().is_some() { return .Pull }
+    if g.run().is_some() { return .Run }
+    if !g.path.is_empty() { return .File }
+    match g.base { .Commit(_) => .Commit, .Ref { .. } => .Pull, _ => .Own }
+}
+/// The same tab, wherever in it.
+pub fn Goal.same(a: Goal, b: Goal) -> bool { a.root == b.root && a.base == b.base && a.path == b.path && a.shown == b.shown }
+/// Whether it is about work in a worktree that is checked out here, staged or not.
+pub fn Goal.is_here(g: Goal) -> bool { g.at().is_empty() || g.base is .Staged }
+/// One of the two parts that the panel for commits shows. Marks are for the whole of a file, so these have none.
+pub fn Goal.is_part(g: Goal) -> bool { g.path.is_empty() && g.base is .Staged | .Unstaged }
+/// The commit that files are read from; "" for the disk.
+pub fn Goal.at(g: Goal) -> str {
+    match g.base {
+        .Branch | .Uncommitted | .Unstaged => ""
+        .Staged => codeblood.repo.INDEX.clone()
+        .Commit(id) => id.clone()
+        .Ref { name, .. } => name.clone()
+    }
+}

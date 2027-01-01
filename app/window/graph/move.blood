@@ -1,0 +1,132 @@
+/// Moving over the graph: nearer and farther, pulled along, and what is under the pointer.
+namespace codeblood
+
+/// The map as it is held: where the pointer took it, what was out of sight then, and whether it was pulled since. If not, it was a press.
+@derive(Copy)
+pub struct Grab { pub x: f32, pub y: f32, pub left: f32, pub top: f32, pub clicks: u32, pub pulled: bool = false }
+/// Out again, until all of the map is in sight.
+fn State.chart_fit(mut s: State, view: u64) {
+    s.chart_step(view, 0.0)
+}
+/// What a button does to the scale. In a window it takes a moment, so that the eye can follow where it goes.
+fn State.chart_step(mut s: State, view: u64, by: f32) {
+    let (i, k) = s.chart_in(view) ?? return
+    let x = s.whole_sheet(s.charts[k], s.views[i])
+    let from = s.scale_of(s.charts[k], s.views[i], x)
+    let to = std.f32.clamp((if s.glide is .Some(g) { if g.view == view { g.to } else { from } } else { from }) * by, s.fits_at(s.charts[k], s.views[i], x), ZOOM_MOST)
+    if s.moves { s.glide = .Some(Glide { view, from, to, since: s.clock, due: s.clock }) } else { s.chart_zoom(view, to / from, .None) }
+}
+/// A moment further on the way there.
+fn State.chart_glide(mut s: State) {
+    let g = s.glide ?? return
+    let t = std.f32.clamp((s.clock - g.since).to_f32() / GLIDE_NS, 0.0, 1.0)
+    let (i, k) = s.chart_in(g.view) ?? {
+        s.glide = .None
+        return
+    }
+    // Fast at first, since the press was just now.
+    let gone = 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    let now = s.scale_of(s.charts[k], s.views[i], s.whole_sheet(s.charts[k], s.views[i]))
+    s.chart_zoom(g.view, (if t >= 1.0 { g.to } else { g.from * std.f32.pow(g.to / g.from, gone) }) / now, .None)
+    s.glide = if t >= 1.0 { .None } else { .Some(Glide { due: s.clock + 8000000, ..g }) }
+}
+/// Larger by `by`, or smaller. What is at a place on the page stays there: under the pointer, or in the middle when a button was pressed.
+fn State.chart_zoom(mut s: State, view: u64, by: f32, at: Option<(f32, f32)>) {
+    let (i, k) = s.chart_in(view) ?? return
+    let old = s.sheet(s.charts[k], s.views[i])
+    let zoom = std.f32.clamp(old.scale * by, s.fits_at(s.charts[k], s.views[i], old.scaled(1.0 / old.scale)), ZOOM_MOST)
+    if zoom == old.scale { return }
+    let (w, high) = s.chart_room(s.views[i])
+    let (x, y) = if at is .Some(p) { (std.f32.clamp(p.0, 0.0, w), std.f32.clamp(p.1 - s.chart_head(), 0.0, high)) } else { (w * 0.5, high * 0.5) }
+    let (left, top) = s.corner(s.charts[k], s.views[i], old)
+    s.charts[k].zoom = zoom
+    s.chart_place(i, k, (x + left) * zoom / old.scale - x, (y + top) * zoom / old.scale - y)
+}
+fn State.chart_pan(mut s: State, view: u64, dx: f32, dy: f32) {
+    let (i, k) = s.chart_in(view) ?? return
+    s.glide = .None
+    let (left, top) = s.corner(s.charts[k], s.views[i], s.sheet(s.charts[k], s.views[i]))
+    s.chart_place(i, k, left + dx, top + dy)
+}
+/// The pointer takes the map. Only when it lets go without having pulled it was that a press.
+fn State.chart_grab(mut s: State, view: u64, x: f32, y: f32, clicks: u32) {
+    let (i, k) = s.chart_in(view) ?? return
+    let (left, top) = s.corner(s.charts[k], s.views[i], s.sheet(s.charts[k], s.views[i]))
+    s.glide = .None
+    s.charts[k].grab = .Some(Grab { x, y, left, top, clicks })
+}
+fn State.chart_drop(mut s: State, view: u64, press: bool) -> Option<Msg> {
+    let (_, k) = s.chart_in(view) ?? return .None
+    s.charts[k].small = false
+    let g = std.mem.replace(mut s.charts[k].grab, .None) ?? return .None
+    if s.charts[k].drag.is_some() {
+        if press { s.drag_end(view, k) } else { s.drag_quit(k) }
+        return .Some(.PointOut)
+    }
+    if press && !g.pulled { s.chart_press(view, g.x, g.y, g.clicks) } else { .None }
+}
+/// What two fingers that spread or close do, or nothing where there is no map.
+pub fn State.pinched(s: State, by: f32) -> Option<Msg> {
+    if s.ask.is_some() { return .None }
+    let view = s.views[s.here() ?? return .None].id
+    let (_, k) = s.chart_in(view) ?? return .None
+    .Some(.ChartZoom { view, by, at: .Some((s.charts[k].at_x, s.charts[k].at_y)) })
+}
+/// Brings a place on all of the map into the middle.
+fn State.chart_go(mut s: State, view: u64, x: f32, y: f32) {
+    let (i, k) = s.chart_in(view) ?? return
+    let (w, high) = s.chart_room(s.views[i])
+    let z = s.sheet(s.charts[k], s.views[i]).scale
+    s.charts[k].small = true
+    s.chart_place(i, k, x * z - w * 0.5, y * z - high * 0.5)
+}
+/// A press opens a folder, and chooses a file, an arrow, or a folder by the sign on it.
+fn State.chart_press(mut s: State, view: u64, x: f32, y: f32, clicks: u32) -> Option<Msg> {
+    let (i, k) = s.chart_in(view) ?? return .None
+    let c = s.charts[k].clone()
+    let (pick, on) = s.chart_at(c, s.views[i], x, y - s.chart_head())
+    if clicks >= 2 {
+        // The first press may have moved it from under the pointer.
+        if pick is .File(f) { return .Some(s.chart_opens(c, f, 0)) }
+        if c.pick is .File(f) { return .Some(s.chart_opens(c, f, 0)) }
+        return .None
+    }
+    if pick is .Group(g) { if !(on is .Aim) && !c.plan.groups[g].loose { return .Some(.ChartOpen { view, path: c.plan.groups[g].path.clone() }) } }
+    // What is chosen already is let go by another press.
+    .Some(.ChartPick { view, pick: if pick == c.pick { .Nothing } else { pick } })
+}
+/// Lights what is under the pointer, and has its whole name told.
+fn State.chart_over(mut s: State, view: u64, x: f32, y: f32) -> Option<Msg> {
+    let (i, k) = s.chart_in(view) ?? return .None
+    s.charts[k].at_x = x
+    s.charts[k].at_y = y
+    if s.charts[k].grab is .Some(g) {
+        // A hand that shakes a little while it presses doesn't pull.
+        if !g.pulled && (x - g.x).abs() + (y - g.y).abs() < 5.0 { return .None }
+        s.charts[k].grab = .Some(Grab { pulled: true, ..g })
+        s.glide = .None
+        if !g.pulled { let _ = s.drag_begin(i, k, g.x, g.y) }
+        if s.charts[k].drag.is_some() {
+            s.drag_on(i, k, x, y)
+            return if !g.pulled { .Some(.PointOut) } else { .None }
+        }
+        s.chart_place(i, k, g.left + g.x - x, g.top + g.y - y)
+        return if !g.pulled { .Some(.PointOut) } else { .None }
+    }
+    let (pick, on) = s.chart_at(s.charts[k], s.views[i], x, y - s.chart_head())
+    if pick == s.charts[k].over && on == s.charts[k].over_on { return .None }
+    s.charts[k].over = pick
+    s.charts[k].over_on = on
+    let (px_, py) = (s.views[i].x + x, s.views[i].y + y)
+    let c = s.charts[k].clone()
+    let words = match pick {
+        // Over its own name there is nothing to add.
+        .File(f) if c.shows(f, s.sheet(c, s.views[i]), s) => return .Some(.PointOut)
+        .File(f) => "${c.graph.files[f].path}${if c.graph.files[f].old.is_empty() { "" } else { ", was ${c.graph.files[f].old}" }}"
+        .Flow { from, to } => c.said(from, to)
+        .Group(g) if on is .Aim => if c.pick == pick { "Show all again" } else { "Show only what ${c.name(g)} has to do with" }
+        .Group(g) if g < c.inside.len() && c.inside[g] > 0 => "${count(c.inside[g], "link")} inside ${c.name(g)} ${if c.inside[g] == 1 { "goes" } else { "go" }} against the flow"
+        _ => return .Some(.PointOut)
+    }
+    .Some(.Point { words, keys: "", at: ui.Rect { x: px_ - 6.0, y: py - 6.0, w: 12.0, h: 14.0 }, x: px_, y: py })
+}

@@ -1,0 +1,130 @@
+/// What is in front: the tab, its worktree, and the review that is listed beside it.
+namespace codeblood
+
+/// The box under a conversation, and the words in it, where Tab and a press get to.
+fn say_box(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("over").child("say").child("in") }
+fn say_id(view: u64) -> ui.Id { say_box(view).child("pad") }
+/// The page of a conversation, which rolls.
+fn talk_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("over").child("page").child("page") }
+/// Whether the keyboard is in that box: in its words, and with `near` also on a button under them, which would go away otherwise.
+pub fn State.says_in(s: State, view: u64, near: bool = false) -> bool {
+    let row = say_box(view).child("do")
+    s.keyed == say_id(view) || near && (s.keyed == row.child("end") || s.keyed == row.child("say"))
+}
+/// Whether what is typed goes into the view with this number: its pane is the one in use, and Tab hasn't gone on to a button.
+pub fn State.types_in(s: State, view: u64) -> bool { s.layout.focused().shown() == .Some(view) && (s.keyed.is_none() || s.keyed == code_id(view)) }
+/// Whether the pointer is on something in that bar, or the palette lies over it. Then a Mac may not take a press for the window.
+pub fn State.on_top(s: State) -> bool { s.finder.is_some() || s.clock < s.arrow_until || if s.hint is .Some(h) { h.at.y < s.top_h() } else { false } }
+pub fn State.here_id(s: State) -> u64 { if s.here() is .Some(i) { s.views[i].id } else { 0 } }
+/// The list that the page in front brings with it: that of the graph, or beside a conversation the one it was chosen from. Code has none
+/// of its own.
+pub fn State.page_side(s: State) -> Option<Tab> {
+    let g = s.views[s.here() ?? return .None].goal
+    if g.is_chart() { .Some(.Graph) } else if g.topic().is_some() || g.run().is_some() { .Some(.Hub) } else { .None }
+}
+/// The panel stays where it is whatever comes in front, so that nothing beside it moves. Only its list changes, and only when one goes from
+/// code to such a page or back: a list that was chosen there stays as long as one stays. `again`: also without that.
+fn State.suit_side(mut s: State, again: bool = false) {
+    if !(s.side is .Graph | .Hub) { s.side_code = s.side }
+    // The changes of a pull request are the other side of its conversation, so the list it was chosen from stays beside them.
+    let side_of = if s.here() is .Some(i) { s.views[i].goal.base is .Ref { .. } && s.views[i].goal.path.is_empty() && s.side_by is .Some(.Hub) } else { false }
+    let by = if side_of { s.side_by } else { s.page_side() }
+    if by == s.side_by && !again { return }
+    s.side_by = by
+    let to = by ?? s.side_code
+    if s.side == to { return }
+    s.side = to
+    if to is .Hub && s.pulls.is_some() { return }
+    s.fill_side()
+}
+/// The worktree on the disk that is read now; "" for a commit or something that isn't checked out.
+pub fn State.disk_root(s: State) -> str { if s.here() is .Some(i) { if s.views[i].goal.is_here() { s.project.clone() } else { "" } } else { s.project.clone() } }
+/// The place in `views` of the one with the keyboard. None when no tab is open. While the terminal is in its tab one still reads
+/// what is behind it or beside it.
+pub fn State.here(s: State) -> Option<u64> {
+    let p = s.layout.focused()
+    let id = p.shown() ?? return .None
+    if id != TERM_TAB { return s.view_at(id) }
+    for t in p.tabs { if s.view_at(t) is .Some(i) { return .Some(i) } }
+    for o in s.layout.panes() { if s.view_at(o.shown() ?? continue) is .Some(i) { return .Some(i) } }
+    .None
+}
+/// Whether a tab is the one in front of its pane.
+/// Whether something is waited for in sight, so that the spinner has to turn.
+pub fn State.waits(s: State) -> bool {
+    if s.finder is .Some(f) { if f.asked.is_some() && f.all.is_empty() || f.kind is .Heads && s.heads.is_empty() { return true } }
+    if s.hub_here() && s.hub_waits() { return true }
+    for p in s.layout.panes() { if p.shown() is .Some(id) { if s.view_at(id) is .Some(i) {
+        if s.views[i].goal.is_chart() { if s.chart_of(s.views[i].goal).is_none() { return true } } else if s.views[i].loading && s.views[i].review.is_none() && s.views[i].list.is_empty() && s.views[i].paper.is_empty() { return true }
+    } } }
+    false
+}
+pub fn State.in_sight(s: State, id: u64) -> bool { s.layout.panes().any({ p => p.shown() == .Some(id) }) }
+pub fn State.view_at(s: State, id: u64) -> Option<u64> { s.views.find_index({ v => v.id == id }) }
+/// What a tab shows, also one of a worktree that isn't in front.
+pub fn State.goal_of(s: State, id: u64) -> Option<Goal> {
+    if s.view_at(id) is .Some(i) { return .Some(s.views[i].goal.clone()) }
+    for d in s.desks { for v in d.views { if v.id == id { return .Some(v.goal.clone()) } } }
+    .None
+}
+/// The worktree that all of the window is about now.
+pub fn State.root(s: State) -> str { s.project.clone() }
+/// Over a review, a conversation and a run stands what can be done with it.
+pub fn View.has_bar(v: View) -> bool { v.goal.path.is_empty() || v.goal.topic().is_some() || v.goal.run().is_some() }
+/// The review whose files are listed: the one in front, or the one that the file in front is of, or else that of the worktree.
+/// It may have no tab.
+pub fn State.review_here(s: State) -> Option<u64> {
+    if s.here() is .Some(i) {
+        if s.views[i].goal.path.is_empty() { return .Some(i) }
+        if s.review_of(s.views[i].goal.base) is .Some(k) { return .Some(k) }
+        // Beside what is said about a pull request the files of the worktree would be taken for its own.
+        if s.views[i].goal.base is .Ref { .. } { return .None }
+    }
+    s.review_of(.Branch)
+}
+fn State.review_of(s: State, base: codeblood.repo.Base) -> Option<u64> { s.views.find_index({ v => v.goal.path.is_empty() && v.goal.root == s.project && v.goal.base == base }) }
+/// What is changed in the file that a view shows, of the worktree that it lies in.
+pub fn State.changed_here(s: State, v: View) -> Option<codeblood.patch.FileDiff> {
+    if v.goal.path.is_empty() || v.goal.is_talk() { return .None }
+    let i = s.review_of(v.goal.base) ?? return .None
+    for f in s.views[i].list { if f.path == v.goal.path && !(f.status is .Deleted) { return .Some(f.clone()) } }
+    .None
+}
+/// What the line with this number in the file is: new, or right after some that are gone. Lines that were written since then have moved.
+pub fn State.change_at(s: State, v: View, line: u64) -> Option<codeblood.patch.Kind> {
+    if v.is_dirty() || line == 0 { return .None }
+    let i = s.review_of(v.goal.base) ?? return .None
+    let k = s.views[i].list.find_index({ f => f.path == v.goal.path }) ?? return .None
+    let f = s.views[i].list[k]
+    // All of a new one is new, which says nothing.
+    if f.status is .Added { return .None }
+    for h in f.hunks {
+        if h.from >= h.to { continue }
+        let gone = false
+        for n in h.from..h.to {
+            let l = f.lines[n]
+            if l.kind is .Gone { gone = true } else {
+                if l.new == line { return if l.kind is .Added { .Some(.Added) } else if gone { .Some(.Gone) } else { .None } }
+                if l.new > line { return .None }
+                gone = false
+            }
+        }
+    }
+    .None
+}
+/// What marks and notes are kept under: a worktree, or something that is read without one.
+pub fn State.place(s: State, g: Goal) -> str {
+    match g.base {
+        .Branch | .Uncommitted | .Staged | .Unstaged => g.root.clone()
+        .Commit(id) => "${s.home(g.root)}@$id"
+        .Ref { name, .. } => "${s.home(g.root)}@$name"
+    }
+}
+/// The main worktree of a repository, which all of them share.
+pub fn State.home(s: State, root: str) -> str { s.homes.get_cloned(root) ?? root.clone() }
+/// Whether a worktree is of the repository in front.
+pub fn State.is_kin(s: State, root: str) -> bool { s.home(root) == s.home(s.project) }
+pub fn State.branch(s: State, root: str) -> str {
+    for t in s.trees { if t.root == root { return t.name.clone() } }
+    codeblood.patch.name_of(root)
+}

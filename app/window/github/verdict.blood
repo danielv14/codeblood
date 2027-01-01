@@ -30,3 +30,4 @@ fn State.submit(mut s: State, v: codeblood.github.Verdict) {
         s.jobs.push(.Submit { root: s.views[i].goal.root.clone(), place, pull: p.clone(), tip: r.tip.clone(), verdict: v, notes: s.memory.notes(place), words: s.remark.text().trim(), files: r.files.clone() })
     } }
 }
+pub fn State.pull_here(s: State) -> Option<codeblood.github.Pull> { if s.review_here() is .Some(i) { s.views[i].pull.clone() } else { .None } }

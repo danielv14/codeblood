@@ -1,0 +1,111 @@
+/// The lists of pull requests and issues: their pages, and what GitHub finds beyond them.
+namespace codeblood
+
+/// What GitHub found for `words`, beyond the pages that are here. `busy`: what it is being asked for. `cut`: there may be more open ones
+/// than GitHub answers with at once, and `cut_closed`, more closed ones.
+pub struct Hunt { pub words: str = "", pub pulls: Vec<codeblood.github.Pull> = [], pub issues: Vec<codeblood.github.Issue> = [], pub busy: Option<str> = .None, pub cut: bool = false, pub cut_closed: bool = false }
+/// First the open ones, then the closed, and then those that were found.
+pub fn State.pull_count(s: State) -> u64 { (if s.pulls is .Some(p) { p.all.len() } else { 0 }) + (if s.shut_pulls is .Some(p) { p.all.len() } else { 0 }) + s.hunt.pulls.len() }
+pub fn State.pull_ix(s: State, i: u64) -> Option<codeblood.github.Pull> {
+    let n = i
+    if s.pulls is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if s.shut_pulls is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if n < s.hunt.pulls.len() { .Some(s.hunt.pulls[n].clone()) } else { .None }
+}
+pub fn State.issue_count(s: State) -> u64 { (if s.issues is .Some(p) { p.all.len() } else { 0 }) + (if s.shut_issues is .Some(p) { p.all.len() } else { 0 }) + s.hunt.issues.len() }
+pub fn State.issue_ix(s: State, i: u64) -> Option<codeblood.github.Issue> {
+    let n = i
+    if s.issues is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if s.shut_issues is .Some(p) {
+        if n < p.all.len() { return .Some(p.all[n].clone()) }
+        n -= p.all.len()
+    }
+    if n < s.hunt.issues.len() { .Some(s.hunt.issues[n].clone()) } else { .None }
+}
+/// Whether all of the words, in small letters, are in the text.
+fn holds(text: str, words: str) -> bool {
+    let all = std.text.ascii_lower_str(text)
+    for w in words.split(" ") { if !all.contains(w) { return false } }
+    true
+}
+pub fn codeblood.github.Pull.has(p: codeblood.github.Pull, words: str) -> bool { holds("#${p.number} ${p.title} ${p.who} ${p.branch}", words) }
+pub fn codeblood.github.Issue.has(x: codeblood.github.Issue, words: str) -> bool { holds("#${x.number} ${x.title} ${x.who} ${std.text.join(x.labels, " ")}", words) }
+fn State.sift_branches(mut s: State) {
+    let words = low(s.hub.words)
+    s.branches_in = [i for i in 0..s.branches.len() if words.is_empty() || holds("${s.branches[i].name} ${s.branches[i].who}", words)]
+}
+/// One question at a time: the next goes out when this one is back.
+fn State.hunt_on(mut s: State) {
+    let words = s.hub.words.trim()
+    if s.hunt.busy.is_some() || s.hunt.words == words { return }
+    if words.len() < 2 {
+        s.hunt = Hunt {}
+        return
+    }
+    s.hunt.busy = .Some(words.clone())
+    s.jobs.push(.Hunt { root: s.root(), words })
+}
+fn State.hunted(mut s: State, words: str, pulls: Vec<codeblood.github.Pull>, issues: Vec<codeblood.github.Issue>) {
+    let open = [1u64 for p in pulls if p.stand is .Open].len() + [1u64 for x in issues if x.stand is .Open].len()
+    s.hunt = Hunt { words: words.clone(), cut: open >= codeblood.github.FOUND_MOST, cut_closed: pulls.len() + issues.len() - open >= codeblood.github.FOUND_MOST, pulls: pulls.clone(), issues: issues.clone() }
+    s.thin_hunt()
+    s.hunt_on()
+}
+/// Leaves out what is in the pages, so that each stands once.
+priv fn State.thin_hunt(mut s: State) {
+    let (pulls, issues): (std.Set<u64>, std.Set<u64>) = (std.Set.new(), std.Set.new())
+    if s.pulls is .Some(l) { for x in l.all { let _ = pulls.insert(x.number) } }
+    if s.shut_pulls is .Some(l) { for x in l.all { let _ = pulls.insert(x.number) } }
+    if s.issues is .Some(l) { for x in l.all { let _ = issues.insert(x.number) } }
+    if s.shut_issues is .Some(l) { for x in l.all { let _ = issues.insert(x.number) } }
+    s.hunt.pulls = [p.clone() for p in s.hunt.pulls if !pulls.contains(p.number)]
+    s.hunt.issues = [x.clone() for x in s.hunt.issues if !issues.contains(x.number)]
+}
+/// A page comes behind the ones before it. The first one again takes the place of what it was. Nothing is lost when GitHub can't be
+/// reached for a while, and a page that didn't come is asked for again.
+priv fn with_pulls(move had: Option<codeblood.github.Pulls>, after: str, page: codeblood.github.Pulls) -> codeblood.github.Pulls {
+    let .Some(old) = had else { return page.clone() }
+    if !page.off.is_empty() && !old.all.is_empty() { return codeblood.github.Pulls { next: if old.next.is_empty() { after.clone() } else { old.next.clone() }, ..old } }
+    if after.is_empty() { return page.clone() }
+    let all = old.all.clone()
+    for x in page.all { if !all.any({ y => y.number == x.number }) { all.push(x.clone()) } }
+    codeblood.github.Pulls { all, ..page.clone() }
+}
+priv fn with_issues(move had: Option<codeblood.github.Issues>, after: str, page: codeblood.github.Issues) -> codeblood.github.Issues {
+    let .Some(old) = had else { return page.clone() }
+    if !page.off.is_empty() && !old.all.is_empty() { return codeblood.github.Issues { next: if old.next.is_empty() { after.clone() } else { old.next.clone() }, ..old } }
+    if after.is_empty() { return page.clone() }
+    let all = old.all.clone()
+    for x in page.all { if !all.any({ y => y.number == x.number }) { all.push(x.clone()) } }
+    codeblood.github.Issues { all, ..page.clone() }
+}
+fn State.take_pulls(mut s: State, after: str, page: codeblood.github.Pulls, closed: bool) {
+    if closed { s.shut_pulls = .Some(with_pulls(std.mem.replace(mut s.shut_pulls, .None), after, page)) } else { s.pulls = .Some(with_pulls(std.mem.replace(mut s.pulls, .None), after, page)) }
+    s.thin_hunt()
+    s.hub_hold()
+}
+fn State.take_issues(mut s: State, after: str, page: codeblood.github.Issues, closed: bool) {
+    if closed { s.shut_issues = .Some(with_issues(std.mem.replace(mut s.shut_issues, .None), after, page)) } else { s.issues = .Some(with_issues(std.mem.replace(mut s.issues, .None), after, page)) }
+    s.thin_hunt()
+    s.hub_hold()
+}
+/// The open ones are told of in other places too. The closed ones only when one looks at them.
+fn State.ask_lists(mut s: State) {
+    s.ask_pages(false)
+    if s.hub.closed { s.ask_pages(true) }
+    if s.hub_here() && s.hub.kind is .Runs { s.ask_runs(1) }
+}
+fn State.ask_pages(mut s: State, closed: bool) {
+    let root = s.root()
+    s.jobs.push(.Pulls { root: root.clone(), after: "", closed })
+    s.jobs.push(.Issues { root, after: "", closed })
+}

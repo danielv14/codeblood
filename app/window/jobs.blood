@@ -1,0 +1,170 @@
+/// What takes time and is asked for, and what comes back from it. `work` does it, and `State.heard` takes what it found.
+namespace codeblood
+
+/// Work for the threads beside the window.
+pub enum Job {
+    /// `pull`: fetch this one first.
+    Read { root: str, base: codeblood.repo.Base, known: u64, pull: u64 }
+    /// `main`: the main worktree, which can still be asked when `root` is gone.
+    Trees { root: str, main: str }
+    /// Which files use which, unless nothing changed since the sign `known`.
+    Chart { root: str, base: codeblood.repo.Base, known: u64 }
+    Count(codeblood.repo.Worktree)
+    /// `words`: only those that have them. `page`: 0 for the first ones.
+    Commits { root: str, words: str, page: u64 }
+    Names { root: str }
+    /// The branches of the server.
+    Branches { root: str, fetch: bool }
+    /// The branches that a worktree can be switched to. `fetch`: after a look at the server.
+    Heads { root: str, fetch: bool }
+    Switch { root: str, name: str, from: str }
+    DropTree { home: str, root: str }
+    /// Ends the language servers of a worktree, before a branch of others comes there.
+    Hush { root: str, name: str, from: str }
+    /// A page of the open ones, or of the closed: the first, or the one that `after` stands for.
+    Pulls { root: str, after: str, closed: bool = false }
+    Issues { root: str, after: str, closed: bool = false }
+    /// What GitHub Actions has done, a page from 1. And one of them, with the jobs of it that are `known`.
+    Runs { root: str, page: u64 }
+    Run { root: str, id: u64, known: Vec<codeblood.github.Work> }
+    /// Pull requests and issues with these words, on all of GitHub's list.
+    Hunt { root: str, words: str }
+    Topic { root: str, number: u64 }
+    /// Which pull request the branch of a worktree has.
+    Link { root: str }
+    /// Where the lines of the commit `head` are in the worktree now.
+    Shifts { root: str, head: str, paths: Vec<str> }
+    Post { root: str, number: u64, what: codeblood.github.Post }
+    /// `at`: the commit it is read from, or "" for the disk.
+    /// `asked`: when, in the count of `State.asked`.
+    Text { root: str, at: str, path: str, asked: u64 }
+    /// `known`: the stamp of the one that is here.
+    Picture { place: codeblood.picture.Place, known: str }
+    /// Fills in the lines before a hunk.
+    Fill { view: u64, root: str, at: str, path: str, hunk: u64, print: u64 }
+    Places { view: u64, root: str, at: str, word: Word, go: bool, changed: Vec<str>, served: bool }
+    About { root: str, word: Word, changed: Vec<str> }
+    Grep { root: str, at: str, text: str, how: Match }
+    /// What could be committed, pushed and pulled.
+    Standing { root: str, turns: u64 }
+    Stage { root: str, paths: Vec<str>, on: bool }
+    StageBlock { root: str, block: codeblood.repo.Block, on: bool }
+    Undo { root: str, path: str }
+    UndoBlock { root: str, base: codeblood.repo.Base, block: codeblood.repo.Block }
+    Solve { root: str, path: str, line: u64, keep: codeblood.repo.Keep }
+    Make { root: str, path: str, folder: bool }
+    Rename { root: str, from: str, to: str }
+    Trash { root: str, path: str }
+    PutBack { root: str, id: u64, all: Vec<codeblood.repo.Undone> }
+    /// No `paths`: only pushes. `all`: they have to be staged first. Otherwise `sign` is of what is staged.
+    Send { root: str, paths: Vec<str>, all: bool, sign: u64, words: str, push: bool }
+    PullIn { root: str }
+    Submit { root: str, place: str, pull: codeblood.github.Pull, tip: str, verdict: codeblood.github.Verdict, words: str, notes: Vec<codeblood.memory.Note>, files: Vec<codeblood.patch.FileDiff> }
+    Save { memory: str }
+    SaveLook(str)
+    SaveDesk(str)
+    SaveSize(str)
+    /// Keeps the text of a file that was read, for `Since`.
+    Keep { place: str, root: str, base: codeblood.repo.Base, path: str, was: str, print: u64 }
+    /// What came to these files after they were read.
+    Since { place: str, root: str, at: str, paths: Vec<str> }
+    /// Puts a text on the disk, but only over the one that it was made from.
+    Write { view: u64, root: str, path: str, text: str, over: u64 }
+    /// `rest`: the tools that are left out. `asked`: by somebody, and not only because something changed.
+    Check { root: str, paths: Vec<str>, sign: u64, rest: Vec<str>, asked: bool }
+    Fix { root: str, paths: Vec<str> }
+    Browse(str)
+    Update
+    /// Which versions there are. `asked`: by the reader, who wants an answer whatever it is.
+    Latest { asked: bool }
+    /// What `codeblood` was asked for in a terminal: a folder, a file with or without its line, a worktree, or a pull request.
+    Enter { cwd: str, words: Vec<str> }
+    /// Asks for a folder in the way of the system.
+    Choose
+}
+pub enum News {
+    Read(codeblood.repo.Review)
+    /// It looks as it did.
+    Same { root: str, base: codeblood.repo.Base }
+    Trees { root: str, all: Vec<codeblood.repo.Worktree> }
+    /// None when it is as it was.
+    Chart { root: str, base: codeblood.repo.Base, graph: Option<codeblood.graph.Graph> }
+    Dropped { root: str, problem: str }
+    Counted(codeblood.repo.Worktree)
+    Commits { root: str, words: str, page: u64, all: Vec<codeblood.repo.Commit> }
+    Names { root: str, all: Vec<str> }
+    Branches { root: str, all: Vec<codeblood.repo.Branch>, problem: str }
+    /// `loose`: how many files there aren't committed.
+    Heads { root: str, all: Vec<codeblood.repo.Head>, loose: u64 }
+    Switched { root: str, name: str, from: str, how: codeblood.repo.Switched }
+    /// Nothing of the project runs there any more, so that branch can come.
+    Hushed { root: str, name: str, from: str }
+    Pulls { root: str, after: str, page: codeblood.github.Pulls, closed: bool = false }
+    Issues { root: str, after: str, page: codeblood.github.Issues, closed: bool = false }
+    Runs { root: str, page: u64, all: codeblood.github.Runs }
+    Run { root: str, page: codeblood.github.RunPage }
+    Hunt { root: str, words: str, pulls: Vec<codeblood.github.Pull>, issues: Vec<codeblood.github.Issue> }
+    Topic { root: str, topic: codeblood.github.Topic }
+    Link { root: str, number: u64 }
+    Shifts { root: str, head: str, all: Vec<codeblood.repo.Shift> }
+    /// With the topic as it is after that.
+    Posted { root: str, what: codeblood.github.Post, problem: str, topic: Option<codeblood.github.Topic> }
+    /// `exact`: it can be written back without harm.
+    Text { root: str, at: str, path: str, asked: u64, text: Option<str>, exact: bool, gone: bool = false, large: bool = false }
+    Picture { place: codeblood.picture.Place, got: codeblood.picture.Got }
+    Fill { view: u64, path: str, hunk: u64, print: u64, text: Option<str> }
+    /// `served`: by a server that knows the language. `lacks`: why there was none.
+    Places { view: u64, word: Word, all: Vec<codeblood.find.Place>, go: bool, served: bool, lacks: str }
+    About { word: Word, words: str }
+    Grep { root: str, text: str, all: Vec<codeblood.find.Place> }
+    /// `home`: the repository it was asked for in. Another one may be in front by now.
+    Since { place: str, all: Vec<codeblood.patch.FileDiff> }
+    Standing { root: str, turns: u64, now: codeblood.repo.Standing }
+    Staged { root: str, now: codeblood.repo.Standing, problem: str }
+    Undone { root: str, path: str, all: Vec<codeblood.repo.Undone>, problem: str }
+    /// What `Solve` wrote.
+    Solved { root: str, path: str, all: Vec<codeblood.repo.Undone>, problem: str }
+    /// `ignored`: by Git, so that it won't be listed.
+    Made { root: str, path: str, folder: bool, ignored: bool, problem: str }
+    Renamed { root: str, from: str, to: str, problem: str }
+    Trashed { root: str, path: str, problem: str }
+    PutBack { root: str, id: u64, problem: str }
+    /// `committed`: that much was done, even with a `problem` after it.
+    Sent { root: str, committed: bool, pushed: bool, problem: str }
+    PulledIn { root: str, problem: str }
+    Submitted { place: str, sent: Vec<codeblood.memory.Note>, problem: str }
+    Written { view: u64, print: u64, problem: str }
+    Checked { root: str, sign: u64, report: codeblood.checks.Report }
+    Fixed(str)
+    Updated { done: bool, words: str }
+    Latest { all: Vec<codeblood.updates.Release>, problem: str, asked: bool }
+    Entered { goal: Option<Goal>, problem: str }
+}
+/// What an answer is about. One for a worktree or a repository that isn't in front any more is dropped: its list would stand
+/// under the wrong one.
+pub enum Whose {
+    /// It finds its own place, or is for the window as a whole.
+    Any
+    Tree(str)
+    /// All worktrees of the repository that this one is of.
+    Repo(str)
+}
+/// Every answer says it here, so that a new one can't forget to.
+pub fn News.whose(n: News) -> Whose {
+    match n {
+        .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Grep { root, .. } => .Tree(root.clone())
+        .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
+        // Each of these does something also when another is in front, and looks for itself after that.
+        .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } => .Any
+        .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Since { .. } => .Any
+        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Fixed(_) | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
+    }
+}
+/// Whether an answer is still about what the window shows.
+pub fn State.wants(s: State, n: News) -> bool {
+    match n.whose() {
+        .Any => true
+        .Tree(root) => root == s.project
+        .Repo(root) => s.is_kin(root)
+    }
+}
