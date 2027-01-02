@@ -1,0 +1,72 @@
+/// What is wrong in the code, where it stands: under the words, behind the line, and on the map and the strip at the right.
+namespace codeblood
+
+fn colour_of(g: codeblood.checks.Grave) -> codeblood.look.Hue { match g { .Wrong => GONE, .Careful => AMBER, .Form | .Hint => FAINT } }
+/// Where in a line a problem is. One right after the last letter, as when something is missing there, is at that letter.
+fn place_of_problem(text: str, p: codeblood.checks.Problem) -> (u64, u64) {
+    let b = unit_to_byte(text, std.num.max(p.col, 1) - 1)
+    if b >= text.len() {
+        let last = text.len() - std.num.min(text.len(), 1)
+        while last > 0 && text.byte(last) >= 0x80 && text.byte(last) < 0xc0 { last -= 1 }
+        return (last, text.len())
+    }
+    (b, if p.end > p.col { unit_to_byte(text, p.end - 1) } else if codeblood.find.name_at(text, b) is .Some((_, n)) { n } else { std.num.min(b + 1, text.len()) })
+}
+/// How much is left of the colour of what nobody uses.
+const UNUSED: f32 = 0.55
+/// Where in a line that is.
+fn unused_in(ln: codeblood.patch.Line, known: Vec<codeblood.checks.Problem>) -> Vec<(u64, u64)> { [place_of_problem(ln.text, p) for p in known if p.unused && p.line == ln.new] }
+/// Which of them has its words behind a line: the first error, or else the first warning.
+fn told_at(known: Vec<codeblood.checks.Problem>, line: u64) -> Option<u64> {
+    if known.find_index({ p => p.line == line && p.grave is .Wrong }) is .Some(k) { return .Some(k) }
+    known.find_index({ p => p.line == line && p.grave is .Careful })
+}
+/// A wave under what a tool found wrong, where an error is over a warning, and words behind the code, as far as there is room.
+fn draw_problems(mut v: ui.View<Msg>, s: State, x: View, ln: codeblood.patch.Line, known: Vec<codeblood.checks.Problem>, a: u64, z: u64, at: f32, y: f32, edge: f32) {
+    for worst in [false, true] { for p in known {
+        if p.line != ln.new || p.grave is .Form || (p.grave is .Wrong) != worst { continue }
+        let (b, e) = place_of_problem(ln.text, p)
+        if z < ln.text.len() && b >= z || e <= a && a > 0 { continue }
+        let (l, r) = (cols_in(ln, a, std.num.clamp(b, a, z)), cols_in(ln, a, std.num.clamp(e, a, z)))
+        let (from, wide_) = (at + l.to_f32() * s.cell, std.num.max(r - std.num.min(l, r), 1).to_f32() * s.cell)
+        if p.grave is .Hint {
+            // Three dots, where it isn't told by how faint the words are.
+            if !p.unused { for k in 0..3 { box(mut v, from + k.to_f32() * 4.0, y + s.row() - 3.0, 2.0, 2.0, s.ink(FAINT), 1.0) } }
+            continue
+        }
+        wave(mut v, from, y + s.row() - 4.0, wide_, s.ink(colour_of(p.grave)))
+    } }
+    if !s.look.inline || z != ln.text.len() { return }
+    let k = told_at(known, ln.new) ?? return
+    let words = words_of(known[k])
+    if x.text.is_none() && !codeblood.page.stand_behind(ln.cols, codeblood.patch.width(words), s.columns(x).cols) { return }
+    let from = at + (cols_in(ln, a, z) + 3).to_f32() * s.cell
+    if edge - from > s.z(90.0) { paint(mut v, s, words, from, y, edge - from - RULER - 6.0, colour_of(known[k].grave), 12.0) }
+}
+/// Up and down in steps of a point, each step a little over the next so that no gap is seen.
+priv fn wave(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, fill: ui.Color) {
+    let up: [f32; 6] = [2.0, 1.0, 0.0, 0.0, 1.0, 2.0]
+    for k in 0..std.num.max(w.to_u64(), 1) { box(mut v, x + k.to_f32(), y + up[k % 6], 1.0, 1.4, fill) }
+}
+
+/// The rows of a file by itself where something is wrong, each once and with the worst that is there.
+priv fn wrong_rows(s: State, x: View) -> Vec<(u64, codeblood.checks.Grave)> {
+    let out: Vec<(u64, codeblood.checks.Grave)> = []
+    if x.goal.path.is_empty() { return out }
+    for p in s.problems(x.goal, x.goal.path) { if p.is_told() {
+        let row = x.page.find(x.list, codeblood.page.Anchor { path: x.goal.path.clone(), old: false, line: p.line, into: 0 }) ?? continue
+        if out.find_index({ o => o.0 == row }) is .Some(k) { if p.grave is .Wrong { out[k].1 = .Wrong } } else { out.push((row, p.grave)) }
+    } }
+    out
+}
+fn mark_map(mut v: ui.View<Msg>, s: State, x: View, m: Mini) {
+    for (row, grave) in wrong_rows(s, x) {
+        let y = row.to_f32() * m.row - m.roll
+        if y >= 0.0 && y + m.row <= m.h { box(mut v, m.left, y - 0.5, m.w, m.row, s.faded(colour_of(grave), 0.4)) }
+    }
+}
+/// A warning is never over an error.
+fn mark_strip(mut v: ui.View<Msg>, s: State, x: View, left: f32) {
+    let all = wrong_rows(s, x)
+    for worst in [false, true] { for (row, grave) in all { if (grave is .Wrong) == worst { box(mut v, left + RULER * 0.5, std.f32.floor(s.strip_y(x, row)), RULER * 0.5, 3.0, s.ink(colour_of(grave))) } } }
+}

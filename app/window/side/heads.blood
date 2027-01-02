@@ -122,6 +122,7 @@ fn State.switched(mut s: State, root: str, name: str, from: str, x: codeblood.re
     s.save()
     for i in 0..s.trees.len() { if s.trees[i].root == root { s.trees[i].name = name.clone() } }
     s.checked = [c.clone() for c in s.checked if c.root != root]
+    s.faults = [f.clone() for f in s.faults if f.root != root]
     if s.names_of == root { s.names_of = "" }
     s.stirred = true
     s.take_link(root, 0)

@@ -84,7 +84,7 @@ pub enum After {
 pub fn Msg.after(m: Msg) -> After {
     match m {
         .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Synced | .Agent(_) | .Spin(_) => .Quiet
-        .Rested | .TipHold | .TipLeave | .TipPress | .TipRoll { .. } | .TipLate | .TipGone | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed => .Quiet
+        .Rested | .SeekFaults | .TipHold | .TipLeave | .TipPress | .TipRoll { .. } | .TipLate | .TipGone | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed => .Quiet
         .TermHeld(_) | .SendHeld(_) => .Quiet
 
         .Visit { .. } | .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Topic { .. } | .Run(_) => .Goes
@@ -116,7 +116,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Side(_) | .SeePull(_) | .ToggleSide | .NewFile { .. } | .Trash(_) | .SiftTake | .SiftEnd => .Itself
         .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermKeys(_) => .Itself
         .OpenFrom { .. } | .Press { .. } | .RollWith { .. } | .Plant { .. } | .Frame { .. } | .Menu { .. } | .PadAt { .. } => .Itself
-        .Seek | .SeekNext(_) | .ToNumber | .ToName | .Define | .Refer | .Tell | .Back | .Ahead => .Itself
+        .Seek | .SeekNext(_) | .ToNumber | .ToName | .Define | .NextFault(_) | .Refer | .Tell | .Back | .Ahead => .Itself
         .Finder(_) | .FinderFor(_) | .FinderTake(_) | .Choose | .Settings => .Itself
         .NoteHere | .NoteAt { .. } | .NoteEdit { .. } | .NoteNow | .Say | .Reply { .. } | .Answers { .. } | .Follow(_) => .Itself
         // The graph takes its keys wherever one pressed in it.

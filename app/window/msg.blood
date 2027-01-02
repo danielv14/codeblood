@@ -123,6 +123,10 @@ pub enum Msg {
     Pointed
     /// The pointer has rested on a name.
     Rested
+    /// Nobody wrote for a while.
+    SeekFaults
+    /// The next error or warning, or the one before.
+    NextFault(bool)
     /// It is in the box that tells what the name is, or left it.
     TipHold
     TipLeave

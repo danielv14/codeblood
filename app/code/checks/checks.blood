@@ -2,8 +2,9 @@
 /// with the settings that the project has. Nothing is installed, and a worktree without its packages is left alone.
 namespace codeblood.checks
 
+/// `Hint`: nothing is wrong, such as a name that nobody uses.
 @derive(Copy, Eq, Show)
-pub enum Grave { Wrong, Careful, Form }
+pub enum Grave { Wrong, Careful, Form, Hint }
 
 @derive(Eq, Show)
 pub struct Problem {
@@ -16,7 +17,13 @@ pub struct Problem {
     pub words: str
     /// The tool and its rule.
     pub by: str
+    /// Nobody uses what it is about.
+    pub unused: bool = false
 }
+/// Whether the type check found it.
+pub fn Problem.is_typed(p: Problem) -> bool { p.by.starts_with("TS") }
+/// Whether it is told where it stands. How a line is written isn't, and a hint only when it is asked for.
+pub fn Problem.is_told(p: Problem) -> bool { p.grave is .Wrong | .Careful }
 
 pub struct Report {
     pub problems: Vec<Problem> = []
@@ -79,9 +86,10 @@ pub fn look(root: str, paths: Vec<str>, cache: str, rest: Vec<str>, asked: bool)
     if prettier_for(root, form) is .Some((prettier, args)) {
         r.run("Prettier", root, "", prettier, args) { out, _ => prettier_in(out) }
     }
-    r.problems.sort_by { a, b => if a.path != b.path { std.Ord.cmp(a.path, b.path) } else { std.Ord.cmp(a.line * 100_000 + a.col, b.line * 100_000 + b.col) } }
+    r.in_order()
     r
 }
+pub fn Report.in_order(mut r: Report) { r.problems.sort_by { a, b => if a.path != b.path { std.Ord.cmp(a.path, b.path) } else { std.Ord.cmp(a.line * 100_000 + a.col, b.line * 100_000 + b.col) } } }
 
 /// With `-b` TypeScript keeps what it knows beside the project, and can't be told another place. So it gets that from `slot`
 /// for as long as it runs. Answers which such files the project had by itself.
@@ -166,6 +174,13 @@ priv fn is_formed(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.
 priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 /// `path/in/root/name`, where `dir` may be "".
 priv fn under(root: str, dir: str, name: str) -> str { if dir.is_empty() { "$root/$name" } else { "$root/$dir/$name" } }
+
+/// The folder that has the settings of ESLint for a file, when it can be run there.
+pub fn eslint_home(root: str, path: str) -> Option<str> needs { std.sys.Fs } {
+    for (dir, _) in by_home(root, [path.clone()], ESLINT_MARKS) { if bin(root, dir, "eslint").is_some() { return .Some(dir.clone()) } }
+    .None
+}
+pub fn has_oxlint(root: str) -> bool needs { std.sys.Fs } { bin(root, "", "oxlint").is_some() }
 
 /// The program of a package, from `dir` upwards but never out of the worktree. Without a name: the folder that they are in.
 fn bin(root: str, dir: str, name: str) -> Option<str> needs { std.sys.Fs } {

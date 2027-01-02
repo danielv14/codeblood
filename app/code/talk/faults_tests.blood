@@ -1,0 +1,12 @@
+namespace codeblood.talk
+
+test "what is wrong is read in both ways, and hints are known as such" {
+    let new = "{\"id\":2,\"result\":{\"kind\":\"full\",\"items\":[{\"range\":{\"start\":{\"line\":0,\"character\":37},\"end\":{\"line\":0,\"character\":43}},\"severity\":1,\"code\":2322,\"message\":\"No\"},{\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":3,\"character\":1}},\"severity\":4,\"code\":6133,\"tags\":[1],\"message\":\"Unused\"}]}}"
+    let want = codeblood.checks.Problem { path: "a.ts", line: 1, col: 38, end: 44, grave: .Wrong, words: "No", by: "TS2322" }
+    assert (try faults_in(new, "a.ts")).ok() == .Some([want.clone(), codeblood.checks.Problem { path: "a.ts", line: 2, col: 1, grave: .Hint, words: "Unused", by: "TS6133", unused: true }])
+    assert (try faults_in("{\"id\":2,\"result\":null}", "a.ts")).ok() == .Some([])
+    let old = "{\"request_seq\":7,\"type\":\"response\",\"body\":[{\"start\":{\"line\":1,\"offset\":38},\"end\":{\"line\":1,\"offset\":44},\"text\":\"No\",\"code\":2322,\"category\":\"error\"},{\"start\":{\"line\":2,\"offset\":1},\"end\":{\"line\":4,\"offset\":1},\"text\":\"Long\",\"code\":1,\"category\":\"suggestion\",\"reportsUnnecessary\":true}]}"
+    let all = (try faults_in_old(old, "a.ts")).ok() ?? []
+    assert all.len() == 2 && all[0] == want && all[1].end == 0 && all[1].grave is .Hint && all[1].unused
+    assert finds_faults("a.tsx") && !finds_faults("a.py") && !finds_faults("a.md")
+}

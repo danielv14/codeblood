@@ -1,0 +1,45 @@
+namespace codeblood.talk
+
+/// Finds as many faults as its settings say, in a text without "fine". It prints something too, as settings do.
+const FAKE: str = """
+const { readFileSync } = require('fs')
+exports.ESLint = class {
+  constructor({ cwd }) { console.log('hello'); this.n = +readFileSync(cwd + '/eslint.config.js', 'utf8') }
+  async isPathIgnored(f) { return f.endsWith('out.ts') }
+  async lintText(text, { filePath }) {
+    if (!this.n) throw new Error('bad settings')
+    const one = { ruleId: 'eqeqeq', severity: 1, message: 'Equal', line: 1, column: 2, endLine: 1, endColumn: 4 }
+    return [{ filePath, messages: text.includes('fine') ? [] : Array(this.n).fill(one), suppressedMessages: [] }]
+  }
+}
+"""
+priv fn count_of(mut s: Servers, root: str, path: str, drafts: Vec<Draft>) -> Option<u64> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } { if s.lint(root, path, [], drafts) is .Some(all) { .Some(all.len()) } else { .None } }
+test "ESLint is asked about what is written, and read anew with its settings" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-lint")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let made = try {
+            std.sys.Fs.make_dir_all("$root/node_modules/.bin")?
+            std.sys.Fs.make_dir_all("$root/node_modules/eslint")?
+            std.sys.write_text("$root/node_modules/eslint/index.js", FAKE)?
+            std.sys.write_text("$root/a.ts", "å == b")?
+        }
+        assert made.is_ok()
+        let s = Servers.new()
+        assert count_of(mut s, root, "a.ts", []).is_none()
+        let set = try {
+            std.sys.write_text("$root/node_modules/.bin/eslint", "")?
+            std.sys.write_text("$root/eslint.config.js", "1")?
+        }
+        assert set.is_ok()
+        assert s.lint(root, "a.ts", [], []) == .Some([codeblood.checks.Problem { path: "a.ts", line: 1, col: 2, end: 4, grave: .Careful, words: "Equal", by: "eqeqeq" }])
+        assert count_of(mut s, root, "a.ts", [Draft { path: "a.ts", text: "fine" }]) == .Some(0)
+        assert count_of(mut s, root, "out.ts", [Draft { path: "out.ts", text: "" }]) == .Some(0)
+        assert (try std.sys.write_text("$root/eslint.config.js", "3")).is_ok()
+        assert count_of(mut s, root, "a.ts", []) == .Some(3)
+        assert (try std.sys.write_text("$root/eslint.config.js", "0")).is_ok()
+        assert count_of(mut s, root, "a.ts", []).is_none() && s.all.len() == 1
+        s.close()
+    }
+}

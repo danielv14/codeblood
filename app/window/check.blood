@@ -50,25 +50,40 @@ fn State.trust(mut s: State) {
 }
 /// What the tools said about a worktree. `sign`: of the review that they looked at.
 pub struct Checked { pub root: str, pub sign: u64, pub busy: bool, pub report: Option<codeblood.checks.Report> = .None }
-/// What the tools found in a worktree. Of a commit nothing is known.
+/// What the tools found in a worktree. Of a commit nothing is known. Of the files that are open it is told as they are here.
 pub fn State.report(s: State, root: str) -> Option<Checked> {
-    for c in s.checked { if c.root == root { return .Some(c.clone()) } }
-    .None
+    let out: Option<Checked> = .None
+    for c in s.checked { if c.root == root { out = .Some(c.clone()) } }
+    let open = [f.path.clone() for f in s.faults if f.root == root && (f.all.is_some() || f.lint.is_some()) && s.views.any({ v => v.goal.root == root && v.goal.path == f.path && v.text.is_some() })]
+    if open.is_empty() { return out }
+    let c = out.clone() ?? Checked { root: root.clone(), sign: 0, busy: false }
+    let r = c.report.clone() ?? codeblood.checks.Report {}
+    let all = [p.clone() for p in r.problems if !open.contains(p.path)]
+    for path in open { all.append_move([p.clone() for p in s.problems(Goal { root: root.clone(), path: path.clone() }, path) if !(p.grave is .Hint)]) }
+    if all.is_empty() && c.report.is_none() { return out }
+    r.problems = all
+    r.in_order()
+    .Some(Checked { report: .Some(r), ..c })
 }
+/// In a file by itself it is about the text as it is here. What the tools said of the files on the disk is about another one, as long
+/// as it isn't saved.
 pub fn State.problems(s: State, g: Goal, path: str) -> Vec<codeblood.checks.Problem> {
     if !g.at().is_empty() { return [] }
-    for c in s.checked { if c.root == g.root { if c.report is .Some(r) { return [p.clone() for p in r.problems if p.path == path] } } }
-    []
+    let old: Vec<codeblood.checks.Problem> = []
+    for c in s.checked { if c.root == g.root { if c.report is .Some(r) { old = [p.clone() for p in r.problems if p.path == path] } } }
+    if g.path != path { return old }
+    if s.views.any({ v => v.goal.root == g.root && v.goal.path == path && v.is_dirty() }) { old = [] }
+    s.faults_of(g.root, path, old)
 }
 /// One row, with the name that the tool has for it.
-pub fn words_of(p: codeblood.checks.Problem) -> str { "${p.words.replace("\n", " ")}  ${p.by}" }
+pub fn words_of(p: codeblood.checks.Problem) -> str { "${p.words.split("\n")[0]}  ${p.by}" }
 /// What is told about a line in the code: the first of what was found there. How a line is written isn't told.
 pub fn first_told(known: Vec<codeblood.checks.Problem>, line: u64) -> Option<codeblood.checks.Problem> {
-    for p in known { if p.line == line && !(p.grave is .Form) { return .Some(p.clone()) } }
+    for p in known { if p.line == line && p.is_told() { return .Some(p.clone()) } }
     .None
 }
-/// The same for all lines of a file, for the page to make room. What was written since then has moved the lines.
+/// The same for all lines of a file, for the page to make room. Where one writes there is none under the line, or the code would jump.
 pub fn State.remarks(s: State, v: View, path: str) -> Vec<codeblood.page.Remark> {
-    if !s.look.inline || v.is_dirty() { return [] }
-    [codeblood.page.Remark { line: p.line, words: words_of(p) } for p in s.problems(v.goal, path) if !(p.grave is .Form)]
+    if !s.look.inline || v.text.is_some() { return [] }
+    [codeblood.page.Remark { line: p.line, words: words_of(p) } for p in s.problems(v.goal, path) if p.is_told()]
 }

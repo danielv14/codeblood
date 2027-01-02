@@ -1,0 +1,65 @@
+/// Asks ESLint and oxlint about a file as it is written now. Both stay for the next question, since ESLint takes seconds to begin.
+namespace codeblood.talk
+
+/// ESLint has no server of its own, so this is one, in the way of the older TypeScript. Each folder with settings has its own
+/// ESLint, which is made anew when they are written. What settings print would else be taken for an answer.
+const ESLINT_SERVER: str = """
+console.log = console.info = console.debug = console.error
+const { createRequire } = require('module'), { statSync, readdirSync } = require('fs')
+const known = {}
+const stamp = dir => readdirSync(dir).filter(n => /^(eslint\\.config\\.|\\.eslint)/.test(n)).map(n => n + statSync(dir + '/' + n).mtimeMs).join()
+async function linter(dir) {
+  const now = stamp(dir)
+  if (known[dir]?.now === now) return known[dir].it
+  const own = createRequire(dir + '/_.js')('eslint')
+  const Linter = own.loadESLint ? await own.loadESLint({ cwd: dir }) : own.ESLint
+  const it = new Linter({ cwd: dir })
+  known[dir] = { now, it }
+  return it
+}
+let last = Promise.resolve()
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const { seq, command, arguments: a } = JSON.parse(l)
+  if (command !== 'lint') return
+  last = last.then(async () => {
+    let body = null
+    try {
+      const it = await linter(a.dir)
+      body = (await it.isPathIgnored(a.file)) ? [] : (await it.lintText(a.text, { filePath: a.file })).map(({ filePath, messages }) => ({ filePath, messages }))
+    } catch (e) { console.error(e) }
+    const all = Buffer.from(JSON.stringify({ type: 'response', request_seq: seq, body }))
+    process.stdout.write('Content-Length: ' + all.length + '\\r\\n\\r\\n')
+    process.stdout.write(all)
+  })
+})
+"""
+
+/// What the linters of the project find in a file. None: it has none that could tell.
+pub fn Servers.lint(mut s: Servers, root: str, path: str, changed: Vec<str>, drafts: Vec<Draft>) -> Option<Vec<codeblood.checks.Problem>> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let out: Option<Vec<codeblood.checks.Problem>> = .None
+    if codeblood.checks.eslint_home(root, path) is .Some(dir) {
+        let i = s.reach_kind(root, path, ESLINT).ok() ?? return .None
+        let text: str = if drafts.find_index({ d => d.path == path }) is .Some(k) { drafts[k].text.clone() } else { std.sys.Fs.read_text("$root/$path") ?? return .None }
+        let raw = s.all[i].request("lint", "{\"dir\":${quoted(if dir.is_empty() { root.clone() } else { "$root/$dir" })},\"file\":${quoted("$root/$path")},\"text\":${quoted(text)}}")
+        s.heed(i, raw.is_some())
+        let .Some(body) = raw else { return .None }
+        out = linted(body, root) ?? .None
+        if out.is_none() { return out }
+    }
+    if codeblood.checks.has_oxlint(root) {
+        let i = s.reach_kind(root, path, OXLINT).ok() ?? return .None
+        let found = s.all[i].look(path, changed, drafts)
+        s.heed(i, found.is_some())
+        let .Some(more) = found else { return .None }
+        let all = out.clone() ?? []
+        all.append_cloned(more)
+        out = .Some(all)
+    }
+    out
+}
+fn linted(body: str, root: str) -> Option<Vec<codeblood.checks.Problem>> fails { std.json.Bad } {
+    let b = std.json.Cursor.new(std.bytes.of_str(body)).field("body")?
+    // Its settings can't be read, or the like. The list of problems says what, once the file is saved.
+    if b.kind()? is .Null { return .None }
+    .Some(codeblood.checks.eslint_in(std.text.from_utf8_lossy(b.raw()?), root))
+}

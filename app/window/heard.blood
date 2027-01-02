@@ -223,7 +223,7 @@ fn State.heard(mut s: State, move n: News) {
         .Heads { root, all, loose } => s.take_heads(root, all, loose)
         .Dropped { root, problem } => s.dropped(root, problem)
         .Switched { root, name, from, how } => s.switched(root, name, from, how)
-        .Hushed { root, name, from } => s.jobs.push(.Switch { root, name, from })
+        .Hushed { root, name, from, lint } => s.jobs.push(if lint { .Switch { root, name, from } } else { .Hush { root, name, from, lint: true } })
         .Since { place, all } => for i in 0..s.views.len() { if s.place(s.views[i].goal) == place && s.views[i].goal.path.is_empty() && !s.views[i].goal.is_part() {
             s.views[i].news = all.clone()
             if s.views[i].since { s.choose(i) }
@@ -277,6 +277,7 @@ fn State.heard(mut s: State, move n: News) {
             for i in 0..s.views.len() { if s.views[i].goal.root == root && !s.views[i].list.is_empty() { s.lay(i) } }
             s.check(root, false)
         }
+        .Faults { root, path, lint, print, all } => s.heard_faults(root, path, lint, print, all)
         .Fixed { root, problem } => {
             s.done("Fixing", root)
             if problem.is_empty() { s.say("Fixed what could be fixed") } else { s.fault(problem) }
@@ -338,6 +339,9 @@ priv fn State.take_text(mut s: State, i: u64, text: Option<str>, exact: bool, go
         return
     }
     let g = s.views[i].goal.clone()
+    // One that is opened anew may be another one since.
+    if first { s.faults.retain({ f => f.root != g.root || f.path != g.path }) }
+    if text is .Some(t) { s.move_faults(i, t.replace("\r\n", "\n").split("\n")) }
     s.views[i].disk = print
     s.views[i].gone = gone
     s.views[i].list = if gone { [] } else { [codeblood.patch.whole(g.path, text)] }
@@ -350,6 +354,7 @@ priv fn State.take_text(mut s: State, i: u64, text: Option<str>, exact: bool, go
         let new = codeblood.edit.Text.of(t, codeblood.edit.tongue_of(g.path))
         if s.views[i].text is .Some(old) { let _ = new.do(.To { place: old.caret, keep: false }) }
         s.views[i].text = .Some(new)
+        if s.faults_due.is_none() { s.faults_due = .Some(s.clock) }
     } } else { s.views[i].text = .None }
     s.lay(i)
     if first { s.go_in(i, g) }

@@ -188,6 +188,10 @@ priv fn draw_block_turns(mut v: ui.View<Msg>, look: Signs, s: State, x: View, fi
     }
 }
 
+/// As strong as its colour is, on the ground of a word that is another one than before, or as what nobody uses.
+@derive(Copy, Eq)
+enum Written { Plain, Clear, Pale }
+
 /// Words of the program between the lines of code.
 fn paint(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, size: f32) {
     let pt = size * s.look.scale()
@@ -196,9 +200,9 @@ fn paint(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, rgb:
 }
 priv fn code_font(s: State) -> ui.Font { ui.Font.sized(s.look.code_size.to_f32(), MONO) }
 /// Letters of the code, so that they stand in the middle of a row.
-fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, other: bool = false) {
+fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, how: Written = .Plain) {
     let h = std.f32.ceil(s.look.code_size.to_f32() * 1.4)
-    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: if other { ui.Color.from_rgb(s.look.theme.clear(rgb), 1.0) } else { s.ink(rgb) }, font: code_font(s) })
+    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: match how { .Plain => s.ink(rgb), .Clear => ui.Color.from_rgb(s.look.theme.clear(rgb), 1.0), .Pale => s.faded(rgb, UNUSED) }, font: code_font(s) })
 }
 
 /// How many letters there are between two bytes of a line.
@@ -311,7 +315,14 @@ priv fn draw_line(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
     } }
     // The words that are others than before stand on a ground of their own.
     let (b, e) = if ln.to > ln.from { (std.num.clamp(ln.from, a, z), std.num.clamp(ln.to, a, z)) } else { (z, z) }
-    for (p, q) in [(a, b), (b, e), (e, z)] { if p < q { write_runs(mut v, s, ln, p, q, at + cols_in(ln, a, p).to_f32() * s.cell, y, p == b && q == e) } }
+    let pale = if ln.new > 0 && !(ln.kind is .Gone) { unused_in(ln, known) } else { [] }
+    let cuts: Vec<u64> = [a, b, e, z]
+    for (p, q) in pale { cuts.append_move([std.num.clamp(p, a, z), std.num.clamp(q, a, z)]) }
+    cuts.sort()
+    for k in 1..cuts.len() {
+        let (p, q) = (cuts[k - 1], cuts[k])
+        if p < q { write_runs(mut v, s, ln, p, q, at + cols_in(ln, a, p).to_f32() * s.cell, y, if p >= b && q <= e { .Clear } else if pale.any({ r => p >= r.0 && q <= r.1 }) { .Pale } else { .Plain }) }
+    }
     if s.seek is .Some(q) { if q.view == x.id && !q.text.is_empty() {
         let now = if q.at < q.hits.len() { q.hits[q.at] } else { Hit { file: codeblood.patch.NONE, line: 0, at: 0 } }
         for h in seek_in(ln.text, q.text, q.how) {
@@ -346,7 +357,7 @@ fn write_plain(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, 
 }
 
 /// Writes bytes `a` to `z` of a line. Every run stands on its column, whatever the letters before it are.
-fn write_runs(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z: u64, at: f32, y: f32, other: bool = false) {
+fn write_runs(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z: u64, at: f32, y: f32, how: Written = .Plain) {
     let raw = std.bytes.of_str(ln.text)
     let (b, col) = (a, 0u64)
     for p in ln.runs {
@@ -365,42 +376,11 @@ fn write_runs(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, a: u64, z
                 while n < stop && raw[n] & 0xc0 == 0x80 { n += 1 }
             }
             let cols = if plain { n - b } else { 1 }
-            if !(p.tone is .Space) { letters(mut v, s, raw[b..n], at + col.to_f32() * s.cell, y, (cols + 1).to_f32() * s.cell + 6.0, tone(p.tone), other) }
+            if !(p.tone is .Space) { letters(mut v, s, raw[b..n], at + col.to_f32() * s.cell, y, (cols + 1).to_f32() * s.cell + 6.0, tone(p.tone), how) }
             col += cols
             b = n
         }
         if b >= z { return }
-    }
-}
-
-priv fn colour_of(g: codeblood.checks.Grave) -> codeblood.look.Hue { match g { .Wrong => GONE, .Careful => AMBER, .Form => FAINT } }
-/// Where in a line a problem is. One right after the last letter, as when something is missing there, is at that letter.
-fn place_of_problem(text: str, p: codeblood.checks.Problem) -> (u64, u64) {
-    let b = unit_to_byte(text, std.num.max(p.col, 1) - 1)
-    if b >= text.len() {
-        let last = text.len() - std.num.min(text.len(), 1)
-        while last > 0 && text.byte(last) >= 0x80 && text.byte(last) < 0xc0 { last -= 1 }
-        return (last, text.len())
-    }
-    (b, if p.end > p.col { unit_to_byte(text, p.end - 1) } else if codeblood.find.name_at(text, b) is .Some((_, n)) { n } else { std.num.min(b + 1, text.len()) })
-}
-/// A line under what a tool found wrong, and its words behind the code, as far as there is room.
-priv fn draw_problems(mut v: ui.View<Msg>, s: State, x: View, ln: codeblood.patch.Line, known: Vec<codeblood.checks.Problem>, a: u64, z: u64, at: f32, y: f32, edge: f32) {
-    let told = false
-    // What was written since then has moved the lines.
-    if x.is_dirty() { return }
-    for p in known {
-        if p.line != ln.new || p.grave is .Form { continue }
-        let (b, e) = place_of_problem(ln.text, p)
-        if z < ln.text.len() && b >= z || e <= a && a > 0 { continue }
-        let (l, r) = (cols_in(ln, a, std.num.clamp(b, a, z)), cols_in(ln, a, std.num.clamp(e, a, z)))
-        box(mut v, at + l.to_f32() * s.cell, y + s.row() - 3.0, std.num.max(r - std.num.min(l, r), 1).to_f32() * s.cell, 1.5, s.ink(colour_of(p.grave), 0.9))
-        if s.look.inline && !told && z == ln.text.len() {
-            told = true
-            if !codeblood.page.stand_behind(ln.cols, codeblood.patch.width(words_of(p)), s.columns(x).cols) { continue }
-            let from = at + (cols_in(ln, a, z) + 3).to_f32() * s.cell
-            if edge - from > s.z(90.0) { paint(mut v, s, words_of(p), from, y, edge - from - RULER - 6.0, colour_of(p.grave), 12.0) }
-        }
     }
 }
 
@@ -491,6 +471,7 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>) {
     // In a file by itself it also tells where else the same stands, unless the map beside it has room for all of that.
     let told = if s.map_of(x) is .Some(m) { m.has_all(x) } else { false }
     let last: f32 = -9.0
+    mark_strip(mut v, s, x, left)
     if !told { for p in same {
         let y = std.f32.floor(s.strip_y(x, p.row))
         if y < last + 3.0 { continue }

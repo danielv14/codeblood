@@ -207,6 +207,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.leave_tip()
         }
         .Rested => s.rest_done()
+        .SeekFaults => s.ask_faults()
         .TipHold => s.hold_tip()
         .TipLeave => s.leave_tip()
         .TipPress => s.type_into(mut c)
@@ -256,6 +257,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Comment => s.comment_out()
         .Define => s.ask_places(true)
+        .NextFault(ahead) => s.next_fault(ahead)
         .Refer => s.ask_places(false)
         .RefsAt(d) => s.next_ref(d)
         .RefsFile(d) => s.next_ref_file(d)

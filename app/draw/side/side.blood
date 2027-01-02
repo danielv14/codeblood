@@ -398,7 +398,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             let on = if here is .Some(i) { s.views[i].goal.path == p.path && p.line > 0 && s.went_path == p.path && s.went_line == p.line } else { false }
             v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: deep(s, 1), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
                 v.on_click(.OpenNow { path: p.path.clone(), line: p.line, col: p.col })
-                sign(mut v, look, s, "g", match p.grave { .Wrong => .Alert, .Careful => .Warning, .Form => .Letters }, 14.0, 12.0, match p.grave { .Wrong => GONE, .Careful => AMBER, .Form => FAINT })
+                sign(mut v, look, s, "g", match p.grave { .Wrong => .Alert, .Careful => .Warning, .Form | .Hint => .Letters }, 14.0, 12.0, match p.grave { .Wrong => GONE, .Careful => AMBER, .Form | .Hint => FAINT })
                 let told = s.problem_rows(n)
                 v.col("w", ui.Box {}) { v => for l in 0..told.len() { v.row_ix(l, ui.Box { h: px(s.z(LINE_MORE)), align: .Center }) { v => line(mut v, "l", told[l], .Fill, type_of(s, 12.0, REGULAR, DIM)) } } }
                 if !(p.grave is .Form) { word(mut v, "l", "line ${p.line}", type_of(s, 12.0, REGULAR, FAINT)) }

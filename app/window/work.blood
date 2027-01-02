@@ -29,9 +29,9 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             if fetch { let _ = codeblood.repo.fetch(root) }
             .Some(.Heads { root: root.clone(), all: codeblood.repo.heads(root), loose: codeblood.repo.loose(root) })
         }
-        .Hush { root, name, from } => {
+        .Hush { root, name, from, lint } => {
             servers.leave(root)
-            .Some(.Hushed { root: root.clone(), name: name.clone(), from: from.clone() })
+            .Some(.Hushed { root: root.clone(), name: name.clone(), from: from.clone(), lint })
         }
         .DropTree { home, root } => .Some(.Dropped { root: root.clone(), problem: codeblood.repo.drop_tree(home, root) })
         .Switch { root, name, from } => .Some(.Switched { root: root.clone(), name: name.clone(), from: from.clone(), how: codeblood.repo.switch_to(root, name, from) })
@@ -74,6 +74,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             }
             .Some(.About { word: word.clone(), about: tip_parts(words), lacks })
         }
+        .Faults { root, path, lint, print, changed, drafts } => .Some(.Faults { root: root.clone(), path: path.clone(), lint, print, all: if lint { servers.lint(root, path, changed, drafts) } else { servers.faults(root, path, changed, drafts).ok() } })
         .Grep { root, at, text, how } => .Some(.Grep { root: root.clone(), text: text.clone(), all: codeblood.find.lines_with(root, at, text, how.capitals, how.whole) })
         .Standing { root, turns } => .Some(.Standing { root: root.clone(), turns, now: codeblood.repo.standing(root) })
         .Stage { root, paths, on } => {

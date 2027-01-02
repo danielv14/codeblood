@@ -75,7 +75,7 @@ priv fn State.anchor_of(s: State, i: u64) -> Option<codeblood.page.Anchor> { s.v
 fn State.lay(mut s: State, i: u64) { s.lay_at(i, s.anchor_of(i)) }
 fn State.gauge(s: State, i: u64) -> Gauge {
     let v = s.views[i]
-    Gauge { split: s.is_split(v), cols: s.columns(v).cols, row: s.row(), draft: s.draft_rows(v), inline: s.look.inline && !v.is_dirty() }
+    Gauge { split: s.is_split(v), cols: s.columns(v).cols, row: s.row(), draft: s.draft_rows(v), inline: s.look.inline && v.text.is_none() }
 }
 fn State.lay_at(mut s: State, i: u64, anchor: Option<codeblood.page.Anchor>) {
     let row = s.row()

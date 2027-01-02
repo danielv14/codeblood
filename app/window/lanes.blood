@@ -4,7 +4,7 @@ namespace codeblood
 /// Which thread does it. What one looks at right now goes before the rest, and nothing waits for the network or for a language
 /// server that starts. What goes to the disk goes there in order, and is done also when the window is closed.
 @derive(Copy, Eq, Show)
-pub enum Lane { Front, Disk, Back, Checks, Words, Net, Pull, Hub, Pictures, Web }
+pub enum Lane { Front, Disk, Back, Checks, Words, Lint, Net, Pull, Hub, Pictures, Web }
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
@@ -17,7 +17,9 @@ pub fn Job.lane(j: Job) -> Lane {
         .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Switch { .. } | .DropTree { .. } => .Disk
         .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
         .Places { served, .. } => if served { .Words } else { .Front }
-        .About { .. } | .Hush { .. } => .Words
+        .About { .. } => .Words
+        // A linter takes its time, and one who writes waits for what the language server says.
+        .Faults { lint, .. } | .Hush { lint, .. } => if lint { .Lint } else { .Words }
         .Check { .. } | .Fix { .. } => .Checks
         // What is said on GitHub doesn't wait for a fetch.
         .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
@@ -50,12 +52,13 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
         .SaveDesk(_) => next is .SaveDesk(_)
         .SaveSize(_) => next is .SaveSize(_)
         .SaveLook(_) => next is .SaveLook(_)
+        .Faults { root, path, .. } => if next is .Faults { root: r, path: p, .. } { r == root && p == path } else { false }
         .Check { root, .. } => if next is .Check { root: r, .. } { r == root } else { false }
         _ => false
     }
 }
 
-priv const LANES: [Lane; 10] = [.Front, .Disk, .Back, .Checks, .Words, .Net, .Pull, .Hub, .Pictures, .Web]
+priv const LANES: [Lane; 11] = [.Front, .Disk, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web]
 priv fn place_in(l: Lane) -> u64 { LANES.find_index({ x => x == l }) ?? 0 }
 
 pub struct Post {

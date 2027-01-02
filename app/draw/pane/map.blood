@@ -20,6 +20,7 @@ fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>) {
             let y = n.to_f32() * m.row - m.roll
             if y >= 0.0 && y + m.row <= m.h { draw_strokes(mut v, s, x.list[r.file].lines[l], left, y, all, m) }
         }
+        mark_map(mut v, s, x, m)
         for p in same {
             let y = p.row.to_f32() * m.row - m.roll
             if y < 0.0 || y + m.row > m.h { continue }

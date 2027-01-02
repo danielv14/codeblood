@@ -232,6 +232,9 @@ pub struct State {
     /// Those that have the words of the hub in them.
     pub branches_in: Vec<u64> = []
     pub checked: Vec<Checked> = []
+    /// Of the files that were opened by themselves. `faults_due`: when to ask again, after somebody wrote.
+    pub faults: Vec<Faults> = []
+    pub faults_due: Option<u64> = .None
     /// The branches that `heads_of` can be switched to, and how many files there aren't committed.
     pub heads: Vec<codeblood.repo.Head> = []
     pub heads_of: str = ""

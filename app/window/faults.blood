@@ -1,0 +1,126 @@
+/// What TypeScript and the linters find wrong in the files in sight, as they are written and before they are saved. `check.blood` has what the tools
+/// of the project say of all that is changed, once it is on the disk.
+namespace codeblood
+
+/// Of one file. `sign`: of all that was looked at when it was asked last. `print`: of its text then.
+/// `all`: what TypeScript found, and `lint` the linters, each None until the first answer. `again`: the beat to ask at once more when nobody could tell.
+pub struct Faults { pub root: str, pub path: str, pub sign: u64, pub print: u64, pub all: Option<Vec<codeblood.checks.Problem>> = .None, pub lint: Option<Vec<codeblood.checks.Problem>> = .None, pub again: u64 = 0 }
+
+/// One who writes is let alone for so long, since half a word is always wrong. And the server is free for other questions.
+const FAULTS_NS: u64 = 350_000_000
+/// So many beats after nobody could tell, as when the packages are missing.
+const FAULTS_AGAIN: u64 = 30
+
+/// Asks about each file in sight that is another than last time, or that stands among others than then.
+fn State.ask_faults(mut s: State) {
+    s.faults_due = .None
+    for (p, _) in s.layout.areas(s.stage()) {
+        let i = s.view_at(p.shown() ?? continue) ?? continue
+        let g = s.views[i].goal.clone()
+        if g.path.is_empty() || !g.at().is_empty() || g.shown || s.views[i].text.is_none() || !codeblood.talk.finds_faults(g.path) || !s.runs_tools(g.root) { continue }
+        let drafts = s.drafts_in(g.root)
+        let print = s.views[i].disk
+        let all = ""
+        for d in drafts {
+            let n = print_of(d.text)
+            if d.path == g.path { print = n }
+            all.push("${d.path} $n ")
+        }
+        for v in s.views { if v.goal.root == g.root && v.goal.base is .Branch | .Uncommitted { if v.review is .Some(r) { all.push("${r.sign} ") } } }
+        let sign = print_of("$print $all")
+        let k = s.faults.find_index({ f => f.root == g.root && f.path == g.path }) ?? {
+            s.faults.push(Faults { root: g.root.clone(), path: g.path.clone(), sign: 0, print: 0 })
+            s.faults.len() - 1
+        }
+        let other = s.faults[k].sign != sign
+        if !other && (s.faults[k].again == 0 || s.beats < s.faults[k].again) { continue }
+        s.faults[k].sign = sign
+        s.faults[k].print = print
+        s.faults[k].again = 0
+        if other { s.jobs.push(.Faults { root: g.root.clone(), path: g.path.clone(), lint: true, print, changed: s.changed_in(g.root), drafts: drafts.clone() }) }
+        s.jobs.push(.Faults { root: g.root.clone(), path: g.path.clone(), lint: false, print, changed: s.changed_in(g.root), drafts })
+    }
+}
+fn State.heard_faults(mut s: State, root: str, path: str, lint: bool, print: u64, all: Option<Vec<codeblood.checks.Problem>>) {
+    let k = s.faults.find_index({ f => f.root == root && f.path == path }) ?? return
+    let .Some(found) = all else {
+        if !lint { s.faults[k].again = s.beats + FAULTS_AGAIN }
+        return
+    }
+    // Of a text that is gone by now. It is asked about the new one when nobody writes.
+    if s.faults[k].print != print || s.views.any({ v => v.goal.root == root && v.goal.path == path && v.text.is_some() && v.print() != print }) { return }
+    if lint { s.faults[k].lint = .Some(found.clone()) } else { s.faults[k].all = .Some(found.clone()) }
+    for i in 0..s.views.len() { if s.views[i].goal.root == root && s.views[i].goal.path == path && !s.views[i].list.is_empty() { s.lay(i) } }
+}
+/// Of the text as it is here now.
+priv fn View.print(v: View) -> u64 { if v.is_dirty() { if v.text is .Some(t) { print_of(t.text()) } else { v.disk } } else { v.disk } }
+
+/// What is known of a file that is open by itself. What nobody could tell yet is taken from `old`, which is about the disk.
+fn State.faults_of(s: State, root: str, path: str, old: Vec<codeblood.checks.Problem>) -> Vec<codeblood.checks.Problem> {
+    let k = s.faults.find_index({ f => f.root == root && f.path == path }) ?? return old.clone()
+    let f = s.faults[k]
+    let out = f.all.clone() ?? [p.clone() for p in old if p.is_typed()]
+    // That a line can't be read TypeScript says as well.
+    if f.lint is .Some(all) { out.append_move([p.clone() for p in all if f.all.is_none() || !p.words.starts_with("Parsing error")]) }
+    out.append_move([p.clone() for p in old if !p.is_typed() && (f.lint.is_none() || p.grave is .Form)])
+    out
+}
+/// The lines of a view are others from now on: `rows`. What was found stays at its words until there is an answer about the new ones.
+fn State.move_faults(mut s: State, i: u64, rows: Vec<str>) {
+    let v = s.views[i]
+    if v.list.len() != 1 { return }
+    let k = s.faults.find_index({ f => f.root == v.goal.root && f.path == v.goal.path }) ?? return
+    if (s.faults[k].all ?? []).is_empty() && (s.faults[k].lint ?? []).is_empty() { return }
+    let was = v.list[0].lines
+    // A page has no line after the last break.
+    let now = rows[..if rows[rows.len() - 1].is_empty() { rows.len() - 1 } else { rows.len() }]
+    let (top, tail) = (0u64, 0u64)
+    while top < was.len() && top < now.len() && was[top].text == now[top] { top += 1 }
+    while top + tail < was.len() && top + tail < now.len() && was[was.len() - 1 - tail].text == now[now.len() - 1 - tail] { tail += 1 }
+    for lint in [false, true] {
+        let all = (if lint { s.faults[k].lint.clone() } else { s.faults[k].all.clone() }) ?? continue
+        let out: Vec<codeblood.checks.Problem> = []
+        for p in all { if p.line <= top { out.push(p.clone()) } else if p.line > was.len() - tail { out.push(codeblood.checks.Problem { line: p.line + now.len() - was.len(), ..p.clone() }) } else if was.len() == now.len() { if in_line(p, was[p.line - 1].text, now[p.line - 1]) is .Some(x) { out.push(x) } } }
+        if lint { s.faults[k].lint = .Some(out) } else { s.faults[k].all = .Some(out) }
+    }
+}
+/// The same in a line that is written in, unless that is done in the very words that it is about.
+fn in_line(p: codeblood.checks.Problem, was: str, now: str) -> Option<codeblood.checks.Problem> {
+    let (b, e) = place_of_problem(was, p)
+    let (top, tail) = (0u64, 0u64)
+    while top < was.len() && top < now.len() && was.byte(top) == now.byte(top) { top += 1 }
+    if e <= top { return .Some(p.clone()) }
+    while top + tail < was.len() && top + tail < now.len() && was.byte(was.len() - 1 - tail) == now.byte(now.len() - 1 - tail) { tail += 1 }
+    if b < was.len() - tail { return .None }
+    let at = now.len() + b - was.len()
+    let col = byte_to_unit(now, at) + 1
+    .Some(codeblood.checks.Problem { col, end: if p.end > p.col { col + p.end - p.col } else { 0 }, ..p.clone() })
+}
+
+/// Goes to the next error or warning of the file in front, and begins anew after the last. Where it has none, to the first in the worktree.
+fn State.next_fault(mut s: State, ahead: bool) {
+    let at: (str, u64, u64) = ("", 0, 0)
+    let all: Vec<codeblood.checks.Problem> = []
+    if s.here() is .Some(i) {
+        let v = s.views[i]
+        if v.text is .Some(t) {
+            at = (v.goal.path.clone(), t.caret.line + 1, byte_to_unit(t.lines[t.caret.line], t.caret.at) + 1)
+            all = [p.clone() for p in s.problems(v.goal, v.goal.path) if p.is_told()]
+        }
+    }
+    if all.is_empty() { if s.report(s.root()) is .Some(c) { if c.report is .Some(r) { all = [p.clone() for p in r.problems if p.is_told()] } } }
+    let p = next_to(all, at, ahead) ?? {
+        s.say("No errors or warnings")
+        return
+    }
+    let g = if s.here() is .Some(i) { if s.views[i].goal.path == p.path { s.views[i].goal.clone() } else { Goal { root: s.root(), path: p.path.clone() } } } else { Goal { root: s.root(), path: p.path.clone() } }
+    s.go(Goal { line: p.line, col: p.col, ..g }, false, .None)
+}
+/// `at`: a file, a line and a column. What is in another file comes from its beginning, or from its end.
+fn next_to(all: Vec<codeblood.checks.Problem>, at: (str, u64, u64), ahead: bool) -> Option<codeblood.checks.Problem> {
+    let some = all.clone()
+    some.sort_by { a, b => if a.path != b.path { std.Ord.cmp(a.path, b.path) } else { std.Ord.cmp((a.line, a.col), (b.line, b.col)) } }
+    if !ahead { some.reverse() }
+    for p in some { if p.path == at.0 && (if ahead { (p.line, p.col) > (at.1, at.2) } else { (p.line, p.col) < (at.1, at.2) }) { return .Some(p.clone()) } }
+    some.get_cloned(0)
+}

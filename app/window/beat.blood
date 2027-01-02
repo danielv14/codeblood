@@ -66,6 +66,8 @@ fn State.beat(mut s: State) {
         s.asked_at = s.beats
         s.asked_for = move shown
     }
+    // While somebody writes, that has a time of its own.
+    if s.faults_due.is_none() { s.ask_faults() }
     // Some shells don't tell when they are ready.
     s.write_command(s.beats > s.writes_at + 3)
     if s.beats % 10 == 0 { s.look_around() }

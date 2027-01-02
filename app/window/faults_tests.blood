@@ -1,0 +1,125 @@
+namespace codeblood
+
+/// Finds fault with each `'true'`, in the way of TypeScript.
+const STRICT: str = """
+const texts = {}
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l), a = q.arguments
+  if (q.command === 'open') texts[a.file] = a.fileContent
+  if (!q.command.endsWith('DiagnosticsSync')) return
+  const all = []
+  if (q.command[2] === 'm') texts[a.file].split('\\n').forEach((t, i) => { const at = t.indexOf("'true'"); if (at >= 0) all.push({ start: { line: i + 1, offset: at + 1 }, end: { line: i + 1, offset: at + 7 }, text: 'Not a boolean', code: 2322, category: 'error' }) })
+  const body = JSON.stringify({ type: 'response', request_seq: q.seq, body: all })
+  process.stdout.write('Content-Length: ' + body.length + '\\r\\n\\r\\n' + body)
+})
+"""
+priv fn Rig.found(r: Rig) -> Vec<(u64, u64, u64)> { [(p.line, p.col, p.end) for p in r.s.problems(r.front().goal, r.front().goal.path)] }
+
+test "a wrong type shows while one writes, follows its words, and goes when it is put right" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-faults")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        project(top)
+        sh("$top/fix", "mkdir -p node_modules/typescript/lib && echo node_modules > .gitignore")
+        std.sys.write_text("$top/fix/node_modules/typescript/lib/tsserver.js", STRICT)?
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts"])
+        r.tell(.SeekFaults)
+        r.settle()
+        assert r.found().is_empty()
+
+        r.type_("const f = (): boolean => 'true' // ")
+        assert r.front().is_dirty() && r.s.faults_due.is_some()
+        r.tell(.SeekFaults)
+        r.settle()
+        assert r.found() == [(1, 26, 32)]
+        assert r.s.wrong_at(r.front().goal, Word { path: "src/c.ts", line: 1, col: 27, name: "true" }).contains("Not a boolean")
+
+        // It goes with its words before there is an answer.
+        r.hit(.Home)
+        r.type_("export ")
+        assert r.found() == [(1, 33, 39)]
+        r.hit(.Home)
+        r.hit(.Enter)
+        r.tell(.SeekFaults)
+        r.settle()
+        assert r.found() == [(2, 33, 39)]
+
+        // The list of all problems has it, and one comes to it from there or with a key.
+        assert r.s.trouble() == 1
+        r.tell(.NextFault(true))
+        r.settle()
+        assert (if r.front().text is .Some(t) { (t.caret.line, t.caret.at) } else { (0u64, 0u64) }) == (1, 32)
+
+        // What was written is saved, and is still told.
+        r.tell(.Write)
+        r.settle()
+        r.tell(.SeekFaults)
+        r.settle()
+        assert !r.front().is_dirty() && r.found() == [(2, 33, 39)]
+
+        // An agent puts it right.
+        std.sys.write_text("$top/fix/src/c.ts", "const f = (): boolean => true\n")?
+        let _ = r.asks()
+        r.tell(.SeekFaults)
+        r.settle()
+        assert r.found().is_empty()
+    }
+}
+
+priv fn asked_types(s: State) -> u64 { [1u64 for j in s.jobs if (if j is .Faults { lint, .. } { !lint } else { false })].len() }
+test "a file is asked about once for each text, and not where nothing of the project may run" {
+    let s = two_tabs()
+    let g = Goal { root: "/r", path: "b.ts" }
+    s.ask_faults()
+    let asked = asked_types(s)
+    assert asked == 1
+    s.ask_faults()
+    assert asked_types(s) == 1
+    let print = s.faults[0].print
+    hear(mut s, .Heard(.Faults { root: "/r", path: "b.ts", lint: false, print: print + 1, all: .Some([codeblood.checks.Problem { path: "b.ts", ..problem(1, "Old") }]) }))
+    assert s.problems(g, "b.ts").is_empty()
+    hear(mut s, .Heard(.Faults { root: "/r", path: "b.ts", lint: false, print, all: .None }))
+    s.beats += FAULTS_AGAIN
+    s.ask_faults()
+    assert asked_types(s) == 2
+
+    // TypeScript is heard here rather than in the list of all files, which the other tools are still taken from.
+    s.checked = [Checked { root: "/r", sign: 1, busy: false, report: .Some(codeblood.checks.Report { problems: [codeblood.checks.Problem { path: "b.ts", by: "TS1", ..problem(1, "Old") }, codeblood.checks.Problem { path: "b.ts", by: "no-var", ..problem(2, "Rule") }] }) }]
+    assert s.problems(g, "b.ts").len() == 2
+    hear(mut s, .Heard(.Faults { root: "/r", path: "b.ts", lint: false, print, all: .Some([]) }))
+    assert [p.words.clone() for p in s.problems(g, "b.ts")] == ["Rule"]
+
+    // What the linters say as it is here goes before that, and a line that can't be read is told once.
+    let lints: Vec<codeblood.checks.Problem> = [codeblood.checks.Problem { path: "b.ts", by: "eqeqeq", ..problem(3, "Equal") }, codeblood.checks.Problem { path: "b.ts", by: "ESLint", ..problem(3, "Parsing error: x") }]
+    hear(mut s, .Heard(.Faults { root: "/r", path: "b.ts", lint: true, print, all: .Some(lints) }))
+    assert [p.words.clone() for p in s.problems(g, "b.ts")] == ["Equal"] && s.trouble() == 1
+
+    let other = two_tabs()
+    other.switching = "/r"
+    other.ask_faults()
+    assert !other.jobs.any({ j => j is .Faults { .. } })
+}
+
+priv fn moved(now: str) -> Option<(u64, u64)> { if in_line(codeblood.checks.Problem { col: 5, end: 8, ..problem(1, "No") }, "let abc = 1", now) is .Some(x) { .Some((x.col, x.end)) } else { .None } }
+test "in its line a fault moves with what is written before it, and goes when its words change" {
+    assert moved("let abc = 12") == .Some((5, 8))
+    assert moved("  let abc = 1") == .Some((7, 10))
+    assert moved("let abxc = 1").is_none()
+}
+
+test "the next fault is the one after the caret, and after the last the first" {
+    let all: Vec<codeblood.checks.Problem> = [codeblood.checks.Problem { col: 9, ..problem(4, "c") }, problem(2, "a"), codeblood.checks.Problem { col: 3, ..problem(4, "b") }]
+    let to = [(1u64, 1u64, true, "a"), (4, 3, true, "c"), (4, 9, true, "a"), (4, 9, false, "b"), (2, 1, false, "c")]
+    for (line, col, ahead, words) in to { assert (if next_to(all, ("a.ts", line, col), ahead) is .Some(p) { p.words.clone() } else { "" }) == words }
+    assert (if next_to(all, ("z.ts", 9, 9), true) is .Some(p) { p.words.clone() } else { "" }) == "a"
+    assert next_to([], ("a.ts", 1, 1), true).is_none()
+}
+
+test "behind a line are the words of its first error, though a warning stands before it" {
+    let all: Vec<codeblood.checks.Problem> = [codeblood.checks.Problem { grave: .Careful, ..problem(4, "a") }, problem(4, "b"), problem(4, "c"), codeblood.checks.Problem { grave: .Careful, ..problem(6, "d") }, codeblood.checks.Problem { grave: .Hint, ..problem(7, "e") }]
+    assert told_at(all, 4) is .Some(k) && k == 1
+    assert told_at(all, 6) is .Some(k) && k == 3
+    assert told_at(all, 7).is_none()
+}

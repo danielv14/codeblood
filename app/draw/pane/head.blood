@@ -66,6 +66,11 @@ priv fn draw_place_in(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
         all.push(Tool { key: "version", label: match x.goal.base { .Commit(id) => "As it was in ${codeblood.repo.brief(id)}", .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "As it is in #$n" } else { "As it is on ${name.replace("origin/", "")}" }, _ => "" }, how: Look_ { rgb: AMBER }, rank: 1 })
         all.push(Tool { key: "now", label: "Open your copy", what: .Some(.File), msg: .OpenNow { path: path.clone(), line: 0, col: 0 }, tip: "Opens the file as it is in this worktree now", rank: 4 })
     }
+    let bad = if shown { [] } else { s.problems(x.goal, path) }
+    for (k, grave, what, name, rgb) in [("wrong", codeblood.checks.Grave.Wrong, Sign.Alert, "error", GONE), ("careful", codeblood.checks.Grave.Careful, Sign.Warning, "warning", AMBER)] {
+        let n = [1u64 for p in bad if p.grave == grave].len()
+        if n > 0 { all.push(Tool { key: k.clone(), label: count(n, name), what: .Some(what), msg: .NextFault(true), how: Look_ { rgb, quiet: true }, tip: "Go to the next one", keys: "F8", rank: 7 }) }
+    }
     if x.torn { all.push(Tool { key: "torn", label: "Changed on the disk too", how: Look_ { rgb: AMBER }, rank: 2 }) }
     if x.is_dirty() { all.push(Tool { key: "save", label: "Save", msg: .Write, how: Look_ { main: true }, rank: 9 }) }
     let changed = s.changed_here(x)

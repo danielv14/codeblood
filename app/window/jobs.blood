@@ -19,8 +19,8 @@ pub enum Job {
     Heads { root: str, fetch: bool }
     Switch { root: str, name: str, from: str }
     DropTree { home: str, root: str }
-    /// Ends the language servers of a worktree, before a branch of others comes there.
-    Hush { root: str, name: str, from: str }
+    /// Ends the language servers of a worktree, before a branch of others comes there. `lint`: those of the linters, which another thread has.
+    Hush { root: str, name: str, from: str, lint: bool = false }
     /// A page of the open ones, or of the closed: the first, or the one that `after` stands for.
     Pulls { root: str, after: str, closed: bool = false }
     Issues { root: str, after: str, closed: bool = false }
@@ -75,6 +75,8 @@ pub enum Job {
     /// `rest`: the tools that are left out. `asked`: by somebody, and not only because something changed.
     Check { root: str, paths: Vec<str>, sign: u64, rest: Vec<str>, asked: bool }
     Fix { root: str, paths: Vec<str> }
+    /// What is wrong in a file as it is here. `print`: of its text. `lint`: by the linters, and not by TypeScript.
+    Faults { root: str, path: str, lint: bool, print: u64, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
     Browse(str)
     Update
     /// Which versions there are. `asked`: by the reader, who wants an answer whatever it is.
@@ -100,7 +102,7 @@ pub enum News {
     Heads { root: str, all: Vec<codeblood.repo.Head>, loose: u64 }
     Switched { root: str, name: str, from: str, how: codeblood.repo.Switched }
     /// Nothing of the project runs there any more, so that branch can come.
-    Hushed { root: str, name: str, from: str }
+    Hushed { root: str, name: str, from: str, lint: bool }
     Pulls { root: str, after: str, page: codeblood.github.Listed<codeblood.github.Pull>, closed: bool = false }
     Issues { root: str, after: str, page: codeblood.github.Listed<codeblood.github.Issue>, closed: bool = false }
     Runs { root: str, page: u64, all: codeblood.github.Runs }
@@ -140,6 +142,8 @@ pub enum News {
     Written { view: u64, print: u64, problem: str }
     Checked { root: str, sign: u64, report: codeblood.checks.Report }
     Fixed { root: str, problem: str }
+    /// None: nobody could tell.
+    Faults { root: str, path: str, lint: bool, print: u64, all: Option<Vec<codeblood.checks.Problem>> }
     Updated { done: bool, words: str }
     Latest { all: Vec<codeblood.updates.Release>, problem: str, asked: bool }
     Entered { goal: Option<Goal>, problem: str }
@@ -161,7 +165,7 @@ pub fn News.whose(n: News) -> Whose {
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } => .Any
         .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Since { .. } => .Any
-        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
+        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }
 /// Whether an answer is still about what the window shows.

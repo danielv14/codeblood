@@ -71,6 +71,8 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     if std.os.macos() { v.key(.Char { ch: 'g' }, ui.Mods { ctrl: true }, .ToNumber) }
     v.key(.F { n: 12 }, ui.Mods {}, .Define)
     v.key(.F { n: 12 }, ui.Mods { shift: true }, .Refer)
+    v.key(.F { n: 8 }, ui.Mods {}, .NextFault(true))
+    v.key(.F { n: 8 }, ui.Mods { shift: true }, .NextFault(false))
     v.key(.F { n: 4 }, ui.Mods {}, .RefsAt(1))
     v.key(.F { n: 4 }, ui.Mods { shift: true }, .RefsAt(-1))
 }
@@ -165,7 +167,7 @@ fn State.tab_sign(s: State, id: u64) -> Sign {
 }
 priv fn draw_tab(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, k: u64, w: f32, on: bool, front: bool) {
     let title = s.tab_title(id)
-    let (stays, dirty) = if s.view_at(id) is .Some(i) { (s.stays(s.views[i]), s.views[i].is_dirty()) } else { (true, false) }
+    let (stays, dirty, wrong) = if s.view_at(id) is .Some(i) { (s.stays(s.views[i]), s.views[i].is_dirty(), !s.views[i].goal.path.is_empty() && s.problems(s.views[i].goal, s.views[i].goal.path).any({ p => p.grave is .Wrong })) } else { (true, false, false) }
     let (wide_, h) = (w - s.z(TAB_GAP), s.z(28.0))
     v.stack_ix(k, ui.Box { w: px(wide_), h: px(h), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if !on && v.hover_within(v.scope_id().index(k)) { s.veil(ROW_OVER) } else { clear() }) }) }) { v =>
         // Of the tabs that are shown the one with the keyboard has the colour.
@@ -189,7 +191,7 @@ priv fn draw_tab(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, k: u64, w:
         if !held { hinted(mut v, s, title) }
         v.row("in", ui.Box { h: .Fill, gap: s.z(4.0), align: .Center, pad: ui.Insets { left: s.z(INSET - 2.0), top: 0.0, right: s.z(INSET - 4.0), bottom: 0.0 }, style: v.style(ui.Style { blocks_input: false }) }) { v =>
             // One that the next takes the place of is fainter and leans, until it is kept.
-            let rgb = if !on || !front { DIM } else if stays { TEXT } else { SOFT }
+            let rgb: codeblood.look.Hue = if wrong { GONE } else if !on || !front { DIM } else if stays { TEXT } else { SOFT }
             let face = if on { MEDIUM } else { REGULAR }
             sign(mut v, look, s, "what", s.tab_sign(id), 16.0, 13.0, s.tint(s.tab_sign(id), if on { DIM } else { FAINT }))
             line(mut v, "t", title, .Fill, type_of(s, 13.0, if stays { face } else { leaning(face) }, rgb))

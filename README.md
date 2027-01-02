@@ -38,7 +38,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **GitHub:** read, review and answer pull requests and issues, open or closed, with nothing checked out. See what GitHub Actions runs and has run, and for what failed its steps and the end of its log. All of it is listed in the panel to the left, and the one you choose is beside it. The files of a pull request stand as a tree beside its changes, and "Files" hides them.
 - **Files:** all of the project, where the other button of the pointer, or the buttons over the list, make new files and folders, rename them, and move them to the Trash. Write `a/b.ts` to make the folder too.
 - **Code:** definitions and references, search, and editing with many carets. Rest the pointer on a name to see its type, where it is imported from and what is written about it.
-- **Problems:** the project's own type check, ESLint and Prettier, run on what changed.
+- **Problems:** type errors under the code as you write, and the project's own type check, ESLint and Prettier, run on what changed.
 - **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.
 
@@ -67,6 +67,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `S` | Old and new side by side |
 | `C` | Note on the line under the pointer |
 | `←` / `→` | Roll long lines sideways in a review, as two fingers or `⇧` and the wheel do everywhere |
+| `F8` / `⇧F8` | The next error or warning / the one before |
 | `F12` / `⇧F12` | Definition / references. `F4` goes through them |
 | `⌘Enter` | Open the panel for commits, and commit in it. Or finish the review of a pull request |
 | `⇧⌘Enter` | Commit and push, in that panel |

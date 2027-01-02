@@ -228,6 +228,8 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, if s.look.smart { "Order files by name" } else { "Order files for reading" }, "", .ToggleOrder)
         act(mut out, "Go to definition", "F12", .Define)
         act(mut out, "Find all references", "⇧F12", .Refer)
+        act(mut out, "Go to the next error", "F8", .NextFault(true))
+        act(mut out, "Go to the error before", "⇧F8", .NextFault(false))
         act(mut out, "Show type and documentation", "", .Tell)
         act(mut out, "Copy notes for Claude", key("⇧C"), .CopyNotes)
         act(mut out, "Split right", key("\\"), .Split(.Right))

@@ -1,0 +1,63 @@
+/// Asks a language server what is wrong in a file as it is written now. Only TypeScript is asked: of the others, not all answer that.
+namespace codeblood.talk
+
+/// Whether `faults` knows anything of files like this one.
+pub fn finds_faults(path: str) -> bool { kind_of(path) == "typescript" }
+
+/// What is wrong in the file `path`, or else why nobody can tell, which is "" for a server that didn't answer.
+pub fn Servers.faults(mut s: Servers, root: str, path: str, changed: Vec<str>, drafts: Vec<Draft>) -> Result<Vec<codeblood.checks.Problem>, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = match s.reach(root, path) {
+        .Ok(i) => i
+        .Err(lacks) => return .Err(lacks.clone())
+    }
+    let found = s.all[i].look(path, changed, drafts)
+    s.heed(i, found.is_some())
+    if found is .Some(all) { .Ok(all.clone()) } else { .Err("") }
+}
+fn Server.look(mut x: Server, path: str, changed: Vec<str>, drafts: Vec<Draft>) -> Option<Vec<codeblood.checks.Problem>> needs { std.sys.Fs, std.sys.Clock } {
+    x.refresh(path, changed, drafts)
+    if x.way is .Lsp {
+        let raw = x.request("textDocument/diagnostic", "{\"textDocument\":{\"uri\":${quoted(uri_of("${x.root}/$path"))}}}") ?? return .None
+        return .Some((try faults_in(raw, path)).ok() ?? [])
+    }
+    let out: Vec<codeblood.checks.Problem> = []
+    for name in ["syntacticDiagnosticsSync", "semanticDiagnosticsSync", "suggestionDiagnosticsSync"] {
+        let raw = x.request(name, "{\"file\":${quoted("${x.root}/$path")}}") ?? return .None
+        out.append_move((try faults_in_old(raw, path)).ok() ?? [])
+    }
+    .Some(out)
+}
+
+fn faults_in(body: str, path: str) -> Vec<codeblood.checks.Problem> fails { std.json.Bad } {
+    let out: Vec<codeblood.checks.Problem> = []
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return out
+    if !(r.kind()? is .Object) { return out }
+    let all = r.opt_field("items")? ?? return out
+    while all.next_elem()? is .Some(x) {
+        let grave: codeblood.checks.Grave = match x.opt_u64("severity")? ?? 1 { 1 => .Wrong, 2 => .Careful, _ => .Hint }
+        let unused = false
+        let tags = x.opt_field("tags")? ?? x
+        if tags.kind()? is .Array { while tags.next_elem()? is .Some(t) { if t.as_u64()? == 1 { unused = true } } }
+        let range = x.field("range")?
+        let (a, z) = (range.field("start")?, range.field("end")?)
+        let line = a.field("line")?.as_u64()?
+        out.push(codeblood.checks.Problem { path: path.clone(), line: line + 1, col: a.field("character")?.as_u64()? + 1, end: if z.field("line")?.as_u64()? == line { z.field("character")?.as_u64()? + 1 } else { 0 }, grave, words: x.str_or("message", "")?, by: code_of(x)?, unused })
+    }
+    out
+}
+fn faults_in_old(body: str, path: str) -> Vec<codeblood.checks.Problem> fails { std.json.Bad } {
+    let out: Vec<codeblood.checks.Problem> = []
+    let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return out
+    while all.next_elem()? is .Some(x) {
+        let grave: codeblood.checks.Grave = match x.str_or("category", "error")? { "error" => .Wrong, "warning" => .Careful, _ => .Hint }
+        let (a, z) = (x.field("start")?, x.field("end")?)
+        let line = a.field("line")?.as_u64()?
+        out.push(codeblood.checks.Problem { path: path.clone(), line, col: a.field("offset")?.as_u64()?, end: if z.field("line")?.as_u64()? == line { z.field("offset")?.as_u64()? } else { 0 }, grave, words: x.str_or("text", "")?, by: code_of(x)?, unused: x.bool_or("reportsUnnecessary", false)? })
+    }
+    out
+}
+/// As tsc writes it. That of oxlint has words.
+priv fn code_of(x: std.json.Cursor) -> str fails { std.json.Bad } {
+    let c = x.opt_field("code")? ?? return "TypeScript"
+    match c.kind()? { .Str => c.as_str()?, .Number => "TS${c.as_u64()?}", _ => "TypeScript" }
+}

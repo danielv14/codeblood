@@ -87,7 +87,12 @@ pub fn Servers.ask(mut s: Servers, root: str, path: str, line: u64, col: u64, wh
 /// Finds the server for a file, or starts it. Answers which of `all` it is, or what is missing. Each question to it is followed by `heed`.
 fn Servers.reach(mut s: Servers, root: str, path: str) -> Result<u64, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let kind = kind_of(path)
-    if kind.is_empty() { return .Err("") }
+    if kind.is_empty() { .Err("") } else { s.reach_kind(root, path, kind) }
+}
+/// The linters are kinds of their own beside the one of the language.
+const ESLINT: str = "eslint"
+const OXLINT: str = "oxlint"
+fn Servers.reach_kind(mut s: Servers, root: str, path: str, kind: str) -> Result<u64, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let at = s.all.find_index({ x => x.root == root && x.kind == kind })
     if at.is_none() {
         let p = match program_for(kind, root, path) {
@@ -133,9 +138,11 @@ priv fn program_for(kind: str, root: str, path: str) -> Found needs { std.sys.Fs
         "rust" => [("rust-analyzer", [])]
         "go" => [("gopls", [])]
         "blood" => [("blood", ["lsp", "--stdio"])]
+        "eslint" => [("node", ["-e", ESLINT_SERVER])]
+        "oxlint" => [("$root/node_modules/.bin/oxlint", ["--lsp"])]
         _ => []
     }
-    for (name, args) in known { if codeblood.tools.find(name) is .Some(at) { return .Runs(Program { way: .Lsp, path: at, args: args.clone(), name: name.clone() }) } }
+    for (name, args) in known { if codeblood.tools.find(name) is .Some(at) { return .Runs(Program { way: if kind == ESLINT { .Tsserver } else { .Lsp }, path: at, args: args.clone(), name: name.clone() }) } }
     .Lacks(to_install(kind))
 }
 /// The TypeScript among the packages in the folder `at`, if there is one. Both its servers are scripts that `node` runs.
@@ -155,7 +162,7 @@ priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sy
     let x = Server { root: root.clone(), kind: kind.clone(), way: p.way, child, heard: std.bytes.Bytes.new(), next: 1, texts: [], patience: PATIENCE_NS, silent: 0, gone: false }
     if p.way is .Lsp {
         let uri = quoted(uri_of(root))
-        let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]}}}}")
+        let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"textDocument\":{\"diagnostic\":{\"tagSupport\":{\"valueSet\":[1,2]}},\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]}}}}")
         if begun.is_none() {
             x.close()
             return .None

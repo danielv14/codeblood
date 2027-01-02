@@ -88,6 +88,7 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
         hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Back, lanes, home, window) } })
         hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Checks, lanes, home, window) } })
         hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Words, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Lint, lanes, home, window) } })
         hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Net, lanes, home, window) } })
         hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Pull, lanes, home, window) } })
         hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Hub, lanes, home, window) } })
@@ -180,6 +181,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                     sh.every("beat", std.time.millis(1000), .Beat)
                 }
                 if s.rest is .Some(x) { sh.at("rest", x.due, .Rested) }
+                if s.faults_due is .Some(due) { sh.at("faults", due, .SeekFaults) }
                 if s.tip is .Some(x) {
                     if x.due is .Some(at) { sh.at("tip-late", at, .TipLate) }
                     if x.leaves is .Some(at) { sh.at("tip-gone", at, .TipGone) }
