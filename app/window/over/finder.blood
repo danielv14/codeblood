@@ -316,6 +316,7 @@ fn State.actions(s: State) -> Vec<Item> {
     }
     act(mut out, "Close all folders", "", .CloseFolders)
     act(mut out, "Fetch from GitHub", "", .Fetch)
+    act(mut out, "Reload window and language servers", "", .Reload)
     act(mut out, if s.side_shown { "Hide the side bar" } else { "Show the side bar" }, key("B"), .ToggleSide)
     act(mut out, if s.look.inline { "Hide error messages in the code" } else { "Show error messages in the code" }, "", .SetLook(codeblood.look.Look { inline: !s.look.inline, ..s.look.clone() }))
     act(mut out, if s.look.ideas { "Turn off autocomplete" } else { "Turn on autocomplete" }, "", .SetLook(codeblood.look.Look { ideas: !s.look.ideas, ..s.look.clone() }))

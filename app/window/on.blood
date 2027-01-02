@@ -396,6 +396,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Verdicts => s.turn_verdicts(mut c)
         .Submit(v) => s.submit(v)
         .Fetch => s.fetch()
+        .Reload => s.reload()
 
         .Lacks => if s.review_here() is .Some(i) { if s.views[i].review is .Some(r) { s.say(r.problem.clone()) } }
         .Fix => s.fix()

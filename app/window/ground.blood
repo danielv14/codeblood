@@ -1,0 +1,70 @@
+/// Asks anew what is wrong in the code when packages were installed or settings changed, and when somebody wants all of it read again.
+namespace codeblood
+
+/// Of one folder, as `codeblood.talk.ground` has it. `next`: what it was when it was looked at last. While packages are installed that
+/// changes all the time, so it counts only when it was the same twice.
+pub struct Footing { pub root: str, pub at: str, pub sign: u64, pub next: u64 }
+
+/// Looks at the folders above each file in sight, and at the worktree itself, which the list of problems is about.
+fn State.ask_ground(mut s: State) {
+    let all: Vec<(str, Vec<str>)> = []
+    if !s.project.is_empty() { all.push((s.project.clone(), [""])) }
+    for (p, _) in s.layout.areas(s.stage()) {
+        let g = s.views[s.view_at(p.shown() ?? continue) ?? continue].goal.clone()
+        if !g.at().is_empty() || !codeblood.talk.finds_faults(g.path) { continue }
+        let k = all.find_index({ x => x.0 == g.root }) ?? {
+            all.push((g.root.clone(), []))
+            all.len() - 1
+        }
+        for d in codeblood.patch.above(codeblood.patch.dir_of(g.path)) { if !all[k].1.contains(d) { all[k].1.push(d.clone()) } }
+    }
+    for (root, dirs) in all { if s.runs_tools(root) { s.jobs.push(.Ground { root: root.clone(), dirs: dirs.clone() }) } }
+}
+fn State.heard_ground(mut s: State, root: str, all: Vec<(str, u64)>) {
+    let (other, packages) = (false, false)
+    for (at, sign) in all {
+        let k = s.grounds.find_index({ g => g.root == root && g.at == at }) ?? {
+            s.grounds.push(Footing { root: root.clone(), at: at.clone(), sign, next: sign })
+            continue
+        }
+        if s.grounds[k].sign != sign && s.grounds[k].next == sign {
+            s.grounds[k].sign = sign
+            other = true
+            packages = packages || codeblood.talk.is_packages(at)
+        }
+        s.grounds[k].next = sign
+    }
+    if other { s.doubt_faults(root) }
+    // Git tells of the settings, and then the tools look by themselves.
+    if packages {
+        for k in 0..s.checked.len() { if s.checked[k].root == root { s.checked[k].sign = 0 } }
+        s.check(root, false)
+    }
+}
+/// What was found in the files of a worktree may be wrong now. In those in sight it stays until there is an answer.
+priv fn State.doubt_faults(mut s: State, root: str) {
+    let shown = [p.shown() ?? 0 for (p, _) in s.layout.areas(s.stage())]
+    for k in 0..s.faults.len() {
+        if s.faults[k].root != root { continue }
+        s.faults[k].sign = 0
+        if s.views.any({ v => v.goal.root == root && v.goal.path == s.faults[k].path && shown.contains(v.id) }) { continue }
+        s.faults[k].all = .None
+        s.faults[k].lint = .None
+    }
+    // While somebody writes, that has a time of its own.
+    if s.faults_due.is_none() { s.ask_faults() }
+}
+
+/// Reads everything again that is shown, with new language servers. What is written and not saved stays, and so do the terminals.
+fn State.reload(mut s: State) {
+    for lint in [false, true] { s.jobs.push(.Anew { lint }) }
+    s.grounds = []
+    let roots: Vec<str> = []
+    for f in s.faults { if !roots.contains(f.root) { roots.push(f.root.clone()) } }
+    for root in roots { s.doubt_faults(root) }
+    if !s.root().is_empty() { s.check(s.root(), true) }
+    s.stirred = true
+    s.look_around()
+    s.fill_side()
+    s.say("Reloaded")
+}

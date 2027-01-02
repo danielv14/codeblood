@@ -56,15 +56,22 @@ priv linear struct Server {
     careful: bool = false
     /// It has answered something.
     spoke: bool = false
+    /// What it was started on. See `ground.blood`.
+    priv ground: Vec<(str, u64)>
 }
 
 /// The servers that are running. `close` ends them.
-/// `failed`: which ended before they had said anything, by worktree and kind, and when. It is asked at each letter, and not started at each.
-pub linear struct Servers { priv all: Vec<Server>, priv failed: Vec<(str, str, u64)> }
+/// `failed`: which ended before they had said anything, by worktree and kind, when, and on what ground. It is asked at each letter, and not started at each.
+pub linear struct Servers { priv all: Vec<Server>, priv failed: Vec<(str, str, u64, Vec<(str, u64)>)> }
 pub fn Servers.new() -> Servers { Servers { all: [], failed: [] } }
 pub fn Servers.close(move s: Servers) needs { std.sys.Process } {
     let Servers { all, .. } = move s
     for x in move all { x.close() }
+}
+/// Ends them all, and the next question to each starts another.
+pub fn Servers.anew(mut s: Servers) needs { std.sys.Process } {
+    while (try s.all.pop()).ok() is .Some(x) { x.close() }
+    s.failed = []
 }
 /// Ends those of one worktree.
 pub fn Servers.leave(mut s: Servers, root: str) needs { std.sys.Process } {
@@ -102,16 +109,22 @@ fn Servers.reach(mut s: Servers, root: str, path: str) -> Result<u64, str> needs
 const ESLINT: str = "eslint"
 const OXLINT: str = "oxlint"
 fn Servers.reach_kind(mut s: Servers, root: str, path: str, kind: str) -> Result<u64, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let on = if kind == "typescript" || kind == ESLINT || kind == OXLINT { ground(root, codeblood.patch.above(codeblood.patch.dir_of(path))) } else { [] }
     let at = s.all.find_index({ x => x.root == root && x.kind == kind })
+    // What it has read of the packages isn't true any more.
+    if at is .Some(i) { if is_other(s.all[i].ground, on) {
+        if (try s.all.remove(i)).ok() is .Some(old) { old.close() }
+        at = .None
+    } else { for x in on { if !s.all[i].ground.any({ y => y.0 == x.0 }) { s.all[i].ground.push(x.clone()) } } } }
     if at.is_none() {
         let now = std.sys.Clock.now()
         s.failed = [x.clone() for x in s.failed if now - x.2 < FAILED_REST_NS]
-        if s.failed.any({ x => x.0 == root && x.1 == kind }) { return .Err("its server ended at once") }
+        if s.failed.any({ x => x.0 == root && x.1 == kind && !is_other(x.3, on) }) { return .Err("its server ended at once") }
         let p = match program_for(kind, root, path) {
             .Runs(p) => p
             .Lacks(missing) => return .Err(missing)
         }
-        let .Some(x) = start(p, root, kind) else { return .Err("${p.name} did not start") }
+        let .Some(x) = start(p, root, kind, on) else { return .Err("${p.name} did not start") }
         if s.all.len() >= SERVERS_MOST { if (try s.all.remove(0)).ok() is .Some(old) { old.close() } }
         s.all.push(move x)
         at = .Some(s.all.len() - 1)
@@ -127,7 +140,7 @@ fn Servers.heed(mut s: Servers, i: u64, answered: bool) needs { std.sys.Process,
     }
     s.all[i].silent += 1
     if !s.all[i].gone && s.all[i].silent < SILENT_MOST { return }
-    if s.all[i].gone && !s.all[i].spoke { s.failed.push((s.all[i].root.clone(), s.all[i].kind.clone(), std.sys.Clock.now())) }
+    if s.all[i].gone && !s.all[i].spoke { s.failed.push((s.all[i].root.clone(), s.all[i].kind.clone(), std.sys.Clock.now(), s.all[i].ground.clone())) }
     if (try s.all.remove(i)).ok() is .Some(old) { old.close() }
 }
 
@@ -170,10 +183,10 @@ fn typescript_in(at: str, node: Option<str>) -> Option<Found> needs { std.sys.Fs
     .Some(.Runs(if is_old { Program { way: .Tsserver, path: program.clone(), args: [old, "--disableAutomaticTypingAcquisition", "--suppressDiagnosticEvents"], name: "TypeScript" } } else { Program { way: .Lsp, path: new, args: ["--lsp", "--stdio"], name: "TypeScript" } }))
 }
 
-priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn start(p: Program, root: str, kind: str, ground: Vec<(str, u64)>) -> Option<Server> needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
     let c = codeblood.tools.command(p.path, root, p.args)
     let child = std.sys.spawn_io(c, std.sys.SpawnOptions.piped()) ?? return .None
-    let x = Server { root: root.clone(), kind: kind.clone(), way: p.way, child, heard: std.bytes.Bytes.new(), next: 1, texts: [], patience: PATIENCE_NS, silent: 0, gone: false }
+    let x = Server { root: root.clone(), kind: kind.clone(), way: p.way, child, heard: std.bytes.Bytes.new(), next: 1, texts: [], patience: PATIENCE_NS, silent: 0, gone: false, ground: ground.clone() }
     if p.way is .Lsp {
         let uri = quoted(uri_of(root))
         let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"textDocument\":{\"diagnostic\":{\"tagSupport\":{\"valueSet\":[1,2]}},\"completion\":{\"contextSupport\":true,\"completionList\":{\"itemDefaults\":[\"commitCharacters\"]},\"completionItem\":{\"commitCharactersSupport\":true,\"labelDetailsSupport\":true,\"deprecatedSupport\":true,\"documentationFormat\":[\"plaintext\",\"markdown\"],\"resolveSupport\":{\"properties\":[\"additionalTextEdits\"]}}},\"signatureHelp\":{\"contextSupport\":true,\"signatureInformation\":{\"documentationFormat\":[\"plaintext\",\"markdown\"],\"activeParameterSupport\":true,\"parameterInformation\":{\"labelOffsetSupport\":true}}},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"quickfix\"]}}},\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]}}}}")
@@ -221,7 +234,7 @@ fn Server.refresh(mut x: Server, path: str, changed: Vec<str>, drafts: Vec<Draft
         let now = Text { path: p.clone(), print, version, tab: codeblood.edit.tab_of(text), ends: text.contains(";\n") || text.contains(";\r\n") }
         if at is .Some(i) { x.texts[i] = now } else { x.texts.push(now) }
     }
-    // tsserver watches the folders by itself.
+    // tsserver watches the folders by itself. The packages are seen to in `reach_kind`, for both.
     if x.way is .Lsp && !changed.is_empty() {
         let all = ["{\"uri\":${quoted(uri_of("${x.root}/$p"))},\"type\":${if std.sys.Fs.exists("${x.root}/$p") ?? false { "2" } else { "3" }}}" for p in changed]
         x.tell("workspace/didChangeWatchedFiles", "{\"changes\":[${std.text.join(all, ",")}]}")

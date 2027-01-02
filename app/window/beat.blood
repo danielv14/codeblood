@@ -74,6 +74,7 @@ fn State.beat(mut s: State) {
     }
     // While somebody writes, that has a time of its own.
     if s.faults_due.is_none() { s.ask_faults() }
+    s.ask_ground()
     if s.bulb_due.is_none() { s.seek_bulb() }
     // Some shells don't tell when they are ready.
     s.write_command(s.beats > s.writes_at + 3)

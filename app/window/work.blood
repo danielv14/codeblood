@@ -78,6 +78,11 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             .Some(.About { word: word.clone(), about: tip_parts(words), lacks })
         }
         .Faults { root, path, lint, print, changed, drafts } => .Some(.Faults { root: root.clone(), path: path.clone(), lint, print, all: if lint { servers.lint(root, path, changed, drafts) } else { servers.faults(root, path, changed, drafts).ok() } })
+        .Ground { root, dirs } => .Some(.Ground { root: root.clone(), all: codeblood.talk.ground(root, dirs) })
+        .Anew { .. } => {
+            servers.anew()
+            .None
+        }
         .Remedies { root, path, sign, problems, known, changed, drafts } => .Some(.Remedies { root: root.clone(), path: path.clone(), sign, all: remedies(root, path, problems, known, changed, drafts, mut servers) })
         .RemedyAll { root, path, all, words, changed, drafts } => {
             let made = remedy_all(root, path, all, changed, drafts, mut servers)

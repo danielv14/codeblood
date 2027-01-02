@@ -375,6 +375,8 @@ pub enum Msg {
     Answer(Answer)
     Submit(codeblood.github.Verdict)
     Fetch
+    /// Reads everything again that is shown, and starts the language servers anew.
+    Reload
 
     /// Says why not all of the review is shown.
     Lacks

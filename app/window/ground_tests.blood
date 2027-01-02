@@ -1,0 +1,70 @@
+namespace codeblood
+
+/// A server that reads the packages once, when it starts, and finds fault with each file as long as `zod` isn't there.
+const ONCE: str = """
+const has = require('fs').existsSync('node_modules/zod')
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l)
+  if (!q.command.endsWith('DiagnosticsSync')) return
+  const all = q.command[2] === 'm' && !has ? [{ start: { line: 1, offset: 1 }, end: { line: 1, offset: 2 }, text: 'Cannot find module', code: 2307, category: 'error' }] : []
+  const body = JSON.stringify({ type: 'response', request_seq: q.seq, body: all })
+  process.stdout.write('Content-Length: ' + body.length + '\\r\\n\\r\\n' + body)
+})
+"""
+priv fn Rig.wrong(r: Rig) -> u64 { r.s.problems(r.front().goal, r.front().goal.path).len() }
+
+test "an error about a package goes by itself when it is installed, though Git tells nothing of it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-ground")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        project(top)
+        sh("$top/fix", "mkdir -p node_modules/typescript/lib && echo node_modules > .gitignore")
+        std.sys.write_text("$top/fix/node_modules/typescript/lib/tsserver.js", ONCE)?
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts"])
+        r.tell(.SeekFaults)
+        r.settle()
+        r.tell(.Beat)
+        r.settle()
+        assert r.wrong() == 1
+        sh("$top/fix", "mkdir node_modules/zod")
+        // It may not be all there yet.
+        r.tell(.Beat)
+        r.settle()
+        assert r.wrong() == 1
+        r.tell(.Beat)
+        r.settle()
+        assert r.wrong() == 0
+    }
+}
+priv fn asks_types(mut s: State) -> u64 { [1u64 for j in std.mem.replace(mut s.jobs, []) if j is .Faults { lint: false, .. }].len() }
+test "what is installed counts when it was the same twice, and only in its own worktree" {
+    let s = two_tabs()
+    s.ask_faults()
+    assert asks_types(mut s) == 1
+    for (root, sign, asks) in [("/r", 1u64, 0u64), ("/r", 2, 0), ("/r", 3, 0), ("/r", 3, 1), ("/r", 3, 0), ("/other", 1, 0), ("/other", 2, 0), ("/other", 2, 0)] {
+        hear(mut s, .Heard(.Ground { root: root.clone(), all: [("node_modules", sign)] }))
+        assert asks_types(mut s) == asks
+    }
+}
+test "the tools look again when packages were installed, and not for settings, which Git tells of" {
+    for (at, looks) in [("node_modules", true), ("", false)] {
+        let s = two_tabs()
+        s.checked = [Checked { root: "/r", sign: 7, busy: false }]
+        for sign in [1u64, 2, 2] { hear(mut s, .Heard(.Ground { root: "/r", all: [(at.clone(), sign)] })) }
+        assert (s.checked[0].sign == 0) == looks
+    }
+}
+test "reloading starts both kinds of servers anew, asks again and leaves what is written" {
+    let s = two_tabs()
+    hear(mut s, .Type(.Put("x")))
+    s.ask_faults()
+    s.jobs = []
+    hear(mut s, .Reload)
+    assert s.jobs.any({ j => if j is .Anew { lint } { lint } else { false } }) && s.jobs.any({ j => if j is .Anew { lint } { !lint } else { false } })
+    let first = s.jobs.find_index({ j => j is .Faults { .. } }) ?? 0
+    assert first > (s.jobs.find_index({ j => j is .Anew { .. } }) ?? 99)
+    assert s.stirred && s.views[s.here() ?? 0].is_dirty()
+    assert asks_types(mut s) == 1
+}

@@ -12,7 +12,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Read { pull, .. } => if pull == 0 { .Front } else { .Pull }
         // The browser is only told, and one waits for it.
         .Browse(_) => .Front
-        .Text { .. } | .Fill { .. } | .FillSwap { .. } | .Names { .. } | .Grep { .. } | .Symbols { .. } | .Enter { .. } | .Standing { .. } => .Front
+        .Text { .. } | .Fill { .. } | .FillSwap { .. } | .Names { .. } | .Grep { .. } | .Symbols { .. } | .Enter { .. } | .Standing { .. } | .Ground { .. } => .Front
         // It may read every file, and one goes on reading meanwhile.
         .Search { .. } | .SeeSwap { .. } => .Search
         // Git lets only one at a time change the index.
@@ -21,7 +21,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Places { served, .. } => if served { .Words } else { .Front }
         .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Remedies { .. } | .RemedyAll { .. } | .Call { .. } | .NewName { .. } => .Words
         // A linter takes its time, and one who writes waits for what the language server says.
-        .Faults { lint, .. } | .Hush { lint, .. } => if lint { .Lint } else { .Words }
+        .Faults { lint, .. } | .Hush { lint, .. } | .Anew { lint } => if lint { .Lint } else { .Words }
         .Check { .. } | .Fix { .. } => .Checks
         // What is said on GitHub doesn't wait for a fetch.
         .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
@@ -65,6 +65,7 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
         .SaveSize(_) => next is .SaveSize(_)
         .SaveLook(_) => next is .SaveLook(_)
         .Faults { root, path, .. } => if next is .Faults { root: r, path: p, .. } { r == root && p == path } else { false }
+        .Ground { root, .. } => if next is .Ground { root: r, .. } { r == root } else { false }
         .Remedies { .. } => next is .Remedies { .. }
         .NewName { done, .. } => !done && next is .NewName { .. }
         .Check { root, .. } => if next is .Check { root: r, .. } { r == root } else { false }

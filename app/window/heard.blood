@@ -292,6 +292,7 @@ fn State.heard(mut s: State, move n: News) {
             s.check(root, false)
         }
         .Faults { root, path, lint, print, all } => s.heard_faults(root, path, lint, print, all)
+        .Ground { root, all } => s.heard_ground(root, all)
         .Remedies { root, path, sign, all } => s.heard_fixes(root, path, sign, all)
         .NameKnown { word, places, files, free, problem } => s.new_name_known(word, places, files, free, problem)
         .Cast { root, why, all, problem } => {

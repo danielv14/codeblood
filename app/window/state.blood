@@ -265,6 +265,8 @@ pub struct State {
     /// Of the files that were opened by themselves. `faults_due`: when to ask again, after somebody wrote.
     pub faults: Vec<Faults> = []
     pub faults_due: Option<u64> = .None
+    /// What they rest on.
+    pub grounds: Vec<Footing> = []
     /// What can be done about the line with the caret. `bulb_due`: when to look for it. And the menu with it that is waited for.
     pub bulb: Option<Bulb> = .None
     pub bulb_due: Option<u64> = .None

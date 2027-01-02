@@ -98,6 +98,10 @@ pub enum Job {
     Fix { root: str, paths: Vec<str> }
     /// What is wrong in a file as it is here. `print`: of its text. `lint`: by the linters, and not by TypeScript.
     Faults { root: str, path: str, lint: bool, print: u64, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
+    /// What the answers of the language servers rest on, in some folders of a worktree.
+    Ground { root: str, dirs: Vec<str> }
+    /// Ends the servers of the linters, or the others, so that the next question starts new ones.
+    Anew { lint: bool }
     /// What can be done about some problems in a file. `known`: all that are in it. `sign`: as `Bulb` has it.
     Remedies { root: str, path: str, sign: u64, problems: Vec<codeblood.checks.Problem>, known: Vec<codeblood.checks.Problem>, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
     /// One that is done in the whole file, before it is known what that changes. `all`: as `Cure` has it.
@@ -187,6 +191,7 @@ pub enum News {
     Fixed { root: str, problem: str }
     /// None: nobody could tell.
     Faults { root: str, path: str, lint: bool, print: u64, all: Option<Vec<codeblood.checks.Problem>> }
+    Ground { root: str, all: Vec<(str, u64)> }
     Remedies { root: str, path: str, sign: u64, all: Vec<Remedy> }
     /// What a remedy for a whole file, or another name, makes of the files.
     Cast { root: str, why: Why, all: Vec<Recast>, problem: str }
@@ -214,7 +219,7 @@ pub fn News.whose(n: News) -> Whose {
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } => .Any
         .Searched { .. } | .Swapped { .. } | .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
-        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
+        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Ground { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }
 /// Whether an answer is still about what the window shows.

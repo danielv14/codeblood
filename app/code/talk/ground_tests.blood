@@ -1,0 +1,58 @@
+namespace codeblood.talk
+
+priv fn run(dir: str, line: str) needs { std.sys.Process } {
+    let c = std.sys.command("sh")
+    c.args = ["-c", line.clone()]
+    c.cwd = dir.clone()
+    assert try { std.sys.Process.run_status(c)?.status is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
+}
+test "packages and settings are noticed, and not the code or what tools keep for themselves" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-ground")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        run(root, "mkdir -p a/src node_modules/@types/node node_modules/zod node_modules/.cache && echo {} > tsconfig.json")
+        let changes = [
+            ("echo 1 > a/src/b.ts", false)
+            ("echo 1 > node_modules/.cache/x && mkdir node_modules/.vite", false)
+            ("mkdir node_modules/react", true)
+            ("mkdir new && rm -r node_modules/zod && mv new node_modules/zod", true)
+            ("mkdir new && rm -r node_modules/@types/node && mv new node_modules/@types/node", true)
+            ("echo '{ }' > tsconfig.json", true)
+            ("echo {} > a/package.json", true)
+            ("rm -r node_modules", true)
+        ]
+        for (line, told) in changes {
+            let was = ground(root, ["a/src", "a", ""])
+            run(root, line)
+            assert is_other(was, ground(root, ["a/src", "a", ""])) == told
+        }
+    }
+}
+test "a server that runs when packages are installed makes place for a new one, and is kept otherwise" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-ground")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        run(root, "mkdir -p node_modules/typescript/lib && echo x > a.ts")
+        std.sys.write_text("$root/node_modules/typescript/lib/tsserver.js", """
+            require('fs').appendFileSync('starts', 'x')
+            require('readline').createInterface({ input: process.stdin }).on('line', l => {
+              const q = JSON.parse(l)
+              if (!q.command.endsWith('DiagnosticsSync')) return
+              const body = JSON.stringify({ type: 'response', request_seq: q.seq, body: [] })
+              process.stdout.write('Content-Length: ' + body.length + '\\r\\n\\r\\n' + body)
+            })
+            """)?
+        let s = Servers.new()
+        for (line, starts) in [("true", "x"), ("echo y > a.ts", "x"), ("mkdir node_modules/zod", "xx"), ("true", "xx")] {
+            run(root, line)
+            assert s.faults(root, "a.ts", [], []).is_ok()
+            assert (std.sys.Fs.read_text("$root/starts") ?? "") == starts
+        }
+        s.anew()
+        assert s.faults(root, "a.ts", [], []).is_ok()
+        assert (std.sys.Fs.read_text("$root/starts") ?? "") == "xxx"
+        s.close()
+    }
+}

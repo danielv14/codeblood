@@ -101,7 +101,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Suggest | .SuggestTake { .. } | .Params | .ParamsTurn(_) => .Page
         .RefsAt(_) | .RefsFile(_) | .RefsTake(_) | .RefsHold | .RefsAgain | .RefsOpen { .. } => .Page
         .NoteDone | .NoteCancel | .NoteDrop { .. } | .ClearNotes | .Settle { .. } | .Reopen(_) | .Submit(_) => .Page
-        .Undo(_) | .UndoBlock { .. } | .StageBlock { .. } | .Solve { .. } | .Part { .. } | .PullIn | .Fetch => .Page
+        .Undo(_) | .UndoBlock { .. } | .StageBlock { .. } | .Solve { .. } | .Part { .. } | .PullIn | .Fetch | .Reload => .Page
         .Lacks | .Fix | .Trust | .Browse(_) | .Elsewhere => .Page
         .CopyNotes | .CopyTopic | .CopyPlace | .CopyText(_) | .CopyTask(_) => .Page
         .LookForUpdate | .Update | .UpdateLater => .Page

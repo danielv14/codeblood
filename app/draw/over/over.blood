@@ -52,6 +52,7 @@ priv fn sign_for(m: Msg) -> Sign {
         .CopyNotes | .CopyPlace | .CopyTopic => .Copy
         .Browse(_) | .Elsewhere => .Out
         .Fetch | .PullIn | .LookForUpdate => .Fetch
+        .Reload => .Again
         .ReadOn => .Check
         .PutBack(_) => .Undo
         .ReopenTab | .ReopenPast(_) => .Reopen
