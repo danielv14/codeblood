@@ -121,13 +121,15 @@ fn State.heard(mut s: State, move n: News) {
         .Commits { root: _, words, page, all } => s.take_commits(words, page, all)
         .Names { root, all } => {
             let first = s.names_of != root
+            // They are asked for at every change on the disk, and mostly are the same.
+            if !first && s.names == all { return }
             s.names = all
             s.names_of = root
             s.lay_names()
             // Later the reader may have closed them.
             if first { s.unfold_here() }
             let open: Option<str> = if s.finder is .Some(f) { if f.kind is .All { .Some(f.text.clone()) } else { .None } } else { .None }
-            if open is .Some(text) { s.open_finder(.All, text) }
+            if open is .Some(text) { s.reopen_finder(text) }
         }
         .Branches { root, all, problem } => {
             s.done("Fetching")

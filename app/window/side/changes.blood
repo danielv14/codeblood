@@ -58,7 +58,7 @@ fn State.fill_side(mut s: State) {
     if root.is_empty() { return }
     match s.side {
         .Hub => s.ask_hub()
-        .Commits => if s.commits_of != root || s.commits_for != s.sift.trim() { s.ask_commits(false) }
+        .Commits => s.ask_commits(false)
         .Files => {
             if s.names_of != root { s.jobs.push(.Names { root }) }
             // It may have changed while another list stood there.

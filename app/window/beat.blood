@@ -54,6 +54,12 @@ fn State.beat(mut s: State) {
             if s.review_of(.Branch) is .Some(i) { busy = busy || s.views[i].loading }
             s.ask_changed()
         }
+        // A pull or an agent makes files and takes them away. The palette lists them too, so they are asked for whatever stands at the side.
+        if s.names_of == s.project { s.jobs.push(.Names { root: s.project.clone() }) }
+        if s.side is .Commits && s.commits_of == s.project {
+            busy = busy || s.commits_busy
+            s.ask_commits(false)
+        }
         s.stirred = busy
         s.asked_at = s.beats
         s.asked_for = move shown

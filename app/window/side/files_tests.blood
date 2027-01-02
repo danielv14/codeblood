@@ -90,6 +90,65 @@ test "the list of files hears what isn't committed" {
         t.close()?
     }
 }
+test "the files and commits follow a pull, in a terminal or with the button" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh(top, "git clone -q main there && cd main && git mv src code && echo new > new.ts && git add . && git commit -qm moved")
+        let r = rig("$top/own")
+        r.open("$top/there", [])
+        r.tell(.Side(.Commits))
+        r.settle()
+        assert r.s.commits.len() == 1
+        r.tell(.Side(.Files))
+        r.tell(.Folder("+src"))
+        r.settle()
+        assert r.files() == ["src/a.ts", "src/b.ts", "src/c.ts", "README.md"]
+        r.tell(.Stir(.Watched("$top/there")))
+        r.tell(.Beat)
+        r.settle()
+        // The palette is open meanwhile, and the same file stays chosen in it.
+        r.cmd('p')
+        r.type_("README")
+        sh("$top/there", "git pull -q")
+        r.tell(.Stir(.Moved("$top/there")))
+        r.tell(.Beat)
+        r.settle()
+        assert if r.s.finder is .Some(f) { f.text == "README" && f.all[f.at].label == "README.md" } else { false }
+        r.hit(.Escape)
+        assert r.files() == ["new.ts", "README.md"] && !r.s.side_list().any({ x => x is .Folder { path: "+src", .. } })
+        r.tell(.Side(.Commits))
+        r.settle()
+        assert r.s.commits.len() == 2 && r.s.commits[0].title == "moved"
+
+        // While they are in sight, too.
+        sh("$top/main", "git rm -q new.ts && git commit -qm less")
+        sh("$top/there", "git pull -q")
+        r.tell(.Stir(.Moved("$top/there")))
+        r.tell(.Beat)
+        r.settle()
+        assert r.s.commits[0].title == "less"
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.files() == ["README.md"]
+
+        // With the button nothing has to tell of it.
+        sh("$top/main", "echo more > more.ts && git add . && git commit -qm more")
+        r.s.jobs.push(.PullIn { root: "$top/there" })
+        r.settle()
+        assert r.files() == ["more.ts", "README.md"]
+        t.close()?
+    }
+}
+test "commits that are read again keep the pages after the first" {
+    let c = codeblood.repo.Commit { id: "a", title: "A", who: "ada", age: "1h", pushed: false }
+    let s = State { project: "/r", side: .Commits, commits_of: "/r", commits_page: 1, commits: [c.clone(), codeblood.repo.Commit { id: "b", ..c.clone() }] }
+    s.take_commits("", 0, [codeblood.repo.Commit { pushed: true, ..c.clone() }])
+    assert s.commits.len() == 2 && s.commits[0].pushed && s.commits_page == 1
+    s.take_commits("", 0, [codeblood.repo.Commit { id: "c", ..c.clone() }])
+    assert s.commits.len() == 1 && s.commits_page == 0
+}
 test "a file and a folder are made where the other button was pressed, and nothing is written over" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

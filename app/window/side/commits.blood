@@ -17,6 +17,13 @@ fn State.ask_commits(mut s: State, more: bool) {
 }
 fn State.take_commits(mut s: State, words: str, page: u64, all: Vec<codeblood.repo.Commit>) {
     s.commits_busy = false
+    // Read again with nothing new in it: the pages after the first stay.
+    let same = page == 0 && s.commits_page > 0 && s.commits_of == s.root() && s.commits_for == words && !all.is_empty() && s.commits.len() > all.len() && s.commits[0].id == all[0].id
+    if same {
+        for i in 0..all.len() { s.commits[i] = all[i].clone() }
+        if s.side is .Commits && s.sift.trim() != words { s.ask_commits(false) }
+        return
+    }
     if page == 0 { s.commits = all.clone() } else if words == s.commits_for {
         // The same one may be found by its words and by its name.
         let known: std.Set<str> = std.Set.new()

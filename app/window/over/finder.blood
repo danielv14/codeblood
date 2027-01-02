@@ -27,6 +27,14 @@ pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and act
 const SHOWN_MOST: u64 = 400
 
 /// Opens the palette, or fills it for another text.
+/// Lists the files anew under the same words. The row that was chosen stays so, wherever it is now.
+fn State.reopen_finder(mut s: State, text: str) {
+    let old = std.mem.replace(mut s.finder, .None) ?? return
+    s.open_finder(.All, text)
+    if old.at >= old.all.len() { return }
+    let was = old.all[old.at].clone()
+    if s.finder is .Some(f) { if f.all.find_index({ x => x.label == was.label && x.detail == was.detail && x.group == was.group }) is .Some(k) { s.finder = .Some(Finder { at: k, from: std.num.min(old.from, k), held: old.held, ..f.clone() }) } }
+}
 fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
     let old = std.mem.replace(mut s.finder, .None)
     let f = Finder { kind, text: text.clone() }

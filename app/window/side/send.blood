@@ -400,6 +400,7 @@ fn State.after_git(mut s: State, root: str) {
     for i in 0..s.views.len() { if s.views[i].goal.root == root { s.refresh(i) } }
     if root == s.project && s.review_of(.Branch).is_none() { s.ask_changed() }
     if s.commits_of == root { s.commits_of = "" }
+    if s.names_of == root { s.jobs.push(.Names { root: root.clone() }) }
     if s.root() == root { s.fill_side() }
     s.look_around()
     s.ask_standing()
