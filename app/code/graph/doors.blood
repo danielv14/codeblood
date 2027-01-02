@@ -1,0 +1,137 @@
+/// Past the files that only pass on what others have, such as an `index.ts`, to the file where a name is.
+namespace codeblood.graph
+
+/// That `from` uses `to`, said on `line`. `names`: what it takes from there, and none when it can be anything.
+struct Take { from: u64, to: u64, line: u64, names: Vec<str> = [] }
+
+/// What the files of TypeScript and JavaScript give to others, and what they call what they take. A key is the place of a file and a name.
+struct Doors {
+    /// What a file has itself.
+    own: std.Set<str> = std.Set.new()
+    /// What it has from another file, with that file and the name there. `*` is all of it.
+    passed: Map<str, (u64, str)> = Map.new()
+    taken: Map<str, (u64, str)> = Map.new()
+    /// Those that it passes all of on.
+    stars: Map<u64, Vec<u64>> = Map.new()
+    /// The file that is read, and what it has begun to say there over several lines.
+    at: u64 = NONE
+    begun: str = ""
+}
+priv fn door(file: u64, name: str) -> str { "$file $name" }
+
+/// The next line of a file. `to`: the file that an import on it leads to. The names that it takes from there.
+fn Doors.read(mut d: Doors, file: u64, raw: str, to: Option<u64>) -> Vec<str> {
+    if file != d.at {
+        d.end()
+        d.at = file
+    }
+    let code = raw.trim()
+    if code.starts_with("//") || code.starts_with("*") || code.starts_with("/*") { return [] }
+    let whole = code.contains("\"") || code.contains("'")
+    if !whole { code = code[..code.find("//") ?? code.len()].trim() }
+    let first = starts(code, "import") || starts(code, "export")
+    if first { d.end() } else if d.begun.is_empty() { return [] }
+    if !first {
+        // A list of names that has gone on for so long is something else.
+        if d.begun.len() > 20_000 {
+            d.begun = ""
+            return []
+        }
+        code = "${d.begun} $code"
+        d.begun = ""
+    }
+    if to is .Some(file_to) { return d.link(code, file_to) }
+    if !whole && code.contains("{") && !code.contains("}") { d.begun = code } else { d.say(code) }
+    []
+}
+/// What was begun has no more lines: the last of `export { a, b }` says nothing that is looked for.
+fn Doors.end(mut d: Doors) {
+    let code = std.mem.replace(mut d.begun, "")
+    if !code.is_empty() { d.say(code) }
+}
+priv fn starts(code: str, word: str) -> bool { code.starts_with(word) && code.len() > word.len() && (code.byte(word.len()) == ' ' || code.byte(word.len()) == '{' || code.byte(word.len()) == '*') }
+/// Without `type`, when that is no name itself.
+priv fn untyped(code: str) -> str { if code.starts_with("type ") && !code.starts_with("type from ") && !code.starts_with("type as ") && !code.starts_with("type,") { code[5..].trim() } else { code.clone() } }
+/// What stands between braces, each with its name there and the one that it gets.
+priv fn listed(code: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let from = code.find("{") ?? return out
+    let list = code[from + 1..code.find_from("}", from) ?? code.len()].clone()
+    for x in list.split(",") {
+        let p = [w.clone() for w in untyped(x.trim()).split(" ") if !w.is_empty()]
+        if p.len() == 1 { out.push((p[0].clone(), p[0].clone())) } else if p.len() == 3 && p[1] == "as" { out.push((p[0].clone(), p[2].clone())) }
+    }
+    out
+}
+/// `import … from` and `export … from`.
+priv fn Doors.link(mut d: Doors, code: str, to: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let cut = std.text.rfind(code, "from") ?? return out
+    let said = untyped(code[6..std.num.max(cut, 6)].trim())
+    let names = listed(said)
+    if code.starts_with("export") {
+        if said == "*" { d.stars.push_entry(d.at, to) } else if said.starts_with("* as ") { d.passed.insert(door(d.at, said[5..].trim()), (to, "*")) }
+        for (there, here) in names { d.passed.insert(door(d.at, here), (to, there.clone())) }
+        return out
+    }
+    if said.contains("* as ") {
+        d.taken.insert(door(d.at, said[(said.find("* as ") ?? 0) + 5..].trim()), (to, "*"))
+        return out
+    }
+    let alone = said[..said.find("{") ?? said.len()].clone().replace(",", "").trim()
+    if !alone.is_empty() {
+        d.taken.insert(door(d.at, alone), (to, "default"))
+        out.push("default")
+    }
+    for (there, here) in names {
+        d.taken.insert(door(d.at, here), (to, there.clone()))
+        out.push(there.clone())
+    }
+    out
+}
+/// An `export` of what the file has itself, or has taken from another.
+priv fn Doors.say(mut d: Doors, code: str) {
+    if !starts(code, "export") { return }
+    let said = code[6..].trim()
+    if starts(said, "default") {
+        let name = said[7..].trim().replace(";", "")
+        if d.taken.lookup(door(d.at, name)) is .Some(far) { d.passed.insert(door(d.at, "default"), far) } else { let _ = d.own.insert(door(d.at, "default")) }
+        return
+    }
+    if untyped(said).starts_with("{") {
+        for (there, here) in listed(said) { if d.taken.lookup(door(d.at, there)) is .Some(far) { d.passed.insert(door(d.at, here), far) } else { let _ = d.own.insert(door(d.at, here)) } }
+        return
+    }
+    let p = [w.clone() for w in said.replace("*", " ").split(" ") if !w.is_empty()]
+    for k in 0..p.len() {
+        if BEFORE.any({ w => w == p[k] }) { continue }
+        // `const { a, b } = …`
+        if p[k].starts_with("{") { for (_, here) in listed(said) { let _ = d.own.insert(door(d.at, here)) } }
+        let n: u64 = 0
+        while n < p[k].len() && is_named(p[k].byte(n)) { n += 1 }
+        if n > 0 { let _ = d.own.insert(door(d.at, p[k][..n])) }
+        return
+    }
+}
+const BEFORE: [str; 13] = ["declare", "abstract", "async", "const", "let", "var", "function", "class", "interface", "type", "enum", "namespace", "module"]
+priv fn is_named(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c > 127 }
+
+/// The file where a name is that one takes from `file`. `seen`: where it was looked for, since they can go in a ring.
+priv fn Doors.behind(d: Doors, file: u64, name: str, mut seen: std.Set<u64>) -> Option<u64> {
+    if d.own.contains(door(file, name)) { return .Some(file) }
+    if !seen.insert(file) || seen.len() > 400 { return .None }
+    if d.passed.lookup(door(file, name)) is .Some((to, there)) { return .Some(if there == "*" { to } else { d.behind(to, there, mut seen) ?? to }) }
+    if name == "default" { return .None }
+    for to in d.stars.get_view(file) ?? return .None { if d.behind(to, name, mut seen) is .Some(i) { return .Some(i) } }
+    .None
+}
+/// The files that are used. One whose names aren't found stays the one that was named.
+fn Doors.leads(d: Doors, t: Take) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for name in t.names {
+        let seen: std.Set<u64> = std.Set.new()
+        let to = d.behind(t.to, name, mut seen) ?? t.to
+        if !out.contains(to) { out.push(to) }
+    }
+    if out.is_empty() { [t.to] } else { out }
+}

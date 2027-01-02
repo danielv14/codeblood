@@ -1,6 +1,6 @@
 /// Which files of a repository use which, now and before a change. From that `near` tells what lies around a place in the code.
 ///
-/// What a file uses is read from its imports. Blood has none, so there the names tell.
+/// What a file uses is read from its imports, and past an `index.ts` that only passes it on. Blood has none, so there the names tell.
 namespace codeblood.graph
 
 /// How a file or a link stands to what it is compared with.
@@ -57,7 +57,8 @@ const TONGUES: [(Tongue, str); 4] = [(.Script, ".ts .tsx .js .jsx .mjs .cjs .mts
 /// What `git grep` finds the lines by.
 priv fn Tongue.pattern(t: Tongue) -> str {
     match t {
-        .Script => "(from|import|require)[[:space:]]*\\(?[[:space:]]*['\"]"
+        // Also what is exported, and the lines of a list with only names, since an import can go over many.
+        .Script => "(from|import|require)[[:space:]]*\\(?[[:space:]]*['\"]|^[[:space:]]*(import|export)[[:space:]{*]|^[[:space:]]*[A-Za-z_$$][A-Za-z0-9_$$ ,]*(//.*)?$$"
         .Python => "^[[:space:]]*(from[[:space:]]+[.A-Za-z0-9_]+[[:space:]]+import|import[[:space:]]+[A-Za-z_])"
         .C => "^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*\""
         .Blood => "[A-Za-z]"
@@ -234,6 +235,7 @@ priv fn linked(rows: Vec<Row>, known: Map<str, u64>, others: Map<str, u64>, mut 
     // Which namespaces a file speaks of. A method is only taken for one of theirs, since many have one of the same name.
     let (none, kin): (std.Set<str>, std.Set<str>) = (std.Set.new(), std.Set.new())
     for r in rows { if r.path.ends_with(".blood") { for f in names.told(r, none) { if names.homes.lookup(f) is .Some(space) { let _ = kin.insert("${r.path} $space") } } } }
+    let (doors, takes): (Doors, Vec<Take>) = (Doors {}, [])
     for r in rows {
         let from = known.lookup(r.path) ?? continue
         let found = match tongue(r.path) ?? continue {
@@ -242,7 +244,10 @@ priv fn linked(rows: Vec<Row>, known: Map<str, u64>, others: Map<str, u64>, mut 
             .C => told_c(r, known)
             .Blood => names.told(r, kin)
         }
-        for to in found { if to != from && seen.insert(from * (NONE + 1) + to) { out.push(Link { from, to, line: r.line }) } }
+        let taken: Vec<str> = if tongue(r.path) == .Some(.Script) { doors.read(from, r.code, if found.len() == 1 { .Some(found[0]) } else { .None }) } else { [] }
+        for to in found { takes.push(Take { from, to, line: r.line, names: taken.clone() }) }
     }
+    doors.end()
+    for t in takes { for to in doors.leads(t) { if to != t.from && seen.insert(t.from * (NONE + 1) + to) { out.push(Link { from: t.from, to, line: t.line }) } } }
     out
 }

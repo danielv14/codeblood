@@ -25,6 +25,31 @@ test "an import leads to the file that it means" {
     assert told(graph(rows)) == ["src/cli.ts src/core/a.ts", "src/cli.ts src/core/index.ts", "src/core/index.ts src/core/b.ts", "src/core/a.ts src/core/b.ts", "app/page.tsx src/core/a.ts", "app/other.tsx packages/kit/src/index.ts"]
 }
 
+test "an import from a file that only passes things on leads to the file that has them" {
+    let rows: Vec<Row> = [
+        row("kit/package.json", "  \"name\": \"@x/kit\",")
+        row("kit/src/index.ts", "export * from './money'")
+        row("kit/src/index.ts", "export {"), row("kit/src/index.ts", "  day,"), row("kit/src/index.ts", "  type Week as Seven, // of days"), row("kit/src/index.ts", "} from './time'")
+        row("kit/src/index.ts", "export { default as Table } from './table.vue'")
+        row("kit/src/index.ts", "import log, { loud } from './log'"), row("kit/src/index.ts", "export { log, loud as shout }")
+        row("kit/src/index.ts", "export * as raw from './raw'")
+        row("kit/src/index.ts", "export const VERSION = 1")
+        row("kit/src/money/index.ts", "export * from '..'"), row("kit/src/money/index.ts", "export * from './vat'")
+        row("kit/src/money/vat.ts", "export async function vat(a) {"), row("kit/src/money/vat.ts", "export type { Rate }")
+        row("kit/src/time.ts", "export const day = 1, b = 2"), row("kit/src/time.ts", "export interface Week {")
+        row("kit/src/table.vue", ""), row("kit/src/raw.ts", "export let x = 1")
+        row("kit/src/log.ts", "export default log"), row("kit/src/log.ts", "export const { loud } = log")
+        row("a.ts", "import { vat, type Rate } from '@x/kit'")
+        row("b.ts", "import {"), row("b.ts", "  day as today,"), row("b.ts", "  Seven"), row("b.ts", "} from '@x/kit'")
+        row("c.ts", "import { Table, log, raw } from '@x/kit'")
+        row("d.ts", "import { VERSION, shout } from '@x/kit'")
+        // What it isn't known where it is, and what takes all.
+        row("e.ts", "import { gone } from '@x/kit'"), row("f.ts", "import * as kit from '@x/kit'"), row("g.ts", "const { vat } = require('@x/kit')"), row("h.ts", "import kit from '@x/kit'")
+    ]
+    let all = [x.clone() for x in told(graph(rows)) if !x.starts_with("kit/")]
+    assert all == ["a.ts kit/src/money/vat.ts", "b.ts kit/src/time.ts", "c.ts kit/src/table.vue", "c.ts kit/src/log.ts", "c.ts kit/src/raw.ts", "d.ts kit/src/index.ts", "d.ts kit/src/log.ts", "e.ts kit/src/index.ts", "f.ts kit/src/index.ts", "g.ts kit/src/index.ts", "h.ts kit/src/index.ts"]
+}
+
 test "Python, C and Blood are read too" {
     let python: Vec<Row> = [row("shop/cart.py", "from .models import Line"), row("shop/cart.py", "from shop import prices, other"), row("shop/models.py", "import shop.prices as p"), row("shop/prices.py", ""), row("shop/__init__.py", "")]
     assert told(graph(python)) == ["shop/cart.py shop/models.py", "shop/cart.py shop/prices.py", "shop/models.py shop/prices.py"]
