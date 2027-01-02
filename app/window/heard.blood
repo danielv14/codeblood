@@ -288,9 +288,18 @@ fn State.heard(mut s: State, move n: News) {
                 s.checked[k].report = .Some(report.clone())
             } }
             for i in 0..s.views.len() { if s.views[i].goal.root == root && !s.views[i].list.is_empty() { s.lay(i) } }
+            s.bulb_due = .Some(s.clock)
             s.check(root, false)
         }
         .Faults { root, path, lint, print, all } => s.heard_faults(root, path, lint, print, all)
+        .Remedies { root, path, sign, all } => s.heard_fixes(root, path, sign, all)
+        .NameKnown { word, places, files, free, problem } => s.new_name_known(word, places, files, free, problem)
+        .Cast { root, why, all, problem } => {
+            s.new_name = .None
+            s.cast(root, why, all, problem)
+        }
+        .Turned { root, id, all, problem, here } => s.turned(root, id, all, problem, here)
+        .Recast { root, why, all, undone, problem } => s.recast_done(root, why, all, undone, problem)
         .Fixed { root, problem } => {
             s.done("Fixing", root)
             if problem.is_empty() { s.say("Fixed what could be fixed") } else { s.fault(problem) }

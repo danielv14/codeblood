@@ -1,0 +1,18 @@
+/// The bulb beside the line with the caret, when something can be done about what is wrong there.
+namespace codeblood
+
+fn draw_bulb(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    let line = s.bulb_line(x) ?? return
+    let i = s.view_at(x.id) ?? return
+    let t = x.text ?? return
+    let (row, _) = s.caret_spot(i, t.caret) ?? return
+    let y = row.to_f32() * s.row() - x.top
+    if y < 0.0 || y + s.row() > x.h { return }
+    let k = s.columns(x)
+    // Between the mark of what is changed and the code, which both keep their place.
+    let side = std.f32.min(s.row(), std.f32.max(k.code - s.bar_x(x) - 5.0, s.z(14.0)))
+    let left = k.code - side
+    v.col_at("bulb", line, ui.Box { w: px(left + side), h: px(y + s.row()), pad: corner(left, y + std.f32.floor((s.row() - side) * 0.5)), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        icon(mut v, look, s, "b", .Bulb, "Quick fixes", .Fixes, 14.0, side / s.look.scale(), key("."), AMBER)
+    }
+}

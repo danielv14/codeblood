@@ -1,8 +1,6 @@
 /// The list that the other button of the pointer opens.
 namespace codeblood
 
-priv fn Menu.parts(m: Menu, k: u64) -> bool { k > 0 && m.all[k].part != m.all[k - 1].part }
-
 fn draw_menu(mut v: ui.View<Msg>, look: Signs, s: State, m: Menu) {
     // A press beside it takes it away, and the other button opens the list of what is there.
     v.col("behind", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(clear()) }) }) { v =>
@@ -11,31 +9,50 @@ fn draw_menu(mut v: ui.View<Msg>, look: Signs, s: State, m: Menu) {
         v.on_input { move e => match e.kind {
             .Down { .. } if other_button(e) => .Send(.MenuAt { x: e.rect.x + e.x, y: e.rect.y + e.y })
             .Key { key: .Escape, .. } => .Send(.Close)
+            .Key { key: .Down, .. } => .Send(.MenuMove(1))
+            .Key { key: .Up, .. } => .Send(.MenuMove(-1))
+            .Key { key: .Enter, .. } => if m.at is .Some(k) { .Send(.MenuTake(k)) } else { .Pass }
             _ => .Pass
         } }
     }
-    let row = s.z(28.0)
+    let row = s.z(MENU_ROW)
     let need = 0.0f32
-    for a in m.all { need = std.f32.max(need, wide(mut v, a.label, font_of(s, 13.0)) + (if a.right.is_empty() { 0.0 } else { wide(mut v, a.right, font_of(s, 12.0)) + s.z(16.0) })) }
-    let between = s.z(9.0)
-    let lines = [k for k in 0..m.all.len() if m.parts(k)].len().to_f32()
-    let (w, h) = (std.f32.min(std.f32.max(need + s.z(54.0), s.z(250.0)), s.w - 16.0), m.all.len().to_f32() * row + lines * between + s.z(12.0))
-    // By the pointer, and beside it on the other side where the window ends.
-    let x = if m.ends || m.x + w + 8.0 > s.w { std.f32.max(m.x - w, 8.0) } else { m.x }
-    let y = if m.y + h + 8.0 > s.h { std.f32.max(m.y - h, 8.0) } else { m.y }
+    for a in m.all { need = std.f32.max(need, wide(mut v, a.label, font_of(s, 13.0)) + (if a.detail.is_empty() { 0.0 } else { wide(mut v, a.detail, font_of(s, 12.0)) + s.z(10.0) }) + (if a.right.is_empty() { 0.0 } else { wide(mut v, a.right, font_of(s, 12.0)) + s.z(16.0) })) }
+    let between = s.z(MENU_GAP)
+    let (end, high) = s.menu_end(m)
+    let (w, h) = (std.f32.min(std.f32.min(std.f32.max(need + s.z(54.0), s.z(250.0)), s.z(460.0)), s.w - 16.0), high + s.z(12.0))
+    // By the pointer, and beside it on the other side where the window ends. Under a line it only moves as far as it has to, or over it.
+    let x = if m.under { std.f32.max(std.f32.min(m.x, s.w - w - 8.0), 8.0) } else if m.ends || m.x + w + 8.0 > s.w { std.f32.max(m.x - w, 8.0) } else { m.x }
+    let up = if m.under { h + s.row() } else { h }
+    let y = if m.y + h + 8.0 > s.h { if m.under && m.y - up < 8.0 { std.f32.max(s.h - h - 8.0, 8.0) } else { std.f32.max(m.y - up, 8.0) } } else { m.y }
     float(mut v, s, "menu", x, y, w, h) { v =>
         v.col("in", ui.Box { h: .Fill, pad: insets(s.z(6.0), s.z(6.0)) }) { v =>
-            for k in 0..m.all.len() {
+            for k in m.from..end {
                 let a = m.all[k]
                 if m.parts(k) { v.col_at("part", k, ui.Box { h: px(between), pad: insets(s.z(8.0), s.z(4.0)) }) { v => v.rect("l", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(0.16)) }) }) } }
-                v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false) }) { v =>
+                v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, m.at == .Some(k)) }) { v =>
                     v.on_click(.MenuTake(k))
                     if a.sign is .Some(x) { sign(mut v, look, s, "i", x, 14.0, 13.0, s.tint(x, DIM)) } else { v.spacer("i", px(s.z(14.0)), px(1.0)) }
-                    line(mut v, "t", a.label, .Fill, type_of(s, 13.0, REGULAR, TEXT))
+                    if a.detail.is_empty() || need + s.z(54.0) > w {
+                        line(mut v, "t", a.label, .Fill, type_of(s, 13.0, REGULAR, TEXT))
+                        if !a.detail.is_empty() { word(mut v, "d", a.detail, type_of(s, 12.0, REGULAR, FAINT)) }
+                    } else {
+                        word(mut v, "t", a.label, type_of(s, 13.0, REGULAR, TEXT))
+                        line(mut v, "d", a.detail, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+                    }
                     if !a.right.is_empty() { word(mut v, "k", a.right, type_of(s, 12.0, REGULAR, FAINT)) }
                 }
+                if m.at != .Some(k) { v.on_input { move e => if e.kind is .Move { .Send(.MenuOver(k)) } else { .Pass } } }
                 v.describe_label(a.label)
+                if m.at == .Some(k) { v.describe(ui.SELECTED, "") }
             }
+            if end - m.from < m.all.len() { v.on_input { move e => if e.kind is .Wheel { dy, .. } { .Send(.MenuRoll(if dy > 0.0 { 1 } else { -1 })) } else { .Pass } } }
+        }
+        // There is more than what is in sight, and how much.
+        if end - m.from < m.all.len() {
+            let one = high / (end - m.from).to_f32()
+            let t = thumb_of(high, (m.all.len() + m.from - end).to_f32() * one, m.from.to_f32() * one, s.z(24.0))
+            v.col("more", ui.Box { w: px(w - s.z(2.0)), h: px(s.z(6.0) + t.at + t.long), pad: corner(w - s.z(6.0), s.z(6.0) + t.at), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(t.long), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
         }
     }
 }

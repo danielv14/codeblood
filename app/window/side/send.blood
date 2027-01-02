@@ -180,14 +180,14 @@ const REGRETS_MOST: u64 = 20
 /// How long the one before is offered too: two in a row are often one mistake.
 const TOO: u64 = 120_000_000_000
 /// Keeps what was taken back, and offers it with what was just said about it.
-fn State.can_go_back(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>) {
+fn State.can_go_back(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>, what: str = "") {
     let id: u64 = 1
     for r in s.regrets { id = std.num.max(id, r.id + 1) }
-    s.regrets.push(Regret { id, root: root.clone(), path: path.clone(), words: s.toast.clone(), at: s.clock, all: all.clone() })
+    s.regrets.push(Regret { id, root: root.clone(), path: path.clone(), words: s.toast.clone(), at: s.clock, all: all.clone(), what: what.clone() })
     if s.regrets.len() > REGRETS_MOST { let _ = s.regrets.remove(0) ?? return }
     s.offer_back(id)
 }
-priv fn State.offer_back(mut s: State, id: u64) {
+fn State.offer_back(mut s: State, id: u64) {
     s.gives_back = id
     // Long enough to see what became of it.
     s.toast_due = s.clock + 12_000_000_000
@@ -197,9 +197,10 @@ fn State.is_back(mut s: State, root: str, id: u64, problem: str) {
     // What was replaced can be found again, also where only some of it is back.
     if s.search_here() && root == s.root() { s.search_now() }
     if !problem.is_empty() { s.fault(problem) } else if s.regrets.find_index({ r => r.id == id }) is .Some(k) {
-        s.say(if s.regrets[k].all.len() > 1 { "${s.regrets[k].path} are as they were" } else { "${codeblood.patch.name_of(s.regrets[k].path)} is ${if s.regrets[k].words.starts_with("Replaced ") { "as it was" } else { "there again" }}" })
+        let said = if s.regrets[k].all.len() > 1 { "${s.regrets[k].path} are as they were" } else { "${codeblood.patch.name_of(s.regrets[k].path)} is ${if s.regrets[k].words.starts_with("Replaced ") { "as it was" } else { "there again" }}" }
         s.regrets = [r.clone() for r in s.regrets if r.id != id]
-        if s.regrets.len() > 0 {
+        s.say(said)
+        if s.regrets.len() > 0 && s.regrets[s.regrets.len() - 1].what.is_empty() {
             let r = s.regrets[s.regrets.len() - 1].clone()
             if r.root == root && s.clock < r.at + TOO { s.offer_back(r.id) }
         }
@@ -211,7 +212,7 @@ pub fn State.back_told(s: State) -> str {
     if s.undoes > 0 && !s.toast.is_empty() && s.here() is .Some(i) { if s.views[i].id == s.undoes { return "Undo" } }
     if s.gives_back == 0 || s.toast.is_empty() { return "" }
     let .Some(r) = s.regrets.find({ r => r.id == s.gives_back }) else { return "" }
-    if r.words == s.toast { "Put it back" } else { "Put ${codeblood.patch.name_of(r.path)} back too" }
+    if r.words == s.toast { if r.what.is_empty() { "Put it back" } else { "Undo" } } else if !r.what.is_empty() { "Take back ${r.what} too" } else { "Put ${codeblood.patch.name_of(r.path)} back too" }
 }
 /// Whether a file has this sign among those that aren't staged: "A" when Git has nothing of it, and "U" in a conflict.
 fn State.is_loose(s: State, path: str, sign: str) -> bool {
@@ -488,8 +489,8 @@ fn State.stage_one(mut s: State, path: str, on: bool, mut c: ui.Cmds<Msg>) {
     } else { s.type_into(mut c) }
 }
 fn State.bring_back(mut s: State, id: u64, mut c: ui.Cmds<Msg>) {
-    if s.regrets.find({ r => r.id == id }) is .Some(r) { s.jobs.push(.PutBack { root: r.root.clone(), id, all: r.all.clone() }) }
     s.hush()
+    if s.regrets.find({ r => r.id == id }) is .Some(r) { if r.what.is_empty() { s.jobs.push(.PutBack { root: r.root.clone(), id, all: r.all.clone() }) } else { s.turn(id, false) } }
     s.type_into(mut c)
 }
 fn State.send_now(mut s: State, what: Errand, mut c: ui.Cmds<Msg>) {

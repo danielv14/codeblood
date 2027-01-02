@@ -40,6 +40,10 @@ fn State.type_into(mut s: State, mut c: ui.Cmds<Msg>) {
         c.focus(naming_id())
         return
     }
+    if s.new_name.is_some() {
+        c.focus(new_name_id())
+        return
+    }
     if s.refs_open() {
         c.focus(refs_id())
         return
@@ -84,14 +88,14 @@ pub enum After {
 pub fn Msg.after(m: Msg) -> After {
     match m {
         .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Synced | .Agent(_) | .Spin(_) => .Quiet
-        .Rested | .SeekFaults | .TipHold | .TipLeave | .TipPress | .TipRoll { .. } | .TipLate | .TipGone | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed | .CardDue | .OnCard(_) => .Quiet
+        .Rested | .SeekFaults | .SeekBulb | .TipHold | .TipLeave | .TipPress | .TipRoll { .. } | .TipLate | .TipGone | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed | .CardDue | .OnCard(_) => .Quiet
         .TermHeld(_) | .SendHeld(_) => .Quiet
 
         .Visit { .. } | .ReopenTab | .ReopenPast(_) | .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Topic { .. } | .Run(_) => .Goes
 
         .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Again(_) => .Page
         .WhoChanged(_) | .History { .. } | .AllCommits => .Page
-        .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page
+        .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd | .NewNameEnd | .Remedy(_) => .Page
         .NextChange(_) | .Peek { .. } | .PeekUndo | .PeekEnd | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
         .Write | .WritePlain | .WriteFormatted | .Preview | .SeekEnd | .SeekUndo | .Comment => .Page
         .Suggest | .SuggestTake { .. } | .Params | .ParamsTurn(_) => .Page
@@ -109,7 +113,7 @@ pub fn Msg.after(m: Msg) -> After {
         .TermReady | .TermClear | .TermGrow(_) | .TermTall | .TermWheel { .. } | .TermWish(_) => .Stays
         .LeaveNow(_) | .Leave | .Restart | .Answer(_) | .Close | .Fonts { .. } => .Stays
         .Sweep { .. } | .Release | .Let { .. } | .ChartOver { .. } => .Stays
-        .MenuTake(_) | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Stays
+        .MenuTake(_) | .MenuMove(_) | .MenuRoll(_) | .MenuOver(_) | .NewNameText(_) | .NewNameDone | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Stays
         .SuggestMove(_) | .SuggestRoll(_) | .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) => .Stays
         .SeekText(_) | .SeekHow(_) | .SeekWith(_) | .SeekPut(_) | .SeekOnly | .RefsRoll { .. } | .HubFind(_) | .HubMove(_) => .Stays
         .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) => .Stays
@@ -119,6 +123,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Side(_) | .SeePull(_) | .ToggleSide | .NewFile { .. } | .Trash(_) | .SiftTake | .SiftEnd => .Itself
         .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermKeys(_) => .Itself
         .OpenFrom { .. } | .Press { .. } | .RollWith { .. } | .Plant { .. } | .Frame { .. } | .Menu { .. } | .PadAt { .. } => .Itself
+        .Fixes | .FixesAt { .. } | .TipFixes | .NewName => .Itself
         .Seek | .SeekNext(_) | .SeekSwap(_) | .ToNumber | .ToName | .Define | .NextFault(_) | .Refer | .Tell | .Back | .Ahead => .Itself
         .Finder(_) | .FinderTake(_) | .Choose | .Settings => .Itself
         .NoteHere | .NoteAt { .. } | .NoteEdit { .. } | .NoteNow | .Say | .Reply { .. } | .Answers { .. } | .Follow(_) => .Itself

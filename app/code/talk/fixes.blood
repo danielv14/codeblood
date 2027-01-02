@@ -1,54 +1,173 @@
 /// What a server can put right by itself.
 namespace codeblood.talk
 
-/// A way to put a name right by bringing it in. `words`: what the server calls it.
+/// What is to become of one file.
 @derive(Eq, Show)
-pub struct Cure { pub words: str, pub edits: Vec<Edit> }
+pub struct Change { pub path: str, pub edits: Vec<Edit> }
 
-/// The ways to bring in a name that isn't known where it stands. `code`: what the server calls that.
-pub fn Servers.cures(mut s: Servers, root: str, path: str, line: u64, col: u64, end: u64, code: u64, changed: Vec<str>, drafts: Vec<Draft>) -> Vec<Cure> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+/// A way to put something right. `words`: what the server calls it. `of`: which of the problems that were asked about it is for. `all`: what
+/// the server has to be told for the same in the whole file, which has no `changes` before that, or "".
+@derive(Eq, Show)
+pub struct Cure { pub words: str, pub changes: Vec<Change> = [], pub of: u64 = 0, pub all: str = "" }
+
+/// The ways to put right what is wrong at some places of a file, in the order of these. `known`: all that is wrong in the file.
+pub fn Servers.cures(mut s: Servers, root: str, path: str, problems: Vec<codeblood.checks.Problem>, known: Vec<codeblood.checks.Problem>, changed: Vec<str>, drafts: Vec<Draft>) -> Vec<Cure> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let out: Vec<Cure> = []
+    for k in 0..problems.len() {
+        let p = problems[k]
+        let code = code_in(p.by) ?? continue
+        // It may have been closed because it didn't answer.
+        let i = s.reach(root, path).ok() ?? return out
+        s.all[i].refresh(path, changed, drafts)
+        let found = s.all[i].cures_for(path, p, k, code, known)
+        s.heed(i, found.is_some())
+        for raw in found ?? return out {
+            let c = Cure { changes: s.all[i].marked(raw.changes), ..raw.clone() }
+            if !out.any({ o => o.words == c.words && o.changes == c.changes && o.all == c.all }) { out.push(c) }
+        }
+    }
+    out
+}
+/// The same of what oxlint found.
+pub fn Servers.ox_cures(mut s: Servers, root: str, path: str, problems: Vec<codeblood.checks.Problem>, changed: Vec<str>, drafts: Vec<Draft>) -> Vec<Cure> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let out: Vec<Cure> = []
+    if !codeblood.checks.has_oxlint(root) { return out }
+    for k in 0..problems.len() {
+        let p = problems[k]
+        if p.is_typed() || p.lint != 0 || p.grave is .Form { continue }
+        let i = s.reach_kind(root, path, OXLINT).ok() ?? return out
+        // It knows what to do only about what it has told.
+        let found: Option<Vec<Cure>> = if s.all[i].look(path, changed, drafts).is_some() { s.all[i].ox_ways(path, p, k) } else { .None }
+        s.heed(i, found.is_some())
+        out.append_move(found ?? return out)
+    }
+    out
+}
+/// As the others say it.
+pub fn plain_of(x: str) -> str { if x.ends_with(".") { x[..x.len() - 1].clone().replace("`", "'") } else { x.replace("`", "'") } }
+priv fn Server.ox_ways(mut x: Server, path: str, p: codeblood.checks.Problem, of: u64) -> Option<Vec<Cure>> needs { std.sys.Clock } {
+    let text = "\"textDocument\":{\"uri\":${quoted(uri_of("${x.root}/$path"))}},\"range\":{\"start\":${spot(p.line, p.col)},\"end\":${spot(p.line, std.num.max(p.end, p.col))}}"
+    let raw = x.request("textDocument/codeAction", "{$text,\"context\":{\"diagnostics\":[]}}")?
+    let out = [Cure { words: plain_of(c.words), ..c.clone() } for c in (try cures_in(raw, x.root, of)).ok() ?? []]
+    if !out.any({ c => !c.words.starts_with("Disable ") }) { return .Some(out) }
+    let all = x.request("textDocument/codeAction", "{$text,\"context\":{\"diagnostics\":[],\"only\":[\"source.fixAll.oxc\"]}}")?
+    for c in (try cures_in(all, x.root, of)).ok() ?? [] { if c.changes.any({ f => f.edits.len() > 1 }) { out.push(Cure { words: "Fix all that oxlint can in this file", ..c.clone() }) } }
+    .Some(out)
+}
+/// What the same way changes wherever it helps in the file. `all`: as `Cure` has it.
+pub fn Servers.cure_all(mut s: Servers, root: str, path: str, all: str, changed: Vec<str>, drafts: Vec<Draft>) -> Vec<Change> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let i = s.reach(root, path).ok() ?? return []
     s.all[i].refresh(path, changed, drafts)
-    let file = "${s.all[i].root}/$path"
-    let raw: Option<str> = if s.all[i].way is .Tsserver {
-        s.all[i].request("getCodeFixes", "{\"file\":${quoted(file)},\"startLine\":$line,\"startOffset\":$col,\"endLine\":$line,\"endOffset\":$end,\"errorCodes\":[$code]}")
-    } else {
-        let range = "{\"start\":${spot(line, col)},\"end\":${spot(line, end)}}"
-        s.all[i].request("textDocument/codeAction", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))}},\"range\":$range,\"context\":{\"diagnostics\":[{\"range\":$range,\"message\":\"\",\"code\":$code}]}}")
-    }
-    let old = s.all[i].way is .Tsserver
+    let raw = s.all[i].request("getCombinedCodeFix", "{\"scope\":{\"type\":\"file\",\"args\":{\"file\":${quoted("${s.all[i].root}/$path")}}},\"fixId\":$all}")
     s.heed(i, raw.is_some())
-    let body = raw ?? return []
-    (if old { (try cures_in_old(body, file)).ok() } else { (try cures_in(body, file)).ok() }) ?? []
+    s.all[i].marked((try combined_in(raw ?? return [], root)).ok() ?? [])
+}
+/// The number that TypeScript has for a problem, as in "TS2304".
+fn code_in(by: str) -> Option<u64> { if by.starts_with("TS") { try std.num.parse_u64(by[2..]) } else { .None } }
+/// Some of them are told under several numbers and put right in one way.
+priv fn family(code: u64) -> u64 { match code { 6138 | 6192 | 6196 | 6198 | 6199 | 6205 => 6133, 2552 | 2503 | 2686 => 2304, n => n } }
+
+priv fn Server.cures_for(mut x: Server, path: str, p: codeblood.checks.Problem, of: u64, code: u64, known: Vec<codeblood.checks.Problem>) -> Option<Vec<Cure>> needs { std.sys.Clock } {
+    let file = "${x.root}/$path"
+    let end = std.num.max(p.end, p.col)
+    if x.way is .Tsserver {
+        x.prefer()
+        if x.texts.find({ t => t.path == path }) is .Some(t) { x.tell("configure", "{\"file\":${quoted(file)},\"formatOptions\":${format_of(t.tab)}}") }
+        let raw = x.request("getCodeFixes", "{\"file\":${quoted(file)},\"startLine\":${p.line},\"startOffset\":${p.col},\"endLine\":${p.line},\"endOffset\":$end,\"errorCodes\":[$code]}")?
+        let more = known.any({ q => (q.line, q.col) != (p.line, p.col) && family(code_in(q.by) ?? 0) == family(code) })
+        return .Some((try cures_in_old(raw, x.root, of, more)).ok() ?? [])
+    }
+    let range = "{\"start\":${spot(p.line, p.col)},\"end\":${spot(p.line, end)}}"
+    let text = "\"textDocument\":{\"uri\":${quoted(uri_of(file))}}"
+    let raw = x.request("textDocument/codeAction", "{$text,\"range\":$range,\"context\":{\"diagnostics\":[{\"range\":$range,\"message\":${quoted(p.words)},\"code\":$code}]}}")?
+    let out = (try cures_in(raw, x.root, of)).ok() ?? []
+    // TypeScript 7 knows only what has to do with imports, so the rest is ours.
+    if meant(p.words) is .Some(name) { if p.end > p.col { out.push(Cure { words: "Change spelling to '$name'", changes: [Change { path: path.clone(), edits: [Edit { line: p.line, col: p.col, to_line: p.line, to_col: p.end, text: name }] }], of }) } }
+    if out.is_empty() && family(code) == 6133 {
+        let raw = x.request("textDocument/codeAction", "{$text,\"range\":$range,\"context\":{\"diagnostics\":[],\"only\":[\"source.removeUnusedImports.ts\"]}}")?
+        for c in (try cures_in(raw, x.root, of)).ok() ?? [] { if c.changes.any({ f => f.edits.any({ e => e.line <= p.line && p.line <= e.to_line }) }) {
+            // All imports are written anew, and always with semicolons.
+            let plain = x.texts.any({ t => t.path == path && !t.ends })
+            let changes = [Change { path: f.path.clone(), edits: [if plain { Edit { text: bare(e.text), ..e.clone() } } else { e.clone() } for e in f.edits] } for f in c.changes]
+            out.push(Cure { words: "Remove unused imports", changes, of })
+        } }
+    }
+    .Some(out)
+}
+priv fn bare(text: str) -> str { std.text.join([if r.ends_with(";") { r[..r.len() - 1].clone() } else { r.clone() } for r in text.split("\n")], "\n") }
+/// Code that it puts in has the steps of the file that it comes to.
+priv fn format_of(tab: str) -> str { if tab == "\t" { "{\"convertTabsToSpaces\":false,\"indentSize\":4,\"tabSize\":4}" } else { "{\"convertTabsToSpaces\":true,\"indentSize\":${tab.len()},\"tabSize\":${tab.len()}}" } }
+/// What somebody may have meant, as TypeScript says it at the end.
+fn meant(words: str) -> Option<str> {
+    let rest = ""
+    for lead in ["Did you mean '", "Did you mean the static member '", "Did you mean the instance member '"] { if (try std.text.rfind(words, lead)).ok() is .Some(at) { rest = words[at + lead.len()..].clone() } }
+    let end = std.text.rfind(rest, "'?") ?? return .None
+    if end == 0 || rest[..end].contains("\n") { .None } else { .Some(rest[..end].clone()) }
 }
 
-fn cures_in_old(body: str, file: str) -> Vec<Cure> fails { std.json.Bad } {
-    let out: Vec<Cure> = []
+/// `more`: the file has more of the kind.
+fn cures_in_old(body: str, root: str, of: u64, more: bool) -> Vec<Cure> fails { std.json.Bad } {
+    let (out, last): (Vec<Cure>, Vec<Cure>) = ([], [])
     let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return out
     while all.next_elem()? is .Some(x) {
-        if x.str_or("fixName", "")? != "import" { continue }
-        let changes = x.field("changes")?
-        let edits = changes_in(mut changes, file)?
-        if !edits.is_empty() { out.push(Cure { words: x.str_or("description", "")?, edits }) }
+        let found = x.field("changes")?
+        let changes = files_in_old(mut found, root)? ?? continue
+        // Some only run a command, such as the installation of a package.
+        if changes.is_empty() { continue }
+        let some: Vec<Cure> = [Cure { words: x.str_or("description", "")?, changes, of }]
+        if more { if x.opt_field("fixId")? is .Some(id) { some.push(Cure { words: x.str_or("fixAllDescription", "Fix all in this file")?, of, all: std.text.from_utf8_lossy(id.raw()?) }) } }
+        // It guesses a type from how something is used, and turns errors off, when nothing better is known.
+        if x.str_or("fixName", "")? is "inferFromUsage" | "disableJsDiagnostics" { last.append_move(some) } else { out.append_move(some) }
+    }
+    out.append_move(last)
+    out
+}
+fn combined_in(body: str, root: str) -> Vec<Change> fails { std.json.Bad } {
+    let b = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return []
+    let found = b.field("changes")?
+    files_in_old(mut found, root)? ?? []
+}
+/// None: one of them is out of our reach.
+priv fn files_in_old(mut all: std.json.Cursor, root: str) -> Option<Vec<Change>> fails { std.json.Bad } {
+    let out: Vec<Change> = []
+    while all.next_elem()? is .Some(x) {
+        let path = inside(root, x.str_or("fileName", "")?) ?? return .None
+        let parts = x.field("textChanges")?
+        out.push(Change { path, edits: edits_in(mut parts)? })
+    }
+    .Some(out)
+}
+fn cures_in(body: str, root: str, of: u64) -> Vec<Cure> fails { std.json.Bad } {
+    let out: Vec<Cure> = []
+    let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return out
+    if !(all.kind()? is .Array) { return out }
+    while all.next_elem()? is .Some(x) {
+        let changes = files_in(x.opt_field("edit")? ?? continue, root)? ?? continue
+        if !changes.is_empty() { out.push(Cure { words: x.str_or("title", "")?, changes, of }) }
     }
     out
 }
-fn cures_in(body: str, file: str) -> Vec<Cure> fails { std.json.Bad } {
-    let out: Vec<Cure> = []
-    let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return out
-    while all.next_elem()? is .Some(x) {
-        let words = x.str_or("title", "")?
-        // There is no other sign of what an action is for.
-        if !std.text.ascii_lower_str(words).contains("import") { continue }
-        let edit = x.opt_field("edit")? ?? continue
-        let changes = edit.opt_field("changes")? ?? continue
-        let edits: Vec<Edit> = []
-        let others = false
-        while changes.next_field()? is .Some(f) { 
-            let parts = f.value
-            if path_of(std.text.from_utf8_lossy(f.key_raw)) == file { edits = edits_in(mut parts)? } else { others = true }
+/// What changes in files, in one of two forms. None: one of them is out of our reach, or is to be made or moved.
+fn files_in(edit: std.json.Cursor, root: str) -> Option<Vec<Change>> fails { std.json.Bad } {
+    let out: Vec<Change> = []
+    if edit.opt_field("documentChanges")? is .Some(found) {
+        let all = found
+        if all.kind()? is .Array {
+            while all.next_elem()? is .Some(x) {
+                let d = x.opt_field("textDocument")? ?? return .None
+                let path = inside(root, path_of(d.str_or("uri", "")?)) ?? return .None
+                let parts = x.field("edits")?
+                out.push(Change { path, edits: edits_in(mut parts)? })
+            }
+            return .Some(out)
         }
-        if !others && !edits.is_empty() { out.push(Cure { words, edits }) }
     }
-    out
+    let changes = edit.opt_field("changes")? ?? return .Some(out)
+    if !(changes.kind()? is .Object) { return .Some(out) }
+    while changes.next_field()? is .Some(f) {
+        let path = inside(root, path_of(std.text.from_utf8_lossy(f.key_raw))) ?? return .None
+        let parts = f.value
+        out.push(Change { path, edits: edits_in(mut parts)? })
+    }
+    .Some(out)
 }

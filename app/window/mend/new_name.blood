@@ -1,0 +1,81 @@
+/// Another name for something in the code, in all files that use it. It is written in a box at the name.
+namespace codeblood
+
+/// `text`: the name as it is written now. `found`: how often it is used, and in how many files. `wrong`: why it can't be that.
+/// `never`: why it can't be renamed at all. `free`: a word of the language does too, which is known with `found`. `busy`: it is being done.
+pub struct NewName { pub view: u64, pub root: str, pub word: Word, pub text: str, pub print: u64, pub found: Option<(u64, u64)> = .None, pub wrong: str = "", pub never: str = "", pub free: bool = false, pub busy: bool = false }
+
+/// Words of the language, each between two spaces.
+const KEPT: str = " await break case catch class const continue debugger default delete do else enum export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield "
+
+fn State.begin_new_name(mut s: State) {
+    let i = s.here() ?? return
+    let g = s.views[i].goal.clone()
+    let w = s.word_here(i) ?? {
+        s.say("There is no name there. Click on one in the code first")
+        return
+    }
+    if !g.at().is_empty() || w.col == 0 {
+        s.say("Only what is on the disk can be renamed")
+        return
+    }
+    if !codeblood.talk.knows(w.path) {
+        s.say("Names in ${codeblood.patch.name_of(w.path)} can't be renamed from here")
+        return
+    }
+    if !s.runs_tools(g.root) {
+        s.say("Trust this branch first, in the list of problems")
+        return
+    }
+    s.untip()
+    s.naming = .None
+    s.new_name = .Some(NewName { view: s.views[i].id, root: g.root.clone(), word: w.clone(), text: w.name.clone(), print: s.views[i].print() })
+    s.whole = new_name_id()
+    // Any other name does, to see what would change.
+    s.jobs.push(.NewName { root: g.root.clone(), word: w, to: "${w.name}_", done: false, changed: s.changed_in(g.root), drafts: s.drafts_in(g.root) })
+}
+/// Why something can't be called that, or "".
+fn misnamed(x: str, free: bool = false) -> str {
+    if can_be_name(x) { if !free && KEPT.contains(" $x ") { "$x is a word of the language" } else { "" } } else if x.contains(" ") { "A name has no spaces" } else if x.byte(0) >= '0' && x.byte(0) <= '9' { "A name can't begin with a number" } else { "Only letters, numbers, _ and $$ can be in a name" }
+}
+fn State.new_name_text(mut s: State, text: str) { if std.mem.replace(mut s.new_name, .None) is .Some(c) { s.new_name = .Some(if c.busy { c } else { NewName { text: text.clone(), wrong: if text.trim().is_empty() { "" } else { misnamed(text.trim(), c.free) }, ..c } }) } }
+fn State.give_new_name(mut s: State) {
+    let c = s.new_name.clone() ?? return
+    let to = c.text.trim()
+    if c.busy || !c.never.is_empty() || !c.wrong.is_empty() { return }
+    if to.is_empty() || to == c.word.name {
+        s.new_name = .None
+        return
+    }
+    let i = s.view_at(c.view) ?? return
+    if s.views[i].print() != c.print {
+        s.new_name = .None
+        s.fault("${codeblood.patch.name_of(c.word.path)} has changed meanwhile. Try again")
+        return
+    }
+    s.new_name = .Some(NewName { busy: true, ..c.clone() })
+    s.jobs.push(.NewName { root: c.root.clone(), word: c.word.clone(), to, done: true, changed: s.changed_in(c.root), drafts: s.drafts_in(c.root) })
+}
+fn State.new_name_known(mut s: State, word: Word, places: u64, files: u64, free: bool, problem: str) {
+    let c = s.new_name.clone() ?? return
+    if c.word != word { return }
+    s.new_name = .Some(NewName { found: if problem.is_empty() { .Some((places, files)) } else { .None }, never: problem.clone(), free, wrong: if c.text.trim().is_empty() { "" } else { misnamed(c.text.trim(), free) }, ..c })
+}
+/// What stands under the name in the box: what is wrong with it, or else what will change.
+pub fn NewName.told(c: NewName) -> (str, bool) {
+    if !c.never.is_empty() { return (c.never.clone(), true) }
+    if !c.wrong.is_empty() { return (c.wrong.clone(), true) }
+    let .Some((places, files)) = c.found else { return ("Looking for where it is used", false) }
+    (if files > 1 { "${count(places, "place")} in $files files, saved at once" } else { "${count(places, "place")}, only in this file" }, false)
+}
+/// Whether pressing the button would do nothing.
+pub fn NewName.is_stuck(c: NewName) -> bool { !c.never.is_empty() || !c.wrong.is_empty() || c.text.trim().is_empty() || c.text.trim() == c.word.name }
+/// Where the name is in the window: its left edge, and where its row begins and ends.
+pub fn State.new_name_spot(s: State, i: u64, c: NewName) -> (f32, f32, f32) {
+    let v = s.views[i]
+    let row = v.page.find(v.list, codeblood.page.Anchor { path: c.word.path.clone(), old: false, line: c.word.line, into: 0 }) ?? 0
+    let file = if row < v.page.rows.len() { v.page.rows[row].file } else { 0 }
+    let k = s.columns(v)
+    let y = v.y + std.f32.clamp(row.to_f32() * s.row() - v.top, 0.0, std.f32.max(v.h - s.row(), 0.0))
+    (v.x + k.half + k.code - s.left(v, file) + std.num.max(c.word.col, 1).to_f32() * s.cell - s.cell, y, y + s.row())
+}

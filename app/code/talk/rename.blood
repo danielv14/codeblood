@@ -1,0 +1,203 @@
+/// Gives something in the code another name, wherever it is used.
+///
+/// TypeScript knows two ways. In the careful one a name that is brought in from another file only changes here, as `import { a as b }`, and
+/// what is handed on keeps the name that others know. In the other one it changes in all files, but so does `{ a }`, which makes another
+/// property of it, and each other name that it goes by somewhere. So it is always asked in the careful one, from file to file.
+namespace codeblood.talk
+
+priv const ELSEWHERE: str = "It is used outside this worktree too, so it can't be renamed from here"
+priv const NOT_THIS: str = "This can't be renamed"
+
+/// `free`: it is a property, so a word of the language does too.
+@derive(Eq, Show)
+pub struct Renamed { pub all: Vec<Change>, pub free: bool = false }
+/// What has to change for the name at a place to be `to`, or else why it can't be.
+pub fn Servers.rename(mut s: Servers, root: str, path: str, line: u64, col: u64, to: str, changed: Vec<str>, drafts: Vec<Draft>) -> Result<Renamed, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = match s.reach(root, path) {
+        .Ok(i) => i
+        .Err(lacks) => return .Err(if lacks.is_empty() { "Nobody here knows this language well enough to rename" } else { "It can't be renamed, since $lacks" })
+    }
+    s.all[i].refresh(path, changed, drafts)
+    let out = s.all[i].renamed(path, line, col, to, drafts)
+    s.heed(i, out.is_some())
+    match out ?? return .Err("The language server didn't answer. Try again") {
+        .Ok(all) => .Ok(Renamed { free: s.all[i].is_free(path, line, col, to, all, drafts), all: s.all[i].marked(all) })
+        .Err(why) => .Err(why.clone())
+    }
+}
+priv fn Server.renamed(mut x: Server, path: str, line: u64, col: u64, to: str, drafts: Vec<Draft>) -> Option<Result<Vec<Change>, str>> needs { std.sys.Fs, std.sys.Clock } {
+    let near = x.name_at(path, line, col, to)?
+    let .Ok(own) = near else { return .Some(near.clone()) }
+    let (l, k) = (line, col)
+    // Asked about `{ a }` it forgets where `a` is from, so it is asked where that is brought in.
+    if own.find({ c => c.path == path }) is .Some(c) { if c.edits.any({ e => e.line == line && e.col <= col && col <= e.to_col && e.text.ends_with(": $to") }) { if c.edits.find({ e => e.text == to }) is .Some(e) {
+        l = e.line
+        k = e.col
+        near = x.name_at(path, l, k, to)?
+    } } }
+    let .Ok(from) = near else { return .Some(near.clone()) }
+    if x.kind != "typescript" || !from.any({ c => c.edits.any({ e => e.text.contains(" as ") }) }) { return .Some(near.clone()) }
+    x.walk(path, l, k, to, from, drafts)
+}
+/// The lines of a file as the server counts them: it leaves out the sign that a file may begin with when it reads that itself.
+priv fn Server.rows(x: Server, path: str, drafts: Vec<Draft>) -> Vec<str> needs { std.sys.Fs } {
+    let text: str = if drafts.find({ d => d.path == path }) is .Some(d) { d.text.clone() } else { std.sys.Fs.read_text("${x.root}/$path") ?? return [] }
+    if text.starts_with(MARK) && !x.has(path) { text = text[MARK.len()..].clone() }
+    text.replace("\r\n", "\n").split("\n")
+}
+priv const MARK: str = "\u{feff}"
+priv fn Server.has(x: Server, path: str) -> bool { x.texts.any({ t => t.path == path }) }
+/// The places as we count them.
+fn Server.marked(x: Server, all: Vec<Change>) -> Vec<Change> needs { std.sys.Fs } {
+    let out: Vec<Change> = []
+    for c in all {
+        let off = x.kind == "typescript" && !x.has(c.path) && c.edits.any({ e => e.line == 1 }) && (std.sys.Fs.read_text("${x.root}/${c.path}") ?? "").starts_with(MARK)
+        out.push(if off { Change { path: c.path.clone(), edits: [Edit { col: if e.line == 1 { e.col + 1 } else { e.col }, to_col: if e.to_line == 1 { e.to_col + 1 } else { e.to_col }, ..e.clone() } for e in c.edits] } } else { c.clone() })
+    }
+    out
+}
+priv fn is_at(rows: Vec<str>, line: u64, col: u64, name: str) -> bool {
+    if line == 0 || line > rows.len() || col == 0 { return false }
+    let rest = rows[line - 1][codeblood.unit_to_byte(rows[line - 1], col - 1)..]
+    rest.starts_with(name) && (rest.len() == name.len() || !is_letter(rest.byte(name.len())))
+}
+/// Whether it is a property, which may be called anything. Where a variable changes along with it, it isn't free.
+priv fn Server.is_free(mut x: Server, path: str, line: u64, col: u64, to: str, all: Vec<Change>, drafts: Vec<Draft>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    if x.kind != "typescript" { return true }
+    if all.any({ c => c.edits.any({ e => e.text.contains(" as ") || e.text.ends_with(": $to") }) }) { return false }
+    let .Some(.Words(about)) = x.question(path, line, col, .About, [], drafts) else { return false }
+    let type_ = about.split("\n```\n")[0]
+    if !["property", "method", "getter", "setter", "accessor", "enum member", "JSX attribute"].any({ k => type_.contains("($k) ") }) { return false }
+    // `constructor(private a: b)` makes both.
+    for c in all {
+        let rows = x.rows(c.path, drafts)
+        for e in c.edits { if e.line <= rows.len() && e.line == e.to_line {
+            let row = rows[e.line - 1]
+            let (before, after) = (row[..codeblood.unit_to_byte(row, e.col - 1)].clone().trim(), row[codeblood.unit_to_byte(row, e.to_col - 1)..].clone().trim())
+            if ["private", "public", "protected", "readonly"].any({ k => before.ends_with(k) }) && (before.contains("(") || after.ends_with(",") || after.contains(")")) { return false }
+        } }
+    }
+    true
+}
+/// Goes from file to file in the careful way, from where it is made. Where that gives a name another beside it, the one behind that is asked
+/// about too. One that can't be changed keeps both, so each step leaves the code right.
+priv fn Server.walk(mut x: Server, path: str, line: u64, col: u64, to: str, own: Vec<Change>, drafts: Vec<Draft>) -> Option<Result<Vec<Change>, str>> needs { std.sys.Fs, std.sys.Clock } {
+    let all = own.clone()
+    let todo: Vec<(str, u64, u64)> = []
+    for c in own { for e in c.edits { if e.text.contains(" as ") { todo.push((c.path.clone(), e.line, e.col)) } } }
+    let seen: Vec<(str, u64, u64)> = [(path.clone(), line, col)]
+    if own.any({ c => c.edits.any({ e => e.text.ends_with(" as $to") }) }) {
+        // It is brought in here.
+        let name = x.name_of(path, line, col, own, drafts)
+        let made = [(s.path.clone(), s.line, s.col) for s in x.spots(path, line, col, .Made, drafts)? if is_at(x.rows(s.path, drafts), s.line, s.col, name)]
+        let none = made.is_empty()
+        todo.append_move(made)
+        if none {
+            // It got that name on the way, as in `export { a as b }`, and keeps its own where it is made.
+            for s in x.spots(path, line, col, .Used, drafts)? { if s.path != path {
+                let rows = x.rows(s.path, drafts)
+                if !is_at(rows, s.line, s.col, name) || !std.text.trim_end(rows[s.line - 1][..codeblood.unit_to_byte(rows[s.line - 1], s.col - 1)]).ends_with(" as") { continue }
+                let .Ok(some) = x.name_at(s.path, s.line, s.col, to)? else { continue }
+                if some.any({ c => c.edits.any({ e => e.text.ends_with(" as $to") }) }) { continue }
+                let .Ok(far) = x.walk(s.path, s.line, s.col, to, some, drafts)? else { continue }
+                if far.any({ c => c.path == path }) { return .Some(.Ok(far)) }
+            } }
+        }
+    }
+    let left: u64 = 1000
+    while left > 0 {
+        let at = (try todo.pop()).ok() ?? break
+        if seen.contains(at) { continue }
+        seen.push(at.clone())
+        left -= 1
+        let .Ok(more) = x.name_at(at.0, at.1, at.2, to)? else { continue }
+        for c in more {
+            let k = all.find_index({ a => a.path == c.path }) ?? {
+                all.push(Change { path: c.path.clone(), edits: [] })
+                all.len() - 1
+            }
+            for e in c.edits {
+                let n = all[k].edits.find_index({ o => o.line == e.line && o.col == e.col }) ?? {
+                    all[k].edits.push(e.clone())
+                    if e.text.contains(" as ") { todo.push((c.path.clone(), e.line, e.col)) }
+                    continue
+                }
+                let was = all[k].edits[n].text.clone()
+                // Both sides of it have the new name now.
+                if was.ends_with(" as $to") && e.text.starts_with("$to as ") || was.starts_with("$to as ") && e.text.ends_with(" as $to") || was.contains(" as ") && e.text == to { all[k].edits[n] = Edit { text: to.clone(), ..e.clone() } }
+            }
+        }
+    }
+    .Some(.Ok(all))
+}
+/// What is called that at a place where it changes.
+priv fn Server.name_of(x: Server, path: str, line: u64, col: u64, own: Vec<Change>, drafts: Vec<Draft>) -> str needs { std.sys.Fs } {
+    let c = own.find({ c => c.path == path }) ?? return ""
+    let e = c.edits.find({ e => e.line == line && e.to_line == line && e.col <= col && col <= e.to_col }) ?? return ""
+    let rows = x.rows(path, drafts)
+    if line > rows.len() { "" } else { rows[line - 1][codeblood.unit_to_byte(rows[line - 1], e.col - 1)..codeblood.unit_to_byte(rows[line - 1], e.to_col - 1)].clone() }
+}
+priv fn Server.spots(mut x: Server, path: str, line: u64, col: u64, what: What, drafts: Vec<Draft>) -> Option<Vec<Spot>> needs { std.sys.Fs, std.sys.Clock } { if x.question(path, line, col, what, [], drafts)? is .Spots(all) { .Some(all.clone()) } else { .Some([]) } }
+/// What has to change, as far as the careful way goes.
+priv fn Server.name_at(mut x: Server, path: str, line: u64, col: u64, to: str) -> Option<Result<Vec<Change>, str>> needs { std.sys.Clock } {
+    let file = "${x.root}/$path"
+    if x.way is .Tsserver {
+        if !x.careful {
+            x.careful = true
+            x.tell("configure", "{\"preferences\":{\"providePrefixAndSuffixTextForRename\":true}}")
+        }
+        let raw = x.request("rename", "{\"file\":${quoted(file)},\"line\":$line,\"offset\":$col}")?
+        return .Some((try renamed_in_old(raw, x.root, to)).ok() ?? .Err(NOT_THIS))
+    }
+    let at = "\"textDocument\":{\"uri\":${quoted(uri_of(file))}},\"position\":${spot(line, col)}"
+    let may = x.request("textDocument/prepareRename", "{$at}")?
+    let why = (try refused_in(may)).ok() ?? ""
+    if !why.is_empty() { return .Some(.Err(why)) }
+    let raw = x.request("textDocument/rename", "{$at,\"newName\":${quoted(to)}}")?
+    .Some((try renamed_in(raw, x.root)).ok() ?? .Err(NOT_THIS))
+}
+
+/// Why a name can't change, or "". Not every server knows that question.
+fn refused_in(body: str) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(std.bytes.of_str(body))
+    if c.opt_field("error")? is .Some(e) { return if e.field("code")?.as_i64()? == -32601 { "" } else { told(e.str_or("message", NOT_THIS)?) } }
+    let r = c.opt_field("result")? ?? return NOT_THIS
+    if r.kind()? is .Null { NOT_THIS } else { "" }
+}
+priv fn told(why: str) -> str { if why.is_empty() { NOT_THIS } else { std.text.trim_end(why).replace("You cannot rename", "You can't rename").split("\n")[0].clone() } }
+fn renamed_in(body: str, root: str) -> Result<Vec<Change>, str> fails { std.json.Bad } {
+    let c = std.json.Cursor.new(std.bytes.of_str(body))
+    if c.opt_field("error")? is .Some(e) { return .Err(told(e.str_or("message", NOT_THIS)?)) }
+    let r = c.opt_field("result")? ?? return .Err(NOT_THIS)
+    if !(r.kind()? is .Object) { return .Err(NOT_THIS) }
+    let all = files_in(r, root)? ?? return .Err(ELSEWHERE)
+    if all.is_empty() { .Err(NOT_THIS) } else { .Ok(each_once(all)) }
+}
+fn renamed_in_old(body: str, root: str, to: str) -> Result<Vec<Change>, str> fails { std.json.Bad } {
+    let b = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return .Err(NOT_THIS)
+    let info = b.field("info")?
+    if !info.bool_or("canRename", false)? { return .Err(told(info.str_or("localizedErrorMessage", "")?)) }
+    let out: Vec<Change> = []
+    let all = b.field("locs")?
+    while all.next_elem()? is .Some(x) {
+        let path = inside(root, x.str_or("file", "")?) ?? return .Err(ELSEWHERE)
+        let edits: Vec<Edit> = []
+        let locs = x.field("locs")?
+        while locs.next_elem()? is .Some(l) {
+            let (a, z) = (l.field("start")?, l.field("end")?)
+            edits.push(Edit { line: a.field("line")?.as_u64()?, col: a.field("offset")?.as_u64()?, to_line: z.field("line")?.as_u64()?, to_col: z.field("offset")?.as_u64()?, text: "${l.str_or("prefixText", "")?}$to${l.str_or("suffixText", "")?}" })
+        }
+        out.push(Change { path, edits })
+    }
+    if out.is_empty() { .Err(NOT_THIS) } else { .Ok(each_once(out)) }
+}
+/// A place can be told twice, when it is two things at once.
+priv fn each_once(all: Vec<Change>) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for c in all {
+        let edits: Vec<Edit> = []
+        for e in c.edits { if !edits.any({ o => o.line == e.line && o.col == e.col }) { edits.push(e.clone()) } }
+        out.push(Change { path: c.path.clone(), edits })
+    }
+    out
+}

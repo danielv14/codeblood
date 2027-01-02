@@ -124,6 +124,11 @@ pub enum Msg {
     /// What can be done with what is under the pointer, as a list beside it. Then one of these is taken.
     Menu { view: u64, x: f32, y: f32 }
     MenuTake(u64)
+    /// Another row of it is the one that Enter takes: so many further down, or the one under the pointer.
+    MenuMove(i64)
+    MenuOver(u64)
+    /// It is rolled, when there is no room for all of it.
+    MenuRoll(i64)
     MenuWith(Menu)
     Hover { view: u64, x: f32, y: f32 }
     HoverOut
@@ -142,6 +147,18 @@ pub enum Msg {
     AllCommits
     /// Nobody wrote for a while.
     SeekFaults
+    /// The caret has rested, so it is looked for what can be done on its line.
+    SeekBulb
+    /// The menu with the quick fixes, for the caret or for another place.
+    Fixes
+    FixesAt { path: str, wish: Wish }
+    /// Does one of them.
+    Remedy(u64)
+    /// Asks for another name for what the caret is in, takes what is written there, does it, and leaves it.
+    NewName
+    NewNameText(str)
+    NewNameDone
+    NewNameEnd
     /// The next error or warning, or the one before.
     NextFault(bool)
     /// It is in the box that tells what the name is, or left it.
@@ -153,6 +170,7 @@ pub enum Msg {
     TipRoll { dy: f32, most: f32 }
     /// The box is to say that the answer is waited for, or it goes.
     TipLate
+    TipFixes
     TipGone
     /// What the name at the caret is.
     Tell

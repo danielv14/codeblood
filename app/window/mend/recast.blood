@@ -1,0 +1,129 @@
+/// Files that are to be others, made out of what a language server or a tool wants changed in them.
+namespace codeblood
+
+/// `was`: the text that it was made from, which is what is written here or else the disk. `over`: the print of what is on the disk, where
+/// that is something else. `edits`: what makes `now` of it.
+@derive(Eq, Show)
+pub struct Recast { pub path: str, pub was: str, pub now: str, pub edits: Vec<(codeblood.edit.Place, codeblood.edit.Place, str)>, pub over: u64 = 0 }
+/// Something that can be done about a problem. `of`: which of those that were asked about. `all`: as `Cure` has it; then there are no
+/// `files` yet.
+@derive(Eq, Show)
+pub struct Remedy { pub words: str, pub of: u64, pub files: Vec<Recast> = [], pub all: str = "" }
+
+/// All of them, or why they can't be made.
+pub fn recast(root: str, all: Vec<codeblood.talk.Change>, drafts: Vec<codeblood.talk.Draft>) -> Result<Vec<Recast>, str> needs { std.sys.Fs } {
+    let out: Vec<Recast> = []
+    for c in all {
+        if c.edits.is_empty() { continue }
+        let name = codeblood.patch.name_of(c.path)
+        let was: str = if drafts.find({ d => d.path == c.path }) is .Some(d) { d.text.clone() } else {
+            let file = codeblood.repo.on_disk(root, c.path) ?? return .Err("$name can't be read")
+            if !file.exact { return .Err("$name isn't UTF-8, so it can't be changed from here") }
+            if file.locked { return .Err("$name is read-only") }
+            file.text.clone()
+        }
+        let text = codeblood.edit.Text.new(was)
+        let edits = places_of(text.lines, c.edits) ?? return .Err("$name has changed meanwhile. Try again")
+        let _ = text.do(.Mend(edits.clone()))
+        let now = text.text()
+        if now != was { out.push(Recast { path: c.path.clone(), was, now, edits }) }
+    }
+    .Ok(out)
+}
+/// The same places in bytes. None: there is no such place.
+fn places_of(rows: Vec<str>, all: Vec<codeblood.talk.Edit>) -> Option<Vec<(codeblood.edit.Place, codeblood.edit.Place, str)>> {
+    let out: Vec<(codeblood.edit.Place, codeblood.edit.Place, str)> = []
+    for e in all {
+        if e.line == 0 || e.line > e.to_line || e.to_line > rows.len() || e.col == 0 || e.to_col == 0 { return .None }
+        let (a, z) = (codeblood.edit.Place { line: e.line - 1, at: unit_to_byte(rows[e.line - 1], e.col - 1) }, codeblood.edit.Place { line: e.to_line - 1, at: unit_to_byte(rows[e.to_line - 1], e.to_col - 1) })
+        if a.line == z.line && z.at < a.at { return .None }
+        // Nothing comes before the sign that a file may begin with.
+        if a.line == 0 && a.at == 0 && rows[0].starts_with(MARK) && !e.text.starts_with(MARK) {
+            a.at = MARK.len()
+            if z.line == 0 { z.at = std.num.max(z.at, a.at) }
+        }
+        // The name of what is private to a class has its sign with it.
+        let sign = a.line == z.line && rows[a.line][a.at..z.at].starts_with("#") && can_be_name(e.text)
+        out.push((a, z, if sign { "#${e.text}" } else { e.text.clone() }))
+    }
+    .Some(out)
+}
+/// Whether something can be the name of a function or a variable.
+pub fn can_be_name(x: str) -> bool { !x.is_empty() && !(x.byte(0) >= '0' && x.byte(0) <= '9') && std.bytes.of_str(x).all({ c => codeblood.talk.is_letter(c) }) }
+
+/// Asks ESLint itself to put right all that it can, as `Cure.all`.
+pub const ESLINT_ALL: str = "eslint"
+/// What ESLint offers for a problem, and the way not to be told of it. `known`: all that is wrong in the file.
+fn lint_ways(p: codeblood.checks.Problem, known: Vec<codeblood.checks.Problem>, text: str) -> Vec<codeblood.talk.Cure> {
+    let out: Vec<codeblood.talk.Cure> = []
+    // It was found in this very text.
+    if p.lint == 0 || p.lint != print_of(text) { return out }
+    let rows = text.replace("\r\n", "\n").split("\n")
+    for m in p.mends { out.push(codeblood.talk.Cure { words: if m.words.is_empty() { "Fix this ${p.by} problem" } else { codeblood.talk.plain_of(m.words) }, changes: [codeblood.talk.Change { path: p.path.clone(), edits: [edit_of(text, m)] }] }) }
+    if p.mends.any({ m => m.words.is_empty() }) && known.any({ q => !(q.line == p.line && q.col == p.col && q.by == p.by) && q.mends.any({ m => m.words.is_empty() }) }) { out.push(codeblood.talk.Cure { words: "Fix all that ESLint can in this file", all: ESLINT_ALL }) }
+    if p.by != "ESLint" && p.line <= rows.len() {
+        if hushed(rows, p.path, p.line, "eslint", p.by) is .Some(e) { out.push(codeblood.talk.Cure { words: "Disable ${p.by} for this line", changes: [codeblood.talk.Change { path: p.path.clone(), edits: [e.clone()] }] }) }
+        out.push(codeblood.talk.Cure { words: "Disable ${p.by} for this whole file", changes: [codeblood.talk.Change { path: p.path.clone(), edits: [at_top(rows, "/* eslint-disable ${p.by} */")] }] })
+    }
+    out
+}
+const MARK: str = "\u{feff}"
+/// Before all code, and after what has to stand first: the line that tells what runs the file, and the sign for how it is written.
+fn at_top(rows: Vec<str>, words: str) -> codeblood.talk.Edit {
+    let (line, col): (u64, u64) = if rows[0].starts_with("#!") && rows.len() > 1 { (2, 1) } else if rows[0].starts_with(MARK) { (1, 2) } else { (1, 1) }
+    codeblood.talk.Edit { line, col, to_line: line, to_col: col, text: "$words\n" }
+}
+/// What makes one text of another: by lines, when there are as many, so that the caret stays by its words.
+fn between(was: str, now: str) -> Vec<codeblood.talk.Edit> {
+    let (old, new) = (was.replace("\r\n", "\n").split("\n"), now.replace("\r\n", "\n").split("\n"))
+    if old.len() == new.len() { return [codeblood.talk.Edit { line: k + 1, col: 1, to_line: k + 1, to_col: byte_to_unit(old[k], old[k].len()) + 1, text: new[k].clone() } for k in 0..old.len() if old[k] != new[k]] }
+    let (top, tail) = (0u64, 0u64)
+    while top < old.len() && top < new.len() && old[top] == new[top] { top += 1 }
+    while top + tail < old.len() && top + tail < new.len() && old[old.len() - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
+    // One line that is the same goes along, so that there is one on both sides.
+    if top + tail == old.len() || top + tail == new.len() { if top > 0 { top -= 1 } else { tail -= 1 } }
+    let last = old[old.len() - tail - 1]
+    [codeblood.talk.Edit { line: top + 1, col: 1, to_line: old.len() - tail, to_col: byte_to_unit(last, last.len()) + 1, text: std.text.join([new[k].clone() for k in top..new.len() - tail], "\n") }]
+}
+/// What `RemedyAll` does to the file.
+pub fn remedy_all(root: str, path: str, all: str, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft>, mut servers: codeblood.talk.Servers) -> Result<Vec<Recast>, str> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if all != ESLINT_ALL { return recast(root, servers.cure_all(root, path, all, changed, drafts), drafts) }
+    let text = text_at(root, path, drafts) ?? return .Err("${codeblood.patch.name_of(path)} can't be read")
+    let now = servers.lint_all(root, path, text) ?? return .Err("ESLint didn't answer. Try again")
+    recast(root, [codeblood.talk.Change { path: path.clone(), edits: between(text, now) }], drafts)
+}
+priv fn text_at(root: str, path: str, drafts: Vec<codeblood.talk.Draft>) -> Option<str> needs { std.sys.Fs } { if drafts.find({ d => d.path == path }) is .Some(d) { .Some(d.text.clone()) } else if codeblood.repo.on_disk(root, path) is .Some(d) { .Some(d.text.clone()) } else { .None } }
+priv fn spot_of(text: str, unit: u64) -> (u64, u64) {
+    let before = text[0..unit_to_byte(text, unit)].clone().split("\n")
+    let last = before[before.len() - 1]
+    (before.len(), byte_to_unit(last, last.len()) + 1)
+}
+/// Its places count from the beginning of the file.
+priv fn edit_of(text: str, m: codeblood.checks.Mend) -> codeblood.talk.Edit {
+    // ESLint doesn't count the sign that a file may begin with.
+    let mark: u64 = if text.starts_with(MARK) { 1 } else { 0 }
+    let (a, z) = (spot_of(text, m.from + mark), spot_of(text, m.to + mark))
+    codeblood.talk.Edit { line: a.0, col: a.1, to_line: z.0, to_col: z.1, text: m.text.replace("\r\n", "\n") }
+}
+/// All that can be done about some problems, those first that come first.
+pub fn remedies(root: str, path: str, problems: Vec<codeblood.checks.Problem>, known: Vec<codeblood.checks.Problem>, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft>, mut servers: codeblood.talk.Servers) -> Vec<Remedy> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let all = servers.cures(root, path, problems, known, changed, drafts)
+    let text = text_at(root, path, drafts) ?? return []
+    let rows = text.replace("\r\n", "\n").split("\n")
+    for c in servers.ox_cures(root, path, problems, changed, drafts) {
+        // Oxlint doesn't look at where its comment comes to stand.
+        if rule_in(c) is .Some(rule) { if hushed(rows, path, problems[c.of].line, "oxlint", rule) is .Some(e) { all.push(codeblood.talk.Cure { changes: [codeblood.talk.Change { path: path.clone(), edits: [e.clone()] }], ..c.clone() }) } } else { all.push(c.clone()) }
+    }
+    let out: Vec<Remedy> = []
+    for k in 0..problems.len() {
+        let some = [c.clone() for c in all if c.of == k]
+        some.append_move(lint_ways(problems[k], known, text))
+        for c in some {
+            let changes = c.changes.clone()
+            // Nor does it look at what stands first.
+            if c.words.ends_with("for this whole file") && text.starts_with("#!") { changes = [codeblood.talk.Change { path: f.path.clone(), edits: [at_top(text.split("\n"), e.text.trim()) for e in f.edits] } for f in c.changes] }
+            if !c.all.is_empty() { out.push(Remedy { words: c.words.clone(), of: k, all: c.all.clone() }) } else if recast(root, changes, drafts) is .Ok(files) { if !files.is_empty() { out.push(Remedy { words: c.words.clone(), of: k, files: files.clone() }) } }
+        }
+    }
+    out
+}

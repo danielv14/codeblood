@@ -54,10 +54,11 @@ fn State.heard_faults(mut s: State, root: str, path: str, lint: bool, print: u64
         return
     }
     if lint { s.faults[k].lint = .Some(found.clone()) } else { s.faults[k].all = .Some(found.clone()) }
+    s.bulb_due = .Some(s.clock)
     for i in 0..s.views.len() { if s.views[i].goal.root == root && s.views[i].goal.path == path && !s.views[i].list.is_empty() { s.lay(i) } }
 }
 /// Of the text as it is here now.
-priv fn View.print(v: View) -> u64 { if v.is_dirty() { if v.text is .Some(t) { print_of(t.text()) } else { v.disk } } else { v.disk } }
+fn View.print(v: View) -> u64 { if v.is_dirty() { if v.text is .Some(t) { print_of(t.text()) } else { v.disk } } else { v.disk } }
 
 /// What is known of a file that is open by itself. What nobody could tell yet is taken from `old`, which is about the disk.
 fn State.faults_of(s: State, root: str, path: str, old: Vec<codeblood.checks.Problem>) -> Vec<codeblood.checks.Problem> {
@@ -84,7 +85,7 @@ fn State.move_faults(mut s: State, i: u64, rows: Vec<str>) {
     for lint in [false, true] {
         let all = (if lint { s.faults[k].lint.clone() } else { s.faults[k].all.clone() }) ?? continue
         let out: Vec<codeblood.checks.Problem> = []
-        for p in all { if p.line <= top { out.push(p.clone()) } else if p.line > was.len() - tail { out.push(codeblood.checks.Problem { line: p.line + now.len() - was.len(), ..p.clone() }) } else if was.len() == now.len() { if in_line(p, was[p.line - 1].text, now[p.line - 1]) is .Some(x) { out.push(x) } } }
+        for p in all { if p.line <= top { out.push(p.clone()) } else if p.line > was.len() - tail { out.push(codeblood.checks.Problem { line: p.line + now.len() - was.len(), till: if p.till > 0 { p.till + now.len() - was.len() } else { 0 }, ..p.clone() }) } else if was.len() == now.len() { if in_line(p, was[p.line - 1].text, now[p.line - 1]) is .Some(x) { out.push(x) } } }
         if lint { s.faults[k].lint = .Some(out) } else { s.faults[k].all = .Some(out) }
     }
 }

@@ -17,9 +17,20 @@ pub struct Problem {
     pub words: str
     /// The tool and its rule.
     pub by: str
+    /// The last line that it is about, or 0 when that is the same.
+    pub till: u64 = 0
     /// Nobody uses what it is about.
     pub unused: bool = false
+    /// What ESLint would write instead, and the print of the text that it says so of, which is 0 for the other tools.
+    pub mends: Vec<Mend> = []
+    pub lint: u64 = 0
 }
+/// The text between two places of a file is to be another one. They count UTF-16 units from its beginning. `words`: what that does, or ""
+/// for what ESLint would do by itself.
+@derive(Eq, Show)
+pub struct Mend { pub words: str, pub from: u64, pub to: u64, pub text: str }
+/// Whether a line is one of those that it is about.
+pub fn Problem.covers(p: Problem, line: u64) -> bool { p.line <= line && line <= std.num.max(p.till, p.line) }
 /// Whether the type check found it.
 pub fn Problem.is_typed(p: Problem) -> bool { p.by.starts_with("TS") }
 /// Whether it is told where it stands. How a line is written isn't, and a hint only when it is asked for.
@@ -236,9 +247,13 @@ fn tsc_in(out: str, dir: str) -> Vec<Problem> {
 }
 
 @derive(std.Json)
-priv struct EslintFile { @std.Json(rename: "filePath") priv path: str, priv messages: Vec<EslintWord> = [], priv output: Option<str> = .None }
+priv struct EslintFile { @std.Json(rename: "filePath") priv path: str, priv messages: Vec<EslintWord> = [], priv source: Option<str> = .None, priv output: Option<str> = .None }
 @derive(std.Json)
-priv struct EslintWord { @std.Json(rename: "ruleId") priv rule: Option<str> = .None, priv severity: u64 = 2, priv message: str = "", priv line: u64 = 1, priv column: u64 = 1, @std.Json(rename: "endLine") priv end_line: Option<u64> = .None, @std.Json(rename: "endColumn") priv end: Option<u64> = .None }
+priv struct EslintWord { @std.Json(rename: "ruleId") priv rule: Option<str> = .None, priv severity: u64 = 2, priv message: str = "", priv line: u64 = 1, priv column: u64 = 1, @std.Json(rename: "endLine") priv end_line: Option<u64> = .None, @std.Json(rename: "endColumn") priv end: Option<u64> = .None, priv fix: Option<EslintFix> = .None, priv suggestions: Option<Vec<EslintIdea>> = .None }
+@derive(std.Json)
+priv struct EslintFix { priv range: Vec<u64> = [], priv text: str = "" }
+@derive(std.Json)
+priv struct EslintIdea { priv desc: str = "", priv fix: Option<EslintFix> = .None }
 /// The files that it would write otherwise, with their new text.
 fn eslint_fixes(out: str, root: str) -> Vec<(str, str)> {
     let files = std.json.decode<Vec<EslintFile>>(out) ?? return []
@@ -250,7 +265,10 @@ fn eslint_in(out: str, root: str) -> Vec<Problem> {
     for f in files { for m in f.messages {
         // That a file is left out by the settings is no fault.
         if m.rule.is_none() && m.message.starts_with("File ignored") { continue }
-        all.push(Problem { path: inside(root, f.path), line: std.num.max(m.line, 1), col: std.num.max(m.column, 1), end: if m.end_line == .Some(m.line) { m.end ?? 0 } else { 0 }, grave: if m.severity >= 2 { .Wrong } else { .Careful }, words: m.message.split("\n")[0].trim(), by: m.rule.clone() ?? "ESLint" })
+        let mends: Vec<Mend> = []
+        if m.fix is .Some(x) { if x.range.len() == 2 { mends.push(Mend { words: "", from: x.range[0], to: x.range[1], text: x.text.clone() }) } }
+        for idea in m.suggestions ?? [] { if idea.fix is .Some(x) { if x.range.len() == 2 { mends.push(Mend { words: idea.desc.clone(), from: x.range[0], to: x.range[1], text: x.text.clone() }) } } }
+        all.push(Problem { mends, lint: if f.source is .Some(text) { codeblood.print_of(text) } else { 0 }, path: inside(root, f.path), line: std.num.max(m.line, 1), col: std.num.max(m.column, 1), end: if m.end_line == .Some(m.line) { m.end ?? 0 } else { 0 }, till: if m.end_line is .Some(n) { if n > m.line { n } else { 0 } } else { 0 }, grave: if m.severity >= 2 { .Wrong } else { .Careful }, words: m.message.split("\n")[0].trim(), by: m.rule.clone() ?? "ESLint" })
     } }
     all
 }

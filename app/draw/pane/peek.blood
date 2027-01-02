@@ -3,7 +3,7 @@ namespace codeblood
 
 fn hue_of(how: codeblood.patch.Change) -> codeblood.look.Hue { match how { .Added => ADDED, .Changed => AMBER, .Gone => GONE } }
 /// Where the marks stand, between the number of a line and its code.
-priv fn State.bar_x(s: State, x: View) -> f32 { s.columns(x).number + std.f32.round(s.cell) }
+fn State.bar_x(s: State, x: View) -> f32 { s.columns(x).number + std.f32.round(s.cell) }
 /// How high the stripes are of what is changed, so that it isn't told from what is new by its colour alone.
 priv const STRIPE: f32 = 2.0
 

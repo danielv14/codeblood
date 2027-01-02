@@ -203,3 +203,4 @@ fn Text.fitting(t: Text, n: u64) -> Option<str> {
     }
     .Some(if out { if x.more { x.space } else { t.back(x.space) } } else if x.more { t.further(x.space) } else { x.space })
 }
+pub fn tab_of(text: str) -> str { indent_of(text.split("\n")) }

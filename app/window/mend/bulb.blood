@@ -1,0 +1,161 @@
+/// Quick fixes: what can be done about the problems on a line. They are looked for when the caret comes to rest there, and then a bulb stands
+/// beside the line. All ways to them lead to the same menu.
+namespace codeblood
+
+/// Of the line that was asked about last. `sign`: of that, of its problems and of the text. `all`: None until they are known.
+pub struct Bulb { pub root: str, pub path: str, pub line: u64, pub sign: u64, pub problems: Vec<codeblood.checks.Problem>, pub all: Option<Vec<Remedy>> = .None }
+/// The menu was asked for and comes up at `x` and `y` of the window as soon as it is known what goes there. `col`: where on the line.
+@derive(Copy)
+pub struct Wish { pub view: u64, pub line: u64, pub col: u64, pub x: f32, pub y: f32 }
+
+/// As long as VS Code waits. What is passed on the way needs no bulb.
+const BULB_NS: u64 = 250_000_000
+const FIXES: str = "Looking for quick fixes"
+const NO_FIX: str = "No quick fixes on this line"
+
+/// Asks what can be done on a line, unless that is known or on its way. Whether there is anything to ask about.
+priv fn State.light(mut s: State, i: u64, path: str, line: u64) -> bool {
+    let g = s.views[i].goal.clone()
+    let known = if g.at().is_empty() && s.runs_tools(g.root) { s.problems(g, path) } else { [] }
+    let some = [p.clone() for p in known if p.covers(line) && !(p.grave is .Form)]
+    if some.is_empty() {
+        s.bulb = .None
+        return false
+    }
+    let drafts = s.drafts_in(g.root)
+    let all = "${g.root} $path $line ${s.views[i].print()}"
+    for p in some { all.push(" ${p.line} ${p.col} ${p.end} ${p.by} ${p.lint}") }
+    for d in drafts { all.push(" ${print_of(d.text)}") }
+    for v in s.views { if v.goal.root == g.root { if v.review is .Some(r) { all.push(" ${r.sign}") } } }
+    let sign = print_of(all)
+    if s.bulb is .Some(b) { if b.sign == sign { return true } }
+    s.bulb = .Some(Bulb { root: g.root.clone(), path: path.clone(), line, sign, problems: some.clone() })
+    s.jobs.push(.Remedies { root: g.root.clone(), path: path.clone(), sign, problems: some, known, changed: s.changed_in(g.root), drafts })
+    true
+}
+/// Where the caret rests in the file in front.
+fn State.seek_bulb(mut s: State) {
+    s.bulb_due = .None
+    if s.bulb_wish is .Some(w) {
+        s.wish_fixes(w)
+        return
+    }
+    let i = s.here() ?? return
+    // Of a review it is only asked when somebody wants to know.
+    if s.views[i].goal.path.is_empty() || s.menu.is_some() { return }
+    if s.views[i].text is .Some(t) { let _ = s.light(i, s.views[i].goal.path.clone(), t.caret.line + 1) }
+}
+/// Whether the bulb is lit, and on which line of the file in this view.
+pub fn State.bulb_line(s: State, v: View) -> Option<u64> {
+    let .Some(b) = s.bulb else { return .None }
+    let .Some(all) = b.all else { return .None }
+    let .Some(t) = v.text else { return .None }
+    if all.is_empty() || b.root != v.goal.root || b.path != v.goal.path || t.caret.line + 1 != b.line { .None } else { .Some(b.line) }
+}
+/// Where a menu comes up that is about the caret: under it.
+priv fn State.under_caret(s: State, i: u64, p: codeblood.edit.Place) -> (f32, f32) {
+    let v = s.views[i]
+    let (row, col) = s.caret_spot(i, p) ?? (0u64, 0u64)
+    (v.x + std.f32.clamp(s.columns(v).code - s.left(v, 0) + col.to_f32() * s.cell, 0.0, v.w), v.y + std.f32.clamp((row + 1).to_f32() * s.row() - v.top, 0.0, v.h))
+}
+/// The menu for the caret, or in a review for the name that was pressed.
+fn State.open_fixes(mut s: State) {
+    let i = s.here() ?? return
+    let v = s.views[i]
+    if v.text is .Some(t) { if !v.goal.path.is_empty() && !v.list.is_empty() {
+        let (x, y) = s.under_caret(i, t.caret)
+        // What is wrong in what was only now written isn't known yet.
+        let asks = s.faults_due.is_some() && codeblood.talk.finds_faults(v.goal.path)
+        let w = Wish { view: v.id, line: t.caret.line + 1, col: byte_to_unit(t.lines[t.caret.line], t.caret.at) + 1, x, y }
+        if asks {
+            let n = s.jobs.len()
+            s.ask_faults()
+            if s.jobs.len() > n {
+                s.bulb_wish = .Some(w)
+                s.begin(FIXES)
+                return
+            }
+        }
+        s.wish_fixes(w)
+        return
+    } }
+    if v.word is .Some(w) { if w.line > 0 {
+        let row = v.page.find(v.list, codeblood.page.Anchor { path: w.path.clone(), old: false, line: w.line, into: 0 }) ?? 0
+        s.wish_fixes(Wish { view: v.id, line: w.line, col: w.col, x: v.x + s.columns(v).code, y: v.y + std.f32.clamp((row + 1).to_f32() * s.row() - v.top, 0.0, v.h) }, w.path.clone())
+        return
+    } }
+    s.say("Click on a line in the code first")
+}
+/// `path`: of the line, in a review.
+fn State.wish_fixes(mut s: State, w: Wish, path: str = "") {
+    s.bulb_wish = .None
+    s.done(FIXES)
+    s.untip()
+    let i = s.view_at(w.view) ?? return
+    if s.here() != .Some(i) { return }
+    if !s.runs_tools(s.views[i].goal.root) {
+        s.say("Trust this branch first, in the list of problems")
+        return
+    }
+    if !s.light(i, if path.is_empty() { s.views[i].goal.path.clone() } else { path.clone() }, w.line) {
+        s.say(NO_FIX)
+        return
+    }
+    if s.bulb is .Some(b) { if b.all.is_some() {
+        s.show_fixes(w)
+        return
+    } }
+    s.bulb_wish = .Some(w)
+    s.begin(FIXES)
+}
+fn State.heard_fixes(mut s: State, root: str, path: str, sign: u64, all: Vec<Remedy>) {
+    let b = s.bulb.clone() ?? return
+    if b.sign != sign || b.root != root || b.path != path { return }
+    s.bulb = .Some(Bulb { all: .Some(all.clone()), ..b })
+    let w = s.bulb_wish ?? return
+    if w.line != b.line { return }
+    s.bulb_wish = .None
+    s.done(FIXES)
+    // Somebody who went on meanwhile isn't shown it.
+    if s.here_id() != w.view || s.is_covered() || s.menu.is_some() { return }
+    if s.here() is .Some(i) { if s.views[i].text is .Some(t) { if !s.views[i].goal.path.is_empty() && t.caret.line + 1 != w.line { return } } }
+    s.show_fixes(w)
+}
+/// How many columns there are between a problem and a place on its line.
+priv fn far(p: codeblood.checks.Problem, col: u64) -> u64 { if col < p.col { p.col - col } else if p.end > 0 && col > p.end { col - p.end } else { 0 } }
+/// What is about the problem nearest to the place comes first.
+priv fn State.show_fixes(mut s: State, w: Wish) {
+    let b = s.bulb.clone() ?? return
+    let some = b.all.clone() ?? return
+    if some.is_empty() {
+        s.say(NO_FIX)
+        return
+    }
+    // Something that puts it right comes before what only hushes it.
+    let mends = [some.any({ r => r.of == k && !r.words.starts_with("Disable ") }) for k in 0..b.problems.len()]
+    let away = [if p.line == w.line { far(p, w.col) } else { 0 } for p in b.problems]
+    let order = [k for k in 0..b.problems.len()]
+    order.sort_by { x, y => if mends[x] != mends[y] { if mends[x] { .Less } else { .Greater } } else if away[x] != away[y] { away[x].cmp(away[y]) } else { x.cmp(y) } }
+    let all: Vec<Item> = []
+    for k in order { for n in 0..some.len() { if some[n].of == k {
+        let r = some[n]
+        let others = [f.path.clone() for f in r.files if f.path != b.path]
+        all.push(Item { label: r.words.clone(), detail: if others.len() == 1 { "in ${codeblood.patch.name_of(others[0])}" } else if others.len() > 1 { "in ${others.len()} other files" } else { "" }, part: .Fix(k), sign: .Some(if !r.all.is_empty() || r.words.contains(" all ") || r.words == "Remove unused imports" { .File } else if r.words.starts_with("Disable ") { .Slashes } else { .Bulb }), msg: .Remedy(n) })
+    } } }
+    s.menu = .Some(Menu { x: w.x, y: w.y, all, at: .Some(0), under: true })
+}
+fn State.heal(mut s: State, k: u64) {
+    let b = s.bulb.clone() ?? return
+    let all = b.all.clone() ?? return
+    if k >= all.len() { return }
+    let r = all[k].clone()
+    if !r.all.is_empty() {
+        s.jobs.push(.RemedyAll { root: b.root.clone(), path: b.path.clone(), all: r.all.clone(), words: if r.all == ESLINT_ALL { "" } else { "${r.words}: done" }, changed: s.changed_in(b.root), drafts: s.drafts_in(b.root) })
+        return
+    }
+    // In the file in front one sees it happen.
+    let own = r.files.len() == 1 && r.files[0].path == b.path && (if s.here() is .Some(i) { s.views[i].goal.path == b.path } else { false })
+    s.cast(b.root, Why { words: if own { "" } else { "${r.words}: done in ${if r.files.len() == 1 { codeblood.patch.name_of(r.files[0].path) } else { count(r.files.len(), "file") }}" }, what: "the fix" }, r.files, "")
+}
+/// Whether it was looked for already, and there was none.
+fn State.knows_no_fix(s: State, path: str, line: u64) -> bool { if s.bulb is .Some(b) { b.path == path && b.line == line && (if b.all is .Some(x) { x.is_empty() } else { false }) } else { false } }

@@ -5,6 +5,7 @@ const TIP_W: f32 = 620.0
 const TIP_H: f32 = 340.0
 const TIP_SIZE: f32 = 13.0
 const WAITS: str = "Reading the project"
+const FIX: str = "Quick fixes"
 
 /// What stands in the box from `y` on, `h` high. All of it is measured before it is drawn, since the box ends at the name when it
 /// stands over it.
@@ -14,6 +15,7 @@ priv enum TipInk {
     Words { laid: Laid, size: f32, face: u8, rgb: codeblood.look.Hue, mark: str }
     Rule
     Waits
+    Fixes
 }
 priv struct TipPart { priv ink: TipInk, priv x: f32, priv y: f32, priv w: f32, priv h: f32 }
 priv struct TipSheet { priv all: Vec<TipPart> = [], priv w: f32 = 0.0, priv h: f32 = 0.0 }
@@ -35,6 +37,7 @@ priv fn tip_sheet(mut v: ui.View<Msg>, s: State, t: Tip, most: f32) -> TipSheet 
             let (w, h) = (x.w, x.h)
             out.put(.Words { laid: x, size: TIP_SIZE, face: REGULAR, rgb: TEXT, mark: "" }, 0.0, w, h, 0.0)
         }
+        if t.fixes { out.put(.Fixes, 0.0, s.z(40.0) + wide(mut v, FIX, font_of(s, TIP_SIZE)), s.z(30.0), air) }
         apart = true
     }
     // The types come first, and a line under them.
@@ -137,7 +140,7 @@ priv fn draw_tip_sheet(mut v: ui.View<Msg>, look: Signs, s: State, sheet: TipShe
                     let high = std.f32.ceil(font.size_pt * 1.4)
                     let _ = v.paint_text(mark, ui.PaintText { at: ui.Rect { x: x - s.z(14.0), y: y + std.f32.round((std.f32.round(font.size_pt * 1.55) - high) * 0.5), w: s.z(14.0), h: high }, color: s.ink(DIM), font })
                 }
-                .Waits => {}
+                .Waits | .Fixes => {}
             }
         }
         for k in 0..sheet.all.len() {
@@ -145,6 +148,7 @@ priv fn draw_tip_sheet(mut v: ui.View<Msg>, look: Signs, s: State, sheet: TipShe
             let (x, y) = (side + p.x, rim + p.y)
             match p.ink {
                 .Words { laid: words, size, face, rgb, .. } => at_place(mut v, "w$k", x, y, std.f32.max(w - x, 1.0), p.h) { v => write_laid(mut v, s, "t", words, size, face, rgb) }
+                .Fixes => at_place(mut v, "w$k", x, y, p.w, p.h) { v => signed(mut v, look, s, "fix", .Bulb, FIX, .TipFixes, Look_ {}, key(".")) }
                 .Waits => at_place(mut v, "w$k", x, y, p.w, p.h) { v => v.row("r", ui.Box { h: px(p.h), gap: s.z(8.0), align: .Center }) { v =>
                     turning(mut v, look, s, "i")
                     line(mut v, "t", WAITS, .Fill, type_of(s, TIP_SIZE, REGULAR, DIM))

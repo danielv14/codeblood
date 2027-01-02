@@ -59,12 +59,14 @@ fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
         if s.undoes == s.views[i].id { s.undoes = 0 }
         s.move_faults(i, t.lines)
         s.faults_due = .Some(s.clock + FAULTS_NS)
+        s.bulb = .None
         if s.views[i].list.len() == 1 { s.views[i].list[0].rewrite(t.lines) }
         s.follow_past(i)
         s.views[i].mark_changes()
         s.views[i].word = .None
     }
     s.views[i].text = .Some(move t)
+    s.bulb_due = .Some(s.clock + BULB_NS)
     // The name that the caret came to is lit, as when it is pressed.
     if !other { s.views[i].word = s.word_here(i) }
     if changed { s.views[i].pinned = true } else { s.views[i].torn = false }

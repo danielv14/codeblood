@@ -33,11 +33,12 @@ priv enum Found { Runs(Program), Lacks(str) }
 @derive(Eq, Show)
 pub struct Draft { pub path: str, pub text: str }
 
-priv struct Text { priv path: str, priv print: u64, priv version: u64 }
+/// `tab`: one step further in. `ends`: its lines end with a semicolon.
+priv struct Text { path: str, priv print: u64, priv version: u64, tab: str, ends: bool }
 
 priv linear struct Server {
     priv root: str
-    priv kind: str
+    kind: str
     priv way: Way
     priv child: std.sys.IoChild
     priv patience: u64
@@ -51,6 +52,8 @@ priv linear struct Server {
     priv gone: bool
     /// It knows which suggestions are wanted. The newer way says it at the start.
     told: bool = false
+    /// The same for which way it is to rename in. See `rename.blood`.
+    careful: bool = false
     /// It has answered something.
     spoke: bool = false
 }
@@ -184,7 +187,7 @@ priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sy
 }
 
 /// None: it is of no use any more.
-priv fn Server.question(mut x: Server, path: str, line: u64, col: u64, what: What, changed: Vec<str>, drafts: Vec<Draft>) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock } {
+fn Server.question(mut x: Server, path: str, line: u64, col: u64, what: What, changed: Vec<str>, drafts: Vec<Draft>) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock } {
     x.refresh(path, changed, drafts)
     match x.way {
         .Tsserver => {
@@ -215,7 +218,8 @@ fn Server.refresh(mut x: Server, path: str, changed: Vec<str>, drafts: Vec<Draft
         let file = "${x.root}/$p"
         let version: u64 = if at is .Some(i) { x.texts[i].version + 1 } else { 1 }
         if x.way is .Tsserver { x.tell("open", "{\"file\":${quoted(file)},\"fileContent\":${quoted(text)}}") } else if version == 1 { x.tell("textDocument/didOpen", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))},\"languageId\":\"${language_id(p)}\",\"version\":1,\"text\":${quoted(text)}}}") } else { x.tell("textDocument/didChange", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))},\"version\":$version},\"contentChanges\":[{\"text\":${quoted(text)}}]}") }
-        if at is .Some(i) { x.texts[i] = Text { path: p.clone(), print, version } } else { x.texts.push(Text { path: p.clone(), print, version }) }
+        let now = Text { path: p.clone(), print, version, tab: codeblood.edit.tab_of(text), ends: text.contains(";\n") || text.contains(";\r\n") }
+        if at is .Some(i) { x.texts[i] = now } else { x.texts.push(now) }
     }
     // tsserver watches the folders by itself.
     if x.way is .Lsp && !changed.is_empty() {

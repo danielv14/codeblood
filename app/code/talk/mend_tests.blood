@@ -1,0 +1,78 @@
+namespace codeblood.talk
+
+test "the fixes of TypeScript are read, with the one for the whole file when there is more of the kind" {
+    let body = "{\"body\":[{\"fixName\":\"x\",\"description\":\"Remove import\",\"changes\":[{\"fileName\":\"/r/a.ts\",\"textChanges\":[{\"start\":{\"line\":1,\"offset\":1},\"end\":{\"line\":2,\"offset\":1},\"newText\":\"\"}]}],\"fixId\":\"gone\",\"fixAllDescription\":\"Delete all\"},{\"description\":\"Install it\",\"changes\":[],\"commands\":[{}]},{\"description\":\"Elsewhere\",\"changes\":[{\"fileName\":\"/other/a.ts\",\"textChanges\":[]}]}]}"
+    let all = (try cures_in_old(body, "/r", 2, true)).ok() ?? []
+    assert all.len() == 2 && all[0] == Cure { words: "Remove import", changes: [Change { path: "a.ts", edits: [Edit { line: 1, col: 1, to_line: 2, to_col: 1, text: "" }] }], of: 2 }
+    assert all[1] == Cure { words: "Delete all", of: 2, all: "\"gone\"" }
+    assert ((try cures_in_old(body, "/r", 2, false)).ok() ?? []).len() == 1
+    let other = "{\"result\":[{\"title\":\"Add import\",\"edit\":{\"changes\":{\"file:///r/a%20b.ts\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"x\"}]}}},{\"title\":\"Only a command\",\"command\":{}}]}"
+    assert ((try cures_in(other, "/r", 0)).ok() ?? []) == [Cure { words: "Add import", changes: [Change { path: "a b.ts", edits: [Edit { line: 1, col: 1, to_line: 1, to_col: 1, text: "x" }] }] }]
+    assert ((try cures_in("{\"result\":null}", "/r", 0)).ok() ?? []).is_empty()
+}
+
+test "the name that was meant is the last thing TypeScript says" {
+    assert meant("Cannot find name 'shar'. Did you mean 'share'?") == .Some("share")
+    assert meant("Cannot find name 'a'. Did you mean the instance member 'this.a'?") == .Some("this.a")
+    assert meant("Cannot find name 'shar'.").is_none() && meant("").is_none()
+    assert bare("import a;\n\nimport b;") == "import a\n\nimport b"
+    assert plain_of("Delete `a`.") == "Delete 'a'"
+}
+
+priv fn err(r: Result<Vec<Change>, str>) -> str { if r is .Err(x) { x.clone() } else { "" } }
+test "a new name is read with what goes before and after it, and why there can't be one" {
+    let body = "{\"body\":{\"info\":{\"canRename\":true},\"locs\":[{\"file\":\"/r/a.ts\",\"locs\":[{\"start\":{\"line\":1,\"offset\":5},\"end\":{\"line\":1,\"offset\":8},\"prefixText\":\"old: \"},{\"start\":{\"line\":1,\"offset\":5},\"end\":{\"line\":1,\"offset\":8}}]}]}}"
+    assert ((try renamed_in_old(body, "/r", "now")).ok() ?? .Err("")) == .Ok([Change { path: "a.ts", edits: [Edit { line: 1, col: 5, to_line: 1, to_col: 8, text: "old: now" }] }])
+    assert err((try renamed_in_old(body, "/elsewhere", "now")).ok() ?? .Err("")) == ELSEWHERE
+    assert err((try renamed_in_old("{\"body\":{\"info\":{\"canRename\":false,\"localizedErrorMessage\":\"You cannot rename this element.\"},\"locs\":[]}}", "/r", "now")).ok() ?? .Err("")) == "You can't rename this element."
+    assert err((try renamed_in("{\"error\":{\"code\":-32803,\"message\":\"Not here\"}}", "/r")).ok() ?? .Err("")) == "Not here"
+    assert err((try renamed_in("{\"result\":null}", "/r")).ok() ?? .Err("")) == NOT_THIS
+    // Not all servers can be asked first.
+    assert (try refused_in("{\"error\":{\"code\":-32601,\"message\":\"No such method\"}}")).ok() == .Some("")
+    assert (try refused_in("{\"result\":null}")).ok() == .Some(NOT_THIS)
+    assert (try refused_in("{\"result\":{\"start\":{\"line\":0}}}")).ok() == .Some("")
+}
+
+/// What tsserver says of a property of `console` that is taken out, handed on and brought in. The careless way would change `console.log` too.
+const HANDED_ON: str = """
+const at = (file, line, offset, prefixText = '', suffixText = '') => ({ file, locs: [{ start: { line, offset }, end: { line, offset: offset + 3 }, prefixText, suffixText }] })
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l), a = q.arguments
+  const dir = a.file?.replace(/\\w+\\.ts$/, ''), d = dir + 'd.ts', e = dir + 'e.ts', c = dir + 'c.ts'
+  let body
+  if (q.command === 'definition') body = [{ file: d, start: { line: 1, offset: 16 } }]
+  if (q.command === 'rename') {
+    const on = a.file[dir.length]
+    const locs = on === 'd' ? [at(d, 1, 16, 'log: '), at(e, 1, 10, '', ' as log')]
+      : on === 'e' ? [at(e, 1, 10, 'log as '), { file: c, locs: [...at(c, 1, 10).locs, ...at(c, 3, 1).locs] }]
+      : [{ file: c, locs: [...at(c, 1, 10, 'log as ').locs, ...at(c, 3, 1).locs] }]
+    body = { info: { canRename: true }, locs }
+  }
+  if (/^(open|close|configure)$$/.test(q.command)) return
+  const all = JSON.stringify({ type: 'response', request_seq: q.seq, body })
+  process.stdout.write('Content-Length: ' + Buffer.byteLength(all) + '\\r\\n\\r\\n' + all)
+})
+"""
+test "a name that is taken out of something keeps the property, also where it is handed on" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-walk")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let made = try {
+            std.sys.Fs.make_dir_all("$root/node_modules/typescript/lib")?
+            std.sys.write_text("$root/node_modules/typescript/lib/tsserver.js", HANDED_ON)?
+            std.sys.write_text("$root/d.ts", "export const { log } = console\n")?
+            std.sys.write_text("$root/e.ts", "export { log } from \"./d\"\n")?
+            std.sys.write_text("$root/c.ts", "import { log } from \"./e\"\nconsole.log(1)\nlog(2)\n")?
+        }
+        assert made.is_ok()
+        let s = Servers.new()
+        let out: Vec<str> = []
+        if s.rename(root, "c.ts", 3, 1, "say", [], []) is .Ok(x) { for c in x.all { for e in c.edits { out.push("${c.path} ${e.line} ${e.text}") } } }
+        // A variable changes along with it.
+        if s.rename(root, "c.ts", 3, 1, "say", [], []) is .Ok(x) { assert !x.free }
+        out.sort()
+        assert out == ["c.ts 1 say", "c.ts 3 say", "d.ts 1 log: say", "e.ts 1 say"]
+        s.close()
+    }
+}

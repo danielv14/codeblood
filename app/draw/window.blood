@@ -27,6 +27,7 @@ pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: St
         if s.drafting() { if s.draft is .Some(d) { draw_draft(mut v, look, s, d) } }
         if s.offer is .Some(o) { if o.shown { draw_offer(mut v, look, s, o) } }
         if s.refs is .Some(r) { if r.open { draw_refs(mut v, look, s, r) } }
+        if s.new_name is .Some(k) { draw_new_name(mut v, look, s, k) }
         if s.verdicts { draw_verdicts(mut v, look, s) }
         if s.settings is .Some(p) { draw_settings(mut v, look, s, p) }
         if s.finder is .Some(f) { draw_finder(mut v, look, s, f) }
@@ -55,7 +56,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
         if a.save { v.key(.Enter, ui.Mods {}, .Answer(.Save)) }
         return
     }
-    let one: Vec<(u32, Msg)> = [('p', .Finder(.All)), ('t', .Finder(.Symbols)), ('k', .Finder(.All)), ('e', .Finder(.Trees)), ('f', .Seek), ('g', .SeekNext(true)), ('/', .Comment), ('o', .Finder(.Repos)), ('b', .ToggleSide), ('s', .Write), (',', .Settings), ('1', .Side(.Files)), ('2', .Side(.Changes)), ('3', .Side(.Branches)), ('4', .Side(.Hub)), ('5', .Side(.Commits)), ('6', .Side(.Problems)), ('[', .Back), (']', .Ahead), ('\\', .Split(.Right))]
+    let one: Vec<(u32, Msg)> = [('p', .Finder(.All)), ('t', .Finder(.Symbols)), ('k', .Finder(.All)), ('e', .Finder(.Trees)), ('f', .Seek), ('g', .SeekNext(true)), ('/', .Comment), ('o', .Finder(.Repos)), ('b', .ToggleSide), ('s', .Write), (',', .Settings), ('1', .Side(.Files)), ('2', .Side(.Changes)), ('3', .Side(.Branches)), ('4', .Side(.Hub)), ('5', .Side(.Commits)), ('6', .Side(.Problems)), ('[', .Back), (']', .Ahead), ('\\', .Split(.Right)), ('.', .Fixes)]
     for (ch, m) in one { if !(theirs && (ch == 'f' || ch == 'k' || ch == '/')) { v.key(.Char { ch }, cmd, m.clone()) } }
     let two: Vec<(u32, Msg)> = [('p', .Finder(.Actions)), ('f', .Search(.Open)), ('g', .SeekNext(false)), ('o', .ToName), ('c', .CopyNotes), ('v', .Preview), ('\\', .Split(.Down)), ('t', .ReopenTab), ('e', .NextPane), ('[', .NextTab(false)), (']', .NextTab(true))]
     for (ch, m) in two { v.key(.Char { ch }, more, m.clone()) }
@@ -74,6 +75,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     if std.os.macos() { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .SeekSwap(true)) } else { v.key(.Char { ch: 'h' }, cmd, .SeekSwap(true)) }
     v.key(.F { n: 12 }, ui.Mods {}, .Define)
     v.key(.F { n: 12 }, ui.Mods { shift: true }, .Refer)
+    v.key(.F { n: 2 }, ui.Mods {}, .NewName)
     v.key(.F { n: 3 }, ui.Mods { opt: true }, .NextChange(true))
     v.key(.F { n: 3 }, ui.Mods { opt: true, shift: true }, .NextChange(false))
     v.key(.F { n: 8 }, ui.Mods {}, .NextFault(true))

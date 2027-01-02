@@ -19,6 +19,7 @@ pub enum Sign {
     Box
     Boxed
     Branch
+    Bulb
     Came
     Changes
     Check
@@ -140,6 +141,7 @@ priv fn Sign.lines(x: Sign) -> str {
         .Terminal => "<rect x='1.8' y='2.8' width='12.4' height='10.4' rx='1.8'/><path d='M4.6 6l2.1 2-2.1 2M8.4 10.2h3'/>"
         .Bar => "<rect x='1.8' y='2.8' width='12.4' height='10.4' rx='1.8'/><path d='M6.2 2.8v10.4'/>"
         .Beside => "<rect x='1.8' y='2.8' width='4.9' height='10.4' rx='1.2'/><rect x='9.3' y='2.8' width='4.9' height='10.4' rx='1.2'/>"
+        .Bulb => "<path d='M5.9 11.2c0-1.5-2-2.3-2-4.9a4.1 4.1 0 0 1 8.2 0c0 2.6-2 3.4-2 4.9zM6.4 13.8h3.2'/>"
         .Box => "<rect x='2.6' y='2.6' width='10.8' height='10.8' rx='2.2'/>"
         .Full => "<rect x='2.6' y='2.6' width='10.8' height='10.8' rx='2.2'/><path d='M5.4 8h5.2' stroke-width='5.2' stroke-linecap='butt'/>"
         .Half => "<rect x='2.6' y='2.6' width='10.8' height='10.8' rx='2.2'/><path d='M5.4 9.3h5.2' stroke-width='2.6' stroke-linecap='butt'/>"

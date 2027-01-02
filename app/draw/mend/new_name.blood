@@ -1,0 +1,31 @@
+/// The box for another name for something in the code, under that name.
+namespace codeblood
+
+fn draw_new_name(mut v: ui.View<Msg>, look: Signs, s: State, c: NewName) {
+    let i = s.view_at(c.view) ?? return
+    let w = std.f32.min(s.z(400.0), s.w - 16.0)
+    let (told, bad) = c.told()
+    let st = type_of(s, 12.0, REGULAR, if bad { GONE } else { DIM })
+    let lines = lines_in(mut v, told, st.font, w - s.z(24.0))
+    let high = s.z(30.0)
+    let step = std.f32.ceil(st.font.size_pt * 1.5)
+    let h = high + s.z(24.0) + lines.len().to_f32() * step
+    let (left, top, below) = s.new_name_spot(i, c)
+    let y = if below + h + 8.0 > s.h { std.f32.max(top - h - 4.0, 8.0) } else { below + 4.0 }
+    float(mut v, s, "new-name", std.f32.clamp(left, 8.0, std.f32.max(s.w - w - 8.0, 8.0)), y, w, h) { v =>
+        v.col("in", ui.Box { h: .Fill, pad: insets(s.z(12.0), s.z(9.0)), gap: s.z(6.0) }) { v =>
+            v.row("ask", ui.Box { h: px(high), gap: s.z(8.0), align: .Center }) { v =>
+                v.row("edge", ui.Box { h: px(high), pad: insets(s.z(4.0)), style: v.style(ui.Style { radius: s.z(6.0), border_w: 1.0, border: .Some(if c.wrong.is_empty() { s.ink(ACCENT) } else { s.ink(GONE) }) }) }) { v =>
+                    v.field("f", "New name for ${c.word.name}", c.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, c.text.is_empty()) }) { move t => .NewNameText(t) }
+                    v.on_key(.Enter, ui.Mods {}, .NewNameDone)
+                    v.on_key(.Escape, ui.Mods {}, .NewNameEnd)
+                }
+                if c.busy { turning(mut v, look, s, "busy") } else {
+                    button(mut v, s, "no", "Cancel", .NewNameEnd, Look_ {})
+                    button(mut v, s, "yes", "Rename", .NewNameDone, Look_ { main: true, off: c.is_stuck() })
+                }
+            }
+            v.col("told", ui.Box {}) { v => told_in(mut v, lines, st) }
+        }
+    }
+}

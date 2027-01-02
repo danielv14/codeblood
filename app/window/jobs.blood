@@ -98,6 +98,16 @@ pub enum Job {
     Fix { root: str, paths: Vec<str> }
     /// What is wrong in a file as it is here. `print`: of its text. `lint`: by the linters, and not by TypeScript.
     Faults { root: str, path: str, lint: bool, print: u64, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
+    /// What can be done about some problems in a file. `known`: all that are in it. `sign`: as `Bulb` has it.
+    Remedies { root: str, path: str, sign: u64, problems: Vec<codeblood.checks.Problem>, known: Vec<codeblood.checks.Problem>, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
+    /// One that is done in the whole file, before it is known what that changes. `all`: as `Cure` has it.
+    RemedyAll { root: str, path: str, all: str, words: str, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
+    /// Another name for something, wherever it is used. Without `done` it is only counted how often that is.
+    NewName { root: str, word: Word, to: str, done: bool, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
+    /// Writes several files at once, or none.
+    Recast { root: str, why: Why, all: Vec<Recast> }
+    /// Takes that back, or does it again, in all of them or in none. `here`: as `State.turn` has it.
+    Turn { root: str, id: u64, all: Vec<codeblood.repo.Rewrite>, here: bool }
     Browse(str)
     Update
     /// Which versions there are. `asked`: by the reader, who wants an answer whatever it is.
@@ -177,6 +187,12 @@ pub enum News {
     Fixed { root: str, problem: str }
     /// None: nobody could tell.
     Faults { root: str, path: str, lint: bool, print: u64, all: Option<Vec<codeblood.checks.Problem>> }
+    Remedies { root: str, path: str, sign: u64, all: Vec<Remedy> }
+    /// What a remedy for a whole file, or another name, makes of the files.
+    Cast { root: str, why: Why, all: Vec<Recast>, problem: str }
+    NameKnown { word: Word, places: u64, files: u64, free: bool, problem: str }
+    Recast { root: str, why: Why, all: Vec<Recast>, undone: Vec<codeblood.repo.Undone>, problem: str }
+    Turned { root: str, id: u64, all: Vec<codeblood.repo.Rewrite>, problem: str, here: bool }
     Updated { done: bool, words: str }
     Latest { all: Vec<codeblood.updates.Release>, problem: str, asked: bool }
     Entered { goal: Option<Goal>, problem: str }
@@ -198,7 +214,7 @@ pub fn News.whose(n: News) -> Whose {
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } => .Any
         .Searched { .. } | .Swapped { .. } | .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
-        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
+        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }
 /// Whether an answer is still about what the window shows.

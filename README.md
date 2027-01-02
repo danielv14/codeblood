@@ -37,12 +37,12 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Commit, push and pull:** stage files or single changes, and undo them. A push is never forced, and a pull never merges. The sign beside the branch at the top turns yellow when the server has new commits, which is looked for every five minutes, and a press there pulls them.
 - **GitHub:** read, review and answer pull requests and issues, open or closed, with nothing checked out. See what GitHub Actions runs and has run, and for what failed its steps and the end of its log. All of it is listed in the panel to the left, and the one you choose is beside it. The files of a pull request stand as a tree beside its changes, and "Files" hides them.
 - **Files:** all of the project, where the other button of the pointer, or the buttons over the list, make new files and folders, rename them, and move them to the Trash. Write `a/b.ts` to make the folder too.
-- **Code:** definitions and references, and editing with many carets. Rest the pointer on a name to see its type, where it is imported from and what is written about it. Beside the numbers you see which lines are new (green), changed (striped yellow) or removed (red) since the branch left main, also before you save. Press a mark to see what was there, and to undo that change.
+- **Code:** definitions and references, and editing with many carets. Rest the pointer on a name to see its type, where it is imported from and what is written about it. Press it with the other button to rename it everywhere: in one file it is a step like any other, and several files are saved at once and go back at once, also with `⌘Z`. Beside the numbers you see which lines are new (green), changed (striped yellow) or removed (red) since the branch left main, also before you save. Press a mark to see what was there, and to undo that change.
 - **Search:** in a file or in the whole project, for words or a regular expression, and only in the folders you choose. Replace one place, a file or all of it. You see what would change first, and can put it back afterwards.
 - **Who and when:** behind the line you are at stands who changed it last, when, and in which commit. Rest the pointer there for the whole message and the way to the commit. "History" over a file lists all commits that changed it, also under the names it had before, and follows you to the next file. "Compare with your copy" shows what has become of the file since one of them. The sign on another row compares it with the one in front. The settings turn the words behind the line off.
 - **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along. In a call, what it takes is shown over the line. You can turn off either of them in the settings, and also the error messages and the marks for changed lines. There you also set how strong the colors of errors and of Git changes are.
 - **Saving:** a file is formatted with the project's own Prettier or [oxfmt](https://oxc.rs/docs/guide/usage/formatter), whichever it has settings for, when you save it, unless you turn that off in the settings.
-- **Problems:** type errors under the code as you write, and the project's own type check, ESLint, oxlint, Prettier and oxfmt, run on what changed.
+- **Problems:** type errors under the code as you write, and the project's own type check, ESLint, oxlint, Prettier and oxfmt, run on what changed. Where something can be done, a bulb stands beside the line with the caret and shows the quick fixes of TypeScript, ESLint and oxlint.
 - **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal. Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.
 
@@ -77,6 +77,8 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `C` | Note on the line under the pointer |
 | `←` / `→` | Roll long lines sideways in a review, as two fingers or `⇧` and the wheel do everywhere |
 | `F8` / `⇧F8` | The next error or warning / the one before |
+| `⌘.` | Quick fixes for the line |
+| `F2` | Rename a name everywhere |
 | `F12` / `⇧F12` | Definition / references. `F4` goes through them |
 | `⌃Space` / `⌘I`, `⇧⌘Space` | What could be written here / what the call takes. `↑` / `↓` choose, `Enter` or `Tab` takes it and `Esc` closes |
 | `⌘Enter` | Open the panel for commits, and commit in it. Or finish the review of a pull request |

@@ -63,6 +63,29 @@ fn kept(text: str, at: u64, keep: Keep) -> Option<str> {
 /// Stages one change of those that aren't, or takes one that is out of the index again.
 pub fn stage_block(root: str, b: Block, on: bool) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { if on { turn(root, .Unstaged, b, ["--cached"]) } else { turn(root, .Staged, b, ["--cached", "--reverse"]) } }
 
+/// A file that is to be `now`, as long as it is on the disk what `over` is the print of. `was`: what it is when that is taken back.
+pub struct Rewrite { pub path: str, pub over: u64, pub was: str, pub now: str }
+/// Writes all of them, or none, and says why.
+pub fn write_all(root: str, all: Vec<Rewrite>) -> (Vec<Undone>, str) needs { std.sys.Fs } {
+    let had: Vec<Undone> = []
+    for x in all {
+        let name = codeblood.patch.name_of(x.path)
+        let old = before(root, x.path) ?? return ([], "$name can't be changed from here")
+        let raw = old.was.clone() ?? return ([], "$name isn't there anymore")
+        if std.hash.xxh64(raw, 1) != x.over { return ([], "$name has changed meanwhile. Try again") }
+        if old.mode & 0o222 == 0 { return ([], "$name is read-only") }
+        had.push(old)
+    }
+    let out: Vec<Undone> = []
+    for k in 0..all.len() {
+        if (try write_anew(std.path.join(root, all[k].path), std.bytes.of_str(all[k].now), had[k].mode)).ok().is_none() {
+            for n in 0..k { if had[n].was is .Some(raw) { let _ = (try write_anew(std.path.join(root, all[n].path), raw, had[n].mode)).ok() } }
+            return ([], "${codeblood.patch.name_of(all[k].path)} can't be written, so nothing was changed")
+        }
+        out.push(Undone { path: all[k].path.clone(), was: .Some(std.bytes.of_str(all[k].was)), now: .Some(std.bytes.of_str(all[k].now)), mode: had[k].mode })
+    }
+    (out, "")
+}
 /// Writes the second text over a file that still is the first. None when it isn't, or can't be written.
 pub fn rewrite(root: str, path: str, texts: (str, str)) -> Option<Undone> needs { std.sys.Fs } {
     let x = before(root, path) ?? return .None

@@ -13,7 +13,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     // What was pressed needs no telling. What comes by itself says nothing of the pointer.
     if !(after is .Quiet) {
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
-        if !(m is .MenuTake(_)) { s.menu = .None }
+        if !(m is .MenuTake(_) | .MenuMove(_) | .MenuRoll(_) | .MenuOver(_)) { s.menu = .None }
         s.card = .None
     }
     let asked = s.ask.is_some()
@@ -25,7 +25,10 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     let had = s.menu.is_some()
     let (told, beside) = (s.offer_h(), s.side_w())
     // What is pressed elsewhere has nothing to do with the name that was begun.
-    if !(after is .Quiet | .Stays) { s.naming = .None }
+    if !(after is .Quiet | .Stays) {
+        s.naming = .None
+        s.new_name = .None
+    }
     heed(mut s, move m, mut c)
     if s.term_fills() && (shows || !heard && front != s.here_id()) {
         s.term_tall = false
@@ -65,10 +68,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Beat => s.beat()
         .Stir(x) => s.stir(x)
         .Heard(n) => {
-            let (was, had) = (s.held is .Send, s.refs_open())
+            let (was, had, calls) = (s.held is .Send, s.refs_open(), s.new_name.is_some())
             s.heard(move n)
-            // What came may have opened a tab, or sent what was written.
-            if was && !(s.held is .Send) || s.refs_open() && !had || s.layout.focused().shown() != s.typed { s.type_into(mut c) }
+            // What came may have opened a tab, sent what was written, or given the new name.
+            if was && !(s.held is .Send) || s.refs_open() && !had || calls && s.new_name.is_none() || s.layout.focused().shown() != s.typed { s.type_into(mut c) }
         }
         .Quiet => if !s.toast_bad && s.clock + 1_000_000 >= s.toast_due { s.hush() }
         .Hush => s.hush()
@@ -213,6 +216,9 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.type_into(mut c)
             if k < u.all.len() { on(mut s, u.all[k].msg.clone(), mut c) }
         }
+        .MenuMove(by) => s.move_menu(by)
+        .MenuRoll(by) => s.roll_menu(by)
+        .MenuOver(k) => if s.menu is .Some(u) { if u.at != .Some(k) { s.menu = .Some(Menu { at: .Some(k), ..u.clone() }) } }
         .Hover { view, x, y } => s.over(view, x, y)
         .Point { words, keys, at, x, y } => s.point_at(move words, move keys, at, x, y)
         .PointOut => s.hint = .None
@@ -225,10 +231,25 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Rested => s.rest_done()
         .SeekFaults => s.ask_faults()
+        .SeekBulb => s.seek_bulb()
+        .Fixes => s.open_fixes()
+        .FixesAt { path, wish } => s.wish_fixes(wish, path)
+        .Remedy(k) => s.heal(k)
+        .NewName => {
+            s.begin_new_name()
+            if s.new_name.is_some() { c.focus(new_name_id()) }
+        }
+        .NewNameText(x) => s.new_name_text(x)
+        .NewNameDone => {
+            s.give_new_name()
+            if s.new_name.is_none() { s.type_into(mut c) }
+        }
+        .NewNameEnd => s.new_name = .None
         .TipHold => s.hold_tip()
         .TipLeave => s.leave_tip()
         .TipPress => s.type_into(mut c)
         .TipRoll { dy, most } => s.roll_tip(dy, most)
+        .TipFixes => s.tip_fixes()
         .TipLate => s.late_tip()
         .TipGone => s.tip = .None
         .Tell => s.tell_here()

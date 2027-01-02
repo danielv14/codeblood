@@ -41,7 +41,8 @@ fn faults_in(body: str, path: str) -> Vec<codeblood.checks.Problem> fails { std.
         let range = x.field("range")?
         let (a, z) = (range.field("start")?, range.field("end")?)
         let line = a.field("line")?.as_u64()?
-        out.push(codeblood.checks.Problem { path: path.clone(), line: line + 1, col: a.field("character")?.as_u64()? + 1, end: if z.field("line")?.as_u64()? == line { z.field("character")?.as_u64()? + 1 } else { 0 }, grave, words: x.str_or("message", "")?, by: code_of(x)?, unused })
+        let last = z.field("line")?.as_u64()?
+        out.push(codeblood.checks.Problem { till: last_of(line + 1, last + 1, z.field("character")?.as_u64()? == 0), path: path.clone(), line: line + 1, col: a.field("character")?.as_u64()? + 1, end: if last == line { z.field("character")?.as_u64()? + 1 } else { 0 }, grave, words: x.str_or("message", "")?, by: code_of(x)?, unused })
     }
     out
 }
@@ -52,9 +53,15 @@ fn faults_in_old(body: str, path: str) -> Vec<codeblood.checks.Problem> fails { 
         let grave: codeblood.checks.Grave = match x.str_or("category", "error")? { "error" => .Wrong, "warning" => .Careful, _ => .Hint }
         let (a, z) = (x.field("start")?, x.field("end")?)
         let line = a.field("line")?.as_u64()?
-        out.push(codeblood.checks.Problem { path: path.clone(), line, col: a.field("offset")?.as_u64()?, end: if z.field("line")?.as_u64()? == line { z.field("offset")?.as_u64()? } else { 0 }, grave, words: x.str_or("text", "")?, by: code_of(x)?, unused: x.bool_or("reportsUnnecessary", false)? })
+        let last = z.field("line")?.as_u64()?
+        out.push(codeblood.checks.Problem { till: last_of(line, last, z.field("offset")?.as_u64()? <= 1), path: path.clone(), line, col: a.field("offset")?.as_u64()?, end: if last == line { z.field("offset")?.as_u64()? } else { 0 }, grave, words: x.str_or("text", "")?, by: code_of(x)?, unused: x.bool_or("reportsUnnecessary", false)? })
     }
     out
+}
+/// `bare`: nothing of the line where it ends belongs to it.
+priv fn last_of(line: u64, end: u64, bare: bool) -> u64 {
+    let n = if bare && end > line { end - 1 } else { end }
+    if n > line { n } else { 0 }
 }
 /// As tsc writes it. That of oxlint has words.
 priv fn code_of(x: std.json.Cursor) -> str fails { std.json.Bad } {

@@ -1,0 +1,241 @@
+/// The comments that tell ESLint and oxlint to let a line be.
+///
+/// What is a comment in code is text on the page between two elements of JSX, so it has to be known what a line stands in. The code is
+/// read from its beginning for that. Where it can't be told, no comment is offered.
+namespace codeblood
+
+/// Where a line begins. `Between`: two elements of JSX, or two lines of their text. `Words`: in the middle of text, which a comment would
+/// change, or anywhere else where there can't be one.
+@derive(Copy, Eq, Show)
+enum Ground { Code, Between, Words }
+
+/// `at`: the byte that is asked about. `torn`: something began as an element does, and isn't one that is understood. `left`: how many more steps it may take, since a `<` is tried as an element first.
+priv struct Scan { priv text: str, priv jsx: bool, priv at: u64, priv found: Ground = .Code, priv torn: bool = false, priv left: u64 }
+
+/// None: it isn't code that is known here.
+fn ground_of(rows: Vec<str>, path: str, line: u64) -> Option<Ground> {
+    let end = codeblood.patch.name_of(path).split(".")
+    let plain = end[end.len() - 1] is "ts" | "mts" | "cts"
+    if !plain && !(end[end.len() - 1] is "tsx" | "js" | "jsx" | "mjs" | "cjs") || line == 0 || line > rows.len() { return .None }
+    let at: u64 = 0
+    for k in 0..line - 1 { at += rows[k].len() + 1 }
+    let row = rows[line - 1]
+    at += row.len() - std.text.trim_start(row).len()
+    let text = std.text.join(rows, "\n")
+    let x = Scan { jsx: !plain, at, left: text.len() * 20 + 10_000, text }
+    if x.code(0, false).is_none() || x.torn { .None } else { .Some(x.found) }
+}
+priv fn is_word(c: u8) -> bool { c >= 128 || c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+/// After these comes something new, and not what goes on with a value.
+priv const LEADS: str = " return typeof case in of do else void delete await yield default instanceof throw extends "
+priv fn Scan.here(x: Scan, k: u64) -> u8 { if k < x.text.len() { x.text.byte(k) } else { 0 } }
+/// Something from `a` to `z` that can't have a comment in it.
+priv fn Scan.bar(mut x: Scan, a: u64, z: u64) { if a < x.at && x.at < z { x.found = .Words } }
+/// What comes after a comment, if there is one.
+priv fn Scan.comment(mut x: Scan, k: u64) -> Option<u64> {
+    if x.here(k) != '/' { return .None }
+    if x.here(k + 1) == '/' { return .Some(x.text.find_from("\n", k) ?? x.text.len()) }
+    if x.here(k + 1) != '*' { return .None }
+    let end = if (try x.text.find_from("*/", k + 2)).ok() is .Some(n) { n + 2 } else { x.text.len() }
+    x.bar(k, end)
+    .Some(end)
+}
+/// After the closing sign of what begins at `k`. Code may go on over the end of a line only after a `\`.
+priv fn Scan.string(mut x: Scan, k: u64, tall: bool) -> u64 {
+    let (q, n) = (x.here(k), k + 1)
+    while n < x.text.len() && x.here(n) != q {
+        if !tall && x.here(n) == '\n' { return n }
+        n += if !tall && x.here(n) == '\\' { 2 } else { 1 }
+    }
+    x.bar(k, n + 1)
+    n + 1
+}
+priv fn Scan.template(mut x: Scan, k: u64) -> Option<u64> {
+    let (n, from) = (k + 1, k)
+    while n < x.text.len() {
+        let c = x.here(n)
+        if c == '`' || c == '$' && x.here(n + 1) == '{' {
+            x.bar(from, n + 1)
+            if c == '`' { return .Some(n + 1) }
+            n = x.code(n + 2, true)?
+            from = n - 1
+        } else { n += if c == '\\' { 2 } else { 1 } }
+    }
+    .None
+}
+priv fn Scan.pattern(x: Scan, k: u64) -> u64 {
+    let (n, set) = (k + 1, false)
+    while n < x.text.len() && x.here(n) != '\n' {
+        let c = x.here(n)
+        if c == '/' && !set { return n + 1 }
+        if c == '[' { set = true } else if c == ']' { set = false }
+        n += if c == '\\' { 2 } else { 1 }
+    }
+    k + 1
+}
+/// Reads code to the end, or with `shut` to after the brace that closes it.
+priv fn Scan.code(mut x: Scan, from: u64, shut: bool) -> Option<u64> {
+    // `worth`: a value came last, so that `/` and `<` are signs between two.
+    let (k, worth) = (from, false)
+    // What is open, and whether it is what an `if` asks: after that comes something new.
+    let open: Vec<bool> = []
+    let asks = false
+    while k < x.text.len() {
+        if x.left == 0 { return .None }
+        x.left -= 1
+        let c = x.here(k)
+        if c <= ' ' {
+            k += 1
+            continue
+        }
+        if x.comment(k) is .Some(n) {
+            k = n
+            continue
+        }
+        if is_word(c) {
+            let a = k
+            while is_word(x.here(k)) { k += 1 }
+            asks = x.text[a..k] is "if" | "while" | "for"
+            worth = k - a > 12 || !LEADS.contains(" ${x.text[a..k]} ") || a > 0 && x.here(a - 1) == '.'
+            continue
+        }
+        if c == '"' || c == '\'' || c == '`' {
+            k = if c == '`' { x.template(k)? } else { x.string(k, false) }
+            worth = true
+            continue
+        }
+        if c == '/' && !worth {
+            k = x.pattern(k)
+            worth = true
+            continue
+        }
+        if c == '<' && !worth && x.jsx { if x.element(k) is .Some(n) {
+            k = n
+            worth = true
+            continue
+        } else if (is_word(x.here(k + 1)) || x.here(k + 1) == '>') && !x.is_typed(k) { x.torn = true } }
+        // After a value these belong to it, as in `a! / b`.
+        if worth && (c == '!' && x.here(k + 1) != '=' || (c == '+' || c == '-') && x.here(k + 1) == c) {
+            k += if c == '!' { 1 } else { 2 }
+            continue
+        }
+        if c == '}' && shut && open.is_empty() { return .Some(k + 1) }
+        worth = c == ')' || c == ']'
+        if c == '{' || c == '(' || c == '[' { open.push(c == '(' && asks) }
+        if c == '}' || c == ')' || c == ']' { if (try open.pop()).ok() ?? false { worth = false } }
+        asks = false
+        k += 1
+    }
+    if shut || x.left == 0 { .None } else { .Some(k) }
+}
+priv fn Scan.name(x: Scan, k: u64) -> u64 {
+    let n = k
+    while is_word(x.here(n)) || n > k && (x.here(n) == '-' || x.here(n) == '.' || x.here(n) == ':') { n += 1 }
+    n
+}
+priv fn Scan.over_space(mut x: Scan, k: u64) -> u64 {
+    let n = k
+    loop {
+        while n < x.text.len() && x.here(n) <= ' ' { n += 1 }
+        n = x.comment(n) ?? return n
+    }
+}
+/// Whether the `<` begins the names of types, as in `<T,>(a: T) => a`.
+priv fn Scan.is_typed(mut x: Scan, k: u64) -> bool {
+    let n = x.name(k + 1)
+    if x.text[k + 1..n] == "const" { return true }
+    let z = x.over_space(n)
+    if x.here(z) == ',' || x.here(z) == '=' || x.text[z..x.name(z)] == "extends" { return true }
+    if x.here(z) != '>' || x.here(z + 1) != '(' { return false }
+    let deep: u64 = 0
+    z += 1
+    while z < x.text.len() {
+        if x.here(z) == '(' { deep += 1 }
+        if x.here(z) == ')' { deep -= 1 }
+        z += 1
+        if deep == 0 { break }
+    }
+    z = x.over_space(z)
+    x.here(z) == '=' && x.here(z + 1) == '>' || x.here(z) == ':' && x.here(k + 1) >= 'A' && x.here(k + 1) <= 'Z'
+}
+/// After an element of JSX. None: it isn't one, such as the `<T>` of a type.
+priv fn Scan.element(mut x: Scan, k: u64) -> Option<u64> {
+    let n = x.name(k + 1)
+    let called = (k + 1, n)
+    if n == k + 1 && x.here(n) != '>' { return .None }
+    if x.here(n) == '<' {
+        let deep: u64 = 0
+        while n < x.text.len() {
+            if x.here(n) == '<' { deep += 1 }
+            if x.here(n) == '>' && x.here(n - 1) != '=' { deep -= 1 }
+            n += 1
+            if deep == 0 { break }
+        }
+    }
+    loop {
+        if x.left == 0 { return .None }
+        x.left -= 1
+        n = x.over_space(n)
+        let c = x.here(n)
+        if c == '>' { break }
+        if c == '/' { return if x.here(n + 1) == '>' { .Some(n + 2) } else { .None } }
+        if c == '{' { n = x.code(n + 1, true)? } else if c == '"' || c == '\'' { n = x.string(n, true) } else if c == '<' { n = x.element(n)? } else if is_word(c) {
+            n = x.over_space(x.name(n))
+            if x.here(n) == '=' { n += 1 }
+        } else { return .None }
+    }
+    n += 1
+    let (from, mine): (u64, Option<Ground>) = (n, .None)
+    while n < x.text.len() {
+        if x.left == 0 { return .None }
+        x.left -= 1
+        let c = x.here(n)
+        if c == '}' || c == '>' { return .None }
+        if c != '<' && c != '{' {
+            n += 1
+            continue
+        }
+        if from <= x.at && x.at <= n { mine = .Some(if x.at == n || x.text[from..x.at].trim().is_empty() { .Between } else { .Words }) }
+        if c == '{' { n = x.code(n + 1, true)? } else if x.here(n + 1) == '/' {
+            let a = x.over_space(n + 2)
+            let z = x.name(a)
+            if x.text[a..z] != x.text[called.0..called.1] { return .None }
+            n = x.over_space(z)
+            if x.here(n) != '>' { return .None }
+            if mine is .Some(g) { x.found = g }
+            return .Some(n + 1)
+        } else { n = x.element(n)? }
+        from = n
+    }
+    .None
+}
+
+/// A comment over the line, or one more rule in the one that is there. `tool`: "eslint" or "oxlint". None: there can't be one.
+fn hushed(rows: Vec<str>, path: str, line: u64, tool: str, rule: str) -> Option<codeblood.talk.Edit> {
+    let ground = ground_of(rows, path, line)?
+    let lead = "$tool-disable-next-line"
+    if line > 1 {
+        let above = rows[line - 2]
+        // Oxlint heeds both. That of the other one would be about this comment then, and not about the line.
+        if tool == "oxlint" && above.contains("eslint-disable-next-line ") { lead = "eslint-disable-next-line" }
+        if above.contains("lint-disable-next-line") && !above.contains("$lead ") { return .None }
+        if (try above.find("$lead ")).ok() is .Some(at) {
+            let end = above.len()
+            for stop in [" -- ", "*/"] { if (try above.find_from(stop, at)).ok() is .Some(n) { end = std.num.min(end, n) } }
+            let col = byte_to_unit(above, std.text.trim_end(above[..end]).len()) + 1
+            return .Some(codeblood.talk.Edit { line: line - 1, col, to_line: line - 1, to_col: col, text: ", $rule" })
+        }
+    }
+    if ground is .Words { return .None }
+    let row = rows[line - 1]
+    let space = row[..row.len() - std.text.trim_start(row).len()].clone()
+    .Some(codeblood.talk.Edit { line, col: 1, to_line: line, to_col: 1, text: "$space${if ground is .Between { "{/* $lead $rule */}" } else { "// $lead $rule" }}\n" })
+}
+/// The rule that oxlint's own comment is for.
+fn rule_in(c: codeblood.talk.Cure) -> Option<str> {
+    if !c.words.starts_with("Disable ") || !c.words.ends_with("for this line") || c.changes.is_empty() || c.changes[0].edits.is_empty() { return .None }
+    let text = c.changes[0].edits[0].text
+    // It may also be one more in a comment that is there.
+    let at = text.find("oxlint-disable-next-line ") ?? return .Some(c.words[8..c.words.len() - 14].clone().trim())
+    .Some(text[at + 25..].clone().trim().split("\n")[0].split(" ")[0].clone())
+}

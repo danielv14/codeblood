@@ -175,6 +175,17 @@ pub fn Text.is_saved(mut t: Text, this: bool) {
     t.saved = if this { .Some(t.done.len()) } else { .None }
     t.going = false
 }
+/// What is written from now on goes back by itself, and not with what was written before it.
+pub fn Text.pause(mut t: Text) { t.going = false }
+/// Marks what was done last as a part of something larger, which other files have parts of too. It keeps that when it goes back.
+pub fn Text.stamp(mut t: Text, id: u64) { if !t.done.is_empty() { t.done[t.done.len() - 1].stamp = id } }
+/// The mark of what goes back next, or of what is done again next. 0: it has none.
+pub fn Text.stamped(t: Text, back: bool) -> u64 {
+    let all = if back { t.done } else { t.undone }
+    if all.is_empty() { 0 } else { all[all.len() - 1].stamp }
+}
+/// Whether there is something to take back, or to do again.
+pub fn Text.can_turn(t: Text, back: bool) -> bool { if back { !t.done.is_empty() } else { !t.undone.is_empty() } }
 /// What is chosen, from its beginning to its end.
 pub fn Text.span(t: Text) -> (Place, Place) { if t.mark.before(t.caret) { (t.mark, t.caret) } else { (t.caret, t.mark) } }
 /// At several carets what each has, in the order of the text.

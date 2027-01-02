@@ -113,6 +113,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         draw_talk_deeds(mut v, look, s, x, cover)
         draw_was(mut v, look, s, x)
         if x.goal.is_here() && x.list.any({ f => f.clashes }) { draw_sides(mut v, s, x, cover) }
+        draw_bulb(mut v, look, s, x)
         // Over the headers, or they would cut it into pieces. In a part of its own, as the code is.
         v.stack("ruler", ui.Box { w: px(x.w), h: px(x.h), style: v.style(ui.Style { blocks_input: false }) }) { v =>
             v.decorative()

@@ -1,0 +1,308 @@
+namespace codeblood
+
+/// Knows one fault, `lan`, and the names in `src` by their letters alone.
+const MENDER: str = """
+const { readFileSync, readdirSync } = require('fs')
+const texts = {}
+const read = f => texts[f] ?? readFileSync(f, 'utf8')
+const spots = (f, re) => read(f).split('\\n').flatMap((t, i) => [...t.matchAll(re)].map(m => ({ start: { line: i + 1, offset: m.index + 1 }, end: { line: i + 1, offset: m.index + 1 + m[0].length } })))
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l), a = q.arguments
+  let body
+  if (q.command === 'open') texts[a.file] = a.fileContent
+  if (q.command === 'close') delete texts[a.file]
+  if (q.command.endsWith('DiagnosticsSync')) body = q.command[2] === 'm' ? spots(a.file, /\\blan\\b/g).map(s => ({ ...s, text: "Cannot find name 'lan'.", code: 2552, category: 'error' })) : []
+  if (q.command === 'getCodeFixes') {
+    const at = { line: a.startLine, offset: a.startOffset }, end = { line: a.endLine, offset: a.endOffset }
+    body = [
+      { description: "Change spelling to 'lane'", changes: [{ fileName: a.file, textChanges: [{ start: at, end, newText: 'lane' }] }] },
+      { description: 'Declare it', changes: [{ fileName: a.file.replace('c.ts', 'a.ts'), textChanges: [{ start: { line: 1, offset: 1 }, end: { line: 1, offset: 1 }, newText: 'export const lan = 0;\\n' }] }] },
+    ]
+  }
+  if (q.command === 'rename') {
+    const word = read(a.file).split('\\n')[a.line - 1].slice(a.offset - 1).match(/^\\w*/)[0], dir = a.file.replace(/[^/]*$/, '')
+    body = word === 'other' ? { info: { canRename: false, localizedErrorMessage: 'You cannot rename this element.' }, locs: [] }
+      : { info: { canRename: true }, locs: readdirSync(dir).sort().map(n => ({ file: dir + n, locs: spots(dir + n, new RegExp('\\\\b' + word + '\\\\b', 'g')) })).filter(f => f.locs.length) }
+  }
+  if (/^(open|close|change|configure)$$/.test(q.command)) return
+  const all = Buffer.from(JSON.stringify({ type: 'response', request_seq: q.seq, body }))
+  process.stdout.write('Content-Length: ' + all.length + '\\r\\n\\r\\n')
+  process.stdout.write(all)
+})
+"""
+priv fn mended(top: str) -> Rig needs { std.sys.Process, std.sys.Fs, pty.PtySys, std.os.Libc } {
+    project(top)
+    sh("$top/fix", "mkdir -p node_modules/typescript/lib && echo node_modules > .gitignore")
+    assert (try std.sys.write_text("$top/fix/node_modules/typescript/lib/tsserver.js", MENDER)).is_ok()
+    rig("$top/own")
+}
+priv fn Rig.words(r: Rig) -> str { if r.front().text is .Some(t) { t.text() } else { "" } }
+priv fn Rig.to(mut r: Rig, line: u64, at: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    r.tell(.Type(.To { place: codeblood.edit.Place { line, at }, keep: false }))
+    r.settle()
+}
+/// In the window the message that the work is done does this itself.
+priv fn Rig.back(mut r: Rig) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } { r.turn(.Focus { id: code_id(r.front().id) }) }
+priv fn bulb(v: View, line: u64) -> ui.Id { ui.key("window").child("stage").index(v.id).child("code").child("bulb").index(line).child("b") }
+
+test "the bulb comes when the caret rests on a fault, and what is chosen from it goes back with one step" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-mend")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        let r = mended(top)
+        r.open("$top/fix", ["src/c.ts"])
+        r.hit(.End, ui.Mods { cmd: true })
+        r.type_("lan")
+        r.tell(.SeekFaults)
+        r.settle()
+        r.tell(.SeekBulb)
+        r.settle()
+        let at = r.w.rect_of(bulb(r.front(), 2))
+        assert at.is_some()
+        if at is .Some(b) { r.press(b) }
+        assert in_menu(r.s) == ["Change spelling to 'lane'", "Declare it"]
+        r.hit(.Escape)
+        assert r.s.menu.is_none()
+
+        // The quick way, and the first one is ready for Enter.
+        r.cmd('.')
+        r.hit(.Down)
+        r.hit(.Up)
+        r.hit(.Enter)
+        assert r.words() == "lane;\nlane" && r.front().is_dirty() && r.s.bulb_line(r.front()).is_none()
+        r.cmd('z')
+        assert r.words() == "lane;\nlan"
+
+        // What is done in another file is written there, and can be taken back.
+        r.tell(.SeekFaults)
+        r.settle()
+        r.tell(.SeekBulb)
+        r.settle()
+        r.cmd('.')
+        r.hit(.Down)
+        r.hit(.Enter)
+        assert r.words() == "lane;\nlan" && on_disk("$top/fix", "src/a.ts").starts_with("export const lan = 0;\nexport const lane = 1;")
+        assert r.s.back_told() == "Undo"
+        r.tell(.PutBack(r.s.gives_back))
+        r.settle()
+        assert on_disk("$top/fix", "src/a.ts").starts_with("export const lane = 1;")
+
+        r.to(0, 1)
+        r.tell(.SeekFaults)
+        r.settle()
+        r.cmd('.')
+        assert r.s.menu.is_none() && r.s.toast == NO_FIX
+    }
+}
+
+test "a new name is written in all files at once, and goes back in all of them" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-call")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        let r = mended(top)
+        r.open("$top/fix", ["src/b.ts"])
+        r.to(2, 2)
+        r.hit(.F { n: 2 })
+        assert r.s.new_name.is_some() && r.w.focused() == new_name_id()
+        if r.s.new_name is .Some(c) { assert c.told() == ("5 places in 4 files, saved at once", false) && c.is_stuck() }
+        // The old name is chosen, so that one only writes.
+        r.type_("2x")
+        if r.s.new_name is .Some(c) { assert c.text == "2x" && c.told() == ("A name can't begin with a number", true) }
+        r.hit(.Enter)
+        assert r.s.new_name.is_some()
+        r.cmd('a')
+        r.type_("road")
+        r.hit(.Enter)
+        r.back()
+        assert r.s.new_name.is_none() && r.words() == "import { road } from \"./a\";\n\nroad + 1;\n" && !r.front().is_dirty()
+        assert on_disk("$top/fix", "src/a.ts").starts_with("export const road = 1;") && on_disk("$top/fix", "src/c.ts") == "road;\n"
+        assert r.s.toast == "Renamed lane to road in 5 places in 4 files" && r.s.back_told() == "Undo"
+
+        // In any of the files.
+        r.cmd('z')
+        assert r.words().starts_with("import { lane }") && on_disk("$top/fix", "src/c.ts") == "lane;\n" && !r.front().is_dirty()
+        r.cmd('z', true)
+        assert r.words().starts_with("import { road }") && on_disk("$top/fix", "src/c.ts") == "road;\n"
+        r.cmd('z')
+        assert on_disk("$top/fix", "src/a.ts").starts_with("export const lane = 1;")
+
+        // Also when something was written and saved after it, and taken back again.
+        r.cmd('z', true)
+        r.hit(.End, ui.Mods { cmd: true })
+        r.type_("more")
+        r.tell(.Write)
+        r.settle()
+        r.cmd('z')
+        assert r.front().is_dirty() && on_disk("$top/fix", "src/c.ts") == "road;\n"
+        r.cmd('z')
+        assert !r.front().is_dirty() && on_disk("$top/fix", "src/c.ts") == "lane;\n" && on_disk("$top/fix", "src/b.ts") == "import { lane } from \"./a\";\n\nlane + 1;\n"
+
+        // Where one of them has changed since none goes back, or else only the one in front.
+        r.cmd('z', true)
+        std.sys.write_text("$top/fix/src/c.ts", "road; // mine\n")?
+        r.cmd('z')
+        assert r.s.toast == "c.ts has changed since, so the name road isn't taken back in any file. Once more does it only here" && on_disk("$top/fix", "src/a.ts").starts_with("export const road")
+        r.cmd('z')
+        assert r.words().starts_with("import { lane }") && r.front().is_dirty() && on_disk("$top/fix", "src/a.ts").starts_with("export const road")
+        r.cmd('z', true)
+        std.sys.write_text("$top/fix/src/c.ts", "road;\n")?
+        r.s.alone = 0
+        r.cmd('z')
+        assert on_disk("$top/fix", "src/a.ts").starts_with("export const lane")
+
+        // Escape leaves it, and so does a press beside it.
+        r.hit(.F { n: 2 })
+        r.hit(.Escape)
+        assert r.s.new_name.is_none() && r.words().starts_with("import { lane }")
+
+        // An agent was there first.
+        r.tell(.NewName)
+        r.settle()
+        r.tell(.NewNameText("road"))
+        r.tell(.NewNameDone)
+        let servers = codeblood.talk.Servers.new()
+        for j in std.mem.replace(mut r.s.jobs, []) { if work(j, r.home, mut servers) is .Some(n) { r.tell(.Heard(n)) } }
+        servers.close()
+        std.sys.write_text("$top/fix/src/c.ts", "lane; // mine\n")?
+        r.settle()
+        assert r.s.toast_bad && r.s.toast.starts_with("c.ts has changed meanwhile") && on_disk("$top/fix", "src/a.ts").starts_with("export const lane") && on_disk("$top/fix", "src/c.ts") == "lane; // mine\n"
+    }
+}
+
+test "a file that was opened after it takes back the new name in all files too" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-later")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        let r = mended(top)
+        r.open("$top/fix", ["src/b.ts"])
+        r.to(2, 2)
+        r.hit(.F { n: 2 })
+        r.type_("road")
+        r.hit(.Enter)
+        r.back()
+        assert on_disk("$top/fix", "src/c.ts") == "road;\n"
+        r.tell(.Open { path: "src/c.ts", line: 0, col: 0 })
+        r.settle()
+        r.back()
+        r.cmd('z')
+        assert on_disk("$top/fix", "src/c.ts") == "lane;\n" && on_disk("$top/fix", "src/a.ts").starts_with("export const lane") && r.words() == "lane;\n"
+        r.cmd('z', true)
+        assert on_disk("$top/fix", "src/a.ts").starts_with("export const road") && r.words() == "road;\n"
+    }
+}
+
+test "what can't be renamed says why, before anything is written" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-never")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        let r = mended(top)
+        r.open("$top/fix", ["src/a.ts"])
+        r.to(1, 15)
+        r.hit(.F { n: 2 })
+        if r.s.new_name is .Some(c) { assert c.told() == ("You can't rename this element.", true) && c.is_stuck() } else { assert false }
+        r.hit(.Escape)
+        // Only in one file it is a step like any other, and not saved.
+        r.to(0, 0)
+        r.type_("const n1 = 1;\n")
+        r.to(0, 7)
+        r.hit(.F { n: 2 })
+        r.type_("n2")
+        r.hit(.Enter)
+        r.back()
+        assert r.words().starts_with("const n2 = 1;\n") && r.front().is_dirty()
+        r.cmd('z')
+        assert r.words().starts_with("const n1 = 1;\n")
+    }
+}
+
+test "a name has the letters that the language knows" {
+    assert misnamed("pay_2").is_empty() && misnamed("$$el").is_empty() && misnamed("öl").is_empty()
+    assert misnamed("class") == "class is a word of the language" && misnamed("a b") == "A name has no spaces"
+    assert !misnamed("a-b").is_empty() && !misnamed("#a").is_empty()
+}
+
+priv fn mended_text(text: str, all: Vec<codeblood.talk.Edit>, name: str = "a.tsx") -> str needs { std.sys.Fs } { if recast("/r", [codeblood.talk.Change { path: name.clone(), edits: all.clone() }], [codeblood.talk.Draft { path: name.clone(), text: text.clone() }]) is .Ok(x) { if x.is_empty() { text.clone() } else { x[0].now.clone() } } else { "" } }
+priv fn no_var(text: str, line: u64, from: u64) -> codeblood.checks.Problem { codeblood.checks.Problem { by: "no-var", col: 3, mends: [codeblood.checks.Mend { words: "", from, to: from + 3, text: "let" }], lint: print_of(text), ..problem(line, "No") } }
+test "ESLint's own fix, and a comment that hushes it" {
+    provide { std.sys.Host } {
+        let text = "å();\n  var a = 1;\n  var b = 2;\n"
+        let known: Vec<codeblood.checks.Problem> = [no_var(text, 2, 7), no_var(text, 3, 20)]
+        let ways = lint_ways(known[1], known, text)
+        assert [w.words.clone() for w in ways] == ["Fix this no-var problem", "Fix all that ESLint can in this file", "Disable no-var for this line", "Disable no-var for this whole file"]
+        let now = [mended_text(text, if w.changes.is_empty() { [] } else { w.changes[0].edits }) for w in ways]
+        assert now[0] == "å();\n  var a = 1;\n  let b = 2;\n" && ways[1].all == ESLINT_ALL
+        assert now[2] == "å();\n  var a = 1;\n  // eslint-disable-next-line no-var\n  var b = 2;\n" && now[3].starts_with("/* eslint-disable no-var */\n")
+        assert lint_ways(known[0], known, "other").is_empty()
+
+        // The sign at the beginning of a file isn't counted, and stays first.
+        let marked = "${MARK}var a = 1;\n"
+        let all = lint_ways(no_var(marked, 1, 0), [], marked)
+        assert mended_text(marked, all[0].changes[0].edits) == "${MARK}let a = 1;\n" && mended_text(marked, all[2].changes[0].edits).starts_with("$MARK/* eslint-disable no-var */\nvar")
+        assert mended_text("#!/usr/bin/env node\na", [at_top(["#!/usr/bin/env node", "a"], "// x")]) == "#!/usr/bin/env node\n// x\na"
+    }
+}
+/// The line that a comment over this one is, after it was put there.
+priv fn hushed_at(text: str, line: u64, path: str = "a.tsx") -> str needs { std.sys.Fs } {
+    let e = hushed(text.split("\n"), path, line, "eslint", "r") ?? return ""
+    mended_text(text, [e.clone()]).split("\n")[e.line - 1].trim()
+}
+const BRACED: str = "{/* eslint-disable-next-line r */}"
+const SLASHED: str = "// eslint-disable-next-line r"
+test "a comment stands in braces between the elements of JSX, and nowhere else" {
+    provide { std.sys.Host } {
+        let text = "const a = (\n  <ul\n    {...(p as any)}\n    b={x => x < 3}\n  >\n\n    {xs.map(x =>\n      f(x))}\n    <li />\n    Total:\n    of {z}\n    <Li.a>{`\n      $${y}\n    `}</Li.a>\n    {y && (\n      <></>\n    )}\n  </ul>\n)\nb"
+        for line in [7u64, 9, 10, 12, 15, 18] { assert hushed_at(text, line) == BRACED }
+        for line in [1u64, 2, 3, 4, 5, 8, 16, 17, 19, 20] { assert hushed_at(text, line) == SLASHED }
+        // In the middle of text it would be in the way, and in a string it would be a part of it.
+        for line in [11u64, 13, 14] { assert hushed_at(text, line).is_empty() }
+        // What only looks like an element.
+        for x in ["const f = <T,>(a: T) =>\n  a", "const f = <T extends A>(a: T) => {\n  a }", "if (a < b && c > d)\n  e", "f<A>(b)\nc", "/<a>/.test(b)\nc", "a = b / c; '<a>'\n{ d }", "let f: <T>(a: T) => void\nb", "// <a>\nb", "a[0] < b\nc > d", "type A = { <T>(a: T): void }\nb", "type A = <T = B>(a: T) => T\nb"] { assert hushed_at(x, 2) == SLASHED }
+        // A type on an element, and a pattern right after what an `if` asks.
+        assert hushed_at("a = <L<(r: R) => void> b={c}>\n  {d}\n</L>", 2) == BRACED && hushed_at("if (a) /`/.test(b)\nc = <p>\n  {d}\n</p>", 3) == BRACED
+        for x in ["<i>{a! / b}</i>", "<i>{a++ / b}</i>"] { assert hushed_at("a = <p>\n  $x\n  {d}\n</p>", 3) == BRACED }
+        // What isn't understood gets none.
+        assert hushed_at("a = <b>\n  {d}\n</c>", 2).is_empty() && hushed_at("a = <b c=[1]>\n  {d}\n</b>", 2).is_empty()
+        assert hushed_at("<A>b\nc", 2, "a.ts") == SLASHED && hushed_at("a\nb", 2, "a.vue").is_empty()
+    }
+}
+test "what hushes ESLint is written for ESLint" {
+    provide { std.sys.Host } {
+        let text = "a == b\n"
+        let p = codeblood.checks.Problem { path: "a.ts", by: "eqeqeq", col: 3, lint: print_of(text), ..problem(1, "No") }
+        let servers = codeblood.talk.Servers.new()
+        let all = remedies("/nowhere", "a.ts", [p.clone()], [p], [], [codeblood.talk.Draft { path: "a.ts", text }], mut servers)
+        servers.close()
+        assert [r.files[0].now.clone() for r in all] == ["// eslint-disable-next-line eqeqeq\na == b\n", "/* eslint-disable eqeqeq */\na == b\n"]
+    }
+}
+test "one more rule goes into the comment that is there" {
+    provide { std.sys.Host } {
+        for (was, now) in [("// eslint-disable-next-line a", "// eslint-disable-next-line a, r"), ("/* eslint-disable-next-line a */", "/* eslint-disable-next-line a, r */"), ("// eslint-disable-next-line a -- why", "// eslint-disable-next-line a, r -- why"), ("// oxlint-disable-next-line a", "")] { assert hushed_at("$was\nb", 2) == now }
+        assert hushed_at("<a>\n  {/* eslint-disable-next-line a */}\n  {b}\n</a>", 3) == "{/* eslint-disable-next-line a, r */}"
+        let ox = codeblood.talk.Cure { words: "Disable x/a for this line", changes: [codeblood.talk.Change { path: "a", edits: [codeblood.talk.Edit { line: 1, col: 1, to_line: 1, to_col: 1, text: "// oxlint-disable-next-line x/a\n" }] }] }
+        assert rule_in(ox) == .Some("x/a")
+        assert rule_in(codeblood.talk.Cure { words: "Disable a for this line", changes: [codeblood.talk.Change { path: "a", edits: [codeblood.talk.Edit { line: 1, col: 1, to_line: 1, to_col: 1, text: " a" }] }] }) == .Some("a")
+        if hushed("// eslint-disable-next-line a -- why\nb".split("\n"), "a.ts", 2, "oxlint", "r") is .Some(e) { assert e.text == ", r" && e.col == 30 } else { assert false }
+    }
+}
+test "what makes one text of another leaves the lines that are the same" {
+    provide { std.sys.Host } {
+        for (was, now, edits) in [("a\nb\nc", "a\nB\nc", 1u64), ("a\nb\nc\nd", "A\nb\nc\nD", 2), ("a\nb\nc", "a\nc", 1), ("a\nc", "a\nb\nc", 1), ("a", "a\n", 1), ("x\na", "a", 1), ("a\n", "", 1), ("a\na\na", "a\na", 1)] {
+            let all = between(was, now)
+            assert all.len() == edits && mended_text(was, all) == now
+        }
+    }
+}
+test "a long menu is rolled to the row that is chosen" {
+    let s = State { h: 320.0 }
+    s.menu = .Some(Menu { x: 0.0, y: 0.0, all: [Item { label: "$k", part: .Fix(k / 4), msg: .Nothing } for k in 0..20] })
+    hear(mut s, .MenuMove(-1))
+    if s.menu is .Some(m) { assert m.at == .Some(19) && m.from > 9 && s.menu_end(m).0 == 20 && s.menu_end(m).1 <= 292.0 } else { assert false }
+    hear(mut s, .MenuMove(1))
+    hear(mut s, .MenuRoll(1))
+    if s.menu is .Some(m) { assert m.at == .Some(0) && m.from == 1 } else { assert false }
+}

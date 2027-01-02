@@ -78,6 +78,24 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             .Some(.About { word: word.clone(), about: tip_parts(words), lacks })
         }
         .Faults { root, path, lint, print, changed, drafts } => .Some(.Faults { root: root.clone(), path: path.clone(), lint, print, all: if lint { servers.lint(root, path, changed, drafts) } else { servers.faults(root, path, changed, drafts).ok() } })
+        .Remedies { root, path, sign, problems, known, changed, drafts } => .Some(.Remedies { root: root.clone(), path: path.clone(), sign, all: remedies(root, path, problems, known, changed, drafts, mut servers) })
+        .RemedyAll { root, path, all, words, changed, drafts } => {
+            let made = remedy_all(root, path, all, changed, drafts, mut servers)
+            .Some(.Cast { root: root.clone(), why: Why { words: words.clone(), what: "the fix" }, all: if made is .Ok(x) { x.clone() } else { [] }, problem: if made is .Err(x) { x.clone() } else { "" } })
+        }
+        .NewName { root, word, to, done, changed, drafts } => {
+            let made = servers.rename(root, word.path, word.line, word.col, to, changed, drafts)
+            let (places, files, problem): (u64, u64, str) = match made { .Ok(x) => (places_in(x.all), x.all.len(), ""), .Err(why) => (0, 0, why.clone()) }
+            if !done { return .Some(.NameKnown { word: word.clone(), places, files, free: if made is .Ok(x) { x.free } else { false }, problem }) }
+            let all: Vec<Recast> = []
+            if made is .Ok(x) { match recast(root, x.all, drafts) { .Ok(y) => all = y.clone(), .Err(why) => problem = why.clone() } }
+            .Some(.Cast { root: root.clone(), why: Why { words: "Renamed ${word.name} to $to in ${count(places, "place")}${if files > 1 { " in $files files" } else { "" }}", what: "the name $to" }, all, problem })
+        }
+        .Turn { root, id, all, here } => .Some(.Turned { root: root.clone(), id, all: all.clone(), problem: codeblood.repo.write_all(root, all).1, here })
+        .Recast { root, why, all } => {
+            let (undone, problem) = codeblood.repo.write_all(root, [codeblood.repo.Rewrite { path: x.path.clone(), over: x.over, was: x.was.clone(), now: x.now.clone() } for x in all])
+            .Some(.Recast { root: root.clone(), why: why.clone(), all: all.clone(), undone, problem })
+        }
         .Search { ask, drafts } => .Some(.Searched { ask: ask.clone(), out: codeblood.seek.search(ask, drafts) })
         .Swap(x) => .Some(.Swapped { ask: x.ask.clone(), got: codeblood.seek.swap_in(x.ask.root, x.ask.text, x.ask.how, x.with, x.picks) })
         .SeeSwap { root, text, how, with, picks } => {
@@ -280,6 +298,11 @@ priv fn lined(root: str, all: Vec<codeblood.talk.Spot>, first: Vec<codeblood.tal
         out.push(codeblood.find.Place { makes: first.any({ y => y.path == x.path && y.line == x.line }), ..p })
     }
     out
+}
+priv fn places_in(all: Vec<codeblood.talk.Change>) -> u64 {
+    let n: u64 = 0
+    for c in all { n += c.edits.len() }
+    n
 }
 
 /// Writes a text over the one that it was made from. It is saved also when it can't be formatted.

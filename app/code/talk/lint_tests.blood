@@ -33,7 +33,7 @@ test "ESLint is asked about what is written, and read anew with its settings" {
             std.sys.write_text("$root/eslint.config.js", "1")?
         }
         assert set.is_ok()
-        assert s.lint(root, "a.ts", [], []) == .Some([codeblood.checks.Problem { path: "a.ts", line: 1, col: 2, end: 4, grave: .Careful, words: "Equal", by: "eqeqeq" }])
+        assert s.lint(root, "a.ts", [], []) == .Some([codeblood.checks.Problem { path: "a.ts", line: 1, col: 2, end: 4, grave: .Careful, words: "Equal", by: "eqeqeq", lint: codeblood.print_of("å == b") }])
         assert count_of(mut s, root, "a.ts", [Draft { path: "a.ts", text: "fine" }]) == .Some(0)
         assert count_of(mut s, root, "out.ts", [Draft { path: "out.ts", text: "" }]) == .Some(0)
         assert (try std.sys.write_text("$root/eslint.config.js", "3")).is_ok()

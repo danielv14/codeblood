@@ -24,9 +24,38 @@ pub enum Thing {
     Found(Found_)
 }
 
+const MENU_ROW: f32 = 28.0
+const MENU_GAP: f32 = 9.0
+pub fn Menu.parts(m: Menu, k: u64) -> bool { k > m.from && m.all[k].part != m.all[k - 1].part }
+/// The rows of a menu that the window has room for, up to this one, and how high they are.
+pub fn State.menu_end(s: State, m: Menu) -> (u64, f32) {
+    let (k, h) = (m.from, 0.0f32)
+    while k < m.all.len() {
+        let more = s.z(MENU_ROW) + (if m.parts(k) { s.z(MENU_GAP) } else { 0.0 })
+        if h + more > s.h - s.z(28.0) && k > m.from { break }
+        h += more
+        k += 1
+    }
+    (k, h)
+}
+/// Another row is chosen, which comes in sight.
+fn State.move_menu(mut s: State, by: i64) {
+    let u = s.menu.clone() ?? return
+    let n = u.all.len().to_i64()
+    if n == 0 { return }
+    let at = (if u.at is .Some(k) { (k.to_i64() + by + n) % n } else if by > 0 { 0 } else { n - 1 }).to_u64()
+    let to = Menu { at: .Some(at), from: std.num.min(u.from, at), ..u }
+    while s.menu_end(to).0 <= at { to.from += 1 }
+    s.menu = .Some(to)
+}
+fn State.roll_menu(mut s: State, by: i64) {
+    let u = s.menu.clone() ?? return
+    if by < 0 && u.from > 0 { s.menu = .Some(Menu { from: u.from - 1, ..u }) } else if by > 0 && s.menu_end(u).0 < u.all.len() { s.menu = .Some(Menu { from: u.from + 1, ..u }) }
+}
+
 /// What belongs together in a menu. A line goes between two parts.
 @derive(Copy, Eq)
-pub enum MenuPart { Other, Clip, Same, Lines, Names, Note, File, New, Change }
+pub enum MenuPart { Other, Fix(u64), Clip, Same, Lines, Names, Note, File, New, Change }
 
 fn open_item(path: str) -> Item { Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } } }
 pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {

@@ -44,8 +44,9 @@ pub struct Sending {
     pub hid: bool = false
 }
 
-/// What was taken back, to be put there again. `words`: what was said about it. `at`: when.
-pub struct Regret { pub id: u64, pub root: str, pub path: str, pub words: str, pub at: u64, pub all: Vec<codeblood.repo.Undone> }
+/// What was taken back, to be put there again. `words`: what was said about it. `at`: when. `what`: it was done in several files at once,
+/// and is called that. `again`: that was taken back, and can be done once more.
+pub struct Regret { pub id: u64, pub root: str, pub path: str, pub words: str, pub at: u64, pub all: Vec<codeblood.repo.Undone>, pub what: str = "", pub again: bool = false }
 
 /// A file or a folder that is to be made in `dir`, while its name is written in the list. `was`: the path of one that is there and gets another name.
 /// `wrong`: why it can't be called that.
@@ -131,7 +132,8 @@ pub struct Desk { pub root: str, pub home: str, pub layout: codeblood.panes.Layo
 
 /// The list that the other button of the pointer opens, at a place in the window. `right` of a row has its keys.
 /// `on`: what it is about. `ends`: it is to end at `x`, under a button at the right, and not begin there.
-pub struct Menu { pub x: f32, pub y: f32, pub all: Vec<Item>, pub on: Option<Thing> = .None, pub ends: bool = false }
+/// `at`: the row that Enter takes. `from`: the first in sight, when there is no room for all. `under`: it is about what stands right over it.
+pub struct Menu { pub x: f32, pub y: f32, pub all: Vec<Item>, pub on: Option<Thing> = .None, pub ends: bool = false, pub at: Option<u64> = .None, pub from: u64 = 0, pub under: bool = false }
 /// `to`: where it would land, and nowhere while the pointer is outside the code. `gone`: it was pulled, and not only pressed on.
 @derive(Copy)
 pub struct Carry { pub from: codeblood.edit.Place, pub to: Option<codeblood.edit.Place> = .None, pub gone: bool = false }
@@ -261,6 +263,12 @@ pub struct State {
     /// Of the files that were opened by themselves. `faults_due`: when to ask again, after somebody wrote.
     pub faults: Vec<Faults> = []
     pub faults_due: Option<u64> = .None
+    /// What can be done about the line with the caret. `bulb_due`: when to look for it. And the menu with it that is waited for.
+    pub bulb: Option<Bulb> = .None
+    pub bulb_due: Option<u64> = .None
+    pub bulb_wish: Option<Wish> = .None
+    /// Something in the code that is to get another name.
+    pub new_name: Option<NewName> = .None
     /// The branches that `heads_of` can be switched to, and how many files there aren't committed.
     pub heads: Vec<codeblood.repo.Head> = []
     pub heads_of: str = ""
@@ -384,6 +392,8 @@ pub struct State {
     pub toast_bad: bool = false
     /// The latest is the last. `gives_back`: the one that the words at the bottom have a button for, or 0.
     pub regrets: Vec<Regret> = []
+    /// Which of them can't be taken back in all of its files, so that it is done in one alone when somebody asks once more.
+    pub alone: u64 = 0
     pub gives_back: u64 = 0
 
     /// What has to be answered first, and what goes on when the files are written that it asked about.

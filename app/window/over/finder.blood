@@ -10,6 +10,7 @@ pub fn remark_id() -> ui.Id { ui.key("window").child("verdicts").child("panel").
 pub const REVIEW_PAD: u64 = 0xffff_ffff_ffff
 pub fn sift_id() -> ui.Id { ui.key("window").child("side").child("sift").child("in").child("f") }
 pub fn naming_id() -> ui.Id { ui.key("window").child("side").child("list").child("naming").child("f") }
+pub fn new_name_id() -> ui.Id { ui.key("window").child("new-name").child("panel").child("in").child("ask").child("edge").child("f") }
 pub fn send_id() -> ui.Id { ui.key("window").child("side").child("commit").child("words").child("f") }
 fn seek_part(v: View) -> ui.Id {
     let stage = ui.key("window").child("stage")
@@ -265,6 +266,8 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, if s.look.smart { "Order files by name" } else { "Order files for reading" }, "", .ToggleOrder)
         act(mut out, "Go to definition", "F12", .Define)
         act(mut out, "Find all references", "⇧F12", .Refer)
+        act(mut out, "Rename everywhere", "F2", .NewName)
+        act(mut out, "Show quick fixes", key("."), .Fixes)
         act(mut out, "Go to the next error", "F8", .NextFault(true))
         act(mut out, "Go to the error before", "⇧F8", .NextFault(false))
         act(mut out, "Show type and documentation", "", .Tell)
@@ -300,7 +303,7 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, "Commit", key("Enter"), .Sending)
         for k in 0..s.regrets.len() {
             let r = s.regrets[s.regrets.len() - 1 - k]
-            act(mut out, "${r.words}: put it back", "", .PutBack(r.id))
+            act(mut out, if r.what.is_empty() { "${r.words}: put it back" } else if r.again { "${r.words}: do it again" } else { "${r.words}: take it back" }, "", .PutBack(r.id))
         }
         act(mut out, "Pull", "", .PullIn)
     }

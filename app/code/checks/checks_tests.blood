@@ -12,7 +12,7 @@ test "type errors are read" {
 test "what ESLint, oxlint and Prettier say is read" {
     let e = eslint_in("[{\"filePath\":\"/private/r/src/b.ts\",\"messages\":[{\"ruleId\":\"no-var\",\"severity\":2,\"message\":\"Unexpected var.\",\"line\":3,\"column\":1,\"endLine\":3,\"endColumn\":17,\"fix\":{\"range\":[1,2],\"text\":\"\"}},{\"ruleId\":null,\"severity\":1,\"message\":\"File ignored because of a matching ignore pattern.\"}],\"errorCount\":1}]", "/r")
     assert e.len() == 1
-    assert e[0] == Problem { path: "src/b.ts", line: 3, col: 1, end: 17, grave: .Wrong, words: "Unexpected var.", by: "no-var" }
+    assert e[0] == Problem { path: "src/b.ts", line: 3, col: 1, end: 17, grave: .Wrong, words: "Unexpected var.", by: "no-var", mends: [Mend { words: "", from: 1, to: 2, text: "" }] }
     let o = oxlint_in("{ \"diagnostics\": [{\"message\": \"Never used.\",\"code\": \"eslint(no-unused-vars)\",\"severity\": \"warning\",\"url\": \"\",\"filename\": \"src/b.ts\",\"labels\": [{\"label\": \"here\",\"span\": {\"offset\": 60,\"length\": 6,\"line\": 3,\"column\": 5}}]}], \"number_of_files\": 1 }")
     assert o[0].line == 3 && o[0].end == 11 && o[0].grave is .Careful
     // What a settings file prints is no file.

@@ -180,6 +180,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                 if s.rest is .Some(x) { sh.at("rest", x.due, .Rested) }
                 if s.card is .Some(x) { if !x.shown || x.left { sh.at("card", x.due, .CardDue) } }
                 if s.faults_due is .Some(due) { sh.at("faults", due, .SeekFaults) }
+                if s.bulb_due is .Some(due) { sh.at("bulb", due, .SeekBulb) }
                 if s.tip is .Some(x) {
                     if x.due is .Some(at) { sh.at("tip-late", at, .TipLate) }
                     if x.leaves is .Some(at) { sh.at("tip-gone", at, .TipGone) }

@@ -218,6 +218,10 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
     let named = if word is .Some(w) { !chosen || w.name == same } else { false }
     let all: Vec<Item> = []
     let picked = s.picked_in(s.views[i]).is_some()
+    // What is wrong there is what one came for.
+    if !gone && g.at().is_empty() && s.problems(s.views[i].goal, path).any({ p => p.covers(l.new) && !(p.grave is .Form) }) && !s.knows_no_fix(path, l.new) {
+        all.push(Item { label: "Quick fixes", right: key("."), part: .Fix(0), sign: .Some(.Bulb), msg: .FixesAt { path: path.clone(), wish: Wish { view: v, line: l.new, col: byte_to_unit(l.text, u.at) + 1, x: s.views[i].x + x, y: s.views[i].y + y } } })
+    }
     if chosen || picked { all.push(Item { label: "Copy", right: key("C"), part: .Clip, sign: .Some(.Copy), msg: .Copy }) }
     if chosen {
         all.push(Item { label: "Cut", right: key("X"), part: .Clip, sign: .Some(.Scissors), msg: .Cut })
@@ -241,6 +245,7 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
     if named {
         all.push(Item { label: "Go to definition", right: "F12", part: .Names, sign: .Some(.After), msg: .Define })
         all.push(Item { label: "Find all references", right: "⇧F12", part: .Names, sign: .Some(.Search), msg: .Refer })
+        if g.at().is_empty() && !gone && codeblood.talk.knows(path) { all.push(Item { label: "Rename everywhere", right: "F2", part: .Names, sign: .Some(.Pen), msg: .NewName }) }
     }
     if !own {
         all.push(Item { label: "Write a note here", right: "C", part: .Note, sign: .Some(.Talk), msg: .NoteAt { view: v, row: u.row, right: u.right } })

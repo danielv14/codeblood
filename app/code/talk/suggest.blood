@@ -77,15 +77,18 @@ fn units(s: str) -> u64 {
     for b in std.bytes.of_str(s) { n += if b >= 0xf0 { 2 } else if b >= 0x80 && b < 0xc0 { 0 } else { 1 } }
     n
 }
+/// Tells the older one which suggestions are wanted.
+fn Server.prefer(mut x: Server) needs { std.sys.Clock } {
+    if x.told { return }
+    x.told = true
+    x.tell("configure", PREFERENCES)
+}
 /// The list as the server gives it.
 priv fn Server.listed(mut x: Server, path: str, line: u64, col: u64, sign: str) -> Option<str> needs { std.sys.Clock } {
     let file = "${x.root}/$path"
     let why = if sign.is_empty() { "\"triggerKind\":1" } else { "\"triggerKind\":2,\"triggerCharacter\":${quoted(sign)}" }
     if x.way is .Tsserver {
-        if !x.told {
-            x.told = true
-            x.tell("configure", PREFERENCES)
-        }
+        x.prefer()
         return x.request("completionInfo", "{\"file\":${quoted(file)},\"line\":$line,\"offset\":$col,$why}")
     }
     x.request("textDocument/completion", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))}},\"position\":${spot(line, col)},\"context\":{$why}}")

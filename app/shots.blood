@@ -90,7 +90,19 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "between" => .Visit { goal: s.goal_between(x.to_u64()) ?? Goal { root: "" }, keep: false }
         "blame" => .SetLook(codeblood.look.Look { blame: with != "no", ..s.look.clone() })
         "faults" => .SeekFaults
+        // `place=6,17`: the caret goes to that line and column.
+        "place" => .Type(.To { place: codeblood.edit.Place { line: std.num.max(x.to_u64(), 1) - 1, at: std.num.max(y.to_u64(), 1) - 1 }, keep: false })
+        "bulb" => .SeekBulb
+        "fixes" => .Fixes
+        "menu-move" => .MenuMove(x.to_i64())
+        "menu-take" => .MenuTake(x.to_u64())
+        "step-back" => .Type(.Undo)
+        "step-on" => .Type(.Redo)
+        "new-name" => .NewName
+        "new-name-text" => .NewNameText(with)
+        "new-name-now" => .NewNameDone
         "tip-late" => .TipLate
+        "tip-fixes" => .TipFixes
         "tip-roll" => .TipRoll { dy: x, most: 9_999.0 }
         "read" => .ReadOn
         "note" => .NoteHere

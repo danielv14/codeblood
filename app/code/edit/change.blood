@@ -4,9 +4,9 @@ namespace codeblood.edit
 /// `from`: where it stood when nothing of the same change was done yet.
 @derive(Eq)
 struct Part { from: Place, old: str, new: str }
-/// What goes back at once: one step at all carets after the other, each with its parts from the first to the last.
+/// What goes back at once: one step at all carets after the other, each with its parts from the first to the last. `stamp`: see `Text.stamp`.
 /// `ends`: the lines ended in another way before it, with "\r\n" or not.
-struct Change { steps: Vec<Vec<Part>>, before: Vec<Caret>, after: Vec<Caret>, ends: Option<bool> = .None }
+struct Change { steps: Vec<Vec<Part>>, before: Vec<Caret>, after: Vec<Caret>, stamp: u64 = 0, ends: Option<bool> = .None }
 /// What the caret does when its change is done.
 @derive(Copy)
 enum Then {

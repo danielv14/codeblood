@@ -40,6 +40,7 @@ priv fn key_of(words: str) -> ui.Input {
     for sign in ["Ctrl ", "Alt ", "⌘", "⌥", "⇧", "⌃"] { rest = rest.replace(sign, "") }
     match rest {
         "Enter" => .Key { key: .Enter, mods: m }
+        "F2" => .Key { key: .F { n: 2 }, mods: m }
         "Space" => .Key { key: .Space, mods: m }
         "F3" => .Key { key: .F { n: 3 }, mods: m }
         "F8" => .Key { key: .F { n: 8 }, mods: m }
