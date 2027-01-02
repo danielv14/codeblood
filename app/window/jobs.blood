@@ -34,6 +34,8 @@ pub enum Job {
     /// Pull requests and issues with these words, on all of GitHub's list.
     Hunt { root: str, words: str }
     Topic { root: str, number: u64 }
+    /// Which pull request the commit `id` came with.
+    Source { root: str, id: str, title: str }
     /// Which pull request the branch of a worktree has.
     Link { root: str }
     /// Where the lines of the commit `head` are in the worktree now.
@@ -149,6 +151,7 @@ pub enum News {
     Run { root: str, page: codeblood.github.RunPage }
     Hunt { root: str, words: str, found: codeblood.github.Found }
     Topic { root: str, topic: codeblood.github.Topic }
+    Source { root: str, id: str, source: codeblood.github.Source }
     Link { root: str, number: u64 }
     Shifts { root: str, head: str, all: Vec<codeblood.repo.Shift> }
     /// With the topic as it is after that.
@@ -222,7 +225,7 @@ pub fn News.whose(n: News) -> Whose {
         .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Lag { root, .. } | .Grep { root, .. } | .Symbols { root, .. } => .Tree(root.clone())
         .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
         // Each of these does something also when another is in front, and looks for itself after that.
-        .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } => .Any
+        .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } | .Source { .. } => .Any
         .Searched { .. } | .Swapped { .. } | .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
         .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .Moved { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Ground { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }

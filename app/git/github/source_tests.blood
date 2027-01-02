@@ -1,0 +1,22 @@
+namespace codeblood.github
+
+test "a commit came with the pull request that made it, or with the first that was merged" {
+    let open = "{\"base\":{\"repo\":{\"full_name\":\"O/r\"}},\"number\":9,\"title\":\"Open\",\"state\":\"open\",\"merged_at\":null,\"merge_commit_sha\":\"abc\"}"
+    let shut = "{\"base\":{\"repo\":{\"full_name\":\"O/r\"}},\"number\":8,\"title\":\"Shut\",\"state\":\"closed\",\"merged_at\":null,\"merge_commit_sha\":null}"
+    let late = "{\"base\":{\"repo\":{\"full_name\":\"O/r\"}},\"number\":7,\"title\":\"Release\",\"state\":\"closed\",\"merged_at\":\"2026-12-30T11:00:00Z\",\"merge_commit_sha\":\"ddd\"}"
+    let first = "{\"base\":{\"repo\":{\"full_name\":\"O/r\"}},\"number\":5,\"title\":\"Fix \\\"it\\\"\",\"state\":\"closed\",\"merged_at\":\"2026-12-28T11:00:00Z\",\"merge_commit_sha\":\"eee\"}"
+    assert source_in("[$open,$shut,$late,$first]", "abc", "o/r") == Source { number: 5, title: "Fix \"it\"", merged: true }
+    assert source_in("[$first,$late]", "ddd", "o/r").number == 7
+    assert source_in("[$shut,$open]", "abc", "o/r") == Source { number: 9, title: "Open" }
+    assert source_in("[$late]", "ddd", "me/r").number == 0
+    assert source_in("[$shut]", "abc", "o/r").number == 0 && source_in("[]", "abc", "o/r").number == 0
+}
+
+test "the number in a title counts only when a merged pull request is called that" {
+    assert number_in("Count once (#12)") == 12 && number_in("Count once (#12) ") == 12
+    assert number_in("Count (#12) once") == 0 && number_in("Count #12") == 0 && number_in("Count (#x)") == 0 && number_in("") == 0
+    let x = "{\"number\":12,\"title\":\"Count once\",\"state\":\"closed\",\"merged_at\":\"2026-12-28T11:00:00Z\"}"
+    assert source_called(Json { raw: x.clone() }, "Count once (#12)") == Source { number: 12, title: "Count once", merged: true }
+    assert source_called(Json { raw: x.clone() }, "Something else (#12)").number == 0
+    assert source_called(Json { raw: x.replace("\"2026-12-28T11:00:00Z\"", "null") }, "Count once (#12)").number == 0
+}

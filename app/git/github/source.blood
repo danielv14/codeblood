@@ -1,0 +1,60 @@
+/// Which pull request a commit came with.
+namespace codeblood.github
+
+/// `number`: 0 when it came with none.
+@derive(Eq, Show)
+pub struct Source { pub number: u64 = 0, pub title: str = "", pub merged: bool = false }
+
+/// The one that brought the commit `id`, whose first line is `title`. None when GitHub didn't say, so that it is worth asking again.
+pub fn source(root: str, id: str, title: str) -> Option<Source> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let on = codeblood.repo.on_github(root) ?? return .Some(Source {})
+    let all = codeblood.tools.run("gh", root, ["api", "repos/$on/commits/$id/pulls?per_page=100"], codeblood.tools.How { seconds: 30 }).text() ?? return .None
+    if !all.trim().starts_with("[") { return .None }
+    let found = source_in(all, id, on)
+    if found.number != 0 { return .Some(found) }
+    // GitHub loses them when the commits of a project are written anew. The number that it puts in the title is left.
+    let n = number_in(title)
+    if n == 0 { return .Some(found) }
+    match codeblood.tools.run("gh", root, ["api", "repos/$on/pulls/$n"], codeblood.tools.How { seconds: 30 }) {
+        .Done(raw) => .Some(source_called(json_of(raw), title))
+        // That number is an issue, or nothing at all here.
+        .Failed(why) => if why.contains("HTTP 404") { .Some(found) } else { .None }
+        .Missing => .None
+    }
+}
+/// `on`: what the project is called there. One that it was copied from has numbers of its own.
+/// Of all that have the commit in them: the one it was made by when that was merged, else the first that was merged, and last one that is open.
+fn source_in(said: str, id: str, on: str) -> Source {
+    let (out, when) = (Source {}, "")
+    for x in (Json { raw: "{\"all\":$said}" }).all("all") {
+        if std.text.ascii_lower_str(x.text("base.repo.full_name")) != std.text.ascii_lower_str(on) { continue }
+        let at = x.text("merged_at")
+        let one = Source { number: x.n("number"), title: x.text("title"), merged: !at.is_empty() }
+        if at.is_empty() {
+            if out.number == 0 && x.text("state") == "open" { out = one }
+            continue
+        }
+        if x.text("merge_commit_sha") == id { return one }
+        if when.is_empty() || at < when {
+            out = one
+            when = at
+        }
+    }
+    out
+}
+/// The number may be of another project, which this one was copied from. So it has to be called the same, and to be merged.
+fn source_called(x: Json, title: str) -> Source {
+    let name = x.text("title")
+    if x.text("merged_at").is_empty() || name.trim() != bare(title) { Source {} } else { Source { number: x.n("number"), title: name, merged: true } }
+}
+/// What GitHub puts behind the title of a commit that it makes of a pull request: "Title (#12)". 0 when nothing stands there.
+fn number_in(title: str) -> u64 {
+    let t = title.trim()
+    let k = t.rfind("(#") ?? return 0
+    if !t.ends_with(")") { return 0 }
+    std.num.parse_u64(t[k + 2..t.len() - 1]) ?? 0
+}
+priv fn bare(title: str) -> str {
+    let t = title.trim()
+    if number_in(t) == 0 { t } else { t[..t.rfind("(#") ?? 0].trim() }
+}

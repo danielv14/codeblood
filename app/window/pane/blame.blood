@@ -142,7 +142,15 @@ fn State.over_told(mut s: State, i: u64, x: f32, y: f32) -> bool {
         return true
     } }
     s.card = .Some(WhoCard { view: id, line: t.line, x: s.views[i].x + t.x, y: s.views[i].y + down, due: s.clock + REST_NS })
+    s.ask_card(i, t.line)
     true
+}
+/// Which pull request the line came with, before the card is there.
+priv fn State.ask_card(mut s: State, i: u64, line: u64) {
+    if s.hand_of(s.views[i], line) is .Some(.By { author, .. }) { if !author.web.is_empty() {
+        let root = s.views[i].goal.root.clone()
+        s.ask_source(root, author.id, author.title())
+    } }
 }
 /// The pointer went away from it. It may be on its way to what stands there.
 fn State.leave_card(mut s: State) {
@@ -175,6 +183,7 @@ fn State.show_card(mut s: State, at: u64) {
     let v = s.views[i]
     let x = if s.told_at(i) is .Some(t) { if t.line == line { t.x } else { s.columns(v).code } } else { s.columns(v).code }
     s.card = .Some(WhoCard { view: v.id, line, x: v.x + x, y: v.y + row.to_f32() * s.row() - v.top, due: 0, shown: true, stays: true })
+    s.ask_card(i, line)
 }
 /// To the changes that a line came with, at that line.
 pub fn State.goal_of_hand(s: State, v: View, line: u64, h: Hand) -> Goal {

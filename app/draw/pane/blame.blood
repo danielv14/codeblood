@@ -72,12 +72,17 @@ fn draw_who(mut v: ui.View<Msg>, look: Signs, s: State, c: WhoCard) {
             }
             gap(mut v, "h", s.z(8.0))
             v.row("do", ui.Box { h: px(s.z(24.0)), gap: s.z(8.0), align: .Center }) { v =>
-                signed(mut v, look, s, "see", .Changes, if hand is .New { "See changes" } else { "Open commit" }, .Visit { goal: s.goal_of_hand(x, c.line, hand), keep: false })
+                signed(mut v, look, s, "see", .Changes, if hand is .New { "See changes" } else { "Commit" }, .Visit { goal: s.goal_of_hand(x, c.line, hand), keep: false })
                 // Where that is listed already there is nothing more to see.
                 if !(s.in_history(x.goal) && s.side is .Commits && s.side_shown) { signed(mut v, look, s, "past", .Clock, if w < s.z(360.0) { "History" } else { "File history" }, .History { path: x.goal.path.clone(), at: past_at(x.goal) }) }
                 v.space()
+                // Where the pane is narrow the number is copied over the commit. It comes when GitHub has answered. Nothing that stands here already moves then.
+                if hand is .By { author, .. } { if s.source_of(x.goal.root, author.id) is .Some(p) {
+                    signed(mut v, look, s, "from", source_sign(p), if w < s.z(360.0) { "#${p.number}" } else { "PR #${p.number}" }, .Topic { number: p.number })
+                    hinted(mut v, s, source_tip(p), "")
+                } }
                 if hand is .By { author, .. } { if !author.web.is_empty() { icon(mut v, look, s, "web", OCTOCAT, "Open the commit on GitHub", .Browse(author.web.clone())) } }
-                if hand is .By { author, .. } { signed(mut v, look, s, "id", .Copy, codeblood.repo.brief(author.id), .CopyText(author.id.clone()), Look_ { quiet: true }, "Copy the whole number") }
+                if hand is .By { author, .. } { if author.web.is_empty() { signed(mut v, look, s, "id", .Copy, codeblood.repo.brief(author.id), .CopyText(author.id.clone()), Look_ { quiet: true }, "Copy the whole number") } else if w >= s.z(360.0) { icon(mut v, look, s, "id", .Copy, "Copy the number of the commit, ${codeblood.repo.brief(author.id)}", .CopyText(author.id.clone())) } }
             }
         }
         v.on_input { move e => match e.kind {

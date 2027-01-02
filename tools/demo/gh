@@ -48,5 +48,6 @@ if 'actions/jobs/' in q:
 if 'pullRequests(' in q: out({'repository':{'pullRequests':{'totalCount':len(PC if closed else P),'pageInfo':pg,'nodes':PC if closed else P}},'search':{'nodes':[] if closed else P[:1]}})
 if 'issues(' in q: out({'repository':{'issues':{'totalCount':len(IC if closed else I),'pageInfo':pg,'nodes':IC if closed else I}}})
 if 'search(' in q: out({'open':{'nodes':P[:1]+I[:1]},'closed':{'nodes':PC[:1]}})
+if '/commits/' in q and '/pulls' in q: print(json.dumps([{'base':{'repo':{'full_name':q.split('repos/')[1].split('/commits')[0]}},'number':36,'title':'Validate addresses','state':'closed','merged_at':t(120),'merge_commit_sha':''}])); sys.exit()
 if '/pulls' in q and 'GET' in q: print('[]'); sys.exit()
 print('{}')

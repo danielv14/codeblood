@@ -42,6 +42,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         .Run { root, id, known } => .Some(.Run { root: root.clone(), page: codeblood.github.run(root, id, known, now()) })
         .Hunt { root, words } => .Some(.Hunt { root: root.clone(), words: words.clone(), found: codeblood.github.find(root, words, now()) })
         .Topic { root, number } => .Some(.Topic { root: root.clone(), topic: codeblood.github.topic(root, number, now()) })
+        .Source { root, id, title } => if codeblood.github.source(root, id, title) is .Some(source) { .Some(.Source { root: root.clone(), id: id.clone(), source }) } else { .None }
         .Link { root } => if codeblood.github.pull_of(root) is .Some(n) { .Some(.Link { root: root.clone(), number: n }) } else { .None }
         .Shifts { root, head, paths } => if codeblood.repo.shifts(root, head, paths) is .Some(all) { .Some(.Shifts { root: root.clone(), head: head.clone(), all }) } else { .None }
         .Post { root, number, what } => {

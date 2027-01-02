@@ -263,8 +263,21 @@ priv fn draw_about(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
         v.row("t", ui.Box { h: px(s.z(26.0)), align: .Center }) { v => line(mut v, "t", rows[0], .Fill, type_of(s, 16.0, HALF, TEXT)) }
         v.row("w", ui.Box { h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v =>
             draw_face(mut v, s, a.who, 20.0, s.writers())
-            word(mut v, "n", a.who, type_of(s, 13.0, MEDIUM, TEXT))
-            line(mut v, "a", "${a.age}  ·  ${a.at}", .Fill, type_of(s, 13.0, REGULAR, FAINT))
+            // Room is kept for the button, so that nothing has to move when GitHub has answered.
+            let (named, room) = (type_of(s, 13.0, MEDIUM, TEXT), x.w - s.z(EDGE + INSET) * 2.0 - s.z(20.0 + 24.0 + 104.0))
+            let faint = type_of(s, 13.0, REGULAR, FAINT)
+            let who = short_of(mut v, a.who, named.font, std.f32.max(room - wide(mut v, a.age, faint.font), room * 0.5))
+            word(mut v, "n", who, named)
+            // The day where there is room for it, and else only how long ago.
+            let left = room - wide(mut v, who, named.font)
+            let when = "${a.age}  ·  ${a.at}"
+            if wide(mut v, when, faint.font) > left { when = a.age.clone() }
+            if wide(mut v, when, faint.font) <= left { word(mut v, "a", when, faint) }
+            let id = if x.goal.base is .Commit(id) { id.clone() } else { "" }
+            if s.source_of(x.goal.root, id) is .Some(p) {
+                signed(mut v, look, s, "from", source_sign(p), "PR #${p.number}", .Topic { number: p.number })
+                hinted(mut v, s, source_tip(p), "")
+            }
         }
         if rows.len() > 1 {
             gap(mut v, "g", s.z(12.0))

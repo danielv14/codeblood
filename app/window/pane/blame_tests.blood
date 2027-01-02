@@ -131,6 +131,38 @@ test "the pointer brings the card, gets to its buttons, and leaves it" {
     }
 }
 
+test "the card goes to the pull request that the line came with, once GitHub has said which" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        let root = r.s.root()
+        let id = codeblood.repo.commits(root)[0].id.clone()
+        r.tell(.WhoChanged(2))
+        r.show()
+        let from = ui.key("window").child("card").child("panel").child("in").child("do").child("from")
+        assert r.w.rect_of(from).is_none()
+        // That there is none is known too, and then it isn't asked again.
+        r.tell(.Heard(.Source { root: root.clone(), id: id.clone(), source: codeblood.github.Source {} }))
+        r.show()
+        assert r.w.rect_of(from).is_none() && r.s.source_of(root, id).is_none()
+        r.s.ask_source(root, id, "Change two")
+        assert !r.s.jobs.any({ j => j is .Source { .. } })
+        r.s.ask_source(root, "another", "Else (#3)")
+        r.s.ask_source(root, "another", "Else (#3)")
+        assert [1u64 for j in r.s.jobs if j is .Source { .. }].len() == 1
+        // By and by there may be one.
+        r.s.clock += 61_000_000_000
+        r.s.ask_source(root, id, "Change two")
+        assert [1u64 for j in r.s.jobs if j is .Source { .. }].len() == 2
+        r.s.jobs = []
+        r.tell(.Heard(.Source { root: root.clone(), id: id.clone(), source: codeblood.github.Source { number: 12, title: "Count", merged: true } }))
+        r.show()
+        r.press(r.w.rect_of(from) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 })
+        assert r.s.card.is_none() && r.front().goal.topic() == .Some(12)
+        t.close()?
+    }
+}
+
 test "the history of a file goes with the file in front, and back to all commits" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

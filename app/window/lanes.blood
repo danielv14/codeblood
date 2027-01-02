@@ -24,7 +24,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Faults { lint, .. } | .Hush { lint, .. } | .Anew { lint } => if lint { .Lint } else { .Words }
         .Check { .. } | .Fix { .. } => .Checks
         // What is said on GitHub doesn't wait for a fetch.
-        .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
+        .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Source { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
         .Branches { fetch, .. } | .Heads { fetch, .. } | .Lag { fetch, .. } => if fetch { .Net } else { .Front }
         .Send { .. } | .PullIn { .. } | .Choose { .. } | .Update => .Net
         .Shifts { .. } => .Front
@@ -56,6 +56,7 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
         .Link { root } => if next is .Link { root: r } { r == root } else { false }
         .Shifts { root, head, .. } => if next is .Shifts { root: r, head: h, .. } { r == root && h == head } else { false }
         .Topic { root, number } => if next is .Topic { root: r, number: n } { r == root && n == number } else { false }
+        .Source { root, id, .. } => if next is .Source { root: r, id: n, .. } { r == root && n == id } else { false }
         .Runs { root, page } => if next is .Runs { root: r, page: p } { r == root && p == page } else { false }
         .Run { root, id, .. } => if next is .Run { root: r, id: n, .. } { r == root && n == id } else { false }
         .Heads { root, fetch } => if next is .Heads { root: r, fetch: f } { r == root && f == fetch } else { false }

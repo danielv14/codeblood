@@ -108,6 +108,7 @@ fn State.heard(mut s: State, move n: News) {
             let known = s.views.any({ v => v.goal.root == r.root && v.goal.base == r.base && (if v.review is .Some(old) { old.problem == r.problem } else { false }) })
             let (root, says) = (r.root.clone(), if known || r.files.is_empty() { "" } else { r.problem.clone() })
             let about = r.about.is_some()
+            if r.base is .Commit(id) { if r.about is .Some(a) { if !a.web.is_empty() { s.ask_source(root, id, a.words.split("\n")[0]) } } }
             let to = [i for i in 0..s.views.len() if s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root && s.views[i].goal.base == r.base]
             // A copy of a large one takes time, and mostly only one view wants it.
             for k in 1..to.len() { s.show_read(to[k - 1], r.clone()) }
@@ -183,6 +184,7 @@ fn State.heard(mut s: State, move n: News) {
         .Run { root: _, page } => s.take_run(page)
         .Hunt { root: _, words, found } => s.hunted(words, found)
         .Topic { root: _, topic } => s.take_topic(topic)
+        .Source { root, id, source } => s.take_source(root, id, source)
         .Link { root, number } => s.take_link(root, number)
         .Shifts { root, head, all } => s.take_shifts(root, head, all)
         .Posted { root, what, problem, topic } => s.posted(what, problem, if s.is_kin(root) { topic } else { .None })

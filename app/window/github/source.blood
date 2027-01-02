@@ -1,0 +1,25 @@
+/// The way from a commit to the pull request that it came with.
+namespace codeblood
+
+priv fn State.source_key(s: State, root: str, id: str) -> str { "${s.home(root)}@$id" }
+/// What is known of a commit, and when GitHub was asked, by the clock of the window.
+pub struct Traced { pub source: codeblood.github.Source = codeblood.github.Source {}, pub asked: u64 }
+/// One that isn't merged may be by now, and one that wasn't there may have been opened.
+const TRACE_AGAIN_NS: u64 = 60_000_000_000
+/// As far as it is known. None also when there is none.
+pub fn State.source_of(s: State, root: str, id: str) -> Option<codeblood.github.Source> {
+    let x = s.sources.get_cloned(s.source_key(root, id)) ?? return .None
+    if x.source.number == 0 { .None } else { .Some(x.source.clone()) }
+}
+/// `title`: the first line of the commit.
+fn State.ask_source(mut s: State, root: str, id: str, title: str) {
+    let key = s.source_key(root, id)
+    let old = s.sources.get_cloned(key) ?? Traced { asked: 0 }
+    if old.source.merged || s.sources.contains(key) && s.clock < old.asked + TRACE_AGAIN_NS { return }
+    s.sources.insert(key, Traced { asked: s.clock, ..old })
+    s.jobs.push(.Source { root: root.clone(), id: id.clone(), title: title.clone() })
+}
+fn State.take_source(mut s: State, root: str, id: str, source: codeblood.github.Source) { s.sources.insert(s.source_key(root, id), Traced { source: source.clone(), asked: s.clock }) }
+/// The button for it, as it is over a commit and on the card about a line.
+pub fn source_sign(x: codeblood.github.Source) -> Sign { if x.merged { .Merged } else { .Pull } }
+pub fn source_tip(x: codeblood.github.Source) -> str { "Open the pull request: ${x.title}" }

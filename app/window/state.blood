@@ -348,6 +348,8 @@ pub struct State {
     pub rest: Option<Rest> = .None
     pub tip: Option<Tip> = .None
     pub card: Option<WhoCard> = .None
+    /// The pull requests that commits came with, as `source_key` calls them.
+    pub sources: std.Map<str, Traced> = std.Map.new()
     pub hint: Option<Hint> = .None
     pub suggest: Option<Suggest> = .None
     pub calling: Option<Calling> = .None
