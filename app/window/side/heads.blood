@@ -158,7 +158,7 @@ priv fn State.keeps_tree(s: State, t: codeblood.repo.Worktree) -> str {
 fn State.drop_tree(mut s: State, root: str) {
     let home = s.home(root)
     // One can't stand in what goes away.
-    if s.project == root { s.visit(Goal { root: home.clone() }, true, .None) }
+    if s.project == root { s.enter(home) }
     s.begin("Removing ${codeblood.patch.name_of(root)}")
     s.jobs.push(.DropTree { home, root: root.clone() })
 }

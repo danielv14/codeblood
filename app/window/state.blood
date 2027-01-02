@@ -332,6 +332,8 @@ pub struct State {
     /// Whether the panel is open.
     /// Its message has the keyboard. `send_back`: and gets it back when what lies over all is closed.
     pub send_held: bool = false
+    /// The worktree that was come to without tabs, until it is known whether there are changes to open one for.
+    pub opens: str = ""
     /// How many files the branch of a worktree has changed, as it was last read, and which worktree that is.
     pub changed: u64 = 0
     pub changed_in: str = ""

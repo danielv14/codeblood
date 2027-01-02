@@ -42,6 +42,29 @@ pub fn State.has_changes(s: State) -> bool {
     if s.review_of(.Branch) is .Some(k) { if s.has_tab(s.views[k].id) { return true } }
     s.changed_in == s.project && s.changed > 0
 }
+/// Whether no tab is open in a worktree, in front or not.
+fn State.tabless(s: State, root: str) -> bool {
+    if root == s.project { return s.here().is_none() }
+    for d in s.desks { if d.root == root { return d.layout.panes().all({ p => p.tabs.is_empty() }) } }
+    true
+}
+/// Comes to a worktree. Its tabs are there as they were; without any, its changes are opened once it is known that there are some.
+fn State.enter(mut s: State, root: str) {
+    s.turn_to(root)
+    if s.here().is_some() { return }
+    if s.has_changes() { s.visit(Goal { root: root.clone() }, false, .None) } else if s.changed_in != root {
+        s.opens = root.clone()
+        // Else the list reads them.
+        if !s.lists_changes() { s.ask_changed() }
+    }
+}
+fn State.open_changed(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.opens.is_empty() || s.opens == s.project && s.changed_in != s.project { return }
+    let root = std.mem.replace(mut s.opens, "")
+    if root != s.project || s.here().is_some() || !s.has_changes() { return }
+    s.visit(Goal { root }, false, .None)
+    s.type_into(mut c)
+}
 fn State.lists_changes(s: State) -> bool { s.side_shown && s.side is .Changes }
 /// Whether the side bar tells what isn't committed.
 fn State.shows_pending(s: State) -> bool { s.side_shown && (s.side is .Changes | .Files) }

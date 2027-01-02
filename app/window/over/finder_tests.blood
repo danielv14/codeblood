@@ -22,7 +22,7 @@ test "a folder opens as a review, and the palette goes to another worktree, a fi
         r.cmd('e')
         r.type_("main")
         r.hit(.Enter)
-        assert r.s.root() == "$top/main" && r.front().review.is_some()
+        assert r.s.root() == "$top/main" && r.listed() == ["No changes"]
         r.open(top, ["fix/src/c.ts:1"])
         assert r.s.root() == "$top/fix" && r.front().goal.path == "src/c.ts"
         r.open("$top/main", ["fix"])

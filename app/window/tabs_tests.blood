@@ -62,10 +62,10 @@ test "each worktree keeps its own tabs, also those that aren't saved, and from o
         r.open("$top/fix", ["src/b.ts:3"])
         r.type_("x")
         let ids = [v.id for v in r.s.views]
-        // The other worktree begins with its review and nothing of this one.
+        // The other worktree begins with nothing of this one, and nothing is changed in it.
         r.tell(.Project("$top/main"))
         r.settle()
-        assert r.s.views.len() == 1 && r.front().goal == (Goal { root: "$top/main" }) && r.s.desks.len() == 1
+        assert r.s.here().is_none() && r.listed() == ["No changes"] && r.s.desks.len() == 1
         r.open("$top/main", ["README.md"])
         // It isn't seen here, but the window knows of it.
         r.tell(.Leave)

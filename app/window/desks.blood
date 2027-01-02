@@ -185,13 +185,12 @@ fn State.to_project(mut s: State, move root: str, mut c: ui.Cmds<Msg>) {
         }
         if done { if s.review_here() is .Some(i) { s.refresh(i) } }
     } else {
-        s.turn_to(root)
         // One chose it to see what is in it.
         if s.side is .Branches {
             s.side = .Changes
             s.side_top = 0.0
         }
-        if s.here().is_none() { s.visit(Goal { root }, false, .None) }
+        s.enter(root)
     }
     s.type_into(mut c)
 }

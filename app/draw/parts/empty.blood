@@ -130,11 +130,23 @@ fn State.side_nothing(s: State) -> Option<Empty> {
     }
 }
 
+/// Changes are only offered when there can be some.
+fn State.start_deeds(s: State) -> Vec<Deed> {
+    let none = s.changed_in == s.project && s.changed == 0
+    let out: Vec<Deed> = if none { [] } else { [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: s.root() }, keep: false }, main: true }] }
+    out.push(Deed { label: "Browse files", msg: .Side(.Files), main: none })
+    out.push(Deed { label: "Pull requests and issues", msg: .Side(.Hub) })
+    out
+}
 /// Where no tab is open.
 fn draw_start(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
     let root = s.root()
+    if !root.is_empty() && s.opens == root {
+        draw_slow(mut v, look, s, READING, "", w)
+        return
+    }
     if !root.is_empty() {
-        draw_empty(mut v, look, s, .None, codeblood.patch.name_of(s.home(root)), "No tab is open.", w, [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: root.clone() }, keep: false }, main: true }, Deed { label: "Browse files", msg: .Side(.Files) }, Deed { label: "Pull requests and issues", msg: .Side(.Hub) }])
+        draw_empty(mut v, look, s, .None, codeblood.patch.name_of(s.home(root)), "No tab is open.", w, s.start_deeds())
         return
     }
     let repos = s.memory.repos()

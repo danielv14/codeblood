@@ -258,6 +258,8 @@ test "a click in the side bar goes to another worktree" {
             assert r.s.project == to && r.s.side is .Changes
         }
         // The open one leads back from what else was read in it.
+        r.tell(.Project("$top/fix"))
+        r.settle()
         r.tell(.Side(.Commits))
         r.tell(.Visit { goal: Goal { root: r.s.project.clone(), path: "README.md" }, keep: false })
         r.tell(.Project(r.s.project.clone()))

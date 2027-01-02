@@ -264,7 +264,8 @@ fn State.heard(mut s: State, move n: News) {
         }
         .Entered { goal, problem } => if goal is .Some(g) {
             s.keep_spot()
-            s.visit(g, false, .None)
+            // What was named is opened. Else one only comes to the worktree.
+            if g == (Goal { root: g.root.clone() }) && s.tabless(g.root) { s.enter(g.root) } else { s.visit(g, false, .None) }
         } else { s.fault(problem) }
     }
 }

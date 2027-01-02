@@ -220,6 +220,35 @@ test "without changes the sign at the left opens no tab, and with some it goes t
         t.close()?
     }
 }
+test "a worktree without tabs opens one only when something is changed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        // With the list of changes at the side, and with another one that doesn't read them.
+        for side in [Tab.Changes, Tab.Files] {
+            let r = rig("$top/own")
+            r.s.side = side
+            r.open("$top/main", [])
+            assert r.s.here().is_none() && r.s.opens.is_empty() && r.s.changed_in == "$top/main" && r.s.start_deeds()[0].label == "Browse files"
+            r.tell(.Project("$top/fix"))
+            assert r.s.here().is_none() && r.s.opens == "$top/fix"
+            r.settle()
+            assert r.front().goal == Goal { root: "$top/fix" } && r.front().list.len() == 3 && r.s.opens.is_empty()
+            r.tell(.Project("$top/main"))
+            r.settle()
+            assert r.s.here().is_none() && r.s.opens.is_empty()
+            // What is changed later doesn't open by itself.
+            sh("$top/main", "echo 1 > new.ts")
+            r.s.stirred = true
+            r.tell(.Beat)
+            r.settle()
+            assert r.s.here().is_none() && r.s.changed == 1 && r.s.start_deeds()[0].label == "Show changes"
+            sh("$top/main", "rm new.ts")
+        }
+        t.close()?
+    }
+}
 test "what is staged is told as a part of all that can be committed" {
     let p: fn(str) -> codeblood.repo.Pending = { path => codeblood.repo.Pending { path: path.clone(), sign: "M" } }
     let x = Sending { root: "/r", text: codeblood.edit.Text.new("") }

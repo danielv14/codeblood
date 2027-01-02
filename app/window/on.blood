@@ -36,6 +36,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     s.fit_draft()
     s.list_changes()
     s.count_changed()
+    s.open_changed(mut c)
     if goes { s.term_held = false }
     if back || asked != s.ask.is_some() { s.type_into(mut c) }
     if !had && s.menu.is_some() || !set && s.settings.is_some() { c.focus(menu_id()) }
