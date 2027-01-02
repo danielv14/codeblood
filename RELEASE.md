@@ -1,7 +1,8 @@
-# v1.1.0
+# v1.2.0
 
-- The left panel stays in place in every view
-- Graph and GitHub lists sit in that panel
-- A new file that you undo goes to the Trash
-- A slimmer left edge and a calmer minimap
-
+- See what GitHub Actions runs and why it failed
+- Your search goes along from list to list
+- Unread files keep undo, stage and conflicts
+- Text is easier to read in all five themes
+- Buttons stay apart in a small window
+- A commit that fails says why first
