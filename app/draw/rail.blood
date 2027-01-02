@@ -67,13 +67,16 @@ priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {
         v.describe_label(if x.n > 0 { "${x.name}, ${x.n}" } else { x.name.clone() })
         hinted(mut v, s, x.tip, x.keys)
         if x.n > 0 || !x.mark.is_empty() {
-            let st = type_of(s, 11.0, MEDIUM, if x.rgb == DIM { TEXT } else { ON_ACCENT })
+            let font = font_of(s, 11.0, MEDIUM)
             let words = if x.n == 0 { x.mark.clone() } else if x.n > 99 { "99+" } else { "${x.n}" }
-            let (bw, bh) = (std.f32.max(wide(mut v, words, st.font) + s.z(8.0), s.z(16.0)), s.z(16.0))
+            let (bw, bh) = (std.f32.max(wide(mut v, words, font) + s.z(8.0), s.z(16.0)), s.z(16.0))
             // Over the corner of the sign, and further in when it is long, so it stays in the rail.
             let at = std.f32.min(w * 0.5 + s.z(3.0), w - bw)
             v.col("n", ui.Box { w: px(w), h: px(s.z(2.0) + bh), pad: corner(at, s.z(2.0)), style: v.style(ui.Style { blocks_input: false }) }) { v =>
-                v.row("p", ui.Box { w: px(bw), h: px(bh), align: .Center, justify: .Center, style: v.style(ui.Style { radius: bh * 0.5, bg: .Some(if x.rgb == DIM { s.ink(.Badge) } else { s.ink(x.rgb) }), blocks_input: false }) }) { v => word(mut v, "t", words, st) }
+                v.row("p", ui.Box { w: px(bw), h: px(bh), align: .Center, justify: .Center, style: v.style(ui.Style { radius: bh * 0.5, bg: .Some(if x.rgb == DIM { s.ink(.Badge) } else { s.ink(x.rgb) }), blocks_input: false }) }) { v =>
+                    // In the middle of what is seen of it: a line has room after its letters, which shows in so small a ground.
+                    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x: 0.0, y: 0.0, w: bw, h: bh }, color: s.ink(if x.rgb == DIM { TEXT } else { ON_ACCENT }), font: ui.Font.aligned(font.size_pt, MEDIUM, .Center), trim_cap: true })
+                }
                 v.decorative()
             }
         }
