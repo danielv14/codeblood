@@ -23,6 +23,7 @@ fn in_room(all: Vec<Item>, at: u64, grouped: bool, row: f32, head: f32, room: f3
 /// What an action is about, for those that have a sign elsewhere in the window too.
 priv fn sign_for(m: Msg) -> Sign {
     match m {
+        .SeekSwap(_) => .Swap
         .Seek | .Finder(.Project) | .FinderFor(_) | .Finder(.Changes) | .ToName => .Search
         .Side(.Hub) => OCTOCAT
         .Verdicts => .Pull
@@ -62,7 +63,7 @@ priv fn sign_for(m: Msg) -> Sign {
 /// Whether only the path of it tells why it is among what was searched for.
 fn Item.by_path(x: Item, text: str) -> bool {
     let has = std.text.ascii_lower_str(text.trim())
-    seek_in(x.label, has).is_empty() && !seek_in(x.detail, has).is_empty()
+    words_in(x.label, has).is_empty() && !words_in(x.detail, has).is_empty()
 }
 
 /// What the palette says when what it lists doesn't say enough, or "".
@@ -145,7 +146,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                     less += wide(mut v, k.brief(), small) + s.z(20.0)
                 }
                 let sum = if code && !f.all.is_empty() { wide(mut v, f.sum(), small) + s.z(20.0) } else { 0.0 }
-                let match_w = if f.kind is .Project { wide(mut v, "Aa", small) + wide(mut v, "Word", small) + s.z(40.0) } else { 0.0 }
+                let match_w = if f.kind is .Project { match_wide(mut v, s) } else { 0.0 }
                 let brief = full + sum + match_w > w
                 let at_all = less + sum + match_w <= w
                 v.row("kinds", ui.Box { h: px(turns), gap: s.z(2.0), pad: insets(s.z(12.0)) }) { v =>
@@ -158,7 +159,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                         if !f.all.is_empty() && at_all {
                             v.row("sum", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center, pad: insets(s.z(8.0)) }) { v => word(mut v, "t", f.sum(), type_of(s, 12.0, REGULAR, DIM)) }
                         }
-                        if f.kind is .Project { draw_match(mut v, s) }
+                        if f.kind is .Project { draw_match(mut v, s, s.match_) { how => .SeekHow(how) } }
                     }
                 }
             }
@@ -167,7 +168,8 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                 line(mut v, "t", told, .Fill, type_of(s, 13.0, REGULAR, DIM))
             } }
             if shown > 0 {
-                let has = std.text.ascii_lower_str(f.text.trim())
+                let has = codeblood.seek.Sought.of(std.text.ascii_lower_str(f.text.trim()), codeblood.seek.How {})
+                let sought = codeblood.seek.Sought.of(f.text, if f.kind is .Project { f.how } else { codeblood.seek.How {} })
                 v.col("list", ui.Box { h: px(list), pad: insets(s.z(8.0)) }) { v =>
                     for k in first..end {
                         let x = f.all[k]
@@ -179,11 +181,10 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                                 let st = ui.Style { color: .Some(s.ink(TEXT)), font: font_of(s, 12.0, MONO) }
                                 v.row("n", ui.Box { w: px(s.z(42.0)), align: .Center, justify: .End }) { v => word(mut v, "d", x.detail, type_of(s, 12.0, REGULAR, FAINT)) }
                                 if f.kind is .Changes && !x.right.is_empty() { line(mut v, "r", x.right, px(s.z(10.0)), type_of(s, 12.0, REGULAR, if x.right == "+" { ADDED } else { GONE })) }
-                                let how = if f.kind is .Project { f.how } else { Match {} }
-                                let words = around_hit(x.label, f.text, how, ((w - s.z(if f.kind is .Changes { 108.0 } else { 88.0 })) / (wide(mut v, "0".repeat(100), st.font) / 100.0)).to_u64())
+                                let words = around_hit(x.label, sought, ((w - s.z(if f.kind is .Changes { 108.0 } else { 88.0 })) / (wide(mut v, "0".repeat(100), st.font) / 100.0)).to_u64())
                                 v.stack("c", ui.Box { h: px(row), style: v.style(ui.Style { clip_children: true, blocks_input: false }) }) { v =>
                                     v.row("l", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "l", words, .Fill, st) }
-                                    mark_found(mut v, s, words, f.text, st.font, row, how)
+                                    mark_found(mut v, s, words, sought, st.font, row)
                                 }
                                 return
                             }
@@ -201,7 +202,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                                 v.stack("d", ui.Box { h: px(row), style: v.style(ui.Style { clip_children: true, blocks_input: false }) }) { v =>
                                     let far = type_of(s, 12.0, REGULAR, FAINT)
                                     v.row("t", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "t", x.detail, .Fill, far) }
-                                    if x.by_path(has) { mark_found(mut v, s, x.detail, has, far.font, row) }
+                                    if x.by_path(f.text) { mark_found(mut v, s, x.detail, has, far.font, row) }
                                 }
                             }
                             if !x.right.is_empty() { word(mut v, "r", x.right, type_of(s, 12.0, REGULAR, FAINT)) }

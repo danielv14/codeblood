@@ -95,15 +95,16 @@ fn wide(mut v: ui.View<Msg>, words: str, font: ui.Font) -> f32 { std.f32.ceil(v.
 fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, px(h)) }
 fn box(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32 = 0.0) { if w > 0.0 && h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h }, fill, radius }) } }
 
-/// Lights the places in `words` where `text` stands, over the letters, which are written again: on so strong a ground fainter ones can't be read.
-fn mark_found(mut v: ui.View<Msg>, s: State, words: str, text: str, font: ui.Font, row: f32, how: Match = Match {}) {
+/// Lights the places in `words` that are looked for, over the letters, which are written again: on so strong a ground fainter ones can't be read.
+fn mark_found(mut v: ui.View<Msg>, s: State, words: str, q: codeblood.seek.Sought, font: ui.Font, row: f32) {
     let high = std.f32.ceil(font.size_pt * 1.42)
-    for at in seek_in(words, text, how) {
-        let (from, to) = (v.measure_text(words[..at], font), v.measure_text(words[..at + text.len()], font))
+    for (at, end) in seek_in(words, q) {
+        if at == end { continue }
+        let (from, to) = (v.measure_text(words[..at], font), v.measure_text(words[..end], font))
         v.stack_ix(at, ui.Box { h: px(row), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
             v.decorative()
             box(mut v, from - 1.0, (row - high) * 0.5, to - from + 2.0, high, s.ink(.Found), 3.0)
-            let _ = v.paint_text(words[at..at + text.len()], ui.PaintText { at: ui.Rect { x: from, y: (row - high) * 0.5, w: to - from + 4.0, h: high }, color: s.ink(.OnFound), font })
+            let _ = v.paint_text(words[at..end], ui.PaintText { at: ui.Rect { x: from, y: (row - high) * 0.5, w: to - from + 4.0, h: high }, color: s.ink(.OnFound), font })
         }
     }
 }

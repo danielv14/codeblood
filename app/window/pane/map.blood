@@ -40,8 +40,11 @@ pub fn State.strip_y(s: State, v: View, row: u64) -> f32 { row.to_f32() / v.page
 pub fn State.strip_to(s: State, v: View, y: f32) -> f32 { y / v.h * v.page.rows.len().to_f32() * s.row() - v.h * 0.5 }
 /// The rows of the page that are in sight, also those of which only a part is: the first, and the one after the last.
 pub fn State.rows_seen(s: State, v: View) -> (u64, u64) { ((v.top / s.row()).to_u64(), std.num.min(((v.top + v.h) / s.row()).to_u64() + 1, v.page.rows.len())) }
-/// How far down a page can be rolled.
-pub fn State.top_most(s: State, v: View) -> f32 { std.f32.max((v.page.rows.len().to_f32() - ABOVE.to_f32() - 1.0) * s.row(), 0.0) }
+/// How far down a page can be rolled. Its last row comes in sight also where there is room for only a few.
+pub fn State.top_most(s: State, v: View) -> f32 {
+    let n = v.page.rows.len().to_f32()
+    std.f32.max(std.f32.max((n - ABOVE.to_f32() - 1.0) * s.row(), n * s.row() - v.h), 0.0)
+}
 
 /// What a page is rolled with beside its code: the map, or the strip at the edge.
 @derive(Copy, Eq)
@@ -73,6 +76,18 @@ fn State.pull_map(mut s: State, i: u64, y: f32) {
 /// looked through each time that it is drawn.
 pub fn State.same_spots(s: State, v: View) -> Vec<Spot> {
     let out: Vec<Spot> = []
+    // While one searches it is the hits that are looked for. Each stands in the first of its rows.
+    if s.seek is .Some(k) { if k.view == v.id && !k.text.is_empty() {
+        let n: u64 = 0
+        let rows = v.page.rows
+        for h in k.hits {
+            while n < rows.len() && (rows[n].file < h.file || rows[n].file == h.file && (rows[n].line(true) ?? rows[n].line(false) ?? 0) < h.line) { n += 1 }
+            if n >= rows.len() { break }
+            let text = v.list[h.file].lines[h.line].text
+            out.push(Spot { row: n, col: codeblood.patch.between_cols(text, 0, h.at), cols: if h.low > 0 { 4 } else { codeblood.patch.between_cols(text, h.at, h.to) } })
+        }
+        return out
+    } }
     let same = s.same_as(v)
     if v.goal.path.is_empty() || same.text.is_empty() || v.page.rows.len() >= 20_000 { return out }
     for n in 0..v.page.rows.len() {

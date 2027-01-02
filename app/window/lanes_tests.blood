@@ -1,6 +1,6 @@
 namespace codeblood
 
-priv fn grep(text: str) -> Job { .Grep { root: "/r", at: "", text: text.clone(), how: Match {} } }
+priv fn grep(text: str) -> Job { .Grep { root: "/r", at: "", text: text.clone(), how: codeblood.seek.How {} } }
 /// What a thread of this lane would do, until nothing is left.
 priv fn taken(x: Lanes, lane: Lane) -> Vec<str> {
     let out: Vec<str> = []

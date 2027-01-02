@@ -16,7 +16,7 @@ pub struct Word { pub name: str, pub path: str, pub line: u64, pub col: u64 = 0,
 pub struct Item { pub label: str, pub detail: str = "", pub right: str = "", pub group: str = "", pub part: MenuPart = .Other, pub code: bool = false, pub sign: Option<Sign> = .None, pub tally: Option<(u64, u64)> = .None, pub msg: Msg }
 /// The palette. `asked`: the text that the project is being searched for. `from`: no row after it is the first in sight before one below
 /// has to be seen. `held`: the pointer chose the row, so that nothing moves under it.
-pub struct Finder { pub kind: FinderKind, pub text: str = "", pub all: Vec<Item> = [], pub at: u64 = 0, pub from: u64 = 0, pub held: bool = false, pub asked: Option<str> = .None, pub found: Vec<codeblood.find.Place> = [], pub found_for: str = "", pub how: Match = Match {} }
+pub struct Finder { pub kind: FinderKind, pub text: str = "", pub all: Vec<Item> = [], pub at: u64 = 0, pub from: u64 = 0, pub held: bool = false, pub asked: Option<str> = .None, pub found: Vec<codeblood.find.Place> = [], pub found_for: str = "", pub how: codeblood.seek.How = codeblood.seek.How {} }
 
 /// A note on its way. `new`: its line has none yet.
 /// `to`: it is an answer to what was said there. `busy`: it is being sent.
@@ -62,6 +62,8 @@ pub struct View {
     pub y: f32 = 0.0
     pub w: f32 = 600.0
     pub h: f32 = 400.0
+    /// What the search takes of that, beside the line with the name.
+    pub over: f32 = 0.0
     /// How wide the tree of its files is, at the left of that, and how far it is rolled. `tree_file`: the one that it was rolled to last.
     pub tree: f32 = 0.0
     pub tree_top: f32 = 0.0
@@ -319,8 +321,13 @@ pub struct State {
     pub menu: Option<Menu> = .None
     pub refs: Option<Refs> = .None
     pub seek: Option<Seek> = .None
+    /// What was searched for last, also when that is closed.
+    pub sought: str = ""
+    pub instead: Instead = Instead {}
+    /// The view where all places were replaced just now, which the words at the bottom have a button to undo, or 0.
+    pub undoes: u64 = 0
     /// How the search was last done, for the next one.
-    pub match_: Match = Match {}
+    pub match_: codeblood.seek.How = codeblood.seek.How {}
 
     pub finder: Option<Finder> = .None
     /// Where the pointer was last seen over it. Rows that come or roll under one that rests are not chosen.

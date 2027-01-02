@@ -224,12 +224,19 @@ fn State.arrange(mut s: State) {
         let i = s.view_at(p.shown() ?? continue) ?? continue
         let above = s.tabs_h() + (if s.views[i].has_bar() { s.bar_h() } else if s.views[i].has_name() { s.name_h() } else { 0.0 }) + s.about_h(s.views[i], if s.views[i].w + s.views[i].tree == r.w { s.views[i].w } else { r.w })
         let tree = s.tree_w(s.views[i], r.w)
+        // The lines stay where they were when the search takes more room over them.
+        let more = s.seek_more(s.views[i], r.w - tree)
+        above += more
+        let seen: Option<u64> = if more > s.views[i].over { s.hit_seen(s.views[i]) } else { .None }
+        if s.views[i].top > 0.0 { s.views[i].top = std.f32.max(s.views[i].top + more - s.views[i].over, 0.0) }
+        s.views[i].over = more
         s.views[i].tree = tree
         s.views[i].x = r.x + tree
         s.views[i].y = r.y + above
         s.views[i].w = r.w - tree
         s.views[i].h = std.f32.max(r.h - above, 40.0)
         if s.views[i].laid != .Some(s.gauge(i)) { s.lay(i) }
+        if seen is .Some(row) { s.see_row(i, row) }
         s.look_for(i, false)
     }
     if s.hub_here() { s.hub_hold() }

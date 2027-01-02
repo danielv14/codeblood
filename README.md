@@ -57,6 +57,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | --- | --- |
 | `⌘P` | Files and actions, with the files you opened last first. All actions are here, with their keys |
 | `⌘F`, `⌘G` / `⇧⌘G` | Search on the page, next and previous hit |
+| `⌥⌘F` | Replace in this file (`Ctrl H` on Linux) |
 | `⇧⌘F` | Search the project |
 | `⇧⌘O` / `⌃G` | Go to a name in the file / to a line |
 | `⌘E` | Switch worktree |

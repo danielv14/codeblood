@@ -70,6 +70,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     v.key(.Tab, ui.Mods { ctrl: true }, .NextTab(true))
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .NextTab(false))
     if std.os.macos() { v.key(.Char { ch: 'g' }, ui.Mods { ctrl: true }, .ToNumber) }
+    if std.os.macos() { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .SeekSwap(true)) } else { v.key(.Char { ch: 'h' }, cmd, .SeekSwap(true)) }
     v.key(.F { n: 12 }, ui.Mods {}, .Define)
     v.key(.F { n: 12 }, ui.Mods { shift: true }, .Refer)
     v.key(.F { n: 3 }, ui.Mods { opt: true }, .NextChange(true))
@@ -139,6 +140,7 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             .Review => {
                 draw_bar(mut v, look, s, i)
                 draw_about(mut v, look, s, s.views[i])
+                if s.views[i].over > 0.0 { gap(mut v, "over", s.views[i].over) }
                 draw_code(mut v, look, s, i)
             }
             .Topic(n) => {
@@ -154,6 +156,13 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             .Paper => draw_paper(mut v, look, s, i)
             .File => draw_code(mut v, look, s, i)
         }
+    }
+    // Over the code, for it can be more than the line with the name has room for.
+    if s.view_at(shown ?? 0) is .Some(i) {
+        let x = s.views[i]
+        if x.seeks_over() && !x.goal.shown && !x.goal.is_picture() { if s.seek_in_view(x) is .Some(k) {
+            v.col_at("find", x.id, ui.Box { w: px(x.x + x.w), h: px(x.y + x.h), pad: corner(x.x, x.y - x.over - (if x.has_name() { s.name_h() } else { 0.0 })), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => draw_seek(mut v, look, s, x, k) }
+        } }
     }
     if tree > 0.0 { if s.view_at(shown ?? 0) is .Some(i) { draw_tree_of(mut v, look, s, i) } }
 }
@@ -309,7 +318,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         let own = if x.pull is .Some(p) { p.mine } else { false }
         right.push(Tool { key: "end", label: if own { "Comment" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, keys: key("Enter"), rank: CHOICE })
     }
-    draw_tools(mut v, look, s, x.x - x.tree, x.y, x.w + x.tree, left, right)
+    draw_tools(mut v, look, s, x.x - x.tree, x.y - x.over, x.w + x.tree, left, right)
 }
 
 // Under the panes
@@ -429,7 +438,7 @@ priv fn draw_toast(mut v: ui.View<Msg>, look: Signs, s: State) {
             if s.toast_bad { sign(mut v, look, s, "bad", .Alert, 16.0, 15.0, GONE) }
             line(mut v, "t", s.toast, .Fill, st)
             if s.toast_bad { icon(mut v, look, s, "x", .Close, "Close", .Hush, 11.0, 22.0) }
-            if !back.is_empty() { button(mut v, s, "back", back, .PutBack(s.gives_back)) }
+            if !back.is_empty() { button(mut v, s, "back", back, if s.undoes > 0 { .SeekUndo } else { .PutBack(s.gives_back) }) }
         }
     }
 }

@@ -49,9 +49,8 @@ priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y:
 
 /// The line over a file by itself: where it lies, and what can be done with it. Its name stands in the tab right above.
 fn draw_place(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
-    v.stack("name", ui.Box { h: px(s.name_h()) }) { v =>
+    v.stack("name", ui.Box { h: px(s.name_h() + x.over) }) { v =>
         v.row("in", ui.Box { h: px(s.name_h()), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v => draw_place_in(mut v, look, s, x) }
-        if !x.goal.shown && !x.goal.is_picture() { if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) } }
     }
 }
 priv fn draw_place_in(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
@@ -90,7 +89,7 @@ priv fn draw_place_in(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
         if all[k].key == "diff" { if tally && changed is .Some(c) { counts(mut v, s, c.added, c.gone) } }
         draw_one(mut v, look, s, all[k], how[k])
     }
-    draw_rest(mut v, look, s, all, how, x.x + x.w - s.z(EDGE), x.y)
+    draw_rest(mut v, look, s, all, how, x.x + x.w - s.z(EDGE), x.y - x.over)
     if both { sides_of(mut v, s, shown) }
 }
 /// How many errors and warnings a file has, in words and with the signs of the list of problems. `small`: only the number.

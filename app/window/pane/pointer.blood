@@ -378,6 +378,8 @@ pub fn State.picked_in(s: State, v: View) -> Option<Picked> {
 /// What is lit wherever it stands on the page, and whether only whole words count: what is chosen, or else the name that was
 /// pressed or that the caret is in.
 pub fn State.same_as(s: State, v: View) -> codeblood.edit.Sought {
+    // Beside the hits of a search these would look like more of them.
+    if s.seek is .Some(k) { if k.view == v.id && !k.text.is_empty() { return codeblood.edit.Sought {} } }
     if v.text is .Some(t) { return t.sought(codeblood.edit.How { cased: s.match_.capitals, words: s.match_.whole }) ?? codeblood.edit.Sought {} }
     if s.picked_in(v) is .Some(p) {
         let words = if p.from.line == p.to.line { s.picked_words(v) } else { "" }

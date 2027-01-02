@@ -1,0 +1,127 @@
+/// Other words in the place of what the search in a file finds.
+namespace codeblood
+
+/// What is written in the field for it, and whether that is there. Both are kept for the next time.
+pub struct Instead { pub open: bool = false, pub with: codeblood.seek.With = codeblood.seek.With {} }
+
+/// What stands in these lines, or in those of them that it only looks in.
+fn Seek.within(x: Seek, lines: Vec<str>, q: codeblood.seek.Sought, most: u64 = codeblood.seek.MOST) -> codeblood.seek.All {
+    let .Some((from, below)) = x.lines else { return q.in_lines(lines, most) }
+    if !x.only || from + below >= lines.len() { return q.in_lines(lines, most) }
+    let got = q.in_lines(lines[from..lines.len() - below], most)
+    for h in mut got.all { h.line += from }
+    got
+}
+/// The lines that somebody chose, when that is more than one: the first, and how many come after the last. These stay right while something else is
+/// written in them.
+fn State.chosen_lines(s: State, i: u64) -> Option<(u64, u64)> {
+    let .Some(t) = s.views[i].text else { return .None }
+    let (a, z) = t.carets()[0].span()
+    // The search chose that.
+    if s.seek is .Some(x) { if x.view == s.views[i].id && x.went == .Some((a, z)) { return .None } }
+    // One that ends at the beginning of a line has nothing of that.
+    let last = if z.at == 0 && z.line > a.line { z.line - 1 } else { z.line }
+    if last > a.line { .Some((a.line, t.lines.len() - 1 - last)) } else { .None }
+}
+/// Whether there are chosen lines to look only in.
+pub fn State.seek_lines(s: State, v: View) -> bool {
+    if s.seek is .Some(x) { if x.view == v.id && x.lines.is_some() { return true } }
+    if s.view_at(v.id) is .Some(i) { s.chosen_lines(i).is_some() } else { false }
+}
+/// Whether something else can be written in what is searched.
+pub fn State.can_swap(s: State, v: View) -> bool { v.text.is_some() && v.goal.topic().is_none() }
+
+/// How wide the search is.
+pub fn State.seek_w(s: State, w: f32) -> f32 { std.f32.min(s.z(610.0), w - s.z(16.0)) }
+/// How its parts stand where there is less room. `under`: what there is to choose has a row of its own, in two rows with `apart`. `low`: so has
+/// what puts the other words there. `few`: how many were found stands in that first row too.
+@derive(Copy)
+pub struct SeekLay { pub under: bool = false, pub few: bool = false, pub apart: bool = false, pub low: bool = false }
+pub fn State.seek_lay(s: State, v: View, w: f32) -> SeekLay {
+    let (swaps, room) = (s.can_swap(v), s.seek_w(w) - s.z(18.0))
+    let match_w = s.pill_w("Aa") + s.pill_w("Word") + s.pill_w(".*")
+    let more = (if s.seek_lines(v) { s.pill_w("Chosen lines") } else { 0.0 }) + (if swaps { s.pill_w("Replace") + s.z(18.0) } else { 0.0 })
+    let (found, field) = (s.long("999 of 999", 12.0) + s.z(8.0), s.z(226.0))
+    let (under, few) = (room < field + found + match_w + more, room < field + found)
+    SeekLay { under, few, apart: under && more > 0.0 && room < match_w + more + (if few { found } else { 0.0 }), low: room < s.z(150.0) + s.pill_w("AB") + s.pill_w("Replace") + s.pill_w("Replace all") }
+}
+/// About how wide a button with these words is, with the air after it.
+pub fn State.pill_w(s: State, words: str) -> f32 { s.long(words, 12.0) + s.z(24.0) + 5.0 }
+pub fn State.seek_row(s: State) -> f32 { s.z(34.0) }
+/// How many rows come under the one with the field.
+pub fn State.seek_rows(s: State, v: View, w: f32) -> u64 {
+    let l = s.seek_lay(v, w)
+    (if l.under { 1 } else { 0 }) + (if l.apart { 1 } else { 0 }) + (if s.instead.open && s.can_swap(v) { if l.low { 2 } else { 1 } } else { 0 })
+}
+/// What the search takes over the code, beside the line with the name or the head of the first file. The code begins under it, so that it never hides a hit. What is
+/// wrong with a pattern does lie over the code: there are no hits then, and the code would jump up and down while the pattern is written.
+pub fn State.seek_more(s: State, v: View, w: f32) -> f32 {
+    if !v.seeks_over() || !(if s.seek is .Some(x) { x.view == v.id } else { false }) { return 0.0 }
+    s.seek_rows(v, w).to_f32() * s.seek_row()
+}
+
+/// Whether its search lies over the code, and not in it.
+pub fn View.seeks_over(v: View) -> bool { v.has_name() || v.goal.what() is .Review }
+
+/// Opens the field, or closes it, and opens the search with it where there is none.
+fn State.turn_swap(mut s: State, open: bool, mut c: ui.Cmds<Msg>) {
+    if !s.seeks() { s.begin_seek(mut c) }
+    let x = s.seek.clone() ?? return
+    let i = s.view_at(x.view) ?? return
+    if open && !s.can_swap(s.views[i]) {
+        s.say("This can't be written in")
+        return
+    }
+    s.instead.open = open
+    c.focus(if open && !x.text.is_empty() { with_id(s.views[i]) } else { seek_id(s.views[i]) })
+}
+/// Looks only in the lines that are chosen, or that were when the search began, or in all of them again.
+fn State.seek_only(mut s: State) {
+    let i = s.view_at((s.seek.clone() ?? return).view) ?? return
+    let chosen = s.chosen_lines(i)
+    let x = std.mem.replace(mut s.seek, .None) ?? return
+    if chosen is .Some(l) { x.lines = .Some(l) }
+    x.only = !x.only && x.lines.is_some()
+    let text = x.text.clone()
+    let (only, lines) = (x.only, x.lines)
+    s.seek = .Some(move x)
+    // It begins with the first of these lines.
+    if only { if lines is .Some((from, _)) { s.write(i, .To { place: codeblood.edit.Place { line: from, at: 0 }, keep: false }) } }
+    s.seek_for(text)
+}
+/// Puts the other words where one is, and goes on to the next. `all`: everywhere.
+fn State.swap(mut s: State, all: bool) {
+    let x = s.seek.clone() ?? return
+    let i = s.view_at(x.view) ?? return
+    if !s.can_swap(s.views[i]) || x.hits.is_empty() || !s.instead.open || all && !x.wrong.is_empty() { return }
+    let .Some(t) = s.views[i].text else { return }
+    let found = x.within(t.lines, codeblood.seek.Sought.of(x.text, x.how), if all { std.u64.MAX } else { codeblood.seek.MOST })
+    // From the caret on, when that is at none of them.
+    let at = s.views[i].hit_chosen(x) ?? x.hit_from(t.carets()[0].span().0)
+    if at >= found.all.len() { return }
+    let edits: Vec<(codeblood.edit.Place, codeblood.edit.Place, str)> = [(codeblood.edit.Place { line: h.line, at: h.at }, codeblood.edit.Place { line: h.line + h.low, at: h.to }, s.instead.with.for_(h.parts, x.how)) for h in found.all]
+    if all {
+        let n = edits.len()
+        s.write(i, .Swap { all: edits, stay: true })
+        s.say("Replaced ${count(n, "place")}")
+        s.undoes = x.view
+        s.toast_due = s.clock + 12_000_000_000
+        return
+    }
+    let (from, to, _) = edits[at]
+    // First one sees which it is.
+    let (a, z) = t.carets()[0].span()
+    if a != from || z != to {
+        s.to_hit(i, at)
+        return
+    }
+    s.write(i, .Swap { all: [edits[at].clone()], stay: false })
+    let now = s.seek.clone() ?? return
+    let .Some(t) = s.views[i].text else { return }
+    s.seek = .Some(Seek { from: .Some(t.caret), ..now.clone() })
+    let (p, empty) = (t.caret, from == to)
+    if now.hits.is_empty() { return }
+    // What was put in isn't looked through again.
+    let next = now.hits.find_index({ h => h.line > p.line || h.line == p.line && (h.at > p.at || h.at == p.at && !empty) }) ?? 0
+    s.to_hit(i, next)
+}

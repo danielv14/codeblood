@@ -53,7 +53,7 @@ pub enum Job {
     Bring { at: Whence, raw: str, name: str, was: Vec<str> }
     /// What the call there takes. `again`: it was told of the one before.
     Call { at: Whence, sign: str, again: bool }
-    Grep { root: str, at: str, text: str, how: Match }
+    Grep { root: str, at: str, text: str, how: codeblood.seek.How }
     /// What could be committed, pushed and pulled.
     Standing { root: str, turns: u64 }
     Stage { root: str, paths: Vec<str>, on: bool }

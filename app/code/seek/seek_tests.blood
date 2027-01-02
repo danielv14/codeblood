@@ -1,0 +1,72 @@
+namespace codeblood.seek
+
+priv fn spots(text: str, pattern: str, how: How = How { pattern: true }) -> Vec<str> { ["${x.line}:${x.at}-${if x.low > 0 { "${x.low}:" } else { "" }}${x.to}" for x in Sought.of(pattern, how).in_lines(text.split("\n")).all] }
+/// The text with all of it replaced.
+priv fn put(text: str, pattern: str, with: str, like: bool = false, how: How = How { pattern: true }) -> str {
+    let out = text.clone()
+    let all = Sought.of(pattern, how).in_lines([text.clone()]).all
+    for k in 0..all.len() {
+        let x = all[all.len() - 1 - k]
+        out = "${out[..x.at]}${With { text: with.clone(), like }.for_(x.parts, how)}${out[x.to..]}"
+    }
+    out
+}
+
+test "a pattern is found as in VS Code" {
+    assert spots("foo1 bar foo22", "foo\\d+") == ["0:0-4", "0:9-14"]
+    // The first of two that fit is taken, and not the longest.
+    assert spots("abc", "a|ab") == ["0:0-1"]
+    assert spots("price: 1, price", "price(?=:)") == ["0:0-5"] && spots("aa bb ab", "(\\w)\\1") == ["0:0-2", "0:3-5"]
+    assert spots("a\nb", "^") == ["0:0-0", "1:0-0"] && spots("å1", "x*") == ["0:0-0", "0:2-2", "0:3-3"]
+    assert spots("end\r\nend", "d$") == ["0:2-3", "1:2-3"]
+}
+
+test "capitals count only when one wants it, and those of every script are known" {
+    assert spots("Cart cart", "cart") == ["0:0-4", "0:5-9"] && spots("Cart cart", "Cart") == ["0:0-4", "0:5-9"]
+    assert spots("A b", "\\S") == ["0:0-1", "0:2-3"] && spots("a1", "A\\d") == ["0:0-2"] && spots("ŠŽ šž", "šž", How {}) == ["0:0-4", "0:5-9"] && spots("CART 1", "cart\\W") == ["0:0-5"]
+    assert spots("Cart cart", "cart", How { pattern: true, capitals: true }) == ["0:5-9"]
+    assert spots("carts cart", "car.", How { pattern: true, whole: true }) == ["0:6-10"]
+}
+
+test "words are found as they stand" {
+    assert spots("Cart cart carts", "cart", How {}) == ["0:0-4", "0:5-9", "0:10-14"] && spots("Cart cart carts", "cart", How { capitals: true }) == ["0:5-9", "0:10-14"]
+    assert spots("Cart cart carts", "cart", How { whole: true }) == ["0:0-4", "0:5-9"]
+    // As what is chosen by hand is looked for, where `$$` is no letter of a word.
+    assert spots("Äpple och äpple", "äpple", How {}) == ["0:0-6", "0:11-17"] && spots("Äpple och äpple", "Äpple", How {}) == ["0:0-6", "0:11-17"]
+    assert spots("$$cart cart", "cart", How { whole: true }) == ["0:1-5", "0:6-10"] && as_it_is("a.b(c)[$$]") == "a\\.b\\(c\\)\\[\\$$\\]"
+}
+
+test "a pattern goes over lines where it says so" {
+    assert spots("a {\n}\nb", "\\{\\n\\}") == ["0:2-1:1"] && spots("a {\r\n}", "\\{\\n\\}") == ["0:2-1:1"]
+    assert spots("a\n\n\nb", "\\n\\n+") == ["0:1-3:0"]
+    // And not where it only means space.
+    assert spots("a \n b", "\\s+b") == ["1:0-2"]
+}
+
+test "what is wrong with a pattern is told in words" {
+    assert Sought.of("(a", How { pattern: true }).wrong == "A ( in the pattern isn't closed" && Sought.of("[a", How { pattern: true }).wrong == "A [ in the pattern isn't closed"
+    assert Sought.of("a)", How { pattern: true }).wrong == "A ) in the pattern was never opened" && Sought.of("a\\", How { pattern: true }).wrong.starts_with("The pattern ends with")
+    assert !Sought.of("*a", How { pattern: true }).wrong.is_empty() && Sought.of("(a", How {}).wrong.is_empty()
+    // One that would take for ever is given up.
+    assert Sought.of("(a+)+$", How { pattern: true }).in_lines(["${"a".repeat(64)}b"]).slow
+}
+
+test "no more than so many are found" {
+    let x = Sought.of("a", How {}).in_lines(["a a a", "a"], 3)
+    assert x.cut && x.all.len() == 3 && !Sought.of("a", How {}).in_lines(["a a a"], 3).cut
+}
+
+test "groups go into what comes instead" {
+    assert put("charge(lines, 2)", "(\\w+)\\((\\w+), (\\d)\\)", "$$1.$$2[$$3] $$& $$$$ $$4") == "charge.lines[2] charge(lines, 2) $$ $$4"
+    assert put("a1", "([a-z])(\\d)", "$$2$$12") == "1a2" && put("x", "x", "a\\tb\\\\n\\q") == "a\tb\\n\\q"
+    assert put("fooBar", "(foo)(Bar)", "\\u$$1_\\Ux$$2!\\l$$2\\u\\L$$2") == "Foo_xBAR!barBar"
+    assert put("// a", "^", "> ") == "> // a" && put("ab", "", "x") == "ab"
+    // Without a pattern it is only words.
+    assert put("a.b", ".", "$$1\\n", false, How {}) == "a$$1\\nb"
+}
+
+test "large and small letters can be as they were" {
+    assert put("cart Cart CART cArt", "cart", "basket", true) == "basket Basket BASKET basket"
+    assert put("Cart-Item cart_item CART_ITEM", "cart[-_]item", "box-row", true, How { pattern: true }) == "Box-Row box-row BOX-ROW"
+    assert put("1 x", "1", "aB", true) == "aB x"
+}

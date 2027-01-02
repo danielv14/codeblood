@@ -202,8 +202,17 @@ pub enum Msg {
     /// The search in the page.
     Seek
     SeekText(str)
-    /// What counts as the same: capitals, or only whole words.
-    SeekHow(Match)
+    /// What counts as the same: capitals, only whole words, or what a pattern says.
+    SeekHow(codeblood.seek.How)
+    /// The field for what is to stand there instead, and what is written in it.
+    SeekSwap(bool)
+    SeekWith(codeblood.seek.With)
+    /// Puts it where one is, or with `true` everywhere.
+    SeekPut(bool)
+    /// Takes back what was just put everywhere.
+    SeekUndo
+    /// Looks only in the lines that are chosen, or in all.
+    SeekOnly
     /// All that was written about a commit, or only the beginning.
     MoreAbout(u64)
     /// The list that the other button of the pointer opens on something in the side bar or on a tab.

@@ -1,0 +1,221 @@
+namespace codeblood
+
+/// A file of these words in front, with the search for `text` in it.
+priv fn sought(lines: str, text: str, how: codeblood.seek.How = codeblood.seek.How {}) -> State {
+    let s = two_tabs()
+    let i = s.here() ?? 0
+    s.views[i].text = .Some(codeblood.edit.Text.new(lines))
+    s.views[i].list[0].rewrite(lines.split("\n"))
+    s.lay_at(i, .None)
+    hear(mut s, .SeekHow(how))
+    hear(mut s, .SeekSwap(true))
+    hear(mut s, .SeekText(text.clone()))
+    s
+}
+priv fn words(s: State) -> str {
+    if s.here() is .Some(i) { if s.views[i].text is .Some(t) { return t.text() } }
+    ""
+}
+priv fn with(mut s: State, text: str, like: bool = false) { hear(mut s, .SeekWith(codeblood.seek.With { text: text.clone(), like })) }
+
+test "one place after the other is replaced, and never what was put in" {
+    let s = sought("cart\ncart cart", "cart")
+    with(mut s, "my cart")
+    hear(mut s, .SeekPut(false))
+    assert words(s) == "my cart\ncart cart" && (if s.seek is .Some(x) { x.at == 1 && x.hits.len() == 3 } else { false })
+    // One that is passed by is left as it is.
+    hear(mut s, .SeekNext(true))
+    hear(mut s, .SeekPut(false))
+    assert words(s) == "my cart\ncart my cart"
+    hear(mut s, .Type(.Undo))
+    assert words(s) == "my cart\ncart cart"
+}
+
+test "all of them are replaced at once, and go back at once" {
+    let s = sought("cart\nCart cart", "cart")
+    with(mut s, "box", true)
+    hear(mut s, .SeekPut(true))
+    assert words(s) == "box\nBox box" && s.toast == "Replaced 3 places" && s.back_told() == "Undo"
+    hear(mut s, .SeekUndo)
+    assert words(s) == "cart\nCart cart" && s.back_told().is_empty()
+    // And when there are very many.
+    let long = sought("a b\n".repeat(700), "a")
+    with(mut long, "c")
+    hear(mut long, .SeekPut(true))
+    assert words(long) == "c b\n".repeat(700)
+    hear(mut long, .SeekUndo)
+    assert words(long) == "a b\n".repeat(700)
+}
+
+test "with the pointer one opens the field, writes in it, replaces all and takes that back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        let (was, y) = (words(r.s), r.front().y)
+        r.cmd('f')
+        r.type_("const")
+        let panel = ui.key("window").child("stage").child("find").index(r.front().id).child("seek").child("in")
+        for where in [panel.child("top"), panel.child("how")] { if r.w.rect_of(where.child("swap")) is .Some(b) { r.press(b) } }
+        // The code goes down to make room, so that no place is hidden.
+        assert r.s.instead.open && r.front().y > y
+        r.press(r.w.rect_of(panel.child("with").child("f")) ?? ui.Rect.zero())
+        r.type_("let")
+        r.press(r.w.rect_of(panel.child("with").child("all")) ?? ui.Rect.zero())
+        assert words(r.s) == was.replace("const", "let") && r.s.back_told() == "Undo"
+        // The button slides in, so it is only looked for here.
+        assert r.w.rect_of(ui.key("window").child("toast").child("p").child("back")).is_some()
+        r.tell(.SeekUndo)
+        assert words(r.s) == was
+        t.close()?
+    }
+}
+
+test "a pattern takes its groups along, over lines too" {
+    let s = sought("f(a, b)\nf(c,\nd)", "f\\((\\w),\\s*\\n?(\\w)\\)", codeblood.seek.How { pattern: true })
+    assert if s.seek is .Some(x) { x.hits == [Hit { file: 0, line: 0, at: 0, to: 7 }, Hit { file: 0, line: 1, at: 0, low: 1, to: 2 }] && x.first_on(0, 2) == 1 } else { false }
+    with(mut s, "g($$2, $$1)")
+    hear(mut s, .SeekPut(true))
+    assert words(s) == "g(b, a)\ng(d, c)"
+    let ends = sought("a\nb", "$$", codeblood.seek.How { pattern: true })
+    with(mut ends, ";")
+    hear(mut ends, .SeekPut(false))
+    hear(mut ends, .SeekPut(false))
+    assert words(ends) == "a;\nb;"
+}
+
+test "a pattern that can't be read says why, and finds nothing" {
+    let s = sought("a(b", "(", codeblood.seek.How { pattern: true })
+    assert if s.seek is .Some(x) { x.hits.is_empty() && x.wrong == "A ( in the pattern isn't closed" } else { false }
+    hear(mut s, .SeekHow(codeblood.seek.How {}))
+    assert if s.seek is .Some(x) { x.hits.len() == 1 && x.wrong.is_empty() } else { false }
+}
+
+priv fn caret(mut s: State, line: u64, at: u64, keep: bool = false) { hear(mut s, .Type(.To { place: codeblood.edit.Place { line, at }, keep })) }
+priv fn at(s: State) -> u64 {
+    let .Some(k) = s.seek else { return 99 }
+    let i = s.here() ?? return 99
+    s.views[i].hit_chosen(k) ?? 99
+}
+
+test "it goes on from the caret, wherever that was put" {
+    let s = sought("a b a\n".repeat(10), "a")
+    assert at(s) == 0
+    caret(mut s, 5, 1)
+    assert at(s) == 99 && (if s.seek is .Some(x) { s.seek_told(s.views[s.here() ?? 0], x) == "20 found" } else { false })
+    hear(mut s, .SeekNext(true))
+    assert at(s) == 11
+    caret(mut s, 5, 1)
+    hear(mut s, .SeekNext(false))
+    assert at(s) == 10
+    caret(mut s, 0, 0)
+    hear(mut s, .SeekNext(false))
+    assert at(s) == 19
+    caret(mut s, 7, 2)
+    with(mut s, "x")
+    hear(mut s, .SeekPut(false))
+    assert at(s) == 15
+    // Each letter is looked for from where the search began.
+    let t = sought("lane a lane b lamp", "")
+    caret(mut t, 0, 2)
+    hear(mut t, .SeekText("la"))
+    assert at(t) == 1
+    hear(mut t, .SeekText("lam"))
+    hear(mut t, .SeekText("la"))
+    assert at(t) == 1
+    hear(mut t, .SeekNext(true))
+    hear(mut t, .SeekHow(codeblood.seek.How { capitals: true }))
+    assert at(t) == 2
+}
+
+test "the next one and the one before are found with the search closed too" {
+    for (ahead, to) in [(true, 6u64), (false, 4)] {
+        let s = sought("a lane b\n".repeat(10), "lane")
+        hear(mut s, .Close)
+        assert !s.seeks()
+        caret(mut s, 5, 4)
+        let i = s.here() ?? 0
+        hear(mut s, .SeekNext(ahead))
+        // The caret is in the one on its own line, so that is the one before it.
+        assert (if s.views[i].text is .Some(t) { t.carets()[0].span().0.line } else { 99 }) == (if ahead { to } else { 5 })
+        hear(mut s, .Close)
+        hear(mut s, .SeekNext(ahead))
+        assert (if s.views[i].text is .Some(t) { t.carets()[0].span().0.line } else { 99 }) == (if ahead { 7 } else { to })
+    }
+}
+
+test "a pattern that takes nothing can be a whole word too" {
+    let how = codeblood.seek.How { pattern: true, whole: true }
+    for (text, n) in [("$$", 2u64), ("^", 2), ("\\b", 4), ("x*", 4)] {
+        let s = sought("ab cd\n", text, how)
+        assert if s.seek is .Some(x) { x.hits.len() >= n && x.wrong.is_empty() } else { false }
+    }
+}
+
+test "what was replaced is taken back only as long as nothing else was written" {
+    let s = sought("cart cart", "cart")
+    with(mut s, "box")
+    hear(mut s, .SeekPut(true))
+    caret(mut s, 0, 0)
+    assert s.back_told() == "Undo"
+    hear(mut s, .Type(.Letter("q")))
+    assert s.back_told().is_empty()
+    hear(mut s, .SeekUndo)
+    assert words(s) == "qbox box"
+}
+
+test "it can look only in the lines that were chosen" {
+    let s = sought("a\na\na\na", "")
+    hear(mut s, .SeekEnd)
+    hear(mut s, .Type(.To { place: codeblood.edit.Place { line: 1, at: 0 }, keep: false }))
+    hear(mut s, .Type(.To { place: codeblood.edit.Place { line: 2, at: 1 }, keep: true }))
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("a"))
+    hear(mut s, .SeekOnly)
+    assert at(s) == 0
+    // A hit that one goes to is no new choice of lines.
+    hear(mut s, .SeekNext(true))
+    hear(mut s, .SeekOnly)
+    hear(mut s, .SeekOnly)
+    assert if s.seek is .Some(x) { x.hits.len() == 2 } else { false }
+    with(mut s, "b\\n")
+    hear(mut s, .SeekPut(true))
+    assert words(s) == "a\nb\\n\nb\\n\na"
+    hear(mut s, .SeekOnly)
+    assert if s.seek is .Some(x) { x.hits.len() == 2 } else { false }
+}
+
+test "chosen lines are kept when a hit takes several lines too" {
+    let s = sought("{\n x\n{\n x\n{\n y\n{\n x\n", "", codeblood.seek.How { pattern: true })
+    hear(mut s, .SeekEnd)
+    caret(mut s, 0, 0)
+    caret(mut s, 5, 2, true)
+    hear(mut s, .Seek)
+    hear(mut s, .SeekText("\\{\\n x"))
+    for _ in 0..3 { hear(mut s, .SeekOnly) }
+    assert if s.seek is .Some(x) { x.hits.len() == 2 && x.only } else { false }
+    hear(mut s, .SeekEnd)
+    // The same again, from where one is.
+    caret(mut s, 5, 0)
+    hear(mut s, .SeekNext(true))
+    assert at(s) == 2 && s.seek_lines(s.views[s.here() ?? 0]) == false
+    hear(mut s, .SeekText("zzz"))
+    assert !s.seek_lines(s.views[s.here() ?? 0])
+}
+
+test "the map tells where the hits are" {
+    let s = sought("a\nb a\n\na", "a")
+    assert [(p.row, p.col) for p in s.same_spots(s.views[s.here() ?? 0])] == [(0u64, 0u64), (1, 2), (3, 0)]
+}
+
+test "what is chosen becomes a pattern that finds just that" {
+    let s = sought("f(a)\nf(a)", "", codeblood.seek.How { pattern: true })
+    hear(mut s, .Type(.Line(codeblood.edit.Place { line: 0, at: 0 })))
+    hear(mut s, .Type(.Go { way: .Left, keep: true }))
+    hear(mut s, .Type(.To { place: codeblood.edit.Place { line: 0, at: 0 }, keep: false }))
+    hear(mut s, .Type(.To { place: codeblood.edit.Place { line: 0, at: 4 }, keep: true }))
+    hear(mut s, .Seek)
+    assert if s.seek is .Some(x) { x.text == "f\\(a\\)" && x.hits.len() == 2 } else { false }
+}

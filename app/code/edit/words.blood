@@ -78,7 +78,8 @@ pub fn all_of(line: str, what: Sought) -> Vec<u64> {
     }
 }
 /// Whether the words end at both of these.
-priv fn is_apart(l: str, a: u64, z: u64) -> bool { (a == 0 || kind_of(l.byte(a - 1)) != 1 || kind_of(l.byte(a)) != 1) && (z >= l.len() || kind_of(l.byte(z)) != 1 || kind_of(l.byte(z - 1)) != 1) }
+pub fn is_apart(l: str, a: u64, z: u64) -> bool { is_end(l, a) && is_end(l, z) }
+priv fn is_end(l: str, at: u64) -> bool { at == 0 || at >= l.len() || kind_of(l.byte(at - 1)) != 1 || kind_of(l.byte(at)) != 1 }
 /// Every place in the text, also over several lines.
 fn Text.spots(t: Text, what: Sought) -> Vec<(Place, Place)> {
     let out: Vec<(Place, Place)> = []

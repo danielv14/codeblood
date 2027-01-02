@@ -11,7 +11,12 @@ pub const REVIEW_PAD: u64 = 0xffff_ffff_ffff
 pub fn sift_id() -> ui.Id { ui.key("window").child("side").child("sift").child("in").child("f") }
 pub fn naming_id() -> ui.Id { ui.key("window").child("side").child("list").child("naming").child("f") }
 pub fn send_id() -> ui.Id { ui.key("window").child("side").child("commit").child("words").child("f") }
-pub fn seek_id(v: View) -> ui.Id { ui.key("window").child("stage").index(v.id).child(if v.has_name() { "name" } else { "code" }).child("seek").child("in").child("f") }
+fn seek_part(v: View) -> ui.Id {
+    let stage = ui.key("window").child("stage")
+    (if v.seeks_over() { stage.child("find").index(v.id) } else { stage.index(v.id).child("code") }).child("seek").child("in")
+}
+pub fn seek_id(v: View) -> ui.Id { seek_part(v).child("top").child("f") }
+pub fn with_id(v: View) -> ui.Id { seek_part(v).child("with").child("f") }
 pub fn code_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("keys") }
 
 pub fn hub_id() -> ui.Id { ui.key("window").child("side").child("find").child("in").child("f") }
@@ -239,6 +244,7 @@ fn State.actions(s: State) -> Vec<Item> {
             }
         }
         act(mut out, "Search on this page", key("F"), .Seek)
+        if s.can_swap(v) { act(mut out, "Replace in this file", swap_key(), .SeekSwap(true)) }
         act(mut out, "Go to a name in this file", key("⇧O"), .ToName)
         act(mut out, "Preview Markdown or SVG", key("⇧V"), .Preview)
         act(mut out, if s.look.split { "One column" } else { "Old and new side by side" }, v.letter("S"), .ToggleSplit)
@@ -317,6 +323,8 @@ priv fn View.letter(v: View, k: str) -> str { if v.text.is_some() { "" } else { 
 fn either(mac: str, other: str) -> str { if std.os.macos() { mac.clone() } else { other.clone() } }
 /// A key with the one that commands are given with on this computer.
 pub fn key(k: str) -> str { either("⌘$k", "Ctrl $k") }
+/// The one for replacing, which on a Mac is the same with one more held, and elsewhere a letter of its own.
+pub fn swap_key() -> str { either("⌥⌘F", "Ctrl H") }
 
 /// Lines of the changes that hold `text`, in a review; in a file by itself all of its lines. Capitals count when there are any in it.
 priv fn State.changes_with(s: State, text: str) -> Vec<Item> {

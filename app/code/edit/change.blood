@@ -223,6 +223,24 @@ priv fn Text.trimmed(t: Text, all: Vec<(Place, Place, str)>, carets: Vec<Caret>)
     }
     out
 }
+/// More than this many are done as one large part, since each of them alone would go through all the lines again.
+const APART_MOST: u64 = 500
+/// Puts other words at many places at once. Only the first caret is left.
+fn Text.put_at(mut t: Text, all: Vec<(Place, Place, str)>, stay: bool) -> bool {
+    if all.is_empty() { return false }
+    t.set([t.carets()[0]])
+    let edits = [(t.held(x.0), t.held(x.1), x.2.clone()) for x in all]
+    if edits.len() > APART_MOST {
+        let (from, new, at) = (edits[0].0, "", edits[0].0)
+        for (a, z, x) in edits {
+            new.push(t.between(at, a))
+            new.push(x)
+            at = z
+        }
+        edits = [(from, at, new)]
+    }
+    t.run([Deed { edits, then: if stay { .Stays(0) } else { .Behind } }], .Other)
+}
 /// Takes the last change back, or does it again.
 fn Text.turn(mut t: Text, back: bool) -> bool {
     let last: Option<Change> = if back { try t.done.pop() } else { try t.undone.pop() }

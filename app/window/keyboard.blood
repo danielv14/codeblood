@@ -92,7 +92,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Again(_) => .Page
         .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page
         .NextChange(_) | .Peek { .. } | .PeekUndo | .PeekEnd | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
-        .Write | .WritePlain | .WriteFormatted | .Preview | .SeekEnd | .Comment => .Page
+        .Write | .WritePlain | .WriteFormatted | .Preview | .SeekEnd | .SeekUndo | .Comment => .Page
         .Suggest | .SuggestTake { .. } | .Params | .ParamsTurn(_) => .Page
         .RefsAt(_) | .RefsFile(_) | .RefsTake(_) | .RefsHold | .RefsAgain | .RefsOpen { .. } => .Page
         .NoteDone | .NoteCancel | .NoteDrop { .. } | .ClearNotes | .Settle { .. } | .Reopen(_) | .Submit(_) => .Page
@@ -109,7 +109,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Sweep { .. } | .Release | .Let { .. } | .ChartOver { .. } => .Stays
         .MenuTake(_) | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Stays
         .SuggestMove(_) | .SuggestRoll(_) | .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) => .Stays
-        .SeekText(_) | .SeekHow(_) | .RefsRoll { .. } | .HubFind(_) | .HubMove(_) => .Stays
+        .SeekText(_) | .SeekHow(_) | .SeekWith(_) | .SeekPut(_) | .SeekOnly | .RefsRoll { .. } | .HubFind(_) | .HubMove(_) => .Stays
         .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) => .Stays
         .SettingsPage(_) | .SetLook(_) => .Stays
 
@@ -117,7 +117,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Side(_) | .SeePull(_) | .ToggleSide | .NewFile { .. } | .Trash(_) | .SiftTake | .SiftEnd => .Itself
         .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermKeys(_) => .Itself
         .OpenFrom { .. } | .Press { .. } | .RollWith { .. } | .Plant { .. } | .Frame { .. } | .Menu { .. } | .PadAt { .. } => .Itself
-        .Seek | .SeekNext(_) | .ToNumber | .ToName | .Define | .NextFault(_) | .Refer | .Tell | .Back | .Ahead => .Itself
+        .Seek | .SeekNext(_) | .SeekSwap(_) | .ToNumber | .ToName | .Define | .NextFault(_) | .Refer | .Tell | .Back | .Ahead => .Itself
         .Finder(_) | .FinderFor(_) | .FinderTake(_) | .Choose | .Settings => .Itself
         .NoteHere | .NoteAt { .. } | .NoteEdit { .. } | .NoteNow | .Say | .Reply { .. } | .Answers { .. } | .Follow(_) => .Itself
         // The graph takes its keys wherever one pressed in it.

@@ -118,7 +118,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             v.decorative()
             draw_ruler(mut v, s, i, same, marks)
         }
-        if !x.has_name() { if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) } }
+        if !x.seeks_over() { if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) } }
         if x.list.is_empty() { draw_nothing(mut v, look, s, x) }
     }
 }
@@ -235,6 +235,7 @@ priv fn draw_ground(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row
         box(mut v, x0, y, 3.0, row, s.ink(if gone { GONE } else { ADDED }, 0.8))
     }
     if own { if x.text is .Some(t) { if t.caret.line + 1 == ln.new && t.mark == t.caret { box(mut v, x0, y, w, row, s.veil(0.11)) } } }
+    if own { if s.seek is .Some(q) { if q.only && q.view == x.id { if q.lines is .Some((a, below)) { if l >= a && l + below < (if x.text is .Some(t) { t.lines.len() } else { 0 }) { box(mut v, x0 + k.code - 12.0, y, 2.0, row, s.ink(ACCENT, 0.8)) } } } } }
     // One column of numbers beside each other, else both: before and after.
     let lit = if own { if x.text is .Some(t) { t.caret.line + 1 == ln.new } else { false } } else { false }
     let ink_ = if lit { DIM } else { FAINT }
@@ -323,12 +324,15 @@ priv fn draw_line(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
         if p < q { write_runs(mut v, s, ln, p, q, at + cols_in(ln, a, p).to_f32() * s.cell, y, if p >= b && q <= e { .Clear } else if pale.any({ r => p >= r.0 && q <= r.1 }) { .Pale } else { .Plain }) }
     }
     if s.seek is .Some(q) { if q.view == x.id && !q.text.is_empty() {
-        let now = if q.at < q.hits.len() { q.hits[q.at] } else { Hit { file: codeblood.patch.NONE, line: 0, at: 0 } }
-        for h in seek_in(ln.text, q.text, q.how) {
-            let (b, e) = (std.num.max(h, a), std.num.min(h + q.text.len(), z))
+        for k in q.first_on(r.file, l)..q.hits.len() {
+            let h = q.hits[k]
+            if h.file != r.file || h.line > l { break }
+            let (b, e) = (std.num.max(if h.line < l { 0 } else { h.at }, a), if h.line + h.low > l { z } else { std.num.min(h.to, z) })
+            // Where a pattern finds nothing but a place, a thin line stands there.
+            if h.low == 0 && h.at == h.to && h.at >= a && h.at <= z { box(mut v, at + cols_in(ln, a, h.at).to_f32() * s.cell - 1.0, y + 1.0, 2.0, row - 2.0, s.ink(if k == q.at { AMBER } else { .Found })) }
             if b >= e { continue }
             // Over the letters, which are written again: on so strong a ground their own colours can't be read.
-            let on = now == (Hit { file: r.file, line: l, at: h })
+            let on = k == q.at
             let from = at + cols_in(ln, a, b).to_f32() * s.cell
             box(mut v, from, y + 1.0, (cols_in(ln, a, e) - cols_in(ln, a, b)).to_f32() * s.cell, row - 2.0, s.ink(if on { AMBER } else { .Found }), 3.0)
             write_plain(mut v, s, ln, b, e, from, y, if on { .OnFoundNow } else { .OnFound })

@@ -1,0 +1,163 @@
+/// Looks for words or a pattern in lines, and says what comes in their place. The search in a file and the one in the project both go
+/// by it, so that what is lit, listed and replaced is always the same. Patterns are written as in VS Code.
+namespace codeblood.seek
+
+/// `capitals`: they count. `whole`: only whole words. `pattern`: it is a regular
+/// expression.
+@derive(Copy, Eq, Show)
+pub struct How { pub capitals: bool = false, pub whole: bool = false, pub pattern: bool = false }
+
+/// What is looked for, made ready. `wrong`: why it can't be, in words.
+pub struct Sought {
+    pub text: str = ""
+    pub how: How = How {}
+    pub wrong: str = ""
+    /// It can go on over the end of a line.
+    deep: bool = false
+    plain: codeblood.edit.Sought = codeblood.edit.Sought {}
+    made: Option<regex.PcreMatcher> = .None
+}
+/// A place where it stands, from byte `at` of line `line` to byte `to` of the line `low` further down. `parts`: what stands there, and then what each group of the pattern took.
+@derive(Eq, Show)
+pub struct Found { pub line: u64, pub at: u64, pub low: u64 = 0, pub to: u64, pub parts: Vec<str> = [] }
+/// `cut`: there are more. `slow`: it was given up, since the pattern takes too long.
+pub struct All { pub all: Vec<Found> = [], pub cut: bool = false, pub slow: bool = false }
+
+/// No more are found at once than VS Code finds.
+pub const MOST: u64 = 20_000
+
+pub fn Sought.of(text: str, how: How) -> Sought {
+    let cased = how.capitals
+    let out = Sought { text: text.clone(), how, plain: codeblood.edit.Sought { text: text.clone(), cased, whole: how.whole } }
+    // Only the patterns know the small letter of every capital.
+    if !how.pattern && (cased || is_western(text)) || text.is_empty() { return out }
+    let (pattern, deep) = if how.pattern { over_lines(text) } else { (as_it_is(text), false) }
+    out.deep = deep
+    match try regex.compile_pcre_with(pattern, regex.PcreOptions { case_insensitive: !cased, multi_line: deep, crlf: deep }) {
+        .Ok(m) => out.made = .Some(m.clone())
+        .Err(e) => out.wrong = why_not(text, e.why)
+    }
+    out
+}
+/// Whether its letters are those that words in Western Europe are written with, or no letters.
+priv fn is_western(text: str) -> bool {
+    for c in text.chars() {
+        let n: u32 = c
+        if n >= 0x100 && n < 0x2000 { return false }
+    }
+    true
+}
+/// Whether there is anything to look for.
+pub fn Sought.is_set(q: Sought) -> bool { !q.text.is_empty() && q.wrong.is_empty() }
+
+/// A pattern that finds just these words.
+pub fn as_it_is(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if c == '\\' || c == '{' || c == '}' || c == '*' || c == '+' || c == '?' || c == '|' || c == '^' || c == '$' || c == '.' || c == '[' || c == ']' || c == '(' || c == ')' { out.push("\\") }
+        out.push_char(c)
+    }
+    out
+}
+/// The pattern as it is made, where the end of a line can be either of the two kinds, and whether it has one in it.
+priv fn over_lines(text: str) -> (str, bool) {
+    let (out, deep, inside, i) = ("", false, false, 0u64)
+    let all = [c for c in text.chars()]
+    while i < all.len() {
+        if all[i] == '\\' && i + 1 < all.len() {
+            if all[i + 1] == 'n' {
+                deep = true
+                out.push(if inside { "\\n" } else { "(?:\\r?\\n)" })
+            } else {
+                out.push_char(all[i])
+                out.push_char(all[i + 1])
+            }
+            i += 2
+            continue
+        }
+        if all[i] == '[' { inside = true } else if all[i] == ']' { inside = false }
+        out.push_char(all[i])
+        i += 1
+    }
+    (out, deep)
+}
+/// What is wrong with a pattern, for somebody who is in the middle of writing it.
+priv fn why_not(text: str, why: str) -> str {
+    let (open, shut, set, skip) = (0u64, 0u64, false, false)
+    for c in text.chars() {
+        if skip { skip = false } else if c == '\\' { skip = true } else if set { if c == ']' { set = false } } else if c == '[' { set = true } else if c == '(' { open += 1 } else if c == ')' { shut += 1 }
+    }
+    if skip { "The pattern ends with a \\ that has nothing after it" } else if set { "A [ in the pattern isn't closed" } else if open > shut { "A ( in the pattern isn't closed" } else if shut > open { "A ) in the pattern was never opened" } else { "The pattern can't be read: $why" }
+}
+
+/// All places in these lines. One that is cut off at `most` says so.
+pub fn Sought.in_lines(q: Sought, lines: [str], most: u64 = MOST) -> All {
+    let out = All {}
+    if !q.is_set() { return out }
+    let .Some(m) = q.made else {
+        for i in 0..lines.len() { for at in codeblood.edit.all_of(lines[i], q.plain) {
+            if out.all.len() >= most {
+                out.cut = true
+                return out
+            }
+            out.all.push(Found { line: i, at, to: at + q.text.len(), parts: [lines[i][at..at + q.text.len()].clone()] })
+        } }
+        return out
+    }
+    let sc = m.scratch()
+    if !q.deep {
+        for i in 0..lines.len() {
+            // What ends the line is no part of it.
+            let long = lines[i].len()
+            if long > 0 && lines[i].byte(long - 1) == '\r' { long -= 1 }
+            let l: view str = lines[i][..long]
+            if !m.line_passes_prefilter(std.bytes.of_str(l)) { continue }
+            if !q.spans(m, l, mut sc, mut out, most, { a, z, mut all, parts => all.push(Found { line: i, at: a, to: z, parts: parts.clone() }) }) { return out }
+        }
+        return out
+    }
+    let text = ""
+    let ends: Vec<u64> = []
+    for l in lines {
+        if !ends.is_empty() { text.push("\n") }
+        ends.push(text.len())
+        text.push(l)
+    }
+    let (line, low) = (0u64, 0u64)
+    let _ = q.spans(m, text, mut sc, mut out, most, { a, z, mut all, parts =>
+        while line + 1 < ends.len() && ends[line + 1] <= a { line += 1 }
+        low = line
+        while low + 1 < ends.len() && ends[low + 1] <= z { low += 1 }
+        all.push(Found { line, at: a - ends[line], low: low - line, to: z - ends[low], parts: parts.clone() })
+    })
+    out
+}
+/// Goes from one to the next. False when it has to end before all are found.
+priv fn Sought.spans(q: Sought, m: regex.PcreMatcher, text: str, mut sc: regex.PcreScratch, mut out: All, most: u64, each: (u64, u64, mut Vec<Found>, Vec<str>) -> ()) -> bool {
+    let raw = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at <= text.len() {
+        let got = try { m.try_captures_at_scratch(raw, at, mut sc)? } catch { regex.MatchLimitExceeded {} => {
+            out.slow = true
+            return false
+        } }
+        let .Some(groups) = got else { return true }
+        let .Some(all) = groups[0] else { return true }
+        let (a, z) = (all.lo, all.hi)
+        if !q.how.whole || codeblood.edit.is_apart(text, a, z) {
+            if out.all.len() >= most {
+                out.cut = true
+                return false
+            }
+            let parts = [if g is .Some(x) { text[x.lo..x.hi].clone() } else { "" } for g in groups]
+            each(a, z, mut out.all, parts)
+        }
+        // One that is empty would be found at the same place for ever.
+        at = z
+        if a == z {
+            at += 1
+            while at < text.len() && !text.is_char_boundary(at) { at += 1 }
+        }
+    }
+    true
+}

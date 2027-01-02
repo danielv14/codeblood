@@ -41,6 +41,8 @@ pub enum Step {
     Put(str)
     /// Lines that were copied as such, pasted over the one with the caret.
     PutRows(str)
+    /// Other words at each of these places, which come in order. `stay`: the caret stays where it is, and doesn't go behind the last of them.
+    Swap { all: Vec<(Place, Place, str)>, stay: bool }
     /// What was copied at as many carets, one for each.
     PutEach(Vec<str>)
     /// Takes the place of so many bytes before each caret, and after it, as the whole of what was begun there.
@@ -262,6 +264,7 @@ priv fn Text.take(mut t: Text, move s: Step) -> bool {
         .Put(x) => return t.put(x.replace("\r\n", "\n"))
         .PutRows(x) => return t.put_rows(x.replace("\r\n", "\n"))
         .PutEach(x) => return t.put_each(x)
+        .Swap { all: some, stay } => return t.put_at(some, stay)
         .Finish { back, ahead, text } => return t.finish(back, ahead, text)
         .Mend(edits) => return t.mend(edits)
         .Back | .BackWord | .BackLine | .Delete | .DeleteWord | .DeleteLine => return t.erase(s)

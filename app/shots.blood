@@ -107,6 +107,13 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "seek" => .Seek
         "words" => .SeekText(with)
         "next" => .SeekNext(true)
+        // `how=aw.`: capitals, whole words, a pattern.
+        "how" => .SeekHow(codeblood.seek.How { capitals: with.contains("a"), whole: with.contains("w"), pattern: with.contains(".") })
+        "swap" => .SeekSwap(with != "no")
+        "with" => .SeekWith(codeblood.seek.With { text: with, like: s.instead.with.like })
+        "like" => .SeekWith(codeblood.seek.With { text: s.instead.with.text.clone(), like: with != "no" })
+        "put" => .SeekPut(with == "all")
+        "only" => .SeekOnly
         "comment" => .Comment
         "define" => .Define
         "refer" => .Refer

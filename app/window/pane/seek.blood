@@ -1,29 +1,29 @@
 /// The search in what a pane shows: a field over the code, all hits lit, and a way from one to the next.
 namespace codeblood
 
-/// A place where the words stand. `line`: among the lines of the file `file` of the page.
+/// A place where the words stand, up to byte `to` of the line that is `low` further down. `line`: among the lines of the file `file` of the page.
 @derive(Copy, Eq, Show)
-pub struct Hit { pub file: u64, pub line: u64, pub at: u64 }
-/// `capitals`: they count, which they also do when there are any in the text. `whole`: only whole words.
-@derive(Copy, Eq)
-pub struct Match { pub capitals: bool = false, pub whole: bool = false }
-/// `at`: the hit that one is at, when there are any. `how`: what counts as the same.
-pub struct Seek { pub view: u64, pub text: str = "", pub hits: Vec<Hit> = [], pub at: u64 = 0, pub how: Match = Match {} }
+pub struct Hit { pub file: u64, pub line: u64, pub at: u64, pub low: u64 = 0, pub to: u64 }
+/// `at`: the hit that one is at, when there are any. `how`: what counts as the same. `wrong`: why a pattern finds nothing. `cut`: there are more
+/// than these. `lines`: the first line that was chosen over several when the search began, and how many come after the last of them. `only`:
+/// whether it only looks in those. `from`: where the caret was in a file when it began, or at the hit that one went to since. `went`: what it chose there.
+pub struct Seek { pub view: u64, pub text: str = "", pub hits: Vec<Hit> = [], pub at: u64 = 0, pub how: codeblood.seek.How = codeblood.seek.How {}, pub wrong: str = "", pub cut: bool = false, pub lines: Option<(u64, u64)> = .None, pub only: bool = false, pub from: Option<codeblood.edit.Place> = .None, pub went: Option<(codeblood.edit.Place, codeblood.edit.Place)> = .None }
 
-/// Where `text` stands in a line. Capitals count when there are any in it.
-pub fn seek_in(line: str, text: str, how: Match = Match {}) -> Vec<u64> {
-    codeblood.edit.all_of(line, codeblood.edit.Sought { text: text.clone(), cased: how.capitals || codeblood.edit.lower(text) != text, whole: how.whole })
-}
+/// Where it stands in a line, from byte to byte.
+pub fn seek_in(line: str, q: codeblood.seek.Sought) -> Vec<(u64, u64)> { [(x.at, x.to) for x in q.in_lines([line.clone()]).all if x.low == 0] }
+/// The same for words as they stand.
+pub fn words_in(line: str, text: str) -> Vec<(u64, u64)> { seek_in(line, codeblood.seek.Sought.of(text, codeblood.seek.How {})) }
 /// As much of a line as `cols` letters have room for, with the first place where `text` stands in it. No more goes before that than it
 /// takes, and whole words: half of "neither" says the opposite. Only where a word is very long is it cut in the middle.
-fn around_hit(line: str, text: str, how: Match, cols: u64) -> str {
+fn around_hit(line: str, q: codeblood.seek.Sought, cols: u64) -> str {
     let all = [c for c in line.chars()]
     if all.len() <= cols || cols < 8 { return line.clone() }
-    let hits = seek_in(line, text, how)
+    let hits = seek_in(line, q)
     let from: u64 = 0
     if !hits.is_empty() {
-        let at = [c for c in line[..hits[0]].chars()].len()
-        let end = at + [c for c in text.chars()].len()
+        let (from_, to_) = hits[0]
+        let at = [c for c in line[..from_].chars()].len()
+        let end = at + [c for c in line[from_..to_].chars()].len()
         // The place ends within most of the room, unless the line itself ends before that.
         let need = std.num.min(end - std.num.min(end, cols * 4 / 5), all.len() + 1 - cols)
         if end > cols * 4 / 5 && need > 0 {
@@ -46,9 +46,46 @@ pub fn State.seek_in_view(s: State, v: View) -> Option<Seek> {
     .None
 }
 
+/// The first hit that reaches as far as this line of a file, or how many there are.
+pub fn Seek.first_on(x: Seek, file: u64, line: u64) -> u64 {
+    let (a, z) = (0u64, x.hits.len())
+    while a < z {
+        let m = (a + z) / 2
+        let h = x.hits[m]
+        if h.file < file || h.file == file && h.line + h.low < line { a = m + 1 } else { z = m }
+    }
+    a
+}
+/// How many there are, and which of them one is at. In a file one is at none of them once the caret is elsewhere.
+pub fn State.seek_told(s: State, v: View, x: Seek) -> str {
+    if x.hits.is_empty() { return "None" }
+    let all = "${x.hits.len()}${if x.cut { "+" } else { "" }}"
+    if v.text.is_none() { return "${x.at + 1} of $all" }
+    if v.hit_chosen(x) is .Some(k) { "${k + 1} of $all" } else { "$all found" }
+}
+/// The hit that is just what is chosen in a file.
+fn View.hit_chosen(v: View, x: Seek) -> Option<u64> {
+    let .Some(t) = v.text else { return .None }
+    if x.view != v.id || x.hits.is_empty() { return .None }
+    let (a, z) = t.carets()[0].span()
+    let k = x.first_on(0, a.line)
+    while k < x.hits.len() && x.hits[k].line <= a.line {
+        let h = x.hits[k]
+        if h.line == a.line && h.at == a.at && h.line + h.low == z.line && h.to == z.at { return .Some(k) }
+        k += 1
+    }
+    .None
+}
+/// The first hit that begins here or later. After the last one comes the first.
+fn Seek.hit_from(x: Seek, p: codeblood.edit.Place) -> u64 {
+    let k = x.first_on(0, p.line)
+    while k < x.hits.len() && (x.hits[k].line < p.line || x.hits[k].line == p.line && x.hits[k].at < p.at) { k += 1 }
+    if k < x.hits.len() { k } else { 0 }
+}
 /// Whether there is a search that can be seen. One stays with its tab when another comes in front of it.
 fn State.seeks(s: State) -> bool { if s.seek is .Some(x) { s.in_sight(x.view) } else { false } }
-fn State.begin_seek(mut s: State, mut c: ui.Cmds<Msg>) {
+/// `again`: for the same words as the last time, after the place where one is.
+fn State.begin_seek(mut s: State, mut c: ui.Cmds<Msg>, again: Option<bool> = .None) {
     // Beside the hub and what is opened from it that is what one looks through.
     if s.hub_here() && (s.here().is_none() || s.page_side() == .Some(.Hub)) {
         c.focus(hub_id())
@@ -56,13 +93,37 @@ fn State.begin_seek(mut s: State, mut c: ui.Cmds<Msg>) {
     }
     let i = s.here() ?? return
     if s.views[i].goal.shown { return }
-    let text = if s.seek is .Some(x) { x.text.clone() } else { "" }
-    if s.views[i].text is .Some(t) { if !t.chosen().is_empty() && !t.chosen().contains("\n") { text = t.chosen() } }
+    let lines = s.chosen_lines(i)
+    if s.seek is .Some(x) { if lines.is_none() && x.view == s.views[i].id { lines = x.lines } }
+    let only = lines.is_some() && (if s.seek is .Some(x) { x.only && x.view == s.views[i].id } else { false })
+    let text = if s.seek is .Some(x) { x.text.clone() } else { s.sought.clone() }
+    // The word with the caret will do when nothing is chosen. A hit is no new choice.
+    let hit = if s.seek is .Some(x) { s.views[i].hit_chosen(x).is_some() } else { false }
+    if s.views[i].text is .Some(t) { if !hit && !(again.is_some() && !text.is_empty()) {
+        let p = t.caret
+        let words = t.chosen()
+        // Where nobody has put the caret yet it says nothing.
+        if words.is_empty() && p != (codeblood.edit.Place {}) { if s.word_here(i) is .Some(w) { words = w.name.clone() } }
+        if !words.is_empty() && !words.contains("\n") { text = if s.match_.pattern { codeblood.seek.as_it_is(words) } else { words } }
+    } }
+    let from = s.seek_start(i)
+    let went: Option<(codeblood.edit.Place, codeblood.edit.Place)> = if s.seek is .Some(x) { x.went } else { .None }
+    if again is .Some(ahead) { if s.views[i].text is .Some(t) {
+        let (a, z) = t.carets()[0].span()
+        from = .Some(if ahead { z } else { a })
+        went = .Some(t.carets()[0].span())
+    } }
     s.finder = .None
-    s.seek = .Some(Seek { view: s.views[i].id, how: s.match_ })
+    s.seek = .Some(Seek { view: s.views[i].id, how: s.match_, lines, only, from, went })
     s.whole = if text.is_empty() { ui.Id.none() } else { seek_id(s.views[i]) }
     s.seek_for(text)
     c.focus(seek_id(s.views[i]))
+}
+/// The next one, or the one before, of what was searched last, once that search is closed.
+fn State.seek_again(mut s: State, ahead: bool, mut c: ui.Cmds<Msg>) {
+    s.begin_seek(mut c, .Some(ahead))
+    // It is at the first one from the caret on now.
+    if !ahead { s.next_hit(false) }
 }
 /// Chooses all the words in the field that asked for it, when the keyboard has come there. Whether it did.
 fn State.choose_whole(mut s: State, mut w: ui.Scene<Msg>) -> bool {
@@ -71,18 +132,32 @@ fn State.choose_whole(mut s: State, mut w: ui.Scene<Msg>) -> bool {
     let n = if at == finder_id() { if s.finder is .Some(f) { f.text.len() } else { 0 } } else if s.seek is .Some(k) { k.text.len() } else { 0 }
     n > 0 && w.eph.select(at, 0, n.to_u32())
 }
+/// Where the search goes on from: where it began, as long as only its own hits are chosen after that, and else from the caret.
+priv fn State.seek_start(s: State, i: u64) -> Option<codeblood.edit.Place> {
+    let .Some(t) = s.views[i].text else { return .None }
+    let now = t.carets()[0].span()
+    if s.seek is .Some(x) { if x.from.is_some() && x.went == .Some(now) { return x.from } }
+    .Some(now.0)
+}
 /// Looks anew, and goes to the first one from where the reader is.
 fn State.seek_for(mut s: State, text: str) {
+    let view = (s.seek.clone() ?? return).view
+    let start: Option<codeblood.edit.Place> = if s.view_at(view) is .Some(i) { s.seek_start(i) } else { .None }
     let x = std.mem.replace(mut s.seek, .None) ?? return
-    let view = x.view
     x.text = text.clone()
+    x.from = start
+    if !text.is_empty() { s.sought = text.clone() }
     s.seek = .Some(move x)
     let i = s.view_at(view) ?? return
     s.count_hits(i)
-    // Behind the header, or in a file from the line with the caret.
+    if start is .Some(p) {
+        let x = s.seek.clone() ?? return
+        if !x.hits.is_empty() { s.to_hit(i, x.hit_from(p)) }
+        return
+    }
+    // Behind the header.
     let top = (s.views[i].top / s.row()).to_u64() + 2
     let from = s.views[i].page.anchor(s.views[i].list, top)
-    if s.views[i].text is .Some(t) { from = .Some(codeblood.page.Anchor { path: "", old: false, line: t.caret.line + 1, into: 0 }) }
     let x = s.seek.clone() ?? return
     if x.hits.is_empty() { return }
     let file = s.views[i].page.file_at(top)
@@ -100,7 +175,22 @@ fn State.next_hit(mut s: State, ahead: bool) {
     let x = s.seek.clone() ?? return
     let i = s.view_at(x.view) ?? return
     if x.hits.is_empty() { return }
-    s.to_hit(i, (x.at + (if ahead { 1 } else { x.hits.len() - 1 })) % x.hits.len())
+    let n = x.hits.len()
+    let to = (x.at + (if ahead { 1 } else { n - 1 })) % n
+    // From the caret, when it was put somewhere since.
+    if s.views[i].text is .Some(t) { if s.views[i].hit_chosen(x) is .Some(k) { to = (k + (if ahead { 1 } else { n - 1 })) % n } else {
+        let (a, z) = t.carets()[0].span()
+        let k = x.hit_from(if ahead { z } else { a })
+        to = if ahead { k } else { (k + n - 1) % n }
+        // Nothing comes after it, so the last one is before it.
+        if !ahead && k == 0 && (x.hits[0].line, x.hits[0].at) < (a.line, a.at) { to = n - 1 }
+    } }
+    s.to_hit(i, to)
+    if std.mem.replace(mut s.seek, .None) is .Some(y) {
+        let h = y.hits[to]
+        if s.views[i].text.is_some() { y.from = .Some(codeblood.edit.Place { line: h.line, at: h.at }) }
+        s.seek = .Some(move y)
+    }
 }
 /// The lines may be others than when they were looked through. The one that one is at stays as near as it can.
 fn State.count_hits(mut s: State, i: u64) {
@@ -108,32 +198,56 @@ fn State.count_hits(mut s: State, i: u64) {
     if x.view == s.views[i].id {
         let out: Vec<Hit> = []
         let v = s.views[i]
+        let q = codeblood.seek.Sought.of(x.text, x.how)
+        x.wrong = q.wrong.clone()
+        x.cut = false
         for f in 0..v.list.len() {
-            if x.text.is_empty() || s.is_shut(v, v.list[f]) { continue }
-            for l in 0..v.list[f].lines.len() { for at in seek_in(v.list[f].lines[l].text, x.text, x.how) { out.push(Hit { file: f, line: l, at }) } }
+            if !q.is_set() || s.is_shut(v, v.list[f]) { continue }
+            let got = if v.text is .Some(t) { x.within(t.lines, q) } else { q.in_lines([l.text.clone() for l in v.list[f].lines], codeblood.seek.MOST - out.len()) }
+            for h in got.all { out.push(Hit { file: f, line: h.line, at: h.at, low: h.low, to: h.to }) }
+            if got.slow { x.wrong = "The pattern takes too long here. Make it simpler" }
+            x.cut = x.cut || got.cut
+            if got.slow || got.cut { break }
         }
         x.at = std.num.min(x.at, std.num.max(out.len(), 1) - 1)
         x.hits = move out
     }
     s.seek = .Some(move x)
 }
-priv fn State.to_hit(mut s: State, i: u64, k: u64) {
+fn State.to_hit(mut s: State, i: u64, k: u64) {
     let x = std.mem.replace(mut s.seek, .None) ?? return
     x.at = k
-    let (h, long) = (x.hits[k], x.text.len())
+    let h = x.hits[k]
     s.seek = .Some(move x)
     if h.file >= s.views[i].list.len() || h.line >= s.views[i].list[h.file].lines.len() { return }
-    let (old, line) = codeblood.page.place_of(s.views[i].list[h.file].lines[h.line])
+    let line = codeblood.page.place_of(s.views[i].list[h.file].lines[h.line]).1
     if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
         // It is chosen, so that it can be written over.
         let _ = t.do(.To { place: codeblood.edit.Place { line: line - 1, at: h.at }, keep: false })
-        let _ = t.do(.To { place: codeblood.edit.Place { line: line - 1, at: h.at + long }, keep: true })
+        let _ = t.do(.To { place: codeblood.edit.Place { line: line - 1 + h.low, at: h.to }, keep: true })
+        if std.mem.replace(mut s.seek, .None) is .Some(y) { s.seek = .Some(Seek { went: .Some(t.carets()[0].span()), ..y }) }
         s.views[i].text = .Some(move t)
     }
-    let path = s.views[i].list[h.file].path.clone()
-    let row = s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path, old, line, into: 0 }) ?? return
-    s.slide_to(i, h.file, h.line, h.at, h.at + long)
+    let row = s.views[i].hit_row(h) ?? return
+    // A very long line is shown cut off, and of a place over several lines its beginning is shown.
+    let long = s.views[i].list[h.file].lines[h.line].text.len()
+    let end = if h.low > 0 { h.at } else { h.to }
+    s.slide_to(i, h.file, h.line, std.num.min(h.at, long), std.num.min(end, long))
     s.see_row(i, row)
+}
+/// The row of the page that it begins in.
+fn View.hit_row(v: View, h: Hit) -> Option<u64> {
+    if h.file >= v.list.len() || h.line >= v.list[h.file].lines.len() { return .None }
+    let (old, line) = codeblood.page.place_of(v.list[h.file].lines[h.line])
+    v.page.find(v.list, codeblood.page.Anchor { path: v.list[h.file].path.clone(), old, line, into: 0 })
+}
+/// The row with the one that the search is at, as long as it is in sight.
+fn State.hit_seen(s: State, v: View) -> Option<u64> {
+    let .Some(x) = s.seek else { return .None }
+    if x.view != v.id || x.at >= x.hits.len() { return .None }
+    let row = v.hit_row(x.hits[x.at]) ?? return .None
+    let y = row.to_f32() * s.row()
+    if y >= v.top && y + s.row() <= v.top + v.h { .Some(row) } else { .None }
 }
 /// Rolls to a row with some of what is before it. What is in sight already, and not at the edge, stays where it is.
 fn State.see_row(mut s: State, i: u64, row: u64) {
@@ -142,7 +256,7 @@ fn State.see_row(mut s: State, i: u64, row: u64) {
     if y < top + s.cover(s.views[i]) + air || y > top + h - air { s.scroll_to(i, y - std.f32.min(h * 0.35, y)) }
 }
 
-fn State.seek_how(mut s: State, how: Match) {
+fn State.seek_how(mut s: State, how: codeblood.seek.How) {
     s.match_ = how
     if std.mem.replace(mut s.seek, .None) is .Some(x) {
         let text = x.text.clone()

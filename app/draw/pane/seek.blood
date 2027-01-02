@@ -1,41 +1,102 @@
-/// The field for the search in a page. It lies over the name of the file, so that it never hides a hit: in the line over a
-/// file by itself, and else where a review keeps the name in sight.
+/// The field for the search in a page, and the one for what is to stand there instead. They lie over the name of the file, so that they never
+/// hide a hit: in the line over a file by itself, and else where a review keeps the name in sight.
 namespace codeblood
 
 fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
-    let w = std.f32.min(s.z(430.0), x.w - s.z(16.0))
+    let w = s.seek_w(x.w)
     let cover = if x.has_name() { s.name_h() } else { s.row() * 2.0 }
     let h = std.f32.min(s.z(38.0), if x.has_name() { cover } else { s.z(38.0) })
     let (left, top) = (x.w - w - s.z(8.0), std.f32.max((cover - h) * 0.5, 0.0))
-    v.col("seek", ui.Box { w: px(left + w), h: px(top + h), pad: corner(left, top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
-        v.row("in", ui.Box { w: px(w), h: px(h), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.45), blocks_input: true }) }) { v =>
-            let high = std.f32.min(s.z(30.0), h - s.z(4.0))
-            sign(mut v, look, s, "i", .Search, 18.0, 14.0, FAINT)
-            v.field("f", "Search on this page", k.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, k.text.is_empty()) }) { move t => .SeekText(t) }
-            v.on_key(.Enter, ui.Mods {}, .SeekNext(true))
-            v.on_key(.Enter, ui.Mods { shift: true }, .SeekNext(false))
-            v.on_key(.Escape, ui.Mods {}, .SeekEnd)
-            if !k.text.is_empty() && w >= s.z(230.0) { word(mut v, "n", if k.hits.is_empty() { "None" } else { "${k.at + 1} of ${k.hits.len()}" }, type_of(s, 12.0, REGULAR, if k.hits.is_empty() { GONE } else { DIM })) }
-            // What one writes needs the room first.
-            if w >= s.z(330.0) { draw_match(mut v, s) }
-            if k.hits.is_empty() {
-                // There is nowhere to go.
-                for (key, what) in [("up", Sign.Up), ("down", .Down)] { sign(mut v, look, s, key, what, 24.0, 13.0, OUT) }
-            } else {
-                icon(mut v, look, s, "up", .Up, "Previous", .SeekNext(false), 13.0, 24.0, "⇧Enter")
-                icon(mut v, look, s, "down", .Down, "Next", .SeekNext(true), 13.0, 24.0, "Enter")
+    let swaps = s.can_swap(x)
+    let (open, lined) = (swaps && s.instead.open, s.seek_lines(x))
+    let (lay, row) = (s.seek_lay(x, x.w), s.seek_row())
+    let all = h + s.seek_rows(x, x.w).to_f32() * row + (if k.wrong.is_empty() { 0.0 } else { s.z(28.0) })
+    v.col("seek", ui.Box { w: px(left + w), h: px(top + all), pad: corner(left, top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.col("in", ui.Box { w: px(w), h: px(all), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.45), blocks_input: true }) }) { v =>
+            v.row("top", ui.Box { h: px(h), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
+                let high = std.f32.min(s.z(30.0), h - s.z(4.0))
+                sign(mut v, look, s, "i", .Search, 18.0, 14.0, FAINT)
+                v.field("f", if x.has_name() { "Search in this file" } else { "Search on this page" }, k.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, k.text.is_empty()) }) { move t => .SeekText(t) }
+                v.on_key(.Enter, ui.Mods {}, .SeekNext(true))
+                v.on_key(.Enter, ui.Mods { shift: true }, .SeekNext(false))
+                v.on_key(.Escape, ui.Mods {}, .SeekEnd)
+                if !lay.few { draw_found(mut v, s, x, k) }
+                v.spacer("apart", px(s.z(4.0)), px(1.0))
+                if !lay.under {
+                    draw_match(mut v, s, s.match_) { how => .SeekHow(how) }
+                    draw_lined(mut v, look, s, k, swaps, lined)
+                }
+                if k.hits.is_empty() {
+                    // There is nowhere to go.
+                    for (key, what) in [("up", Sign.Up), ("down", .Down)] { sign(mut v, look, s, key, what, 24.0, 13.0, OUT) }
+                } else {
+                    icon(mut v, look, s, "up", .Up, "Previous", .SeekNext(false), 13.0, 24.0, "⇧Enter")
+                    icon(mut v, look, s, "down", .Down, "Next", .SeekNext(true), 13.0, 24.0, "Enter")
+                }
+                icon(mut v, look, s, "x", .Close, "Close the search", .SeekEnd, 11.0)
             }
-            icon(mut v, look, s, "x", .Close, "Close the search", .SeekEnd, 11.0)
+            if lay.under { v.row("how", ui.Box { h: px(row), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
+                draw_match(mut v, s, s.match_) { how => .SeekHow(how) }
+                if !lay.apart { draw_lined(mut v, look, s, k, swaps, lined) }
+                if lay.few {
+                    v.space()
+                    draw_found(mut v, s, x, k)
+                }
+            } }
+            if lay.apart { v.row("more", ui.Box { h: px(row), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)) }) { v => draw_lined(mut v, look, s, k, swaps, lined) } }
+            if open { v.row("with", ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
+                let high = s.z(28.0)
+                let with = s.instead.with.clone()
+                sign(mut v, look, s, "i", .Swap, 18.0, 14.0, FAINT)
+                let like = with.like
+                v.field("f", if k.how.pattern { "Replace with, $$1 is the first group" } else { "Replace with" }, with.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, with.text.is_empty()) }) { move t => .SeekWith(codeblood.seek.With { text: t, like }) }
+                v.on_key(.Enter, ui.Mods {}, .SeekPut(false))
+                v.on_key(.Enter, ui.Mods { cmd: true }, .SeekPut(true))
+                v.on_key(.Escape, ui.Mods {}, .SeekEnd)
+                draw_like(mut v, s, with, .SeekWith(codeblood.seek.With { like: !with.like, ..with.clone() }))
+                if !lay.low { draw_puts(mut v, s, k) }
+            } }
+            if open && lay.low { v.row("puts", ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: insets(s.z(8.0)) }) { v => draw_puts(mut v, s, k) } }
+            if !k.wrong.is_empty() { v.row("wrong", ui.Box { h: px(s.z(28.0)), align: .Center, pad: insets(s.z(12.0)) }) { v => line(mut v, "t", k.wrong, .Fill, type_of(s, 12.0, REGULAR, GONE)) } }
         }
     }
 }
+/// How many there are. Right after all of them were replaced none is what one wanted.
+priv fn draw_found(mut v: ui.View<Msg>, s: State, x: View, k: Seek) { if !k.text.is_empty() { word(mut v, "n", s.seek_told(x, k), type_of(s, 12.0, REGULAR, if k.hits.is_empty() && s.undoes != x.id { GONE } else { DIM })) } }
+/// What writes the other words: here, or everywhere.
+priv fn draw_puts(mut v: ui.View<Msg>, s: State, k: Seek) {
+    let none = k.hits.is_empty()
+    button(mut v, s, "one", "Replace", .SeekPut(false), Look_ { off: none })
+    if !none { hinted(mut v, s, "Only this one, and go to the next", "Enter") }
+    // Of a pattern that was given up nobody knows what it would leave.
+    let part = none || !k.wrong.is_empty()
+    button(mut v, s, "all", "Replace all", .SeekPut(true), Look_ { off: part })
+    if !part { hinted(mut v, s, if k.only { "All ${k.hits.len()} in the chosen lines" } else { "All ${if k.cut { "" } else { "${k.hits.len()} " }}in this file" }, if std.os.macos() { "⌘Enter" } else { "Ctrl Enter" }) }
+}
+priv fn draw_lined(mut v: ui.View<Msg>, look: Signs, s: State, k: Seek, swaps: bool, lined: bool) {
+    if lined {
+        button(mut v, s, "only", "Chosen lines", .SeekOnly, Look_ { on: k.only, quiet: !k.only })
+        hinted(mut v, s, "Only in the lines that are chosen")
+    }
+    if swaps { signed(mut v, look, s, "swap", .Swap, "Replace", .SeekSwap(!s.instead.open), Look_ { on: s.instead.open, quiet: !s.instead.open }, swap_key()) }
+}
 
-/// How the words that are searched for have to be met, on a page and in the project.
-fn draw_match(mut v: ui.View<Msg>, s: State) {
-    let how = s.match_
-    for (key, label, tip, on, msg) in [("case", "Aa", "Capitals count", how.capitals, Msg.SeekHow(Match { capitals: !how.capitals, whole: how.whole })), ("whole", "Word", "Only whole words", how.whole, .SeekHow(Match { capitals: how.capitals, whole: !how.whole }))] {
-        button(mut v, s, key, label, msg.clone(), Look_ { on, quiet: !on })
+/// How the words that are searched for have to be met. `to`: what each button does.
+fn draw_match(mut v: ui.View<Msg>, s: State, how: codeblood.seek.How, to: codeblood.seek.How -> Msg) {
+    for (key, label, tip, on, next) in [("case", "Aa", "Capitals count", how.capitals, codeblood.seek.How { capitals: !how.capitals, ..how }), ("whole", "Word", "Only whole words", how.whole, codeblood.seek.How { whole: !how.whole, ..how }), ("pattern", ".*", "A pattern (regular expression)", how.pattern, codeblood.seek.How { pattern: !how.pattern, ..how })] {
+        button(mut v, s, key, label, to(next), Look_ { on, quiet: !on })
         v.describe_label(tip)
         hinted(mut v, s, tip)
     }
+}
+/// How much room these take.
+fn match_wide(mut v: ui.View<Msg>, s: State) -> f32 {
+    let small = font_of(s, 12.0, MEDIUM)
+    wide(mut v, "Aa", small) + wide(mut v, "Word", small) + wide(mut v, ".*", small) + s.z(60.0)
+}
+/// Whether what comes instead has the capitals of what was there.
+fn draw_like(mut v: ui.View<Msg>, s: State, with: codeblood.seek.With, move msg: Msg) {
+    button(mut v, s, "like", "AB", move msg, Look_ { on: with.like, quiet: !with.like })
+    v.describe_label("Keep the capitals")
+    hinted(mut v, s, "Keep the capitals: cart to box, Cart to Box")
 }

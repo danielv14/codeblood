@@ -31,7 +31,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         s.arrange()
     }
     s.suit_side()
-    if s.offer_h() != told || s.side_w() != beside || s.trees_off() { s.arrange() }
+    if s.offer_h() != told || s.side_w() != beside || s.trees_off() || s.views.any({ v => s.seek_more(v, v.w) != v.over && s.in_sight(v.id) }) { s.arrange() }
     s.follow_tree()
     s.leave_refs()
     s.fit_peek()
@@ -252,6 +252,14 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.arrange()
         }
         .SeekHow(how) => s.seek_how(how)
+        .SeekSwap(open) => s.turn_swap(open, mut c)
+        .SeekWith(with) => s.instead.with = move with
+        .SeekPut(all) => s.swap(all)
+        .SeekUndo => if s.here() is .Some(i) { if s.views[i].id == s.undoes {
+            s.hush()
+            s.write(i, .Undo)
+        } }
+        .SeekOnly => s.seek_only()
         .MenuOn { x, y, on: what } => {
             // What can be done is done in the pane in use.
             if what is .Listed { view, .. } { s.front(view) }
@@ -259,7 +267,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             if !all.is_empty() { s.menu = .Some(Menu { x, y, all, on: .Some(what) }) }
         }
         .MenuAt { x, y } => if s.thing_at(x, y) is .Some(what) { heed(mut s, .MenuOn { x, y, on: what }, mut c) }
-        .SeekNext(ahead) => if s.seeks() { s.next_hit(ahead) } else { s.begin_seek(mut c) }
+        .SeekNext(ahead) => if s.seeks() { s.next_hit(ahead) } else { s.seek_again(ahead, mut c) }
         .SeekEnd => s.seek = .None
         .ToNumber => {
             on(mut s, .Finder(.All), mut c)
