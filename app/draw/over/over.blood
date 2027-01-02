@@ -42,6 +42,7 @@ priv fn sign_for(m: Msg) -> Sign {
         .SettingsPage(.Theme) => .Paint
         .ToggleOrder => .Letters
         .ToggleSplit => .Beside
+        .ToggleTree => .Tree
         .Split(.Right) => .SplitRight
         .Split(_) => .SplitDown
         .CloseTab(_) | .ClearNotes => .Close

@@ -111,7 +111,9 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
         }
     }
     // By the number of the view, which the keyboard finds it by.
-    v.col_ix(shown ?? 0, ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+    let tree = if s.view_at(shown ?? 0) is .Some(i) { s.views[i].tree } else { 0.0 }
+    // The bar goes over the tree too, and the code is at the right of it.
+    v.col_ix(shown ?? 0, ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), align: if tree > 0.0 { .End } else { .Start }, pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.spacer("above", px(1.0), px(s.tabs_h()))
         if shown == .Some(TERM_TAB) {
             v.rect("term", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(s.ink(BACK)) }) })
@@ -134,6 +136,7 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             draw_run(mut v, look, s, i, id)
         } else if s.views[i].goal.is_chart() { draw_chart(mut v, look, s, i) } else if s.views[i].goal.is_picture() { draw_picture(mut v, look, s, i) } else if s.views[i].goal.shown { draw_paper(mut v, look, s, i) } else { draw_code(mut v, look, s, i) }
     }
+    if tree > 0.0 { if s.view_at(shown ?? 0) is .Some(i) { draw_tree_of(mut v, look, s, i) } }
 }
 
 /// Between two tabs. It is taken from the one before it.
@@ -252,7 +255,13 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             left.push(Tool { key: "id", label: "Commit ${codeblood.repo.brief(id)}", what: .Some(.Commits), rank: 9 })
             left.push(Tool { key: "copy", what: .Some(.Copy), msg: .CopyText(id.clone()), tip: "Copy the whole number of the commit", rank: 4 })
         }
-        .Ref { .. } => if x.number() is .Some(n) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "id", label: "Branch on the server", what: .Some(.Cloud), rank: 7 }) }
+        .Ref { .. } => {
+            if x.number() is .Some(n) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "id", label: "Branch on the server", what: .Some(.Cloud), rank: 7 }) }
+            if x.has_tree() {
+                let (room, listed) = (s.tree_fits(x.w + x.tree), s.tree_in_side(x))
+                left.push(Tool { key: "tree", label: "Files", what: .Some(.Tree), msg: .ToggleTree, how: Look_ { on: x.tree > 0.0, quiet: true, off: !room || listed }, rank: 5, tip: if listed { "The files are in the panel already" } else if !room { "The files need a wider pane" } else if x.tree > 0.0 { "Hide the files" } else { "Show the files beside the changes" } })
+            }
+        }
     }
     if x.review is .Some(r) { if !r.problem.is_empty() && !r.files.is_empty() { left.push(Tool { key: "lacks", label: "Not all is shown", what: .Some(.Alert), msg: .Lacks, how: Look_ { quiet: true, rgb: AMBER }, rank: 6, tip: "Why not all is shown" }) } }
     // First how one reads it, then what others say, and last what comes after it.
@@ -267,7 +276,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         right.push(Tool { key: "up", what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 4 })
         right.push(Tool { key: "down", what: .Some(.Down), msg: .NextChange(true), tip: "Next change", keys: "J", rank: 4 })
         let fits = x.w > s.cell * SPLIT_COLS
-        right.push(Tool { key: "split", label: "Side by side", what: .Some(.Beside), msg: .ToggleSplit, how: Look_ { on: s.look.split && fits, quiet: true, off: !fits }, tip: if fits { "" } else { "Side by side needs a wider pane" }, keys: if fits { "S" } else { "" }, rank: 2 })
+        right.push(Tool { key: "split", label: "Side by side", what: .Some(.Beside), msg: .ToggleSplit, how: Look_ { on: s.look.split && fits, quiet: true, off: !fits }, tip: if fits { "" } else { if x.tree > 0.0 { "Side by side needs a wider pane. Hide the files to make room" } else { "Side by side needs a wider pane" } }, keys: if fits { "S" } else { "" }, rank: 2 })
     }
     if s.number_of(x) is .Some(n) { right.append_cloned(talk_tools(s, n, x.number().is_none())) }
     if x.goal.base is .Ref { .. } { if tree_tool(s, x.pull) is .Some(y) { right.push(y) } }
@@ -277,7 +286,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         let own = if x.pull is .Some(p) { p.mine } else { false }
         right.push(Tool { key: "end", label: if own { "Comment" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, keys: key("Enter"), rank: CHOICE })
     }
-    draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
+    draw_tools(mut v, look, s, x.x - x.tree, x.y, x.w + x.tree, left, right)
 }
 
 // Under the panes

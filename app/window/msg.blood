@@ -46,6 +46,14 @@ pub enum Msg {
     /// Its edge is pulled to there.
     SideGrow(f32)
     ToggleSplit
+    ToggleTree
+    /// To a file, from the tree beside the changes that it is in.
+    TreeFile { view: u64, file: u64 }
+    RollTree { view: u64, dy: f32 }
+    /// The strip beside that tree is taken, at `y` and so far down on its thumb, pulled, and let go.
+    HoldTree { view: u64, from: f32, y: f32 }
+    PullTree(f32)
+    LetTree
     ToggleOrder
     ToggleSince
     Agent(codeblood.agent.Heard)

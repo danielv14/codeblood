@@ -209,6 +209,7 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, "Go to a name in this file", key("⇧O"), .ToName)
         act(mut out, "Preview Markdown or SVG", key("⇧V"), .Preview)
         act(mut out, if s.look.split { "One column" } else { "Old and new side by side" }, "S", .ToggleSplit)
+        if v.has_tree() { act(mut out, if s.look.tree { "Hide the files beside the changes" } else { "Show the files beside the changes" }, "", .ToggleTree) }
         act(mut out, if s.look.smart { "Order files by name" } else { "Order files for reading" }, "", .ToggleOrder)
         act(mut out, "Go to definition", "F12", .Define)
         act(mut out, "Find all references", "⇧F12", .Refer)

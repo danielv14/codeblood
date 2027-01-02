@@ -25,6 +25,8 @@ pub struct Look {
     pub inline: bool = true
     /// A file is also shown small, at the right of itself.
     pub map: bool = true
+    /// The files of a pull request are a tree beside its changes.
+    pub tree: bool = true
     /// Lines down the trees of files, from each open folder to the last of what is in it.
     pub lines: bool = false
     /// The signs of files have the colours of their kinds.

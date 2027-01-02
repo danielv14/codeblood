@@ -1,0 +1,77 @@
+/// The files of a pull request as a tree, in a column between the panel and the code. The panel keeps the list that one goes on from to the
+/// next pull request.
+namespace codeblood
+
+priv const TREE_W: f32 = 240.0
+/// What it leaves for the code at least. In the smallest window both have room once the panel is hidden.
+priv const TREE_LEAVES: f32 = 340.0
+/// What stands over the first row and under the last one.
+priv const TREE_AIR: f32 = 6.0
+
+/// Whether a view can have one: the changes of what is read from the server. Those of a worktree are listed in the panel.
+pub fn View.has_tree(v: View) -> bool { v.goal.base is .Ref { .. } && v.goal.path.is_empty() && !v.goal.is_talk() && !v.list.is_empty() }
+/// Whether the panel lists the same files already.
+pub fn State.tree_in_side(s: State, v: View) -> bool { s.side_shown && s.side is .Changes && (if s.review_here() is .Some(i) { s.views[i].id == v.id } else { false }) }
+/// Whether there is room for it in a pane that is `w` wide. The code keeps the larger part.
+pub fn State.tree_fits(s: State, w: f32) -> bool { w >= s.z(TREE_W) + s.z(TREE_LEAVES) }
+/// How wide it is in such a pane, or 0. `View.tree` has what `arrange` made of it.
+pub fn State.tree_w(s: State, v: View, w: f32) -> f32 { if s.look.tree && v.has_tree() && s.tree_fits(w) && !s.tree_in_side(v) { s.z(TREE_W) } else { 0.0 } }
+/// Whether a pane in sight has one that it shouldn't, or lacks one: the files came, or the panel lists them now.
+fn State.trees_off(s: State) -> bool {
+    for (p, r) in s.layout.areas(s.stage()) {
+        let i = s.view_at(p.shown() ?? continue) ?? continue
+        if s.views[i].tree != s.tree_w(s.views[i], r.w) { return true }
+    }
+    false
+}
+
+/// By name, whatever order the page has.
+pub fn State.tree_rows(s: State, v: View) -> Vec<SideRow> {
+    let paths = [f.path.clone() for f in v.list]
+    let order = codeblood.tree.order(paths)
+    let sorted = [paths[k].clone() for k in order]
+    let out: Vec<SideRow> = []
+    for r in codeblood.tree.rows(sorted, { p => !s.folders.contains(p) }) { out.push(if r.file is .Some(f) { .Changed { depth: r.depth, name: r.name.clone(), dir: "", file: order[f] } } else { .Folder { depth: r.depth, name: r.name.clone(), path: r.path.clone(), open: r.open } }) }
+    out
+}
+pub fn State.tree_air(s: State) -> f32 { s.z(TREE_AIR) }
+/// How far it can be rolled, with so many rows, and how far it is.
+pub fn State.tree_most(s: State, v: View, rows: u64) -> f32 { std.f32.max(rows.to_f32() * s.side_row() + s.tree_air() * 2.0 - v.h, 0.0) }
+pub fn State.tree_at(s: State, v: View, rows: u64) -> f32 { std.f32.clamp(v.tree_top, 0.0, s.tree_most(v, rows)) }
+/// The thumb beside it, as high as the part that is in sight.
+pub fn State.tree_thumb(s: State, v: View, rows: u64) -> f32 { std.f32.max(v.h * v.h / (s.tree_most(v, rows) + v.h), 28.0) }
+
+fn State.roll_tree(mut s: State, view: u64, dy: f32) {
+    let i = s.view_at(view) ?? return
+    let n = s.tree_rows(s.views[i]).len()
+    s.views[i].tree_top = std.f32.clamp(s.tree_at(s.views[i], n) + dy, 0.0, s.tree_most(s.views[i], n))
+}
+/// Rolls it so that the thumb, which is held `from` its top, is at the pointer.
+fn State.pull_tree(mut s: State, y: f32) {
+    let (view, from) = s.tree_hold ?? return
+    let i = s.view_at(view) ?? return
+    let n = s.tree_rows(s.views[i]).len()
+    let most = s.tree_most(s.views[i], n)
+    s.views[i].tree_top = std.f32.clamp((y - from) / std.f32.max(s.views[i].h - s.tree_thumb(s.views[i], n), 1.0) * most, 0.0, most)
+}
+fn State.tree_file(mut s: State, view: u64, file: u64) {
+    let i = s.view_at(view) ?? return
+    if file >= s.views[i].list.len() { return }
+    let path = s.views[i].list[file].path.clone()
+    s.front(view)
+    s.to_file(path)
+}
+/// Keeps the file that is read in sight in the tree when one comes to another.
+fn State.follow_tree(mut s: State) {
+    let i = s.here() ?? return
+    if s.views[i].tree == 0.0 || s.views[i].page.heads.is_empty() { return }
+    let f = s.file_at_top(i)
+    if s.views[i].tree_file == .Some(f) { return }
+    s.views[i].tree_file = .Some(f)
+    let rows = s.tree_rows(s.views[i])
+    for k in 0..rows.len() { if rows[k] is .Changed { file, .. } { if file == f {
+        let row = s.side_row()
+        let top = s.tree_at(s.views[i], rows.len())
+        s.views[i].tree_top = std.f32.clamp(seen_at(s.tree_air() + k.to_f32() * row, row, top, s.views[i].h - row), 0.0, s.tree_most(s.views[i], rows.len()))
+    } } }
+}

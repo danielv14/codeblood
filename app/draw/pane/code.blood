@@ -8,7 +8,7 @@ pub const RULER: f32 = 10.0
 fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     let x = s.views[i]
     let id = x.id
-    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+    v.stack("code", ui.Box { w: if x.tree > 0.0 { px(x.w) } else { .Fill }, h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         let row = s.row()
         // In a part of its own: the toolkit goes through what is over the keys again whenever the pointer moves.
         v.stack("ink", ui.Box { w: px(x.w), h: px(x.h) }) { v =>

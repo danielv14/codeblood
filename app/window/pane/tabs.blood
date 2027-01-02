@@ -212,10 +212,12 @@ fn State.arrange(mut s: State) {
     s.let_go()
     for (p, r) in s.layout.areas(s.stage()) {
         let i = s.view_at(p.shown() ?? continue) ?? continue
-        let above = s.tabs_h() + (if s.views[i].has_bar() { s.bar_h() } else { 0.0 }) + (if s.views[i].w == r.w { s.about_h(s.views[i]) } else { s.about_h(View { w: r.w, ..s.views[i].clone() }) })
-        s.views[i].x = r.x
+        let above = s.tabs_h() + (if s.views[i].has_bar() { s.bar_h() } else { 0.0 }) + (if s.views[i].w + s.views[i].tree == r.w { s.about_h(s.views[i]) } else { s.about_h(View { w: r.w, ..s.views[i].clone() }) })
+        let tree = s.tree_w(s.views[i], r.w)
+        s.views[i].tree = tree
+        s.views[i].x = r.x + tree
         s.views[i].y = r.y + above
-        s.views[i].w = r.w
+        s.views[i].w = r.w - tree
         s.views[i].h = std.f32.max(r.h - above, 40.0)
         if s.views[i].laid != .Some(s.gauge(i)) { s.lay(i) }
         s.look_for(i, false)

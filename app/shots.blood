@@ -98,6 +98,8 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "type" => .Type(.Letter(with))
         "save" => .Write
         "columns" => .ToggleSplit
+        "tree" => .ToggleTree
+        "tree-roll" => .RollTree { view, dy: x }
         "since" => .ToggleSince
         "find" => .Finder(match with { "project" => .Project, "changes" => .Changes, "trees" => .Trees, "repos" => .Repos, "branches" => .Heads, "make" => .Make, "actions" => .Actions, _ => .All })
         "ask" => .FinderText(with)

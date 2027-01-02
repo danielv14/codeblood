@@ -7,6 +7,8 @@ pub enum Thing {
     Tab(u64)
     /// A file of the review, by its place in it.
     Changed(u64)
+    /// The same in the tree beside the changes of this view.
+    Listed { view: u64, file: u64 }
     Pending { staged: bool, at: u64 }
     File(str)
     Folder { path: str, open: bool }
@@ -20,8 +22,8 @@ pub enum Thing {
 pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
     match t {
         .Tab(id) => s.on_tab(id)
-        .Changed(f) => {
-            let i = s.review_here() ?? return []
+        .Changed(f) | .Listed { file: f, .. } => {
+            let i = (if t is .Listed { view, .. } { s.view_at(view) } else { s.review_here() }) ?? return []
             let x = s.views[i]
             if f >= x.list.len() { return [] }
             let (path, gone) = (x.list[f].path.clone(), x.list[f].status is .Deleted)

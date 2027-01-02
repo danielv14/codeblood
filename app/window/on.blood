@@ -3,8 +3,8 @@ namespace codeblood
 
 pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     // A button that is clicked takes the keyboard. After these one goes on with the page.
-    let goes = m is .ToFile(_) | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Visit { .. }
-    let back = goes || m is .Fold { .. } | .Read { .. } | .Folder(_) | .CloseFolders | .ToggleSplit | .ToggleSince | .ToggleOrder | .Write | .Preview | .CloseTab(_) | .Lacks | .Browse(_) | .CopyNotes | .CopyTopic | .Reopen(_) | .Fix
+    let goes = m is .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Visit { .. }
+    let back = goes || m is .Fold { .. } | .Read { .. } | .Folder(_) | .CloseFolders | .ToggleSplit | .ToggleTree | .ToggleSince | .ToggleOrder | .Write | .Preview | .CloseTab(_) | .Lacks | .Browse(_) | .CopyNotes | .CopyTopic | .Reopen(_) | .Fix
     if m is .Close && s.menu.is_some() {
         s.menu = .None
         s.type_into(mut c)
@@ -30,7 +30,8 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         s.arrange()
     }
     s.suit_side()
-    if s.offer_h() != told || s.side_w() != beside { s.arrange() }
+    if s.offer_h() != told || s.side_w() != beside || s.trees_off() { s.arrange() }
+    s.follow_tree()
     s.leave_refs()
     s.fit_draft()
     s.list_changes()
@@ -144,6 +145,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .ToggleSide => s.turn_side(mut c)
         .ToggleSplit => s.set_look(codeblood.look.Look { split: !s.look.split, ..s.look.clone() })
         .ToggleOrder => s.set_look(codeblood.look.Look { smart: !s.look.smart, ..s.look.clone() })
+        .ToggleTree => s.set_look(codeblood.look.Look { tree: !s.look.tree, ..s.look.clone() })
         .SetLook(l) => s.set_look(l)
         .ToggleSince => s.turn_since()
         .Folder(path) => {
@@ -179,6 +181,14 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Scroll { view, dy } => s.roll_page(view, dy)
         .Slide { view, y, dx } => if s.view_at(view) is .Some(i) { s.slide(i, s.views[i].page.file_at(s.row_at(i, y)), dx) }
         .ToFile(path) => s.to_file(path)
+        .TreeFile { view, file } => s.tree_file(view, file)
+        .RollTree { view, dy } => s.roll_tree(view, dy)
+        .HoldTree { view, from, y } => {
+            s.tree_hold = .Some((view, from))
+            s.pull_tree(y)
+        }
+        .PullTree(y) => s.pull_tree(y)
+        .LetTree => s.tree_hold = .None
         .ToLine { path, old, line } => s.to_line_of(move path, old, line)
         .Open { path, line, col } => s.open_file(move path, line, col, mut c)
         .OpenNow { path, line, col } => s.open_now(move path, line, col, mut c)
@@ -235,6 +245,8 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .SeekHow(how) => s.seek_how(how)
         .MenuOn { x, y, on: what } => {
+            // What can be done is done in the pane in use.
+            if what is .Listed { view, .. } { s.front(view) }
             let all = s.things_to_do(what)
             if !all.is_empty() { s.menu = .Some(Menu { x, y, all, on: .Some(what) }) }
         }

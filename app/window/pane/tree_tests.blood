@@ -1,0 +1,99 @@
+namespace codeblood
+
+/// The changes of a pull request, with a file for each path.
+priv fn pulled(mut r: Rig, paths: Vec<str>) needs { pty.PtySys, std.os.Libc } {
+    let goal = Goal { root: "/r", base: .Ref { name: codeblood.repo.pull_ref(12), onto: "" } }
+    let all = ""
+    for p in paths {
+        all.push("diff --git a/$p b/$p\n--- a/$p\n+++ b/$p\n@@ -0,0 +1,30 @@\n")
+        for n in 0..30 { all.push("+line $n\n") }
+    }
+    r.s.project = "/r"
+    r.s.look.smart = false
+    r.tell(.Topic { number: 12 })
+    r.tell(.Visit { goal: goal.clone(), keep: true })
+    r.tell(.Heard(.Read(codeblood.repo.Review { root: "/r", base: goal.base.clone(), against: "main", files: codeblood.patch.parse(all), tip: "h" })))
+    // Nothing of it is on a disk.
+    r.s.jobs = []
+    r.show()
+}
+priv fn tree_part(r: Rig) -> ui.Id { ui.key("window").child("stage").child("tree").index(r.front().id).child("in") }
+priv fn Rig.press_row(mut r: Rig, k: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let at = r.w.rect_of(tree_part(r).child("row").index(k).index(0))
+    assert at.is_some()
+    r.press(at ?? ui.Rect.zero())
+}
+
+test "the files of a pull request are a tree beside its changes, and the list from GitHub stays" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("/tmp/none")
+        pulled(mut r, ["src/z.ts", "src/deep/a.ts", "b.ts"])
+        let (x, w, side) = (r.front().x, r.front().w, r.s.left_w())
+        assert r.s.side is .Hub && r.front().tree > 0.0
+        assert x == side + r.front().tree && x + w == 1280.0
+        // Folders first, whatever order the page has: src, src/deep, a.ts, z.ts, b.ts.
+        assert r.s.tree_rows(r.front()).len() == 5
+        r.press_row(4)
+        assert r.s.file_at_top(r.s.here() ?? 9) == 2
+        r.press_row(2)
+        assert r.s.file_at_top(r.s.here() ?? 9) == 1 && r.s.side is .Hub
+        // A folder closes, and opens again.
+        r.press_row(1)
+        assert r.s.tree_rows(r.front()).len() == 4
+        r.press_row(1)
+        assert r.s.tree_rows(r.front()).len() == 5
+        // What can be done with a file.
+        r.tell(.MenuOn { x: 400.0, y: 200.0, on: .Listed { view: r.front().id, file: 2 } })
+        assert in_menu(r.s).contains("Mark as read")
+        r.tell(.Close)
+        // The code is still pressed where it is drawn.
+        r.show()
+        r.turn(.Down { x: x + 120.0, y: r.front().y + r.s.row() * 4.5 })
+        r.turn(.Up { x: x + 120.0, y: r.front().y + r.s.row() * 4.5 })
+        assert r.s.picked.is_some()
+    }
+}
+
+test "the tree of a pull request gives its room back when it is hidden, listed in the panel or too wide" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("/tmp/none")
+        pulled(mut r, ["src/a.ts", "b.ts"])
+        let x = r.front().x
+        let all = r.front().w + r.front().tree
+        r.press(r.w.rect_of(ui.key("window").child("stage").index(r.front().id).child("bar").child("tree")) ?? ui.Rect.zero())
+        assert !r.s.look.tree && r.front().tree == 0.0 && r.front().w == all && r.front().x == r.s.left_w()
+        r.tell(.ToggleTree)
+        assert r.front().x == x
+        r.tell(.Side(.Changes))
+        assert r.front().tree == 0.0 && r.front().w == all
+        r.tell(.Side(.Hub))
+        assert r.front().x == x
+        r.tell(.Resized { w: 640.0, h: 520.0, focused: true })
+        assert r.front().tree == 0.0
+        // Without the panel there is room for it.
+        r.tell(.ToggleSide)
+        assert r.front().tree > 0.0
+        // Its files, and not what is said about it, are beside it.
+        r.tell(.Topic { number: 12 })
+        assert r.front().tree == 0.0
+    }
+}
+
+test "the tree follows the file that is read, and is rolled by itself" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("/tmp/none")
+        pulled(mut r, ["src/f${n + 10}.ts" for n in 0..60])
+        assert r.front().tree_top == 0.0
+        r.tell(.TreeFile { view: r.front().id, file: 55 })
+        let down = r.front().tree_top
+        assert down > 0.0
+        r.show()
+        let strip = r.w.rect_of(tree_part(r).child("thumb").child("strip")) ?? ui.Rect.zero()
+        let top = r.front().top
+        r.turn(.Down { x: strip.x + 4.0, y: strip.y + 2.0 })
+        r.turn(.Up { x: strip.x + 4.0, y: strip.y + 2.0 })
+        assert r.front().tree_top < down && r.front().top == top && r.s.tree_hold.is_none()
+        r.turn(.Wheel { x: strip.x - 60.0, y: strip.y + 100.0, dx: 0.0, dy: 90.0 })
+        assert r.front().tree_top > 0.0 && r.front().top == top
+    }
+}
