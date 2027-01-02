@@ -96,7 +96,8 @@ pub const SIDE_MOST: u64 = 640
 
 /// A colour that is fainter than this isn't seen as one.
 pub const PART_LEAST: u64 = 20
-/// In the middle of what it can be.
+/// Words can be hardly seen and still be found where they always stand.
+pub const BLAME_LEAST: u64 = 10
 pub const BLAME_PART: u64 = 60
 
 pub const SIZE_LEAST: u64 = 9
@@ -111,7 +112,7 @@ pub fn from_text(s: str) -> Look {
     l.code_size = std.num.clamp(l.code_size, SIZE_LEAST, SIZE_MOST)
     l.inline_part = std.num.clamp(l.inline_part, PART_LEAST, 100)
     l.marks_part = std.num.clamp(l.marks_part, PART_LEAST, 100)
-    l.blame_part = std.num.clamp(l.blame_part, PART_LEAST, 100)
+    l.blame_part = std.num.clamp(l.blame_part, BLAME_LEAST, 100)
     l.side = std.num.clamp(l.side, SIDE_LEAST, SIDE_MOST)
     l.whole_rail()
 }

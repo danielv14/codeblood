@@ -70,7 +70,7 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
                 show_error(mut v, s, 0, "sum(lines)", 0, 3, "Cannot find name 'sum'", .Wrong)
                 show_error(mut v, s, 1, "let n = 0", 4, 1, "'n' is never used", .Careful)
             }
-            draw_strength(mut v, s, "errors strength", "Color strength", ERRORS_ABOUT, long, l.inline_part, { n => .Strength(codeblood.look.Look { inline_part: n, ..l.clone() }) })
+            draw_strength(mut v, s, "errors strength", "Color strength", ERRORS_ABOUT, long, l.inline_part, codeblood.look.PART_LEAST, { n => .Strength(codeblood.look.Look { inline_part: n, ..l.clone() }) })
         }
         group(mut v, s, "git", "Git", "") { v =>
             draw_switch(mut v, look, s, marks_switch(s))
@@ -79,11 +79,11 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
                 show_change(mut v, s, 1, "const other = 3", .Changed)
                 show_change(mut v, s, 2, "const less = 2", .Gone)
             }
-            draw_strength(mut v, s, "marks strength", "Color strength", MARKS_ABOUT, long, l.marks_part, { n => .Strength(codeblood.look.Look { marks_part: n, ..l.clone() }) })
+            draw_strength(mut v, s, "marks strength", "Color strength", MARKS_ABOUT, long, l.marks_part, codeblood.look.PART_LEAST, { n => .Strength(codeblood.look.Look { marks_part: n, ..l.clone() }) })
             gap(mut v, "air", s.z(6.0))
             parted(mut v, s, "line")
             draw_switch(mut v, look, s, blame_switch(s), .Some(.Author), under)
-            draw_strength(mut v, s, "blame strength", "Color strength", BLAME_ABOUT, long, l.blame_part, { n => .Strength(codeblood.look.Look { blame_part: n, ..l.clone() }) })
+            draw_strength(mut v, s, "blame strength", "Color strength", BLAME_ABOUT, long, l.blame_part, codeblood.look.BLAME_LEAST, { n => .Strength(codeblood.look.Look { blame_part: n, ..l.clone() }) })
         }
         // Two that help while one writes, and two about when it is saved.
         let all = type_switches(s)
@@ -103,25 +103,25 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
 }
 
 /// What is to be faint or strong, with something to pull. `long`: how long that is under the words, or 0 for beside them. `set`: what a part of a hundred does.
-priv fn draw_strength(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, long: f32, part: u64, set: (u64) -> Msg) {
+priv fn draw_strength(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, long: f32, part: u64, least: u64, set: (u64) -> Msg) {
     v.row(key, ui.Box { gap: s.z(12.0), align: .Center, pad: insets(s.z(8.0), s.z(5.0)) }) { v =>
         // As wide as the box of a switch, so that the words stand under each other.
         v.spacer("in", px(s.z(18.0)), px(1.0))
         v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
             line(mut v, "t", name, .Fill, type_of(s, 13.0, MEDIUM, TEXT))
             v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM)))
-            if long > 0.0 { v.row("pull", ui.Box { h: px(s.z(26.0)), gap: s.z(12.0), align: .Center }) { v => slide_row(mut v, s, name, long, part, set) } }
+            if long > 0.0 { v.row("pull", ui.Box { h: px(s.z(26.0)), gap: s.z(12.0), align: .Center }) { v => slide_row(mut v, s, name, long, part, least, set) } }
         }
-        if long <= 0.0 { slide_row(mut v, s, name, s.z(SLIDE_W), part, set) }
+        if long <= 0.0 { slide_row(mut v, s, name, s.z(SLIDE_W), part, least, set) }
     }
 }
-priv fn slide_row(mut v: ui.View<Msg>, s: State, name: str, w: f32, part: u64, set: (u64) -> Msg) {
-    draw_slide(mut v, s, name, w, part, set)
+priv fn slide_row(mut v: ui.View<Msg>, s: State, name: str, w: f32, part: u64, least: u64, set: (u64) -> Msg) {
+    draw_slide(mut v, s, name, w, part, least, set)
     v.text_box("n", "$part%", px(s.z(PART_W)), px(s.z(19.0)), v.style(ui.Style { color: .Some(s.ink(TEXT)), font: ui.Font.aligned(13.0 * s.look.scale(), MEDIUM, .Right) }))
 }
 /// The toolkit's own has other colours and doesn't grow with the letters. What it counts with is the same.
-priv fn draw_slide(mut v: ui.View<Msg>, s: State, name: str, w: f32, part: u64, set: (u64) -> Msg) {
-    let spec = ui.kit.SliderSpec { min: codeblood.look.PART_LEAST.to_f32(), max: 100.0, step: 5.0 }
+priv fn draw_slide(mut v: ui.View<Msg>, s: State, name: str, w: f32, part: u64, least: u64, set: (u64) -> Msg) {
+    let spec = ui.kit.SliderSpec { min: least.to_f32(), max: 100.0, step: 5.0 }
     let (now, h, knob) = (part.to_f32(), s.z(24.0), s.z(14.0))
     let at = (w - knob) * ui.kit.slider_ratio(now, spec)
     v.stack("slide", ui.Box { w: px(w), h: px(h) }) { v =>
