@@ -190,7 +190,8 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "look" => .Pick(.Letter(with.clone()))
         "preview" => .Preview
         "settings" => .SettingsPage(match with { "updates" => .Updates, "editor" => .Editor, "bar" => .Bar, "fonts" => .Fonts, "theme" => .Theme, _ => .General })
-        "theme" => .SetLook(s.look.wear(match with { "latte" => .Latte, "frappe" => .Frappe, "macchiato" => .Macchiato, "mocha" => .Mocha, _ => .Own }, s.mac_dark))
+        // `theme=onedark`: by its name in the code, in small letters.
+        "theme" => .SetLook(s.look.wear(codeblood.look.THEMES[codeblood.look.THEMES.find_index({ t => std.text.ascii_lower_str(std.text.show(t)).ends_with(".$with") }) ?? 0], s.mac_dark))
         "mode" => .SetLook(s.look.turn(match with { "light" => .Light, "mac" => .Mac, _ => .Dark }, s.mac_dark))
         "mac" => .MacDark(with != "light")
         "font" => .SetLook(codeblood.look.Look { code_font: with, ..s.look.clone() })

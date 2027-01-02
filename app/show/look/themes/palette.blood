@@ -1,0 +1,88 @@
+/// A dark theme told by few colours, from which the others follow. A new one is easiest to write like this, as `nord.blood` is.
+namespace codeblood.look
+
+/// They are as they were published, except those that are too faint for small words here. These are lightened as little as the tests
+/// of the themes ask for, and what is merged is purple in all of them.
+priv struct Palette {
+    priv back: u32
+    priv side: u32
+    priv raised: u32
+    priv over: u32
+    priv mark: u32
+    priv badge: u32
+    priv squares: u32
+    priv text: u32
+    priv soft: u32
+    priv dim: u32
+    priv faint: u32
+    priv out: u32
+    priv accent: u32
+    priv on_accent: u32
+    priv caret: u32
+    priv chosen: u32
+    priv added: u32
+    priv gone: u32
+    priv amber: u32
+    priv merged: u32
+    priv pink: u32
+    priv sky: u32
+    priv clay: u32
+    priv keyword: u32
+    priv written: u32
+    priv comment: u32
+    priv constant: u32
+    priv kind: u32
+    priv function: u32
+    priv property: u32
+    priv operator: u32
+    priv punctuation: u32
+}
+
+fn Palette.hue(p: Palette, h: Hue) -> u32 {
+    match h {
+        .Back => p.back
+        .Side => p.side
+        .Raised => p.raised
+        .Over => p.over
+        .Text | .Body | .OnFound | .Note => p.text
+        .Soft => p.soft
+        .Dim => p.dim
+        .Faint => p.faint
+        .Out => p.out
+        .Accent => p.accent
+        .AccentOver => mix(p.accent, p.text, 0.35)
+        .AccentDown => mix(p.accent, p.back, 0.2)
+        .OnAccent | .OnFoundNow => p.on_accent
+        .Added => p.added
+        .Gone => p.gone
+        .GoneOver => mix(p.gone, p.text, 0.35)
+        .GoneDown => mix(p.gone, p.back, 0.2)
+        .Amber => p.amber
+        .Shifted => p.merged
+        .BandAdded => mix(p.back, p.added, 0.09)
+        .BandGone => mix(p.back, p.gone, 0.11)
+        .WordAdded => mix(p.back, p.added, 0.2)
+        .WordGone => mix(p.back, p.gone, 0.24)
+        .Current => mix(p.back, p.accent, 0.18)
+        .Incoming => mix(p.back, p.merged, 0.18)
+        .Mark => p.mark
+        .Caret => p.caret
+        .Chosen => p.chosen
+        .Found => mix(p.back, p.amber, 0.24)
+        .Badge | .Ground => p.badge
+        .Squares => p.squares
+        .Keyword => p.keyword
+        .Written => p.written
+        .Comment => p.comment
+        .Constant => p.constant
+        .Type => p.kind
+        .Function => p.function
+        .Property => p.property
+        .Operator => p.operator
+        .Punctuation => p.punctuation
+        .Pink => p.pink
+        .Sky => p.sky
+        .Clay => p.clay
+        .Grey(k) => mix(p.back, p.text, GREYS[std.num.min(k.to_u64(), 9)])
+    }
+}

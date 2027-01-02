@@ -93,7 +93,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
   Where something can be done, a bulb stands beside the line with the caret and shows the quick fixes of TypeScript, ESLint and oxlint.
 - **Side bar:** drag the icons at the left edge to the order you like, between the large ones at the top and the small ones at the bottom.
   The settings show both as lists, and put them back as they were.
-- **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha.
+- **Themes:** its own dark one, Gruvbox, Nord, One Dark, Dracula and Tokyo Night, which are dark too, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha.
   They colour everything, also the terminal.
   Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.

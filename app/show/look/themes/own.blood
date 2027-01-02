@@ -1,0 +1,63 @@
+/// The theme that is on until another one is chosen.
+namespace codeblood.look
+
+fn own() -> Made {
+    Made {
+        label: NAME, about: "The default", light: false
+        // A tenth of white is a third of the way up to it, as light is blended.
+        veil: (WHITE, 0.28)
+        ansi: [0x2a2d33, 0xf07178, 0x56c08d, 0xe3b566, 0x86b1ff, 0xb79cf5, 0x7fc8d8, 0xc9cdd4, 0x6f757f, 0xff8b92, 0x7ad6a8, 0xf2cb85, 0xa3c4ff, 0xccb6ff, 0x9fdbe8, 0xffffff]
+        hue: own_hue
+    }
+}
+
+priv fn own_hue(h: Hue) -> u32 {
+    match h {
+        .Back => 0x0e0f11
+        .Side => 0x0a0b0c
+        .Raised => 0x16181b
+        .Over => 0x1b1d21
+        .Text => 0xe4e6ea
+        .Body => 0xd3d6dc
+        .Soft => 0xc9cdd4
+        .Dim => 0xa8aeb8
+        .Faint => 0x8d939d
+        .Out => 0x666c76
+        .Accent | .Caret | .Chosen => 0x8aa4ff
+        .AccentOver => 0xa3b7ff
+        .AccentDown => 0x7590f0
+        .OnAccent => 0x0c0e14
+        .Added => 0x56c08d
+        .Gone => 0xf07178
+        .GoneOver => 0xff8f95
+        .GoneDown => 0xd95f67
+        .Amber => 0xe3b566
+        .Shifted => 0xcf8be8
+        .BandAdded => 0x11211a
+        .BandGone => 0x27161a
+        .WordAdded => 0x1d4a35
+        .WordGone => 0x5a2830
+        .Current => 0x131f38
+        .Incoming => 0x271a38
+        .Mark => 0x24272d
+        .Found => 0x574a2c
+        .OnFound => 0xffffff
+        .OnFoundNow => 0x14110a
+        .Note => 0xd6deff
+        .Badge => 0x3c4048
+        .Ground => 0x5d626b
+        .Squares => 0x6f747e
+        .Keyword => 0xb79cf5
+        .Written => 0x9ccf8f
+        .Comment => 0x868d99
+        .Constant => 0xe8a877
+        .Type | .Sky => 0x7fc8d8
+        .Function => 0x86b1ff
+        .Property => 0xc7d3ea
+        .Operator | .Punctuation => 0xa4abb6
+        .Pink => 0xd08ae0
+        .Clay => 0xe8937a
+        .Grey(k) => OWN_GREYS[std.num.min(k.to_u64(), 9)]
+    }
+}
+priv const OWN_GREYS: [u32; 10] = [0x2a2f37, 0x2d3138, 0x3c4047, 0x454a52, 0x4a515c, 0x5c626c, 0x7d838e, 0x959ba6, 0xaab0ba, 0xc4c9d2]

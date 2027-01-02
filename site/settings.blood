@@ -26,6 +26,11 @@ fn themes() -> Vec<Theme> {
         Theme { id: "macchiato", name: "Macchiato" }
         Theme { id: "frappe", name: "Frappé" }
         Theme { id: "latte", name: "Latte" }
+        Theme { id: "gruvbox", name: "Gruvbox" }
+        Theme { id: "nord", name: "Nord" }
+        Theme { id: "onedark", name: "One Dark" }
+        Theme { id: "dracula", name: "Dracula" }
+        Theme { id: "tokyonight", name: "Tokyo Night" }
     ]
 }
 

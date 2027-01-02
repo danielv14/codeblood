@@ -1,0 +1,17 @@
+/// Nord, for what it is for in VS Code: https://github.com/nordtheme/visual-studio-code (MIT, see licenses).
+namespace codeblood.look
+
+fn nord() -> Made {
+    Made {
+        label: "Nord", about: "Cool, muted blues", light: false, veil: (NORD.text, 0.6)
+        ansi: [0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0, 0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4]
+        hue: { h => NORD.hue(h) }
+    }
+}
+priv const NORD: Palette = Palette {
+    back: 0x2e3440, side: 0x292e39, raised: 0x323845, over: 0x353b49, mark: 0x3b4252, badge: 0x434c5e, squares: 0x4c566a
+    text: 0xd8dee9, soft: 0xd0d6e1, dim: 0xc3cad6, faint: 0xafb6c3, out: 0x7b8291
+    accent: 0x88c0d0, on_accent: 0x242933, caret: 0xd8dee9, chosen: 0x88c0d0
+    added: 0xa3be8c, gone: 0xeea0a7, amber: 0xebcb8b, merged: 0xc3acdf, pink: 0xb48ead, sky: 0x8fbcbb, clay: 0xd08770
+    keyword: 0x96b1cc, written: 0xa3be8c, comment: 0xa8afbe, constant: 0xc3a5bd, kind: 0x8fbcbb, function: 0x88c0d0, property: 0xd8dee9, operator: 0x96b1cc, punctuation: 0xd8dee9
+}
