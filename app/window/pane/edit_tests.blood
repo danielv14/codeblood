@@ -48,6 +48,28 @@ test "a file is written in and saved, but not over what somebody else wrote" {
     }
 }
 
+test "who takes back what couldn't be saved sees what somebody else wrote" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.type_("x")
+        sh("$top/fix", "echo theirs > src/c.ts")
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "theirs\n" && r.front().is_dirty()
+        r.cmd('z')
+        r.tell(.Beat)
+        r.settle()
+        assert !r.front().is_dirty() && !r.front().torn && r.front().list[0].lines[0].text == "theirs"
+        r.type_("y")
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts").contains("theirs") && !r.front().is_dirty()
+        t.close()?
+    }
+}
+
 test "who types on while it is saved has more than the disk, and nothing old comes back" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
