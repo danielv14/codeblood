@@ -14,6 +14,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if !(after is .Quiet) {
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
         if !(m is .MenuTake(_)) { s.menu = .None }
+        s.card = .None
     }
     let asked = s.ask.is_some()
     let (covered, holder) = (s.is_covered(), s.holder())
@@ -33,6 +34,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     s.suit_side()
     if s.offer_h() != told || s.side_w() != beside || s.trees_off() || s.views.any({ v => s.seek_more(v, v.w) != v.over && s.in_sight(v.id) }) { s.arrange() }
     s.follow_tree()
+    s.follow_history()
     s.leave_refs()
     s.fit_peek()
     s.fit_draft()
@@ -214,6 +216,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             s.hover = .None
             s.rest = .None
             s.leave_tip()
+            s.leave_card()
         }
         .Rested => s.rest_done()
         .SeekFaults => s.ask_faults()
@@ -224,6 +227,11 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .TipLate => s.late_tip()
         .TipGone => s.tip = .None
         .Tell => s.tell_here()
+        .CardDue => s.card_due()
+        .OnCard(yes) => s.hold_card(yes)
+        .WhoChanged(line) => s.show_card(line)
+        .History { path, at } => s.show_history(path, at)
+        .AllCommits => s.all_commits()
 
         .Type(step) => s.write_on(move step)
         .Suggest => s.want_ideas()

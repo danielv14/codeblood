@@ -80,7 +80,7 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
     defer { let _ = std.sync.Mutex.into_inner(move window) }
     let out: u8 = 0
     // What one looks at has two.
-    let own: Vec<Lane> = [.Front, .Front, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web]
+    let own: Vec<Lane> = [.Front, .Front, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web, .Past]
     scope {
         let disk = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Disk, lanes, home, window) } }
         let hands = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
@@ -172,6 +172,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                     sh.every("beat", std.time.millis(1000), .Beat)
                 }
                 if s.rest is .Some(x) { sh.at("rest", x.due, .Rested) }
+                if s.card is .Some(x) { if !x.shown || x.left { sh.at("card", x.due, .CardDue) } }
                 if s.faults_due is .Some(due) { sh.at("faults", due, .SeekFaults) }
                 if s.tip is .Some(x) {
                     if x.due is .Some(at) { sh.at("tip-late", at, .TipLate) }

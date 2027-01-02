@@ -59,9 +59,9 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             draw_bars(mut v, s, x, marks)
             // Over that, and each in a part that cuts off what is rolled out of it, or the code would run over the numbers.
             if k.half > 0.0 {
-                draw_side_of(mut v, s, i, "old", 0.0, k.half, first, end, k)
-                draw_side_of(mut v, s, i, "new", k.half, x.w - k.half - k.turns, first, end, k)
-            } else { draw_side_of(mut v, s, i, "one", 0.0, x.w - k.turns, first, end, k) }
+                draw_side_of(mut v, look, s, i, "old", 0.0, k.half, first, end, k)
+                draw_side_of(mut v, look, s, i, "new", k.half, x.w - k.half - k.turns, first, end, k)
+            } else { draw_side_of(mut v, look, s, i, "one", 0.0, x.w - k.turns, first, end, k) }
             v.stack("strips", ui.Box { w: px(x.w), h: px(x.h) }) { v =>
                 draw_add(mut v, s, x, k)
                 draw_slides(mut v, s, i, first, end, k)
@@ -248,7 +248,7 @@ priv fn draw_ground(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row
 /// A caret, and the ground of a word, begin a little before their letter.
 const LEAD: f32 = 4.0
 /// The code between `x0` and `x0 + w`: all there is, or one side of it.
-priv fn draw_side_of(mut v: ui.View<Msg>, s: State, i: u64, key: str, x0: f32, w: f32, first: u64, end: u64, k: Columns) {
+priv fn draw_side_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, key: str, x0: f32, w: f32, first: u64, end: u64, k: Columns) {
     let x = s.views[i]
     let from = x0 + k.code - LEAD
     // The one to the left ends a little before the line in the middle.
@@ -270,6 +270,7 @@ priv fn draw_side_of(mut v: ui.View<Msg>, s: State, i: u64, key: str, x0: f32, w
             }
             if r.on(x0 > 0.0) is .Some(l) { draw_line(mut v, s, i, r, l, x0 > 0.0, left, wide, n.to_f32() * s.row() - x.top, known, same) }
         }
+        if !x.goal.path.is_empty() { draw_past(mut v, look, s, i, from) }
         if x.text is .Some(t) {
             let at = LEAD - s.left(x, 0)
             if t.couple(t.caret) is .Some((a, z)) { for p in [a, z] { draw_bracket(mut v, s, i, p, at) } }

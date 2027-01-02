@@ -60,6 +60,7 @@ fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
         s.move_faults(i, t.lines)
         s.faults_due = .Some(s.clock + FAULTS_NS)
         if s.views[i].list.len() == 1 { s.views[i].list[0].rewrite(t.lines) }
+        s.follow_past(i)
         s.views[i].mark_changes()
         s.views[i].word = .None
     }

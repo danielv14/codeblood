@@ -1,0 +1,261 @@
+namespace codeblood
+
+priv fn Rig.told(r: Rig) -> str { if r.s.told_at(r.s.here() ?? return "") is .Some(t) { t.words.clone() } else { "" } }
+priv fn Rig.past_row(r: Rig) -> str { std.text.join([match x { .Commit(n) => r.s.commits.all[n].title.clone(), .Loose => "loose", .Label(w) => "[$w]", _ => "?" } for x in r.s.side_list()], ", ") }
+/// A project whose file has lines of two people and one that isn't committed.
+priv fn told_rig(top: str) -> Rig needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    sh(top, "git init -q -b main main && cd main && git config user.email t@t && printf 'one\\ntwo\\nthree\\n' > a.txt && echo b > b.txt && git add . && git commit -qm first && git mv a.txt c.txt && git commit -qm Move && printf 'one\\n2\\nthree\\n' > c.txt && git commit -qam 'Change two\n\nIt was a word.' --author='Ada <a@a>' && echo four >> c.txt")
+    let r = rig("$top/own")
+    r.open("$top/main", ["c.txt"])
+    r
+}
+
+test "behind the line with the caret stands who changed it, also while one writes" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        assert r.told().starts_with("You, ") && r.told().ends_with("  ·  first")
+        r.hit(.Down)
+        assert r.told() == "Ada, just now  ·  Change two"
+        // Two lines over it that are nobody's yet.
+        r.hit(.Home)
+        r.hit(.Enter)
+        assert r.told() == "Ada, just now  ·  Change two"
+        r.hit(.Up)
+        assert r.told() == "Uncommitted changes"
+        r.hit(.Down)
+        r.type_("x")
+        assert r.told() == "Uncommitted changes"
+        r.hit(.Backspace)
+        assert r.told() == "Ada, just now  ·  Change two"
+        r.hit(.Down)
+        r.hit(.Down)
+        assert r.told() == "Uncommitted changes"
+        // What the window knows gets older with it.
+        r.hit(.Up)
+        r.s.clock += 7_200_000_000_000
+        assert r.told() == "You, 2 hours ago  ·  first"
+        // A commit from elsewhere.
+        r.cmd('s')
+        r.settle()
+        sh("${t.path()}/main", "git commit -qam All")
+        for _ in 0..11 { r.tell(.Beat) }
+        r.settle()
+        r.hit(.Down)
+        assert r.told() == "You, just now  ·  All"
+        r.tell(.SetLook(codeblood.look.Look { blame: false, ..r.s.look.clone() }))
+        assert r.told().is_empty()
+        t.close()?
+    }
+}
+
+test "the pointer brings the card, gets to its buttons, and leaves it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        r.hit(.Down)
+        r.settle()
+        let v = r.front()
+        let b = r.s.told_at(r.s.here() ?? 0) ?? Behind { line: 0, row: 0, x: 0.0, w: 0.0, words: "" }
+        let (x, y) = (v.x + b.x + 20.0, v.y + (b.row.to_f32() + 0.5) * r.s.row() - v.top)
+        r.turn(.Move { x, y })
+        assert r.s.card.is_some()
+        // Past the words nothing comes, and before it is due it goes at once.
+        r.turn(.Move { x: x + b.w + 40.0, y })
+        assert r.s.card.is_none()
+        r.turn(.Move { x, y })
+        r.tell(.CardDue)
+        r.show()
+        let see = r.w.rect_of(ui.key("window").child("card").child("panel").child("in").child("do").child("see"))
+        assert see.is_some()
+        let at = see ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        // On the way there it may leave both for a moment.
+        r.turn(.Move { x: at.x + 10.0, y: at.y + 10.0 })
+        r.tell(.CardDue)
+        assert if r.s.card is .Some(c) { c.shown && !c.left } else { false }
+        r.turn(.Move { x, y: y + r.s.row() * 14.0 })
+        assert if r.s.card is .Some(c) { c.left } else { false }
+        r.tell(.CardDue)
+        assert r.s.card.is_none()
+        // A press on the words only puts the caret there.
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+        assert r.front().goal.path == "c.txt" && r.told() == "Ada, just now  ·  Change two"
+        r.turn(.Move { x: x + 2.0, y })
+        r.tell(.CardDue)
+        r.show()
+        r.press(at)
+        let g = r.front().goal
+        assert r.s.card.is_none() && g.base is .Commit(_) && g.path.is_empty()
+        t.close()?
+    }
+}
+
+test "the history of a file goes with the file in front, and back to all commits" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        r.tell(.History { path: "c.txt", at: "" })
+        r.settle()
+        assert r.past_row() == "loose, Change two, Move, first" && r.s.side_name() == "File history"
+        // Its first commit had another name for it, and that is where one comes.
+        r.click(3)
+        assert r.front().goal.base is .Commit(_) && r.past_row() == "loose, Change two, Move, first"
+        assert if r.front().goal.spot is .Some(a) { a.path == "a.txt" } else { false }
+        let hues = r.s.writers()
+        r.tell(.Sift("WORD"))
+        r.settle()
+        assert r.past_row() == "Change two" && r.s.writers() == hues
+        // An older version of the same file, by its old name.
+        r.tell(.Open { path: "a.txt", line: 0, col: 0 })
+        r.settle()
+        assert r.past_row() == "Change two"
+        r.tell(.Visit { goal: Goal { root: r.s.root(), path: "b.txt" }, keep: false })
+        r.settle()
+        assert r.past_row() == "first" && r.s.sift.is_empty()
+        r.tell(.AllCommits)
+        r.settle()
+        assert r.past_row().ends_with("Change two, Move, first") && r.s.side_name() == "Commits"
+        // A file that is in no commit.
+        sh(r.s.root(), "echo n > n.txt")
+        r.tell(.History { path: "n.txt", at: "" })
+        r.settle()
+        assert r.past_row() == "loose"
+        // The sign at the left is for all of them.
+        r.cmd('5')
+        r.settle()
+        assert r.s.history().is_none() && r.past_row().ends_with("first")
+        t.close()?
+    }
+}
+
+test "what is known of a line is about the line that was asked for, and only where somebody knows" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        // In an older version nothing is written, so there is no caret.
+        let all = codeblood.repo.commits(r.s.root())
+        let id = all[0].id.clone()
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Commit(id), path: "c.txt" }, keep: false })
+        r.settle()
+        // The pointer of the tests has only one button.
+        r.s.open_menu(r.s.here() ?? 0, r.s.columns(r.front()).code + 2.0, r.s.row() * 1.5)
+        let m = r.s.menu.clone() ?? Menu { x: 0.0, y: 0.0, all: [] }
+        let found = [x.msg.clone() for x in m.all if x.label == "Who changed this line"]
+        assert found.len() == 1 && (if found[0] is .WhoChanged(n) { n == 2 } else { false })
+        r.tell(found[0].clone())
+        assert if r.s.card is .Some(c) { c.line == 2 && c.stays } else { false }
+        // A file that Git has never seen is new in every line, and one that it leaves alone is nobody's business.
+        sh(r.s.root(), "echo n > n.txt && echo i.txt > .gitignore && echo i > i.txt")
+        r.tell(.Visit { goal: Goal { root: r.s.root(), path: "n.txt" }, keep: false })
+        r.settle()
+        assert r.told() == "Uncommitted changes"
+        r.tell(.Visit { goal: Goal { root: r.s.root(), path: "i.txt" }, keep: false })
+        r.settle()
+        assert r.told().is_empty()
+        t.close()?
+    }
+}
+
+test "one tab shows the commits of a file, one after the other, and one that is compared with the copy on the disk" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        r.tell(.History { path: "c.txt", at: "" })
+        r.settle()
+        let n = r.s.views.len()
+        r.click(1)
+        r.click(2)
+        r.click(3)
+        assert r.s.views.len() == n + 1
+        let found = [x.msg.clone() for x in r.s.things_to_do(.Commit(2)) if x.label == "Compare with your copy"]
+        assert found.len() == 1
+        r.tell(found[0].clone())
+        r.settle()
+        let v = r.front()
+        assert r.s.views.len() == n + 1 && v.list.len() == 1 && v.list[0].path == "c.txt" && v.list[0].status == .Renamed("a.txt")
+        assert [l.text.clone() for l in v.list[0].lines if l.kind is .Added] == ["2", "four"]
+        assert !v.goal.is_here() && r.s.title(v) == "c.txt since \u{201c}first\u{201d}"
+        // It follows the disk, and the file that is opened from it is the one that can be written in.
+        sh(r.s.root(), "echo five >> c.txt")
+        for _ in 0..11 { r.tell(.Beat) }
+        r.settle()
+        assert [l.text.clone() for l in r.front().list[0].lines if l.kind is .Added] == ["2", "four", "five"]
+        r.tell(.OpenFrom { view: v.id, file: 0 })
+        r.settle()
+        assert r.front().goal.path == "c.txt" && r.front().goal.base is .Branch
+        // Two versions, of which the older is the first, whichever is in front.
+        r.tell(.Visit { goal: r.s.goal_of_commit(2), keep: false })
+        let two = r.s.goal_between(0) ?? Goal { root: "" }
+        r.tell(.Visit { goal: two.clone(), keep: false })
+        r.settle()
+        let w = r.front()
+        assert w.goal.base == two.base && w.list.len() == 1 && [l.text.clone() for l in w.list[0].lines if l.kind is .Added] == ["2"]
+        assert r.s.goal_between(2).is_none() && r.s.goal_between(0).is_none() && r.s.goal_between(1).is_some()
+        // Its name stays when the list has others in it.
+        let name = r.s.title(w)
+        r.tell(.Sift("nobody"))
+        r.settle()
+        assert name.contains("first") && r.s.title(r.front()) == name
+        r.tell(.Sift(""))
+        r.settle()
+        // One is compared with what is in front also when that isn't among those that were found.
+        r.tell(.Visit { goal: r.s.goal_of_commit(2), keep: false })
+        r.settle()
+        let (old, top) = (r.s.commits.all[2].id.clone(), r.s.commits.all[0].clone())
+        r.tell(.Sift(top.title))
+        r.settle()
+        assert r.s.commits.all.len() == 1 && r.s.goal_between(0) == .Some(two.clone()) && r.s.since_met(old).is_some()
+        r.tell(.Sift(""))
+        r.settle()
+        r.tell(.Visit { goal: two.clone(), keep: false })
+        r.settle()
+        r.tell(.OpenFrom { view: r.front().id, file: 0 })
+        r.settle()
+        assert !r.front().goal.path.is_empty() && !(r.front().goal.base is .Since { .. })
+        // One that is kept stays.
+        r.tell(.Visit { goal: r.s.goal_of_commit(0), keep: true })
+        r.tell(.Visit { goal: r.s.goal_of_commit(1), keep: false })
+        assert r.s.views.len() == n + 2
+        t.close()?
+    }
+}
+
+test "the code can be rolled to the words behind a long line" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        sh(r.s.root(), "printf '%0300d\\n' 7 > long.txt && git add long.txt && git commit -qm Long")
+        r.tell(.Open { path: "long.txt", line: 0, col: 0 })
+        r.settle()
+        assert r.told().is_empty()
+        // Until then a sign at the edge brings the card.
+        let (v, b) = (r.front(), r.s.told_at(r.s.here() ?? 0) ?? Behind { line: 0, row: 0, x: 0.0, w: 0.0, words: "" })
+        r.turn(.Move { x: v.x + b.x + 10.0, y: v.y + r.s.row() * 0.5 })
+        r.tell(.CardDue)
+        assert if r.s.card is .Some(c) { c.shown && c.line == 1 } else { false }
+        r.s.slide(r.s.here() ?? 0, 0, 100_000.0)
+        assert r.told() == "You, just now  ·  Long"
+        // The code stays where it is when the caret goes to another line, or a press would choose what comes under the pointer.
+        let left = r.s.left(r.front(), 0)
+        r.hit(.Down)
+        r.s.picked = .None
+        assert left > r.s.left_plain(r.front(), 0) && r.s.left_most(r.front(), 0) >= r.s.left(r.front(), 0)
+        r.s.slide(r.s.here() ?? 0, 0, -100_000.0)
+        assert r.s.left(r.front(), 0) == 0.0
+        t.close()?
+    }
+}
+
+test "the breaks that only keep lines short go, and lists stay" {
+    let long = "This line is as long as those of an agent mostly are, and"
+    assert prose("Title\n\n$long\ngoes on.\nNew here.\n- $long\n  goes on\n- two\n    code\nSigned-off-by: Ada") == ["Title", "", "$long goes on.", "New here.", "- $long goes on", "- two", "    code", "Signed-off-by: Ada"]
+}
+
+test "a long name and a long title are told by their beginnings" {
+    assert [short_name(n) for n in ["Ada", "Alexandra Montgomery-Williams", "averyveryverylongnickname"]] == ["Ada", "Alexandra M.", "averyveryverylongnickname"]
+}
+
+test "how long ago it was is told as Git does" {
+    assert [long_ago(n) for n in [5u64, 60, 7_300, 86_400, 86_400 * 15, 86_400 * 70, 86_400 * 800]] == ["just now", "just now", "2 hours ago", "24 hours ago", "2 weeks ago", "2 months ago", "2 years ago"]
+}

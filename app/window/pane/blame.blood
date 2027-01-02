@@ -1,0 +1,201 @@
+/// Who changed the line that one is at: the words behind it, and the card that tells more when the pointer rests on them.
+namespace codeblood
+
+/// What is known of a file, and what was written in it since. `now`: the time when it was read, in seconds since 1970, and `clock` the same
+/// on the clock of the window.
+pub struct Past { pub blame: codeblood.repo.Blame, pub marks: Vec<codeblood.patch.Mark> = [], pub now: u64, pub clock: u64 }
+/// Who a line is from, and where it stood there. `New`: it is in no commit yet.
+pub enum Hand { New, By { author: codeblood.repo.Author, path: str, line: u64 } }
+
+/// The card about the line `line` of a view, whose words begin at `x`, and whose row at `y`, in the window. `due`: when it comes, and when it
+/// goes again once the pointer `left`. `stays`: one that was asked for waits until something else is done.
+@derive(Copy)
+pub struct WhoCard { pub view: u64, pub line: u64, pub x: f32, pub y: f32, pub due: u64, pub shown: bool = false, pub left: bool = false, pub stays: bool = false }
+/// The time to get from the words to the card, and back.
+const LEFT_NS: u64 = 300_000_000
+
+fn State.tells_past(s: State, v: View) -> bool { s.look.blame && v.goal.what() is .File && v.list.len() == 1 && !v.gone && !v.list[0].large }
+/// Asks who changed the lines of a file. Git is asked for the whole of it only when there is a new commit.
+fn State.ask_past(mut s: State, i: u64) {
+    if !s.tells_past(s.views[i]) { return }
+    let g = s.views[i].goal.clone()
+    s.jobs.push(.Blame { root: g.root.clone(), at: if g.is_here() { "" } else { g.at() }, path: g.path.clone(), known: if s.views[i].past is .Some(p) { p.blame.mark.clone() } else { "" } })
+}
+/// `blame`: none when it is as it was.
+fn State.take_past(mut s: State, root: str, at: str, path: str, now: u64, blame: Option<codeblood.repo.Blame>) {
+    for i in 0..s.views.len() {
+        let g = s.views[i].goal
+        if g.root != root || g.path != path || (if g.is_here() { "" } else { g.at() }) != at { continue }
+        if blame is .Some(b) {
+            s.views[i].past = if b.mark.is_empty() { .None } else { .Some(Past { blame: b.clone(), now, clock: s.clock }) }
+            s.follow_past(i)
+        } else if std.mem.replace(mut s.views[i].past, .None) is .Some(p) { s.views[i].past = .Some(Past { now, clock: s.clock, ..p }) }
+    }
+}
+/// What was written moved the lines. It is asked at every letter.
+fn State.follow_past(mut s: State, i: u64) {
+    if s.views[i].list.len() != 1 { return }
+    let marks = if s.views[i].past is .Some(p) { s.views[i].list[0].marks(p.blame.rows) } else { return }
+    if std.mem.replace(mut s.views[i].past, .None) is .Some(p) { s.views[i].past = .Some(Past { marks, ..p }) }
+}
+/// The line that one is at in a file: the one with the caret, or where nothing can be written the one that was pressed. 0 when there is none.
+fn State.past_line(s: State, v: View) -> u64 {
+    if v.text is .Some(t) { return t.caret.line + 1 }
+    if s.picked is .Some(p) { if p.view == v.id && p.file == 0 { return p.to.line + 1 } }
+    0
+}
+pub fn State.hand_of(s: State, v: View, line: u64) -> Option<Hand> {
+    if !s.tells_past(v) || line == 0 || line > v.list[0].lines.len() { return .None }
+    // Not with `??`, which would copy what is known of all lines.
+    let .Some(p) = v.past else { return .None }
+    if p.blame.lost { return .None }
+    let n = codeblood.patch.line_before(p.marks, line) ?? return .Some(.New)
+    if n == 0 || n > p.blame.from.len() { return .Some(.New) }
+    let o = p.blame.from[n - 1]
+    .Some(.By { author: p.blame.all[o.by].clone(), path: o.path.clone(), line: o.line })
+}
+/// The same as "3 weeks ago", as far as the window knows what time it is.
+pub fn State.since_then(s: State, v: View, at: u64) -> str {
+    let .Some(p) = v.past else { return "" }
+    let now = p.now + (s.clock - std.num.min(p.clock, s.clock)) / 1_000_000_000
+    long_ago(now - std.num.min(at, now))
+}
+/// So many seconds in words, as Git says and rounds them.
+pub fn long_ago(n: u64) -> str {
+    let minutes = (n + 30) / 60
+    let hours = (minutes + 30) / 60
+    let days = (hours + 12) / 24
+    let (k, one): (u64, str) = if n < 90 { (0, "") } else if minutes < 90 { (minutes, "minute") } else if hours < 36 { (hours, "hour") } else if days < 14 { (days, "day") } else if days < 70 { ((days + 3) / 7, "week") } else if days < 365 { ((days + 15) / 30, "month") } else { (days / 365, "year") }
+    if k == 0 { "just now" } else { "${count(k, one)} ago" }
+}
+
+/// The words behind a line: its row, where they begin and how wide they are, from the corner of the pane. Without `words` it is a
+/// sign at the edge, where the line leaves no room for them.
+pub struct Behind { pub line: u64, pub row: u64, pub x: f32, pub w: f32, pub words: str }
+/// So much room has to be there, or a few letters of a name would say nothing.
+const TOLD_LEAST: f32 = 90.0
+/// So many columns are free before them.
+const TOLD_GAP: u64 = 5
+pub fn State.told_at(s: State, i: u64) -> Option<Behind> {
+    let v = s.views[i]
+    let line = s.past_line(v)
+    let words = s.words_behind(v, line) ?? return .None
+    let (row, _) = s.caret_spot(i, codeblood.edit.Place { line: line - 1, at: 0 }) ?? return .None
+    let k = s.columns(v)
+    let x = k.code + s.start_behind(v, line, k.cols) - s.left(v, 0)
+    let room = v.w - k.turns - RULER - 6.0 - x
+    if x < k.code || room < s.z(TOLD_LEAST) {
+        // To the edge, or a letter would stick out behind it.
+        let w = s.z(24.0) + RULER
+        return .Some(Behind { line, row, x: v.w - k.turns - w, w, words: "" })
+    }
+    .Some(Behind { line, row, x, w: std.f32.min(s.long(words, 12.0) + 4.0, room), words })
+}
+priv fn State.words_behind(s: State, v: View, line: u64) -> Option<str> {
+    .Some(match s.hand_of(v, line) ?? return .None {
+        .New => "Uncommitted changes"
+        .By { author, .. } => "${if author.yours { "You" } else { short_name(author.who) }}, ${s.since_then(v, author.at)}  ·  ${author.title()}"
+    })
+}
+/// From where the line begins. What is wrong in it stands there first, as `draw_fault` has it.
+priv fn State.start_behind(s: State, v: View, line: u64, room: u64) -> f32 {
+    let cols = v.list[0].lines[line - 1].cols
+    let x = (cols + TOLD_GAP).to_f32() * s.cell
+    if !s.look.inline { return x }
+    let known = s.problems(v.goal, v.goal.path)
+    let words = words_of(known[told_at(known, line) ?? return x])
+    if v.text.is_some() || codeblood.page.stand_behind(cols, codeblood.patch.width(words), room) { x + s.long(words, 12.0) + s.cell * 2.0 } else { x }
+}
+/// Of a very long name the first part, and the letters that the others begin with: what the commit is called says more.
+pub fn short_name(who: str) -> str {
+    let p = [x.clone() for x in who.split(" ") if !x.is_empty()]
+    if who.len() <= 22 || p.len() < 2 { return who.clone() }
+    let out = p[0].clone()
+    for x in p.slice(1, p.len()) { for c in x.chars() {
+        out.push(" ")
+        out.push_char(c)
+        out.push(".")
+        break
+    } }
+    out
+}
+/// Where the words end, so that the code can be rolled to them: 0 when there are none. Of very long ones only the beginning is brought in.
+pub fn State.end_behind(s: State, v: View, k: Columns) -> f32 {
+    let line = s.past_line(v)
+    let words = s.words_behind(v, line) ?? return 0.0
+    s.start_behind(v, line, k.cols) + std.f32.min(s.long(words, 12.0), std.f32.max(k.room - AIR * s.cell, 0.0))
+}
+/// The pointer is at `x` and `y` in a pane. Whether it is on those words.
+fn State.over_told(mut s: State, i: u64, x: f32, y: f32) -> bool {
+    let (id, top) = (s.views[i].id, s.views[i].top)
+    let t = s.told_at(i) ?? {
+        s.leave_card()
+        return false
+    }
+    let down = t.row.to_f32() * s.row() - top
+    if x < t.x || x > t.x + t.w || y < down || y >= down + s.row() || s.menu.is_some() {
+        s.leave_card()
+        return false
+    }
+    s.untip()
+    if s.card is .Some(c) { if c.view == id && c.line == t.line {
+        if c.left { s.card = .Some(WhoCard { left: false, ..c }) }
+        return true
+    } }
+    s.card = .Some(WhoCard { view: id, line: t.line, x: s.views[i].x + t.x, y: s.views[i].y + down, due: s.clock + REST_NS })
+    true
+}
+/// The pointer went away from it. It may be on its way to what stands there.
+fn State.leave_card(mut s: State) {
+    let c = s.card ?? return
+    if c.stays || c.left { return }
+    s.card = if c.shown { .Some(WhoCard { left: true, due: s.clock + LEFT_NS, ..c }) } else { .None }
+}
+fn State.hold_card(mut s: State, on: bool) {
+    if !on {
+        s.leave_card()
+        return
+    }
+    // One that has been gone to goes as any other.
+    if s.card is .Some(c) { s.card = .Some(WhoCard { left: false, stays: false, ..c }) }
+}
+fn State.card_due(mut s: State) {
+    let c = s.card ?? return
+    if !c.shown { s.card = .Some(WhoCard { shown: true, ..c }) } else if c.left { s.card = .None }
+}
+/// The card for the line `at`, or with 0 the one that one is at, from a menu. There it stands also where the words have no room.
+fn State.show_card(mut s: State, at: u64) {
+    let i = s.here() ?? return
+    let line = if at == 0 { s.past_line(s.views[i]) } else { at }
+    if s.hand_of(s.views[i], line).is_none() {
+        s.say(if s.look.blame { "Git doesn't know who changed this line" } else { "Who changed a line is turned off in the settings" })
+        return
+    }
+    let (row, _) = s.caret_spot(i, codeblood.edit.Place { line: line - 1, at: 0 }) ?? return
+    s.see_row(i, row)
+    let v = s.views[i]
+    let x = if s.told_at(i) is .Some(t) { if t.line == line { t.x } else { s.columns(v).code } } else { s.columns(v).code }
+    s.card = .Some(WhoCard { view: v.id, line, x: v.x + x, y: v.y + row.to_f32() * s.row() - v.top, due: 0, shown: true, stays: true })
+}
+/// To the changes that a line came with, at that line.
+pub fn State.goal_of_hand(s: State, v: View, line: u64, h: Hand) -> Goal {
+    match h {
+        .New => Goal { root: v.goal.root.clone(), base: .Uncommitted, spot: .Some(codeblood.page.Anchor { path: v.goal.path.clone(), old: false, line, into: 0 }) }
+        .By { author, path, line: n } => Goal { root: v.goal.root.clone(), base: .Commit(author.id.clone()), spot: .Some(codeblood.page.Anchor { path: path.clone(), old: false, line: n, into: 0 }) }
+    }
+}
+
+/// What was written about a commit, without the breaks that only keep its lines short. Lists and what is set in stay as they are.
+pub fn prose(words: str) -> Vec<str> {
+    let out: Vec<str> = []
+    // How long the last line was before others came behind it.
+    let last = 0u64
+    for l in words.trim().split("\n") {
+        let t = l.trim()
+        let first = t.split(" ")[0].clone()
+        let fresh = t.is_empty() || l.starts_with("    ") || l.starts_with("\t") || first.ends_with(":") || first.ends_with(".") && first.len() < 4 || ["-", "*", "+", ">", "|", "•"].any({ x => x == first }) || first.starts_with("#") || first.starts_with("```")
+        if !fresh && last >= 50 { out[out.len() - 1] = "${out[out.len() - 1]} $t" } else { out.push(std.text.trim_end(l)) }
+        last = if l.starts_with("    ") || l.starts_with("\t") || t.starts_with("|") { 0 } else { l.len() }
+    }
+    out
+}

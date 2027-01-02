@@ -1,0 +1,12 @@
+/// Where a line stood before a file was written in.
+namespace codeblood.patch
+
+/// The number that a line had in the old text. None when it is new or another one.
+pub fn line_before(all: Vec<Mark>, line: u64) -> Option<u64> {
+    let out = line
+    for m in all { if line >= m.from {
+        if line < m.to { return .None }
+        out = out + m.gone - (m.to - m.from)
+    } }
+    .Some(out)
+}

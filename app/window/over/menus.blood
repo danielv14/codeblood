@@ -40,6 +40,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             if !gone { out.push(open_item(path)) }
             if !x.goal.is_part() { out.push(if s.memory.reading(s.place(x.goal), x.list[f]) is .Read { Item { label: "Mark as unread", sign: .Some(.Box), msg: .Read { view: x.id, file: f } } } else { Item { label: "Mark as read", sign: .Some(.Boxed), msg: .Read { view: x.id, file: f } } }) }
             if s.works_here() { out.append_move(turned(path, s.turns_of(path))) }
+            out.push(history_of(path, past_at(x.goal)))
             out.append_move(s.about_path(path, gone || !x.goal.is_here()))
             out
         }
@@ -52,12 +53,14 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .Part { path: path.clone(), staged } }]
             if !gone { out.push(open_item(path)) }
             out.append_move(turned(path, s.turns_in(path, staged)))
+            out.push(history_of(path))
             out.append_move(s.about_path(path, gone))
             out
         }
         .File(path) => {
             let out: Vec<Item> = [open_item(path)]
             if s.review_here() is .Some(i) { if s.views[i].list.any({ f => f.path == path }) { out.push(Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }) } }
+            out.push(history_of(path))
             out.push(graph_from(path))
             out.append_move(new_in(codeblood.patch.dir_of(path)))
             out.append_move(other_for(path))
@@ -92,11 +95,14 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
         .Commit(k) => {
             if k >= s.commits.all.len() { return [] }
             let c = s.commits.all[k]
-            let goal = Goal { root: s.root(), base: .Commit(c.id.clone()) }
+            let goal = s.goal_of_commit(k)
             let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .Visit { goal: goal.clone(), keep: false } }]
-            if !s.look.keep_commits { out.push(Item { label: "Open in a tab that stays", right: "Double-click", sign: .Some(.Window), msg: .Visit { goal, keep: true } }) }
+            if !c.path.is_empty() { out.push(Item { label: "Open the file as it was then", sign: .Some(.File), msg: .Visit { goal: goal.file(c.path.clone(), 0, 0), keep: false } }) }
+            if s.goal_since(k) is .Some(to) { out.push(Item { label: "Compare with your copy", sign: .Some(.Against), msg: .Visit { goal: to, keep: false } }) }
+            if s.goal_between(k) is .Some(to) { out.push(Item { label: s.between_told(), sign: .Some(.Against), msg: .Visit { goal: to, keep: false } }) }
+            if !s.look.keep_commits || s.history().is_some() { out.push(Item { label: "Open in a tab that stays", right: "Double-click", sign: .Some(.Window), msg: .Visit { goal, keep: true } }) }
             out.push(Item { label: "Copy commit number", sign: .Some(.Copy), msg: .CopyText(c.id.clone()) })
-            out.push(Item { label: "Copy message", sign: .Some(.Copy), msg: .CopyText(c.title.clone()) })
+            out.push(Item { label: "Copy title", sign: .Some(.Copy), msg: .CopyText(c.title.clone()) })
             out
         }
     }
@@ -131,6 +137,7 @@ fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
 }
 /// `at`: as `Start.code` has it.
 priv fn graph_from(at: str) -> Item { Item { label: "Show in the graph", sign: .Some(.Graph), msg: .ChartStart { base: .Branch, at: at.clone() } } }
+fn history_of(path: str, at: str = "") -> Item { Item { label: "File history", part: .File, sign: .Some(.Clock), msg: .History { path: path.clone(), at: at.clone() } } }
 priv fn new_in(dir: str) -> Vec<Item> { [Item { label: "New file", part: .New, sign: .Some(.FilePlus), msg: .NewFile { dir: dir.clone(), folder: false } }, Item { label: "New folder", part: .New, sign: .Some(.FolderPlus), msg: .NewFile { dir: dir.clone(), folder: true } }] }
 priv fn other_for(path: str) -> Vec<Item> { [Item { label: "Rename", part: .Change, sign: .Some(.Pen), msg: .Rename(path.clone()) }, Item { label: "Move to Trash", part: .Change, sign: .Some(.Bin), msg: .Trash(path.clone()) }] }
 /// Stage it or not, and take it back.
@@ -155,7 +162,10 @@ priv fn State.on_tab(s: State, id: u64) -> Vec<Item> {
     if at is .Some(i) {
         let g = s.views[i].goal
         if !s.stays(s.views[i]) { out.push(Item { label: "Keep this tab", right: "Double-click", sign: .Some(.Check), msg: .Pin(id) }) }
-        if g.file_path() is .Some(path) { out.append_move(s.about_path(path, !g.is_here())) }
+        if g.file_path() is .Some(path) {
+            if !s.views[i].gone { out.push(history_of(path, past_at(g))) }
+            out.append_move(s.about_path(path, !g.is_here()))
+        }
     }
     out.push(Item { label: "Close", sign: .Some(.Close), msg: .CloseTab(id) })
     if p.tabs.len() > 1 { out.push(Item { label: "Close the others", sign: .Some(.Close), msg: .CloseOthers(id) }) }

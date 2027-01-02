@@ -1,0 +1,72 @@
+/// With the real `git`, as the others in this folder.
+namespace codeblood.repo
+
+priv fn by(b: Blame) -> Vec<str> { [b.all[o.by].title() for o in b.from] }
+
+test "each line knows its commit, who made it and where it stood" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "git init -q -b main . && git config user.name bo && git config user.email bo@b && printf 'one\\ntwo\\n' > 'a b.txt' && git add . && git commit -qm first && printf 'zero\\none\\n2\\n' > 'a b.txt' && git commit -qam 'Change two\n\nAnd why.' --author='Bo <BO@b>'")
+        let b = blame(root, Spot { at: "", path: "a b.txt" }, "") ?? Blame { mark: "" }
+        assert by(b) == ["Change two", "first", "Change two"] && b.rows == ["zero", "one", "2"]
+        assert b.from[1].line == 1 && b.from[1].path == "a b.txt"
+        let (new, old) = (b.all[b.from[0].by].clone(), b.all[b.from[1].by].clone())
+        assert new.yours && new.who == "Bo" && new.words == "Change two\n\nAnd why." && !old.yours && old.who == "t"
+        assert old.at > 1_700_000_000 && old.on.len() == 16
+        // The same again is nothing new.
+        assert blame(root, Spot { at: "", path: "a b.txt" }, b.mark).is_none()
+        // As it was then.
+        assert by(blame(root, Spot { at: old.id.clone(), path: "a b.txt" }, "") ?? b) == ["first", "first"]
+        // A new name that is staged, and then committed.
+        sh(root, "git mv 'a b.txt' c.txt")
+        assert by(blame(root, Spot { at: "", path: "c.txt" }, "") ?? Blame { mark: "" }) == by(b)
+        assert history(root, Spot { at: "", path: "c.txt" }).len() == 2
+        sh(root, "git commit -qm Move && echo more >> c.txt && git commit -qam More && echo x > d.txt && git add . && git commit -qm Other")
+        assert by(blame(root, Spot { at: "", path: "c.txt" }, "") ?? b) == ["Change two", "first", "Change two", "More"]
+        let all = history(root, Spot { at: "", path: "c.txt" })
+        assert [(c.title.clone(), c.path.clone()) for c in all] == [("More", "c.txt"), ("Move", "c.txt"), ("Change two", "a b.txt"), ("first", "a b.txt")]
+        // Words in the title, in the rest, in the name, and the number.
+        assert [c.title.clone() for c in history(root, Spot { at: "", path: "c.txt" }, "WHY")] == ["Change two"]
+        assert [c.title.clone() for c in history(root, Spot { at: "", path: "c.txt" }, "bo")] == ["Change two"]
+        assert [c.title.clone() for c in history(root, Spot { at: "", path: "c.txt" }, all[3].id[..8].clone())] == ["first"]
+        // A new file has no line that anybody is known for, and one that Git leaves alone has no answer.
+        sh(root, "echo n > n.txt && echo i.txt > .gitignore && echo i > i.txt")
+        let n = blame(root, Spot { at: "", path: "n.txt" }, "") ?? b
+        assert n.rows.is_empty() && !n.lost && !n.mark.is_empty() && history(root, Spot { at: "", path: "n.txt" }).is_empty()
+        assert (blame(root, Spot { at: "", path: "i.txt" }, "") ?? b).lost && (blame(root, Spot { at: old.id.clone(), path: "c.txt" }, "") ?? b).lost
+        // A name may need quotes.
+        sh(root, "printf 'quoted\\n' > 'q\"b.txt' && git add . && git commit -qm Quotes")
+        let q = blame(root, Spot { at: "", path: "q\"b.txt" }, "") ?? b
+        assert by(q) == ["Quotes"] && q.from[0].path == "q\"b.txt"
+        assert [c.path.clone() for c in history(root, Spot { at: "", path: "q\"b.txt" })] == ["q\"b.txt"]
+        // Before the first commit there is nothing to ask for.
+        sh(root, "mkdir new && cd new && git init -q && echo x > x.txt")
+        assert blame("$root/new", Spot { at: "", path: "x.txt" }, "") == .Some(Blame { mark: "" })
+        t.close()?
+    }
+}
+
+test "the history of a file tells what is only on this branch" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "git init -q -b main . && echo one > a.txt && git add . && git commit -qm first && git switch -qc fix && echo two >> a.txt && git commit -qam second && git switch -q main")
+        assert [(c.title.clone(), c.pushed) for c in history(root, Spot { at: "fix", path: "a.txt" })] == [("second", false), ("first", true)]
+        assert history(root, Spot { at: "", path: "a.txt" }).len() == 1
+        t.close()?
+    }
+}
+
+test "a commit that GitHub has leads there" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "git init -q -b main . && echo one > a.txt && git add . && git commit -qm first && git remote add origin git@github.com:acme/shop.git && git update-ref refs/remotes/origin/main HEAD && echo two >> a.txt && git commit -qam second")
+        let all = commits(root)
+        let web: Vec<str> = []
+        for c in all { if read(root, .Commit(c.id.clone())) is .Some(r) { if r.about is .Some(a) { web.push(a.web.clone()) } } }
+        assert web == ["", "https://github.com/acme/shop/commit/${all[1].id}"] && all[0].on.len() == 16
+        t.close()?
+    }
+}

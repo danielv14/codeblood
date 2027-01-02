@@ -14,6 +14,7 @@ fn State.set_look(mut s: State, move l: codeblood.look.Look) {
     s.jobs.push(.SaveLook(s.look.text()))
     if old.row() != s.look.row() { s.stretch(s.look.row() / old.row()) }
     s.arrange()
+    if s.look.blame && !old.blame { for i in 0..s.views.len() { s.ask_past(i) } }
     if old.smart != s.look.smart { for i in 0..s.views.len() { s.choose(i) } }
 }
 /// How far a page is rolled is counted in points. With higher or lower rows the same line stays at the top.

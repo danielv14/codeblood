@@ -57,6 +57,8 @@ pub struct View {
     pub goal: Goal
     pub pull: Option<codeblood.github.Pull> = .None
     pub pinned: bool = false
+    /// The next commit from the history of a file comes in its place, whatever the settings say.
+    pub passing: bool = false
     /// Where it is in the window: the code, without what stands above it.
     pub x: f32 = 0.0
     pub y: f32 = 0.0
@@ -80,6 +82,8 @@ pub struct View {
     pub top: f32 = 0.0
     /// How far the lines of a file are rolled sideways, by its path. Read it with `State.left`.
     pub lefts: std.Map<str, f32> = std.Map.new()
+    /// How far a file by itself was rolled past its longest line, to the words behind it. It stays so when the caret goes elsewhere.
+    pub reach: f32 = 0.0
     /// The line to go to when the review is there.
     pub want: Option<codeblood.page.Anchor> = .None
     /// Only what is new since it was read. `news` has the files that changed after that, as far as their old text was kept.
@@ -107,6 +111,8 @@ pub struct View {
     /// The file is another one on the disk, and there is something here that isn't in it.
     pub torn: bool = false
     pub word: Option<Word> = .None
+    /// Who changed the lines of a file, once that is read.
+    pub past: Option<Past> = .None
     /// The parts of a Markdown file that is shown as it is meant to look.
     pub paper: Vec<codeblood.paper.Part> = []
     /// The thread about a line that the words under a conversation answer, or "".
@@ -313,6 +319,7 @@ pub struct State {
     pub map_hold: Option<(f32, f32)> = .None
     pub rest: Option<Rest> = .None
     pub tip: Option<Tip> = .None
+    pub card: Option<WhoCard> = .None
     pub hint: Option<Hint> = .None
     pub suggest: Option<Suggest> = .None
     pub calling: Option<Calling> = .None

@@ -10,8 +10,11 @@ pub enum Job {
     /// Which files use which, unless nothing changed since the sign `known`.
     Chart { root: str, base: codeblood.repo.Base, known: u64 }
     Count(codeblood.repo.Worktree)
-    /// `words`: only those that have them. `page`: 0 for the first ones.
-    Commits { root: str, words: str, page: u64 }
+    /// `words`: only those that have them. `page`: 0 for the first ones. `path`: only those that changed this file, which is as it is in `at`, or
+    /// with "" in the worktree.
+    Commits { root: str, words: str, page: u64, path: str = "", at: str = "" }
+    /// Who changed the lines of a file, unless it has the mark `known`. `at`: as above.
+    Blame { root: str, at: str, path: str, known: str }
     /// `old`: files that were open before, which may be gone.
     Names { root: str, old: Vec<str> = [] }
     /// The branches of the server.
@@ -104,7 +107,9 @@ pub enum News {
     Chart { root: str, base: codeblood.repo.Base, graph: Option<codeblood.graph.Graph> }
     Dropped { root: str, problem: str }
     Counted(codeblood.repo.Worktree)
-    Commits { root: str, words: str, page: u64, all: Vec<codeblood.repo.Commit> }
+    Commits { root: str, words: str, page: u64, all: Vec<codeblood.repo.Commit>, path: str = "", at: str = "" }
+    /// None when it is as it was. `now`: in seconds since 1970.
+    Blame { root: str, at: str, path: str, now: u64, blame: Option<codeblood.repo.Blame> }
     Names { root: str, all: Vec<str>, gone: Vec<str> = [] }
     Branches { root: str, all: Vec<codeblood.repo.Branch>, problem: str }
     /// `loose`: how many files there aren't committed.
@@ -179,7 +184,7 @@ pub fn News.whose(n: News) -> Whose {
         .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Lag { root, .. } | .Grep { root, .. } => .Tree(root.clone())
         .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
         // Each of these does something also when another is in front, and looks for itself after that.
-        .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } => .Any
+        .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } => .Any
         .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
         .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }

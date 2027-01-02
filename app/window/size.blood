@@ -100,7 +100,16 @@ pub fn State.columns(s: State, v: View) -> Columns {
     Columns { number, code, half, turns, room, cols: std.num.max((room / s.cell).to_u64(), 10) }
 }
 /// How far the lines of a file can be rolled sideways: 0 when all of them fit. Behind the longest is some air.
+/// What is told behind the line with the caret counts too.
 pub fn State.left_most(s: State, v: View, file: u64) -> f32 {
+    let most = s.left_plain(v, file)
+    if file > 0 || v.list.is_empty() { return most }
+    let k = s.columns(v)
+    let end = s.end_behind(v, k)
+    std.f32.max(std.f32.max(most, s.left(v, file)), if end <= k.room { 0.0 } else { end + AIR * s.cell - k.room })
+}
+/// The same for the code alone.
+pub fn State.left_plain(s: State, v: View, file: u64) -> f32 {
     if file >= v.page.wide.len() { return 0.0 }
     let (long, room) = (v.page.wide[file].to_f32() * s.cell, s.columns(v).room)
     if long <= room { 0.0 } else { long + AIR * s.cell - room }
@@ -108,7 +117,7 @@ pub fn State.left_most(s: State, v: View, file: u64) -> f32 {
 /// How far they are. The pane may have become wider, or the lines shorter, since they were rolled.
 pub fn State.left(s: State, v: View, file: u64) -> f32 {
     if v.lefts.len() == 0 || file >= v.list.len() { return 0.0 }
-    std.f32.min(v.lefts.lookup(v.list[file].path) ?? 0.0, s.left_most(v, file))
+    std.f32.min(v.lefts.lookup(v.list[file].path) ?? 0.0, std.f32.max(s.left_plain(v, file), if file == 0 { v.reach } else { 0.0 }))
 }
 /// Columns that are kept free beside what was gone to.
 pub const AIR: f32 = 4.0
@@ -124,7 +133,13 @@ pub fn State.about_lines(s: State, v: View, w: f32) -> (Vec<str>, bool) {
     let a = r.about ?? return (none, false)
     // No letter is wider than this on the whole, so what is broken here fits.
     let (title, rest) = if (try a.words.find("\n")).ok() is .Some(k) { (a.words[..k].clone(), a.words[k..].trim()) } else { (a.words.clone(), "") }
-    let all = broken(if rest.is_empty() { title } else { "$title\n$rest" }, std.num.max(((w - s.z(60.0)) / s.z(6.9)).to_u64(), 20))
+    // The first row has larger letters. What it has no room for goes on under it.
+    let heads = broken(title, std.num.max(((w - s.z(60.0)) / s.z(8.6)).to_u64(), 16))
+    let left = std.text.join([heads[k].clone() for k in 1..heads.len()], " ")
+    let over = if left.is_empty() { left } else { "…$left" }
+    let under = if rest.is_empty() { over } else { "${if over.is_empty() { "" } else { "$over\n\n" }}${std.text.join(prose(rest), "\n")}" }
+    let all: Vec<str> = [if over.is_empty() { heads[0].clone() } else { "${heads[0]}…" }]
+    if !under.is_empty() { for l in broken(under, std.num.max(((w - s.z(60.0)) / s.z(6.9)).to_u64(), 20)) { all.push(l.clone()) } }
     // For a few more there is no need to press anything.
     if all.len() <= ABOUT_MOST + 5 || v.turned.contains(ABOUT) { return (all, all.len() > ABOUT_MOST + 5) }
     ([all[k].clone() for k in 0..ABOUT_MOST], true)

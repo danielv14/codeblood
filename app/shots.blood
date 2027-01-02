@@ -73,6 +73,13 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "side-w" => .SideGrow(x)
         "side-roll" => .RollSide { dy: x, x: 0.0, y: 0.0 }
         "rested" => .Rested
+        // The card about the line that the caret is in, as a menu brings it.
+        "who" => .WhoChanged(0)
+        "card-due" => .CardDue
+        "history" => .History { path: with, at: "" }
+        "compare" => .Visit { goal: s.goal_since(x.to_u64()) ?? Goal { root: "" }, keep: false }
+        "between" => .Visit { goal: s.goal_between(x.to_u64()) ?? Goal { root: "" }, keep: false }
+        "blame" => .SetLook(codeblood.look.Look { blame: with != "no", ..s.look.clone() })
         "faults" => .SeekFaults
         "tip-late" => .TipLate
         "tip-roll" => .TipRoll { dy: x, most: 9_999.0 }

@@ -16,7 +16,7 @@ const OUTPUT_MOST: u64 = 200_000_000
 /// `input` is handed to the program; after `seconds` it is ended. `english`: what it says is read by us, whatever language
 /// the person has.
 /// `cut`: what fits is better than nothing. It is known by being `is_cut`.
-pub struct How { pub input: str = "", pub seconds: u64 = 60, pub english: bool = false, pub cut: bool = false }
+pub struct How { pub input: str = "", pub seconds: u64 = 60, pub english: bool = false, pub cut: bool = false, pub env: Vec<str> = [] }
 pub fn is_cut(raw: Vec<u8>) -> bool { raw.len() >= OUTPUT_MOST }
 
 /// Runs `name` in the folder `cwd` and waits.
@@ -27,6 +27,11 @@ pub fn run(name: str, cwd: str, args: Vec<str>, how: How = How {}) -> Answer nee
     if how.english {
         let env = [x.clone() for x in c.env.clone() ?? [] if !x.starts_with("LC_ALL=")]
         env.push("LC_ALL=C")
+        c.env = .Some(env)
+    }
+    if !how.env.is_empty() {
+        let env = c.env.clone() ?? []
+        env.append_cloned(how.env)
         c.env = .Some(env)
     }
     if !how.input.is_empty() { return hand(c, how.input) }

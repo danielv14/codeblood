@@ -124,7 +124,7 @@ priv fn before_tab(s: str) -> str {
     s[0..n].clone()
 }
 /// Git puts names with quotes, tabs or backslashes in them between quotes.
-priv fn unquote(s: str) -> str {
+pub fn unquote(s: str) -> str {
     if s.len() < 2 || !s.starts_with("\"") || !s.ends_with("\"") { return s.clone() }
     let out = ""
     let parts = s[1..s.len() - 1].clone().split("\\")

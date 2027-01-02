@@ -1,0 +1,88 @@
+/// Who changed a line, behind it in the code, and the card about that.
+namespace codeblood
+
+/// `from`: where the part of the pane begins that this is drawn in.
+fn draw_past(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, from: f32) {
+    let t = s.told_at(i) ?? return
+    let y = t.row.to_f32() * s.row() - s.views[i].top
+    if y > -s.row() && y < s.views[i].h { v.stack("told", ui.Box { w: px(t.x - from + t.w), h: px(y + s.row()), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.decorative()
+        let st = type_of(s, 12.0, REGULAR, FAINT)
+        let h = std.f32.ceil(st.font.size_pt * 1.42)
+        if t.words.is_empty() {
+            // Over the end of the code, which goes on behind it.
+            v.col("in", ui.Box { pad: corner(t.x - from, y) }) { v => v.row("s", ui.Box { w: px(t.w), h: px(s.row()), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)), radius: s.z(4.0) }) }) { v => sign(mut v, look, s, "s", .Commits, 14.0, 13.0, DIM) } }
+            return
+        }
+        v.col("in", ui.Box { pad: corner(t.x - from, y + std.f32.round((s.row() - h) * 0.5)) }) { v => line(mut v, "t", t.words, px(t.w), st) }
+    } }
+}
+
+/// Of a longer message the rest is rolled to.
+const TOLD_MOST: f32 = 9.5
+/// It touches the row that it is about, so that the pointer gets there without leaving both.
+fn draw_who(mut v: ui.View<Msg>, look: Signs, s: State, c: WhoCard) {
+    let i = s.view_at(c.view) ?? return
+    let x = s.views[i]
+    let hand = s.hand_of(x, c.line) ?? return
+    let w = std.f32.min(s.z(400.0), s.w - 16.0)
+    let inner = w - s.z(28.0)
+    let words = match hand { .New => "This line isn't in a commit yet", .By { author, .. } => author.words.clone() }
+    let (big, small) = (type_of(s, 13.0, HALF, TEXT), type_of(s, 12.0, REGULAR, DIM))
+    let all = prose(words)
+    let title = lines_in(mut v, all[0], big.font, inner)
+    let rows: Vec<str> = []
+    for l in all.slice(1, all.len()) {
+        // The one between the title and the rest is made by the gap.
+        if l.trim().is_empty() { if !rows.is_empty() { rows.push("") } } else { rows.append_move(lines_in(mut v, l, small.font, inner - s.z(8.0))) }
+    }
+    let high = s.z(18.0)
+    let rest = if rows.is_empty() { 0.0 } else { s.z(6.0) + high * std.f32.min(rows.len().to_f32(), TOLD_MOST) }
+    let h = s.z(12.0) + title.len().to_f32() * high + rest + (if hand is .New { 0.0 } else { s.z(8.0 + 26.0) }) + s.z(8.0) + s.z(24.0) + s.z(12.0)
+    let left = std.f32.clamp(c.x - s.z(14.0), 8.0, std.f32.max(s.w - w - 8.0, 8.0))
+    // Under the row, where it hides neither the tabs nor what can be done with the file.
+    let top = if c.y + s.row() + h < s.h - 8.0 { c.y + s.row() } else { std.f32.max(c.y - h, 8.0) }
+    float(mut v, s, "card", left, top, w, h) { v =>
+        v.col("in", ui.Box { h: .Fill, pad: insets(s.z(14.0), s.z(12.0)) }) { v =>
+            for k in 0..title.len() { v.row_ix(k, ui.Box { h: px(high), align: .Center }) { v => line(mut v, "l", title[k], .Fill, big) } }
+            if !rows.is_empty() {
+                gap(mut v, "b", s.z(6.0))
+                let (room, more) = (rest - s.z(6.0), rows.len().to_f32() > TOLD_MOST)
+                v.stack("m", ui.Box { h: px(room) }) { v =>
+                    v.scroll("all", ui.Box { h: px(room) }) { v =>
+                        for k in 0..rows.len() { v.row_ix(k, ui.Box { h: px(high), align: .Center }) { v => line(mut v, "l", rows[k], .Fill, small) } }
+                        // The last row is rolled out of what fades.
+                        if more { gap(mut v, "e", high) }
+                    }
+                    if more { v.col("end", ui.Box { h: px(room), pad: corner(0.0, room - high * 1.5), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("fade", ui.Box { h: px(high * 1.5), style: v.style(ui.Style { bg: .Some(clear()), blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(RAISED, 0.0), to: s.ink(RAISED), vertical: true }) }) }) } }
+                }
+            }
+            if hand is .By { author, .. } {
+                gap(mut v, "g", s.z(8.0))
+                v.row("who", ui.Box { h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v =>
+                    draw_face(mut v, s, author.who, 20.0, s.writers())
+                    let (st, faint) = (type_of(s, 13.0, MEDIUM, TEXT), type_of(s, 12.0, REGULAR, FAINT))
+                    let when = "${s.since_then(x, author.at)}  ·  ${author.on}"
+                    let you = if author.yours { " (you)" } else { "" }
+                    let name = short_of(mut v, author.who, st.font, inner - s.z(20.0 + 16.0) - wide(mut v, "$when$you", faint.font))
+                    word(mut v, "n", "$name$you", st)
+                    line(mut v, "a", when, .Fill, faint)
+                }
+            }
+            gap(mut v, "h", s.z(8.0))
+            v.row("do", ui.Box { h: px(s.z(24.0)), gap: s.z(8.0), align: .Center }) { v =>
+                signed(mut v, look, s, "see", .Changes, if hand is .New { "See changes" } else { "Open commit" }, .Visit { goal: s.goal_of_hand(x, c.line, hand), keep: false })
+                // Where that is listed already there is nothing more to see.
+                if !(s.in_history(x.goal) && s.side is .Commits && s.side_shown) { signed(mut v, look, s, "past", .Clock, "File history", .History { path: x.goal.path.clone(), at: past_at(x.goal) }) }
+                v.space()
+                if hand is .By { author, .. } { if !author.web.is_empty() { icon(mut v, look, s, "web", OCTOCAT, "Open the commit on GitHub", .Browse(author.web.clone())) } }
+                if hand is .By { author, .. } { signed(mut v, look, s, "id", .Copy, codeblood.repo.brief(author.id), .CopyText(author.id.clone()), Look_ { quiet: true }, "Copy the whole number") }
+            }
+        }
+        v.on_input { move e => match e.kind {
+            .Move => .Send(.OnCard(true))
+            .Leave => .Send(.OnCard(false))
+            _ => .Pass
+        } }
+    }
+}

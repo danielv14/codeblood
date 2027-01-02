@@ -81,6 +81,7 @@ priv fn switches(s: State) -> Vec<(str, str, bool, Msg)> {
     [
         ("Format when you save", "With Prettier, in projects that have it", l.form, .SetLook(codeblood.look.Look { form: !l.form, ..l.clone() }))
         ("Minimap", "A small picture of the file beside the code, with every place that has the text you chose", l.map, .SetLook(codeblood.look.Look { map: !l.map, ..l.clone() }))
+        ("Who changed the line", "Behind the line you are at: who, when and in which commit", l.blame, .SetLook(codeblood.look.Look { blame: !l.blame, ..l.clone() }))
         ("Lines in the file tree", "Down from each open folder, so that you see how deep a file lies", l.lines, .SetLook(codeblood.look.Look { lines: !l.lines, ..l.clone() }))
         ("Colors on file icons", "Each kind of file has its own, in lists and on tabs", l.tinted, .SetLook(codeblood.look.Look { tinted: !l.tinted, ..l.clone() }))
         ("Errors in the code", "What the type check and the linter say, at the end of the line", l.inline, .SetLook(codeblood.look.Look { inline: !l.inline, ..l.clone() }))

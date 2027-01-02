@@ -144,9 +144,9 @@ test "the files and commits follow a pull, in a terminal or with the button" {
 test "commits that are read again keep the pages after the first" {
     let c = codeblood.repo.Commit { id: "a", title: "A", who: "ada", age: "1h", pushed: false }
     let s = State { project: "/r", side: .Commits, commits: Commits { of: "/r", page: 1, all: [c.clone(), codeblood.repo.Commit { id: "b", ..c.clone() }] } }
-    s.take_commits("", 0, [codeblood.repo.Commit { pushed: true, ..c.clone() }])
+    s.take_commits("", 0, "", "", [codeblood.repo.Commit { pushed: true, ..c.clone() }])
     assert s.commits.all.len() == 2 && s.commits.all[0].pushed && s.commits.page == 1
-    s.take_commits("", 0, [codeblood.repo.Commit { id: "c", ..c.clone() }])
+    s.take_commits("", 0, "", "", [codeblood.repo.Commit { id: "c", ..c.clone() }])
     assert s.commits.all.len() == 1 && s.commits.page == 0
 }
 test "no commits found is still said while they are looked for again" {

@@ -1,0 +1,125 @@
+/// Who last changed each line of a file, and which commits a file has gone through.
+namespace codeblood.repo
+
+/// A commit that lines of a file are from. `at`: seconds since 1970, and `on` the same as it is read. `words`: all that was written.
+/// `web`: its page on GitHub, or "". `yours`: made by the person whose Git this is.
+@derive(Eq, Show)
+pub struct Author { pub id: str, pub who: str, pub yours: bool, pub at: u64, pub on: str, pub words: str, pub web: str = "" }
+pub fn Author.title(a: Author) -> str { a.words.split("\n")[0].clone() }
+/// Where a line is from: its commit by the place in `Blame.all`, with the path that the file had there and the number of the line in it.
+@derive(Eq, Show)
+pub struct Origin { pub by: u64, pub path: str, pub line: u64 }
+/// `mark`: of what was read, so that the same isn't read again. `lost`: Git has no answer, and won't have one for this mark either. `rows`: the lines of the file in the commit, each with its `from`.
+@derive(Eq, Show)
+pub struct Blame { pub mark: str, pub lost: bool = false, pub rows: Vec<str> = [], pub from: Vec<Origin> = [], pub all: Vec<Author> = [] }
+
+/// A file in the commit `at`, or with "" in the last one of the worktree.
+pub struct Spot { pub at: str, pub path: str }
+/// Who the lines of it are from. What was written since is for the reader to find. None when it has the mark `known`. Without `mark` there is no commit at all, and a new file has no `rows`.
+pub fn blame(root: str, of: Spot, known: str) -> Option<Blame> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (at, path) = (of.at.clone(), of.path.clone())
+    let none = Blame { mark: "" }
+    let tip = (git(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", "${if at.is_empty() { "HEAD" } else { at.clone() }}^{commit}"]) ?? return .Some(none)).trim()
+    let name = if at.is_empty() { name_before(root, path) } else { path.clone() }
+    let mark = "$tip:$name"
+    if mark == known { return .None }
+    let lost = Blame { mark: mark.clone(), lost: true }
+    if !has(root, "$tip:$name") {
+        // What Git is told to leave alone is in no commit for good.
+        return .Some(if at.is_empty() && (git(root, ["check-ignore", "--", path.clone()]) ?? "").is_empty() { Blame { mark } } else { lost })
+    }
+    let raw = rows_by(root, tip, name) ?? return .Some(lost)
+    let out = Blame { mark }
+    let (ids, paths, seen): (Vec<str>, std.Map<str, str>, std.Set<str>) = ([], std.Map.new(), std.Set.new())
+    let (rows, at_id, at_line) = ("", "", 0u64)
+    let spots: Vec<(str, u64)> = []
+    for l in raw.split("\n") {
+        if l.starts_with("\t") {
+            rows.push("${l[1..]}\n")
+            spots.push((at_id.clone(), at_line))
+        } else if l.starts_with("filename ") { let _ = paths.insert(at_id.clone(), codeblood.patch.unquote(l[9..].clone())) } else if is_origin(l) {
+            let p = l.split(" ")
+            at_id = p[0].clone()
+            at_line = std.num.parse_u64(p[1]) ?? 0
+            if seen.insert(at_id.clone()) { ids.push(at_id.clone()) }
+        }
+    }
+    let places: std.Map<str, u64> = std.Map.new()
+    for a in authors(root, ids) {
+        let _ = places.insert(a.id.clone(), out.all.len())
+        out.all.push(a.clone())
+    }
+    for (id, line) in spots { out.from.push(Origin { by: places.lookup(id) ?? return .Some(lost), path: paths.get_cloned(id) ?? name.clone(), line }) }
+    out.rows = codeblood.patch.rows_of(rows)
+    .Some(out)
+}
+priv fn rows_by(root: str, tip: str, name: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let args: Vec<str> = ["blame", "--no-textconv", "--porcelain", tip.clone(), "--", name.clone()]
+    if ask(root, args, codeblood.tools.How { seconds: 30 }).text() is .Some(t) { return .Some(t) }
+    // Many have the name of a list of commits to pass over in the settings for all their projects, and where a project has no such
+    // file Git says nothing at all. No option takes that back.
+    if (git(root, ["config", "--global", "blame.ignoreRevsFile"]) ?? "").trim().is_empty() { return .None }
+    ask(root, args, codeblood.tools.How { seconds: 30, env: ["GIT_CONFIG_GLOBAL=/dev/null"] }).text()
+}
+/// "<the number of a commit> <line there> <line here>", and not "author" or what else stands between two lines.
+priv fn is_origin(l: str) -> bool {
+    let k = (try l.find(" ")).ok() ?? return false
+    k >= 40 && std.bytes.of_str(l[..k]).all({ c => c >= '0' && c <= '9' || c >= 'a' && c <= 'f' })
+}
+/// The commits with these numbers, in no order that counts.
+priv fn authors(root: str, ids: Vec<str>) -> Vec<Author> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if ids.is_empty() { return [] }
+    let (mail, name) = ((git(root, ["config", "user.email"]) ?? "").trim(), (git(root, ["config", "user.name"]) ?? "").trim())
+    let raw = ask(root, ["log", "--no-show-signature", "--no-walk=unsorted", "--stdin", "--date=format-local:%Y-%m-%d %H:%M", "--format=%x1e%H%x1f%an%x1f%ae%x1f%ct%x1f%cd%x1f%B"], codeblood.tools.How { input: "${std.text.join(ids, "\n")}\n" }).text() ?? return []
+    let name_there = on_github(root) ?? ""
+    let only_here: std.Set<str> = std.Set.new()
+    if !name_there.is_empty() { for id in (git(root, ["rev-list", "HEAD", "--not", "--remotes=origin"]) ?? "").split("\n") { let _ = only_here.insert(id.clone()) } }
+    let out: Vec<Author> = []
+    for x in raw.split("\x1e") {
+        let p = x.split("\x1f")
+        if p.len() < 6 { continue }
+        // What is merged on GitHub has another address of the same person.
+        out.push(Author { id: p[0].clone(), who: p[1].clone(), yours: !mail.is_empty() && low(p[2]) == low(mail) || !name.is_empty() && p[1] == name, at: std.num.parse_u64(p[3]) ?? 0, on: p[4].clone(), words: p[5].trim(), web: if name_there.is_empty() || only_here.contains(p[0]) { "" } else { web_page(name_there, p[0]) } })
+    }
+    out
+}
+priv fn low(s: str) -> str { std.text.ascii_lower_str(s) }
+/// The path that a file of the worktree has in the last commit. It is another one when it was moved and that is staged.
+priv fn name_before(root: str, path: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if has(root, "HEAD:$path") { return path.clone() }
+    let all = (git(root, ["diff", "--cached", "--name-status", "--diff-filter=R", "-M", "-z", "HEAD"]) ?? "").split("\0")
+    let k = 0u64
+    while k + 2 < all.len() {
+        if all[k + 2] == path { return all[k + 1].clone() }
+        k += 3
+    }
+    path.clone()
+}
+
+/// The commits that changed one file, the latest first, also those from before it got its name. `page` as for `commits`.
+/// Git loses the track of a name when it looks for words at the same time, so they are looked for here.
+pub fn history(root: str, of: Spot, words: str = "", page: u64 = 0) -> Vec<Commit> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (at, path) = (of.at.clone(), of.path.clone())
+    let text = low(words.trim())
+    let name = if at.is_empty() { name_before(root, path) } else { path.clone() }
+    let args: Vec<str> = ["--literal-pathspecs", "log", "--no-show-signature", "--follow", "-M", "--name-status", "--date=format-local:%Y-%m-%d %H:%M", "--format=%x1e%H%x1f%s%x1f%an%x1f%cr%x1f%cd%x1f${if text.is_empty() { "" } else { "%b" }}%x1f"]
+    // `--skip` counts those of other files too.
+    if text.is_empty() { args.push("--max-count=${(page + 1) * COMMITS_PAGE}") }
+    args.append_move(["--end-of-options", if at.is_empty() { "HEAD" } else { at.clone() }, "--", name])
+    let out: Vec<Commit> = []
+    let n = 0u64
+    for x in (git(root, args) ?? "").split("\x1e") {
+        let p = x.split("\x1f")
+        if p.len() < 7 { continue }
+        if !text.is_empty() && !p[0].starts_with(text) && !low(p[1]).contains(text) && !low(p[2]).contains(text) && !low(p[5]).contains(text) { continue }
+        n += 1
+        if n <= page * COMMITS_PAGE || n > (page + 1) * COMMITS_PAGE { continue }
+        // "R100", the old name and the new one. The last is what the file is called after it.
+        let names = p[6].trim().split("\t")
+        out.push(Commit { id: p[0].clone(), title: p[1].clone(), who: p[2].clone(), age: short(p[3]), pushed: true, on: p[4].clone(), path: codeblood.patch.unquote(names[names.len() - 1].clone()) })
+    }
+    if out.is_empty() { return out }
+    let own = ahead_of_main(root, if at.is_empty() { "HEAD" } else { at.clone() })
+    for c in mut out { c.pushed = !own.contains(c.id) }
+    out
+}

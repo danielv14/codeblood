@@ -17,6 +17,8 @@ pub enum SideRow {
     /// Why it can't be called that, under it.
     Misnamed { depth: u64, why: str }
     Commit(u64)
+    /// In the history of a file: what was done to it since the last commit.
+    Loose
     /// A file with problems, and one of these by its place in the report.
     Bad { name: str, dir: str, count: u64 }
     Problem(u64)
@@ -77,11 +79,13 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
             } }
             if new is .Some((at, depth, folder)) { if s.names_of != root || s.name_rows.is_empty() || at >= s.name_rows.len() { s.push_naming(mut out, depth, folder) } }
         }
-        .Commits => if s.commits.of == root {
+        .Commits => if s.commits_known() {
             let before = false
+            if s.history_loose() { out.push(.Loose) }
+            let past = s.history().is_some()
             for i in 0..s.commits.all.len() {
                 // Those of the branch are what one looks for.
-                if s.commits.words.is_empty() {
+                if s.commits.words.is_empty() && !past {
                     if i == 0 && s.unpushed(0) { out.push(.Label("Not pushed")) } else if !s.commits.all[i].pushed && (i == 0 || s.unpushed(i - 1) && !s.unpushed(i)) { out.push(.Label("On this branch")) }
                     // What was merged in lies among those of the branch.
                     if s.commits.all[i].pushed && !before {
@@ -136,7 +140,7 @@ pub fn told_problems(r: codeblood.checks.Report) -> str {
 pub fn State.many_wrote(s: State) -> bool { s.commits.all.any({ c => c.who != s.commits.all[0].who }) }
 /// Who wrote them, the one who wrote the oldest first, so that nobody gets another colour when a commit comes.
 pub fn State.writers(s: State) -> Vec<str> {
-    let out: Vec<str> = []
+    let out = s.commits.faces.clone()
     for k in 0..s.commits.all.len() {
         let who = s.commits.all[s.commits.all.len() - 1 - k].who
         if !out.contains(who) { out.push(who.clone()) }
@@ -145,7 +149,7 @@ pub fn State.writers(s: State) -> Vec<str> {
 }
 /// The newest commits are those that the server lacks.
 pub fn State.unpushed(s: State, n: u64) -> bool {
-    if !s.commits.words.is_empty() { return false }
+    if !s.commits.words.is_empty() || s.history().is_some() { return false }
     let x = s.sending.clone() ?? return false
     if x.root != s.project { return false }
     if x.now is .Some(now) { n < now.ahead } else { false }
@@ -165,7 +169,7 @@ fn low(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
 pub fn State.sifts(s: State) -> bool { s.side is .Commits }
 pub fn State.sift_h(s: State) -> f32 {
     match s.side {
-        .Commits => s.z(40.0)
+        .Commits => s.z(40.0) + (if s.history().is_some() { s.z(FILE_H) } else { 0.0 })
         .Hub => s.hub_head()
         _ => 0.0
     }
@@ -217,7 +221,7 @@ fn in_three(all: Vec<u64>, part: (u64) -> u64) -> (Vec<u64>, Vec<u64>, Vec<u64>)
 pub fn State.shows_trees(s: State) -> bool { s.side_shown && s.side is .Branches }
 /// The head of the panel: what it shows, and what can be done with all of it.
 pub fn State.side_head_h(s: State) -> f32 { s.z(40.0) }
-pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => "Commits", .Problems => "Problems", .Hub => "GitHub" } }
+pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => if s.history().is_some() { "File history" } else { "Commits" }, .Problems => "Problems", .Hub => "GitHub" } }
 /// Whose changes these are, when they aren't those of the worktree.
 pub fn State.changes_of(s: State) -> str {
     let i = s.review_here() ?? return ""
@@ -393,6 +397,8 @@ fn State.show_side(mut s: State, t: Tab, mut c: ui.Cmds<Msg>) {
         return
     }
     s.keep_side()
+    // The sign at the left is for all of them.
+    if t is .Commits { s.drop_history() }
     if s.side != t {
         s.side = t
         s.sift_for("")

@@ -6,7 +6,7 @@ pub fn View.is_dirty(v: View) -> bool { if v.text is .Some(t) { t.changed() } el
 fn Goal.page(g: Goal) -> str {
     match g.what() {
         .Topic(n) => codeblood.repo.pull_ref(n)
-        .Review => match g.base { .Ref { name, .. } => name.clone(), .Commit(_) => "", _ => "changes" }
+        .Review => match g.base { .Ref { name, .. } => name.clone(), .Commit(_) | .Since { .. } => "", _ => "changes" }
         .File | .Paper | .Picture | .Run(_) | .Chart => ""
     }
 }
@@ -20,7 +20,10 @@ priv fn State.gives_way(s: State, v: View, to: Goal) -> bool {
 fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood.github.Pull>, seat: Option<(u64, u64)> = .None) {
     if goal.root.is_empty() { return }
     // A file by itself is the one on the disk, which can be written in.
-    if !goal.path.is_empty() && goal.base is .Staged | .Unstaged { goal.base = .Branch }
+    if !goal.path.is_empty() {
+        let to: str = if goal.base is .Since { to, .. } { to.clone() } else { "" }
+        if !to.is_empty() { goal.base = .Commit(to) } else if goal.base is .Staged | .Unstaged | .Since { .. } { goal.base = .Branch }
+    }
     s.turn_to(goal.root)
     for i in 0..s.views.len() { if s.views[i].goal.same(goal) && !s.has_tab(s.views[i].id) {
         s.shelve(s.views.remove(i) ?? return)
@@ -35,6 +38,8 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     let v = s.off_shelf(goal) ?? View { id: s.next, goal: goal.clone(), pull: pull.clone() }
     s.next += 1
     v.pinned = keep
+    // One goes through the history of a file by looking at one after the other.
+    v.passing = !keep && goal.kind() is .Commit && s.side is .Commits && s.side_shown && s.history().is_some()
     v.goal.line = goal.line
     v.goal.col = goal.col
     if !goal.folder.is_empty() { v.goal.folder = goal.folder.clone() }
@@ -299,4 +304,4 @@ fn State.drop_tab(mut s: State) {
     }
 }
 /// Whether the tab is there until it is closed, or gives its place to the next one of its kind.
-pub fn State.stays(s: State, v: View) -> bool { v.pinned || (match v.goal.kind() { .File => s.look.keep_files, .Commit => s.look.keep_commits, .Pull | .Run => s.look.keep_pulls, .Own => true }) }
+pub fn State.stays(s: State, v: View) -> bool { v.pinned || !v.passing && (match v.goal.kind() { .File => s.look.keep_files, .Commit => s.look.keep_commits, .Pull | .Run => s.look.keep_pulls, .Own => true }) }

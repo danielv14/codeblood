@@ -21,6 +21,9 @@ pub enum Base {
     Commit(str)
     /// Something that isn't checked out: what `name` adds to `onto`, from where it left it.
     Ref { name: str, onto: str }
+    /// One file on the disk, or in the commit `to`, against what it was in the commit `id`, where it was called `was`, however little is
+    /// left of that.
+    Since { id: str, path: str, was: str, to: str }
 }
 
 @derive(Eq)
@@ -47,7 +50,7 @@ pub struct Review {
     pub about: Option<About> = .None
 }
 @derive(Eq)
-pub struct About { pub who: str, pub age: str, pub at: str, pub words: str }
+pub struct About { pub who: str, pub age: str, pub at: str, pub words: str, pub web: str = "" }
 
 /// The repository has no commit that it could be compared with.
 pub fn Review.is_unborn(r: Review) -> bool { r.from == EMPTY_TREE && r.to.is_empty() }
@@ -72,8 +75,9 @@ pub struct Worktree {
     pub counted: bool = false
 }
 
+/// `on`: when, as it is read. `path`: in the history of a file, what that was called then.
 @derive(Eq, Show)
-pub struct Commit { pub id: str, pub title: str, pub who: str, pub age: str, pub pushed: bool }
+pub struct Commit { pub id: str, pub title: str, pub who: str, pub age: str, pub pushed: bool, pub path: str = "", pub on: str = "" }
 
 /// Stands for the index where a commit is asked for: Git reads `:0:path` as the file in it.
 pub const INDEX: str = ":0"
@@ -92,14 +96,15 @@ pub fn root_of(dir: str) -> Option<(str, str)> needs { std.sys.Process, std.sys.
 /// `only`: these files and no others, which takes much less time.
 pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Option<Review> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let Ends { from, to, against, tip, note } = ends(root, base)
+    let paths: Vec<str> = if base is .Since { path, was, .. } { if path == was { [path.clone()] } else { [path.clone(), was.clone()] } } else { only.clone() }
     // The two parts of what isn't committed show a moved file as two, as `standing` lists them.
-    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", if base is .Staged | .Unstaged { "--no-renames" } else { "--find-renames" }, "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
+    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", if base is .Staged | .Unstaged { "--no-renames" } else if base is .Since { .. } { "--find-renames=1%" } else { "--find-renames" }, "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
     if to == INDEX { args.push("--cached") }
     args.push("--end-of-options")
     if !from.is_empty() { args.push(from.clone()) }
     if !to.is_empty() && to != INDEX { args.push(to.clone()) }
     args.push("--")
-    for p in only { args.push(":(literal)$p") }
+    for p in paths { args.push(":(literal)$p") }
     let out = Review { root: root.clone(), base: base.clone(), against, files: [], tip, from: if from.is_empty() { INDEX.clone() } else { from.clone() }, to: to.clone() }
     let .Done(raw) = ask(root, args, codeblood.tools.How { cut: true }) else {
         out.problem = if std.sys.Fs.exists(root) ?? false { "Git could not compare this. Is it fetched?" } else { "This worktree is gone." }
@@ -112,7 +117,7 @@ pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Optio
     }
     out.problem = note
     if base is .Commit(id) { out.about = about(root, id) }
-    let news: Vec<str> = if to.is_empty() { untracked(root, only) } else { [] }
+    let news: Vec<str> = if to.is_empty() { untracked(root, paths) } else { [] }
     let h = std.hash.Xxh64.new(1)
     h.update(std.bytes.of_str(out.against))
     h.update(std.bytes.of_str(out.tip))
@@ -151,6 +156,7 @@ priv fn ends(root: str, base: Base) -> Ends needs { std.sys.Process, std.sys.Env
         .Staged => (last_commit(root), INDEX.clone(), "last commit")
         .Unstaged => ("", "", "what is staged")
         .Commit(id) => (parent_of(root, id), id.clone(), brief(id))
+        .Since { id, to, .. } => (id.clone(), to.clone(), brief(id))
         .Ref { name, onto } => {
             let on = if onto.is_empty() { main_branch(root) } else { onto.clone() }
             // The name may stand for another commit in a moment.
@@ -178,7 +184,15 @@ pub fn text_before(root: str, base: Base, path: str, was: str) -> str needs { st
 /// What a commit says of itself.
 priv fn about(root: str, id: str) -> Option<About> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let p = (git(root, ["show", "--no-patch", "--format=%an%x1f%cr%x1f%cd%x1f%B", "--date=format-local:%Y-%m-%d %H:%M", "--end-of-options", id.clone()]) ?? return .None).split("\x1f")
-    if p.len() < 4 { .None } else { .Some(About { who: p[0].clone(), age: p[1].clone(), at: p[2].clone(), words: p[3].trim() }) }
+    if p.len() < 4 { .None } else { .Some(About { who: p[0].clone(), age: p[1].clone(), at: p[2].clone(), words: p[3].trim(), web: web_of(root, id) }) }
+}
+
+/// The page of a commit on GitHub, of a repository that is called `name` there.
+fn web_page(name: str, id: str) -> str { "https://github.com/$name/commit/$id" }
+/// The same, or "" when the server lacks it, as far as is known here.
+priv fn web_of(root: str, id: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let name = on_github(root) ?? return ""
+    if (git(root, ["for-each-ref", "--contains=$id", "--count=1", "refs/remotes/origin", "refs/codeblood/pull"]) ?? "").trim().is_empty() { "" } else { web_page(name, id) }
 }
 
 /// Where Git keeps what all worktrees of a repository share, and what it knows of each.
@@ -218,6 +232,7 @@ priv fn texts_at(root: str, id: str, paths: Vec<str>) -> Vec<Option<str>> needs 
 pub fn text_as_read(root: str, base: Base, path: str, was: str, print: u64) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let words = (match base {
         .Branch | .Uncommitted | .Unstaged => text(root, path)
+        .Since { to, .. } => if to.is_empty() { text(root, path) } else { text_at(root, to, path) }
         .Staged => text_at(root, INDEX, path)
         .Commit(id) => text_at(root, id, path)
         .Ref { name, .. } => text_at(root, name, path)
@@ -272,16 +287,14 @@ pub const COMMITS_PAGE: u64 = 300
 /// The latest commits, or with `words` the latest that have them in what was written, or were made by somebody of that name, or
 /// whose number begins so. `page`: 0 for the first ones. `pushed`: the main branch has it already.
 pub fn commits(root: str, words: str = "", page: u64 = 0) -> Vec<Commit> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let main = main_branch(root)
-    let own: std.Set<str> = std.Set.new()
-    if !main.is_empty() { for l in (git(root, ["rev-list", "$main..HEAD"]) ?? "").split("\n") { let _ = own.insert(l.clone()) } }
+    let own = ahead_of_main(root, "HEAD")
     let out: Vec<Commit> = []
     let rows: Vec<str> = []
-    let args: Vec<str> = ["log", "--max-count=$COMMITS_PAGE", "--skip=${page * COMMITS_PAGE}", "--format=%H%x1f%s%x1f%an%x1f%cr"]
+    let args: Vec<str> = ["log", "--max-count=$COMMITS_PAGE", "--skip=${page * COMMITS_PAGE}", "--date=format-local:%Y-%m-%d %H:%M", "--format=%H%x1f%s%x1f%an%x1f%cr%x1f%cd"]
     let text = words.trim()
     if text.is_empty() { rows = (git(root, args) ?? "").split("\n") } else {
         // Git can look for words or for a name, but not for one of both.
-        if page == 0 && text.len() >= 4 && std.bytes.of_str(text).all({ c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') }) { rows = (git(root, ["log", "--max-count=1", "--format=%H%x1f%s%x1f%an%x1f%cr", "--end-of-options", text.clone()]) ?? "").split("\n") }
+        if page == 0 && text.len() >= 4 && std.bytes.of_str(text).all({ c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') }) { rows = (git(root, ["log", "--max-count=1", "--date=format-local:%Y-%m-%d %H:%M", "--format=%H%x1f%s%x1f%an%x1f%cr%x1f%cd", "--end-of-options", text.clone()]) ?? "").split("\n") }
         for how in ["--grep=$text", "--author=$text"] {
             let own = args.clone()
             own.append_move(["--fixed-strings", "--regexp-ignore-case", how.clone()])
@@ -290,10 +303,17 @@ pub fn commits(root: str, words: str = "", page: u64 = 0) -> Vec<Commit> needs {
     }
     for l in rows {
         let p = l.split("\x1f")
-        if p.len() < 4 { continue }
-        out.push(Commit { id: p[0].clone(), title: p[1].clone(), who: p[2].clone(), age: short(p[3]), pushed: !own.contains(p[0]) })
+        if p.len() < 5 { continue }
+        out.push(Commit { on: p[4].clone(), id: p[0].clone(), title: p[1].clone(), who: p[2].clone(), age: short(p[3]), pushed: !own.contains(p[0]) })
     }
     out
+}
+
+/// The commits of `tip` that the main branch lacks.
+fn ahead_of_main(root: str, tip: str) -> std.Set<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (main, own) = (main_branch(root), Set.new<str>())
+    if !main.is_empty() { for l in (git(root, ["rev-list", "--end-of-options", "$main..$tip"]) ?? "").split("\n") { let _ = own.insert(l.clone()) } }
+    own
 }
 
 /// "3 hours ago" as "3h".
@@ -460,7 +480,7 @@ fn word(root: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, 
 fn ask(root: str, args: Vec<str>, how: codeblood.tools.How = codeblood.tools.How {}) -> codeblood.tools.Answer needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let all: Vec<str> = ["-c", "core.hooksPath=/dev/null"]
     all.append_cloned(args)
-    ask_with_hooks(root, all, codeblood.tools.How { input: how.input.clone(), seconds: how.seconds, english: true, cut: how.cut })
+    ask_with_hooks(root, all, codeblood.tools.How { input: how.input.clone(), seconds: how.seconds, english: true, cut: how.cut, env: how.env.clone() })
 }
 fn ask_with_hooks(root: str, args: Vec<str>, how: codeblood.tools.How) -> codeblood.tools.Answer needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let all: Vec<str> = ["--no-optional-locks", "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", "-c", "color.ui=false"]

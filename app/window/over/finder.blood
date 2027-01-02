@@ -220,6 +220,8 @@ fn State.actions(s: State) -> Vec<Item> {
                 act(mut out, "Next change", either("⌥F3", "Alt F3"), .NextChange(true))
                 act(mut out, "Previous change", either("⌥⇧F3", "Alt ⇧F3"), .NextChange(false))
             }
+            if s.look.blame { act(mut out, "Who changed this line", "", .WhoChanged(0)) }
+            act(mut out, "File history", "", .History { path: v.goal.path.clone(), at: past_at(v.goal) })
             act(mut out, "Go to line", either("⌃G", ""), .ToNumber)
             act(mut out, "Comment or uncomment the lines", key("/"), .Comment)
             if v.text.is_some() {

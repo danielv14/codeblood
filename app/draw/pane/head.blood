@@ -76,6 +76,7 @@ priv fn draw_place_in(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
     let changed = s.changed_here(x)
     let tally = changed.is_some() && x.w > s.z(420.0)
     if changed.is_some() { all.push(Tool { key: "diff", label: "See changes", what: .Some(.Changes), msg: .ToFile(path.clone()), how: Look_ { quiet: true }, rank: 5 }) }
+    if !x.gone { all.push(Tool { key: "past", label: "History", what: .Some(.Clock), msg: .History { path: path.clone(), at: past_at(x.goal) }, how: Look_ { on: s.in_history(x.goal) && s.side is .Commits && s.side_shown, quiet: true }, tip: "The commits that changed this file", rank: 4 }) }
     if !shown && !x.gone { all.push(Tool { key: "seek", what: .Some(.Search), msg: .Seek, tip: "Search in this file", keys: key("F"), rank: 3 }) }
     // The two ways to see it stand beside each other where there is room, and else the other one is a button.
     let both = has_preview(path) && x.w > s.z(520.0)

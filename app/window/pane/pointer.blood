@@ -245,6 +245,8 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
         all.push(Item { label: "Write a note here", right: "C", part: .Note, sign: .Some(.Talk), msg: .NoteAt { view: v, row: u.row, right: u.right } })
         if !gone { all.push(Item { label: "Open the file here", part: .File, sign: .Some(.Out), msg: .Open { path: path.clone(), line, col: byte_to_unit(l.text, u.at) + 1 } }) }
     }
+    if own && s.hand_of(s.views[i], line).is_some() { all.push(Item { label: "Who changed this line", part: .File, sign: .Some(.Commits), msg: .WhoChanged(line) }) }
+    all.push(history_of(path, past_at(g)))
     all.push(Item { label: "Copy path and line", right: if own { "" } else { "Y" }, part: .File, sign: .Some(.Link), msg: .CopyText("$path:$line") })
     if g.is_here() && !gone { all.push(Item { label: "Open in VS Code", right: if own { "" } else { "V" }, part: .File, sign: .Some(.Out), msg: .Browse(elsewhere(g, line)) }) }
     s.menu = .Some(Menu { x: s.views[i].x + x, y: s.views[i].y + y, all })
@@ -253,6 +255,7 @@ fn State.over(mut s: State, view: u64, x: f32, y: f32) {
     let i = s.view_at(view) ?? return
     s.hover_y = y
     s.hover = s.row_under(i)
+    if s.over_told(i, x, y) { return }
     let g = s.views[i].goal
     let word: Option<Word> = if g.at().is_empty() && s.runs_tools(g.root) && !g.shown { s.word_at(i, x, y) } else { .None }
     let w = word ?? {

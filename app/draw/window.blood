@@ -22,6 +22,7 @@ pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: St
         draw_rail(mut v, look, s)
         if s.hold is .Some(h) { if h.on { draw_hold(mut v, s, h) } }
         if s.tip is .Some(t) { if t.is_seen() && !s.suggests_in(t.view) { draw_tip(mut v, look, s, t) } }
+        if s.card is .Some(c) { if c.shown { draw_who(mut v, look, s, c) } }
         draw_offers(mut v, look, s)
         if s.drafting() { if s.draft is .Some(d) { draw_draft(mut v, look, s, d) } }
         if s.offer is .Some(o) { if o.shown { draw_offer(mut v, look, s, o) } }
@@ -248,7 +249,7 @@ priv fn draw_about(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
     v.col("about", ui.Box { h: px(s.about_h(x, x.w)), pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE + INSET), bottom: s.z(18.0) }, style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         v.row("t", ui.Box { h: px(s.z(26.0)), align: .Center }) { v => line(mut v, "t", rows[0], .Fill, type_of(s, 16.0, HALF, TEXT)) }
         v.row("w", ui.Box { h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v =>
-            draw_face(mut v, s, a.who)
+            draw_face(mut v, s, a.who, 20.0, s.writers())
             word(mut v, "n", a.who, type_of(s, 13.0, MEDIUM, TEXT))
             line(mut v, "a", "${a.age}  ·  ${a.at}", .Fill, type_of(s, 13.0, REGULAR, FAINT))
         }
@@ -283,9 +284,26 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             left.push(Tool { key: "now", label: "Uncommitted", what: .Some(.Changes), msg: .Visit { goal: Goal { root, base: .Uncommitted }, keep: false }, how: Look_ { on: !main && !part, quiet: main || part }, rank: CHOICE })
             if part { left.push(Tool { key: "part", label: if x.goal.base is .Staged { "Staged" } else { "Not staged" }, msg: .Front(x.id), how: Look_ { on: true }, rank: CHOICE }) }
         }
+        .Since { id, path, was, to } => {
+            let (root, now) = (x.goal.root.clone(), s.called(to))
+            // Whatever else has no room, what one looks at is said.
+            let (font, most) = (font_of(s, 13.0, MEDIUM), std.f32.max(x.w * 0.55, s.z(110.0)))
+            let name = if to.is_empty() { short_of(mut v, "Since ${s.called(id)}", font, most) } else {
+                let each = (most - s.z(20.0)) / 2.0
+                "${short_of(mut v, s.called(id), font, each)} to ${short_of(mut v, now, font, each)}"
+            }
+            left.push(Tool { key: "id", label: name, rank: CHOICE, tip: if to.is_empty() { "What has become of it since ${codeblood.repo.brief(id)}" } else { "${codeblood.repo.brief(id)} to ${codeblood.repo.brief(to)}" } })
+            left.push(Tool { key: "then", label: if to.is_empty() { "As it was then" } else { "The old one" }, what: .Some(.File), msg: .Visit { goal: Goal { root: root.clone(), base: .Commit(id.clone()), path: was.clone() }, keep: false }, how: Look_ { quiet: true }, rank: 3 })
+            left.push(Tool { key: "file", label: if to.is_empty() { "Open the file" } else { "The new one" }, what: .Some(if to.is_empty() { .Out } else { .File }), msg: .Visit { goal: Goal { root, base: if to.is_empty() { .Branch } else { .Commit(to.clone()) }, path: path.clone() }, keep: false }, how: Look_ { quiet: true }, rank: 4 })
+        }
         .Commit(id) => {
             left.push(Tool { key: "id", label: "Commit ${codeblood.repo.brief(id)}", what: .Some(.Commits), rank: 9 })
             left.push(Tool { key: "copy", what: .Some(.Copy), msg: .CopyText(id.clone()), tip: "Copy the whole number of the commit", rank: 4 })
+            if x.review is .Some(r) { if r.about is .Some(a) { if !a.web.is_empty() { left.push(Tool { key: "web", label: "GitHub", what: .Some(OCTOCAT), msg: .Browse(a.web.clone()), how: Look_ { quiet: true }, rank: 2, tip: "Open the commit on GitHub" }) } } }
+            // It was come to from the history of a file.
+            if s.side_shown && s.side is .Commits { if s.since_met(id) is .Some(to) {
+                left.push(Tool { key: "since", label: "Compare with your copy", what: .Some(.Against), msg: .Visit { goal: to, keep: false }, how: Look_ { quiet: true }, rank: 5, tip: "What has become of the file since this commit" })
+            } }
         }
         .Ref { .. } => {
             if x.number() is .Some(n) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "id", label: "Branch on the server", what: .Some(.Cloud), rank: 7 }) }
@@ -304,7 +322,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             let none = !x.since && !s.has_read(x)
             right.push(Tool { key: "since", label: "Only unread", what: .Some(.Sift), msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since, off: none }, rank: 1, tip: if none { "Nothing is marked as read" } else if x.since { "Show all of it" } else { "Hide what is marked as read" } })
         }
-        right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" })
+        if !(x.goal.base is .Since { .. }) { right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" }) }
         right.push(Tool { key: "up", what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 4 })
         right.push(Tool { key: "down", what: .Some(.Down), msg: .NextChange(true), tip: "Next change", keys: "J", rank: 4 })
         let fits = x.w > s.cell * SPLIT_COLS

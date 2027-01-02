@@ -132,6 +132,13 @@ pub enum Msg {
     Pointed
     /// The pointer has rested on a name.
     Rested
+    /// The card about who changed a line comes or goes, the pointer is on it or left it, and it is asked for the line that one is at.
+    CardDue
+    OnCard(bool)
+    WhoChanged(u64)
+    /// Lists the commits that changed a file, which lies so in the version in front.
+    History { path: str, at: str }
+    AllCommits
     /// Nobody wrote for a while.
     SeekFaults
     /// The next error or warning, or the one before.

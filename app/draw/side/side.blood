@@ -21,11 +21,12 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
         draw_work(mut v, look, s)
         if s.writes() { if s.sending is .Some(x) { draw_sending(mut v, look, s, x) } }
         if s.sifts() {
-            v.col("sift", ui.Box { h: px(s.sift_h()), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
+            if s.history() is .Some(path) { draw_history_of(mut v, look, s, path) }
+            v.col("sift", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
                 let high = s.z(30.0)
                 v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
                     sign(mut v, look, s, "i", .Search, 16.0, 13.0, FAINT)
-                    v.field("f", "Search commits", s.sift, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, s.sift.is_empty()) }) { move t => .Sift(t) }
+                    v.field("f", if s.history().is_some() { "Search this history" } else { "Search commits" }, s.sift, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, s.sift.is_empty()) }) { move t => .Sift(t) }
                     v.on_key(.Enter, ui.Mods {}, .SiftTake)
                     v.on_key(.Escape, ui.Mods {}, .SiftEnd)
                     if !s.sift.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear the search", .Sift(""), 10.0, 20.0) }
@@ -42,6 +43,20 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
             .Down { .. } if other_button(e) => .Send(.MenuAt { x: e.rect.x + e.x, y: e.rect.y + e.y })
             _ => .Pass
         } }
+    }
+}
+/// Whose history it is, and the way back to all commits.
+priv fn draw_history_of(mut v: ui.View<Msg>, look: Signs, s: State, path: str) {
+    v.row("history", ui.Box { h: px(s.z(FILE_H)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 } }) { v =>
+        file_icon(mut v, look, s, "i", path)
+        let (st, far, dir) = (type_of(s, 13.0, MEDIUM, TEXT), type_of(s, 12.0, REGULAR, FAINT), codeblood.patch.dir_of(path))
+        let all = type_of(s, 12.0, MEDIUM, DIM)
+        let room = s.side_w() - s.z(EDGE * 2.0 + INSET + 16.0 + 24.0 + 24.0) - wide(mut v, "All commits", all.font)
+        let name = short_of(mut v, codeblood.patch.name_of(path), st.font, room)
+        word(mut v, "n", name, st)
+        // A few letters of it say nothing.
+        if room - wide(mut v, name, st.font) >= s.z(34.0) { line(mut v, "d", dir, .Fill, far) } else { v.space() }
+        button(mut v, s, "all", "All commits", .AllCommits)
     }
 }
 priv fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
@@ -373,15 +388,34 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
         }
         .Commit(n) => {
             let c = s.commits.all[n]
-            let on = if here is .Some(i) { s.views[i].goal.base == .Commit(c.id.clone()) } else { false }
+            let on = if here is .Some(i) { match s.views[i].goal.base { .Commit(id) => id == c.id, .Since { id, to, .. } => id == c.id || to == c.id, _ => false } } else { false }
+            let to = s.goal_of_commit(n)
             v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Commit(n))) }) { v =>
-                v.on_click(.Visit { goal: Goal { root: s.root(), base: .Commit(c.id.clone()) }, keep: false })
-                if s.many_wrote() { draw_face(mut v, s, c.who, 16.0, s.writers()) }
-                line(mut v, "t", c.title, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on || !c.pushed { TEXT } else { DIM }))
+                v.on_click(.Visit { goal: to.clone(), keep: false })
+                let past = s.history().is_some()
+                if past || s.many_wrote() { draw_face(mut v, s, c.who, 16.0, s.writers()) }
+                line(mut v, "t", c.title, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on || past || !c.pushed { TEXT } else { DIM }))
+                let other = s.goal_between(n)
+                // Who it was says more than the end of a long title, but not than its beginning.
+                if past {
+                    let (st, room) = (type_of(s, 12.0, REGULAR, FAINT), s.side_w() - s.z(16.0 + 16.0 + 24.0 + 40.0) - (if other.is_some() { s.z(28.0) } else { 0.0 }))
+                    let name = short_of(mut v, c.who, st.font, room * 0.4)
+                    if wide(mut v, c.title, type_of(s, 13.0, MEDIUM, TEXT).font) + wide(mut v, name, st.font) <= room { word(mut v, "who", name, st) }
+                }
                 if s.unpushed(n) { sign(mut v, look, s, "up", .Up, 14.0, 11.0, ACCENT) }
+                if other is .Some(g) { icon(mut v, look, s, "with", .Against, s.between_told(), .Visit { goal: g, keep: false }, 12.0, 20.0) }
                 word(mut v, "a", c.age, type_of(s, 12.0, REGULAR, FAINT))
             }
-            hinted(mut v, s, "${c.title}  ·  ${c.who}, ${if c.age == "now" { "just now" } else { "${c.age} ago" }}${if s.unpushed(n) { "  ·  not pushed" } else { "" }}", "", .Some(.Commit(n)), .Some(.Visit { goal: Goal { root: s.root(), base: .Commit(c.id.clone()) }, keep: true }))
+            hinted(mut v, s, "${c.title}  ·  ${c.who}, ${if c.age == "now" { "just now" } else { "${c.age} ago" }}  ·  ${c.on}${if s.unpushed(n) { "  ·  not pushed" } else { "" }}", "", .Some(.Commit(n)), .Some(.Visit { goal: to, keep: true }))
+        }
+        .Loose => {
+            let on = if here is .Some(i) { s.views[i].goal.base is .Uncommitted && s.views[i].goal.path.is_empty() } else { false }
+            v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
+                v.on_click(.Visit { goal: s.goal_of_loose(), keep: false })
+                sign(mut v, look, s, "i", .Edited, 16.0, 13.0, AMBER)
+                line(mut v, "t", "Uncommitted changes", .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, TEXT))
+            }
+            v.describe_label("Uncommitted changes in this file")
         }
         .Pile { .. } | .Pending { .. } => draw_pending_row(mut v, look, s, r, k, here)
         .Bad { name, dir, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>

@@ -19,7 +19,8 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         }
         .Chart { root, base, known } => .Some(.Chart { root: root.clone(), base: base.clone(), graph: codeblood.graph.read(root, base, known) })
         .Count(t) => .Some(.Counted(t.count()))
-        .Commits { root, words, page } => .Some(.Commits { root: root.clone(), words: words.clone(), page, all: codeblood.repo.commits(root, words, page) })
+        .Commits { root, words, page, path, at } => .Some(.Commits { root: root.clone(), words: words.clone(), page, all: if path.is_empty() { codeblood.repo.commits(root, words, page) } else { codeblood.repo.history(root, codeblood.repo.Spot { at: at.clone(), path: path.clone() }, words, page) }, path: path.clone(), at: at.clone() })
+        .Blame { root, at, path, known } => .Some(.Blame { root: root.clone(), at: at.clone(), path: path.clone(), blame: codeblood.repo.blame(root, codeblood.repo.Spot { at: at.clone(), path: path.clone() }, known), now: now() })
         .Names { root, old } => .Some(.Names { root: root.clone(), all: codeblood.repo.names_and_folders(root), gone: [p.clone() for p in old if codeblood.repo.is_missing(root, p)] })
         .Branches { root, fetch } => {
             let problem = if fetch { codeblood.repo.fetch(root) } else { "" }

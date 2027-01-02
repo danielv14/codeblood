@@ -111,6 +111,7 @@ fn State.slide(mut s: State, i: u64, file: u64, dx: f32) {
     if file >= s.views[i].list.len() { return }
     s.untip()
     let to = std.f32.clamp(s.left(s.views[i], file) + dx, 0.0, s.left_most(s.views[i], file))
+    if file == 0 { s.views[i].reach = if to > s.left_plain(s.views[i], file) { to } else { 0.0 } }
     let path = s.views[i].list[file].path.clone()
     if to > 0.0 { s.views[i].lefts.insert(path, to) } else { let _ = s.views[i].lefts.remove(path) }
 }

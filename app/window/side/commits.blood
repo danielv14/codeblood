@@ -1,8 +1,133 @@
 /// The list of commits: what is looked for in it, and its pages.
 namespace codeblood
 
+/// `titles`: of all that were ever in it, by their numbers, since what is open may be about one that isn't listed any more.
+/// `met`: all that were seen in the history of this file, whatever is looked for in it now. `whole`: the numbers of the list as it was when nothing was looked for.
+/// `faces`: all who were seen in the list so far, in the order in which they got their colours.
 /// Those of the worktree `of` that have `words` in them, as far as `page`. `more`: there are others after them. `busy`: some are on their way.
-pub struct Commits { pub all: Vec<codeblood.repo.Commit> = [], pub of: str = "", pub words: str = "", pub page: u64 = 0, pub more: bool = false, pub busy: bool = false }
+pub struct Commits { pub all: Vec<codeblood.repo.Commit> = [], pub of: str = "", pub words: str = "", pub page: u64 = 0, pub more: bool = false, pub busy: bool = false, pub path: str = "", pub at: str = "", pub faces: Vec<str> = [], pub titles: std.Map<str, str> = std.Map.new(), pub met: Vec<codeblood.repo.Commit> = [], pub whole: Vec<str> = [], pub past: Option<PastOf> = .None, pub seen: str = "" }
+/// The file whose history is wanted, in which worktree, and as `Job.Commits` has it where that isn't the one there.
+pub struct PastOf { pub root: str, pub path: str, pub at: str = "" }
+/// How high the row is that names it.
+pub const FILE_H: f32 = 30.0
+
+/// The file that the list is about. None: all commits.
+pub fn State.history(s: State) -> Option<str> { if s.commits.past is .Some(p) { if p.root == s.project { return .Some(p.path.clone()) } }
+    .None }
+/// Whether what is here is what is asked for.
+pub fn State.commits_known(s: State) -> bool { s.commits.of == s.root() && s.commits.path == (s.history() ?? "") && s.commits.at == s.history_at() }
+/// See `PastOf`.
+priv fn State.history_at(s: State) -> str { if s.history().is_none() { return "" }
+    if s.commits.past is .Some(p) { p.at.clone() } else { "" } }
+/// From where the history of an open file goes back: what isn't checked out here has one of its own.
+pub fn past_at(g: Goal) -> str { if g.base is .Ref { .. } { g.at() } else { "" } }
+/// Whether the list is about this file. An older version of it goes by the name that it had then.
+pub fn State.in_history(s: State, g: Goal) -> bool {
+    let now = s.history() ?? return false
+    if g.base is .Commit(_) { s.commits_known() && s.commits.all.any({ c => c.path == g.path }) } else { now == g.path && s.history_at() == past_at(g) }
+}
+fn State.show_history(mut s: State, path: str, at: str) {
+    let goal = if s.here() is .Some(i) { s.views[i].goal.clone() } else { Goal { root: "" } }
+    let known = if goal.base is .Commit(_) && goal.path == path { s.in_history(goal) } else { s.history() == .Some(path.clone()) && s.history_at() == at }
+    // What is in front now is followed first when something else comes there.
+    s.commits.seen = s.file_in_front()
+    if !known { s.list_history(path, at) }
+    s.keep_side()
+    s.side = .Commits
+    if !s.side_shown {
+        s.side_shown = true
+        s.arrange()
+    }
+    s.fill_side()
+}
+priv fn State.list_history(mut s: State, path: str, at: str) {
+    s.commits.past = .Some(PastOf { root: s.root(), path: path.clone(), at: at.clone() })
+    s.sift = ""
+    s.side_top = 0.0
+}
+fn State.drop_history(mut s: State) {
+    if s.commits.past.is_none() { return }
+    s.commits.past = .None
+    s.sift = ""
+    s.side_top = 0.0
+}
+fn State.all_commits(mut s: State) {
+    s.drop_history()
+    s.ask_commits(false)
+}
+/// What is read or written in front, and not an older version of it. "" for anything else.
+priv fn State.file_in_front(s: State) -> str {
+    let g = s.views[s.here() ?? return ""].goal
+    if g.base is .Commit(_) { "" } else if g.file_path() is .Some(path) { "${past_at(g)}:$path" } else { "" }
+}
+/// The history is of the file in front, as soon as another one comes there.
+fn State.follow_history(mut s: State) {
+    if s.history().is_none() || !(s.side is .Commits) || !s.side_shown { return }
+    let now = s.file_in_front()
+    if now.is_empty() || now == s.commits.seen { return }
+    s.commits.seen = now
+    let g = s.views[s.here() ?? return].goal.clone()
+    if s.in_history(g) { return }
+    s.list_history(g.path, past_at(g))
+    s.ask_commits(false)
+    s.ask_standing()
+}
+/// Whether the file has something that is in no commit.
+pub fn State.history_loose(s: State) -> bool {
+    let p = s.commits.past ?? return false
+    p.at.is_empty() && s.sift.trim().is_empty() && s.turns_of(p.path).any()
+}
+pub fn State.goal_of_loose(s: State) -> Goal { Goal { root: s.root(), base: .Uncommitted, spot: .Some(codeblood.page.Anchor { path: s.history() ?? "", old: false, line: 0, into: 0 }) } }
+/// Where row `k` leads to: in the history of a file to that file in the commit.
+pub fn State.goal_of_commit(s: State, k: u64) -> Goal {
+    let c = s.commits.all[k]
+    Goal { root: s.root(), base: .Commit(c.id.clone()), spot: if c.path.is_empty() { .None } else { .Some(codeblood.page.Anchor { path: c.path.clone(), old: false, line: 0, into: 0 }) } }
+}
+/// What has become of the file since row `k`. None where it isn't on the disk here.
+pub fn State.goal_since(s: State, k: u64) -> Option<Goal> {
+    if k >= s.commits.all.len() { return .None }
+    s.since_of(s.commits.all[k])
+}
+/// The same for the commit `id`, also when it isn't among those that were found.
+pub fn State.since_met(s: State, id: str) -> Option<Goal> {
+    let k = s.commits.met.find_index({ c => c.id == id }) ?? return .None
+    s.since_of(s.commits.met[k])
+}
+priv fn State.since_of(s: State, c: codeblood.repo.Commit) -> Option<Goal> {
+    if !s.history_at().is_empty() { return .None }
+    .Some(Goal { root: s.root(), base: .Since { id: c.id.clone(), path: s.history() ?? return .None, was: c.path.clone(), to: "" } })
+}
+/// From one version of the file to another: row `k` and the commit in front, the older of them first.
+pub fn State.goal_between(s: State, k: u64) -> Option<Goal> {
+    if s.history().is_none() { return .None }
+    let front = match s.views[s.here() ?? return .None].goal.base { .Commit(id) | .Since { id, .. } => id.clone(), _ => return .None }
+    if k >= s.commits.all.len() || s.commits.all[k].id == front { return .None }
+    // It is what one sees already.
+    if s.views[s.here() ?? return .None].goal.base is .Since { to, .. } { if to == s.commits.all[k].id { return .None } }
+    let one = s.commits.all[k].clone()
+    let n = s.commits.met.find_index({ c => c.id == front }) ?? return .None
+    let m = s.commits.met.find_index({ c => c.id == one.id }) ?? return .None
+    // The lists have them in order. Only what was found beyond their ends goes by the time.
+    let here = s.commits.all.find_index({ c => c.id == front }) ?? k
+    let (i, j) = (s.commits.whole.find_index({ c => c == front }) ?? s.commits.whole.len(), s.commits.whole.find_index({ c => c == one.id }) ?? s.commits.whole.len())
+    let first = if here != k { here > k } else if i != j { i > j } else if s.commits.met[n].on != one.on { s.commits.met[n].on < one.on } else { n > m }
+    let (old, new) = if first { (s.commits.met[n].clone(), one) } else { (one, s.commits.met[n].clone()) }
+    .Some(Goal { root: s.root(), base: .Since { id: old.id.clone(), path: new.path.clone(), was: old.path.clone(), to: new.id.clone() } })
+}
+
+/// What `goal_between` is called, which is about the commit in front.
+pub fn State.between_told(s: State) -> str {
+    let id = match s.views[s.here() ?? return ""].goal.base { .Commit(id) | .Since { id, .. } => id.clone(), _ => "" }
+    "Compare with ${s.called(id)}"
+}
+/// A commit by the beginning of its title where that is known, and else by its number.
+pub fn State.called(s: State, id: str) -> str {
+    let title = s.commits.titles.get_cloned(id) ?? return codeblood.repo.brief(id)
+    let all = [c for c in title.chars()]
+    let out = ""
+    for n in 0..std.num.min(all.len(), 26) { out.push_char(all[n]) }
+    "\u{201c}${if all.len() > 26 { "${out.trim()}…" } else { out }}\u{201d}"
+}
 
 /// Looks through what is here at once, and asks GitHub or Git for the rest.
 fn State.sift_for(mut s: State, words: str) {
@@ -12,19 +137,24 @@ fn State.sift_for(mut s: State, words: str) {
 }
 /// The first of what is left in the list.
 fn State.first_hit(s: State) -> Msg {
-    if !(s.side is .Commits) || s.commits.all.is_empty() || s.commits.of != s.root() || s.commits.words != s.sift.trim() { return .Nothing }
-    .Visit { goal: Goal { root: s.root(), base: .Commit(s.commits.all[0].id.clone()) }, keep: false }
+    if !(s.side is .Commits) || s.commits.all.is_empty() || !s.commits_known() || s.commits.words != s.sift.trim() { return .Nothing }
+    .Visit { goal: s.goal_of_commit(0), keep: false }
 }
 /// `more`: those after the ones that are here.
 fn State.ask_commits(mut s: State, more: bool) {
     if s.commits.busy { return }
     s.commits.busy = true
-    s.jobs.push(.Commits { root: s.root(), words: s.sift.trim(), page: if more { s.commits.page + 1 } else { 0 } })
+    s.jobs.push(.Commits { root: s.root(), words: s.sift.trim(), page: if more { s.commits.page + 1 } else { 0 }, path: s.history() ?? "", at: s.history_at() })
 }
-fn State.take_commits(mut s: State, words: str, page: u64, all: Vec<codeblood.repo.Commit>) {
+fn State.take_commits(mut s: State, words: str, page: u64, path: str, at: str, all: Vec<codeblood.repo.Commit>) {
     s.commits.busy = false
+    // Another file is asked for by now, or none.
+    if path != (s.history() ?? "") || at != s.history_at() {
+        if s.side is .Commits { s.ask_commits(false) }
+        return
+    }
     // Read again with nothing new in it: the pages after the first stay.
-    let same = page == 0 && s.commits.page > 0 && s.commits.of == s.root() && s.commits.words == words && !all.is_empty() && s.commits.all.len() > all.len() && s.commits.all[0].id == all[0].id
+    let same = page == 0 && s.commits.page > 0 && s.commits_known() && s.commits.words == words && !all.is_empty() && s.commits.all.len() > all.len() && s.commits.all[0].id == all[0].id
     if same {
         for i in 0..all.len() { s.commits.all[i] = all[i].clone() }
         if s.side is .Commits && s.sift.trim() != words { s.ask_commits(false) }
@@ -36,14 +166,30 @@ fn State.take_commits(mut s: State, words: str, page: u64, all: Vec<codeblood.re
         for c in s.commits.all { let _ = known.insert(c.id.clone()) }
         for c in all { if !known.contains(c.id) { s.commits.all.push(c.clone()) } }
     }
+    // Nobody gets another colour because others aren't found, or haven't changed the file.
+    if s.commits.of != s.root() { s.commits.faces = [] }
+    s.commits.faces = s.writers()
+    for c in all { s.commits.titles.insert(c.id.clone(), c.title.clone()) }
+    if s.commits.of != s.root() || s.commits.path != path || s.commits.at != at {
+        s.commits.met = []
+        s.commits.whole = []
+    }
+    if !path.is_empty() {
+        let met: std.Set<str> = std.Set.new()
+        for c in s.commits.met { let _ = met.insert(c.id.clone()) }
+        for c in all { if !met.contains(c.id) { s.commits.met.push(c.clone()) } }
+    }
+    if words.is_empty() { s.commits.whole = [c.id.clone() for c in s.commits.all] }
     s.commits.page = page
     s.commits.words = words.clone()
     s.commits.of = s.root()
+    s.commits.path = path.clone()
+    s.commits.at = at.clone()
     s.commits.more = all.len() >= codeblood.repo.COMMITS_PAGE
     if s.side is .Commits && s.sift.trim() != words { s.ask_commits(false) }
 }
 /// Asks for the next page when the end of a list comes near.
 fn State.more_side(mut s: State) {
     if s.side_most() - s.side_top > s.side_room() { return }
-    if s.side is .Commits && s.commits.more { s.ask_commits(true) }
+    if s.side is .Commits && s.commits.more && s.commits_known() { s.ask_commits(true) }
 }
