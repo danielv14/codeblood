@@ -34,7 +34,7 @@ pub struct Report {
     pub idle: bool = false
 }
 
-const ESLINT_MARKS: [str; 9] = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc"]
+const ESLINT_MARKS: [str; 12] = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", ".eslintrc.json", ".eslintrc.yaml", ".eslintrc.yml", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc"]
 
 /// How long a tool may take by itself, and when somebody asked for it.
 const SECONDS: u64 = 180
@@ -205,7 +205,7 @@ priv fn by_home(root: str, paths: Vec<str>, marks: [str]) -> Vec<(str, Vec<str>)
 }
 /// Only where the project says that it wants it: without settings it would find fault with everything.
 priv fn has_prettier(root: str) -> bool needs { std.sys.Fs } {
-    for x in [".prettierrc", ".prettierrc.json", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts"] { if std.sys.Fs.exists("$root/$x") ?? false { return true } }
+    for x in [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.toml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"] { if std.sys.Fs.exists("$root/$x") ?? false { return true } }
     (std.sys.Fs.read_text("$root/package.json") ?? "").contains("\"prettier\":")
 }
 

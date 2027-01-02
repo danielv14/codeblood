@@ -89,8 +89,8 @@ pub fn read(text: str, from: codeblood.picture.From = codeblood.picture.From {})
                 .Rule => out.push(Part { kind: .Rule, depth, quote })
                 .Code { info, text: t } => {
                     own_mark(mut out, mut mark, depth, quote)
-                    let f = codeblood.patch.whole("x.${ending_of(std.text.from_utf8_lossy(info.slice(b.text)))}", .Some(std.text.trim_end(std.text.from_utf8_lossy(t.slice(b.text))).clone()))
-                    out.push(Part { kind: .Code(f.lines.clone()), depth, quote })
+                    let lines = codeblood.patch.loose(std.text.trim_end(std.text.from_utf8_lossy(t.slice(b.text))).clone(), codeblood.tint.code_of(std.text.from_utf8_lossy(info.slice(b.text))))
+                    out.push(Part { kind: .Code(lines), depth, quote })
                 }
                 .Raw { text: t } => {
                     own_mark(mut out, mut mark, depth, quote)
@@ -121,10 +121,6 @@ pub fn read(text: str, from: codeblood.picture.From = codeblood.picture.From {})
 
 /// An item that doesn't begin with words has its mark on a line of its own, and what follows the list has none.
 priv fn own_mark(mut out: Vec<Part>, mut mark: Option<str>, depth: u64, quote: u64) { if std.mem.replace(mut mark, .None) is .Some(m) { out.push(Part { kind: .Item(m), depth, quote }) } }
-/// What the files of a language are called, by the first word after the fence.
-priv fn ending_of(info: str) -> str {
-    match std.text.ascii_lower_str(info.trim().split(" ")[0]) { "" => "txt", "typescript" => "ts", "javascript" => "js", "bash" | "shell" | "console" | "zsh" => "sh", "python" => "py", "rust" => "rs", "yaml" => "yml", "markdown" => "md", x => x }
-}
 
 /// What was read of a line so far, and how the next words look. `naming`: these are the words for the picture that came last, which is kept there.
 priv struct Line { priv bits: Vec<Bit> = [], priv how: How = How {}, priv link: str = "", priv naming: Option<str> = .None }

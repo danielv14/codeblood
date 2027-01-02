@@ -45,6 +45,20 @@ test "one at a time has the keyboard, and another tab takes it from the message"
     assert s.held is .Code && s.typed == .Some(s.here_id())
 }
 
+test "what is opened from the palette has the keyboard, not the terminal that one came from" {
+    let s = two_tabs()
+    s.term = true
+    s.hold(.Term)
+    hear(mut s, .Finder(.All))
+    hear(mut s, .TermHeld(false))
+    hear(mut s, .FinderText("#7"))
+    hear(mut s, .FinderTake(.Some(0)))
+    assert s.views[s.here() ?? 0].goal.topic() == .Some(7) && s.held is .Code && s.typed == .Some(s.here_id())
+    s.hold(.Term)
+    hear(mut s, .Run(7))
+    assert s.held is .Code && s.typed == .Some(s.here_id())
+}
+
 test "after a button over the page one goes on with the page" {
     for m in [Msg.NextChange(true), .NextFile(false), .ReadOn, .MoreAbout(1), .Trust, .CopyText("x"), .Split(.Right)] {
         let s = two_tabs()

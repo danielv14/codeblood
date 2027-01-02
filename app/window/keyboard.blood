@@ -71,7 +71,9 @@ fn State.type_into(mut s: State, mut c: ui.Cmds<Msg>) {
 pub enum After {
     /// Nobody pressed anything: it comes by itself, or from the pointer that only moves. Nothing changes.
     Quiet
-    /// What is done says it itself, or the keyboard stays where it is.
+    /// The keyboard stays where it is, or comes back there from what lay over it.
+    Stays
+    /// What is done says it itself.
     Itself
     /// One goes on with the page, or with what lies over it.
     Page
@@ -85,9 +87,9 @@ pub fn Msg.after(m: Msg) -> After {
         .Rested | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed => .Quiet
         .TermHeld(_) | .SendHeld(_) => .Quiet
 
-        .Visit { .. } | .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } => .Goes
+        .Visit { .. } | .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Topic { .. } | .Run(_) => .Goes
 
-        .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Topic { .. } | .Run(_) | .Again(_) => .Page
+        .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Again(_) => .Page
         .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page
         .NextChange(_) | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
         .Write | .Preview | .SeekEnd | .Comment => .Page
@@ -98,22 +100,28 @@ pub fn Msg.after(m: Msg) -> After {
         .CopyNotes | .CopyTopic | .CopyPlace | .CopyText(_) | .CopyTask(_) => .Page
         .LookForUpdate | .Update | .UpdateLater => .Page
 
-        .Project(_) | .Front(_) | .Pin(_) | .Keep(_) | .NextTab(_) | .NextPane | .Grab { .. } | .Drag { .. } | .Drop | .PullEdge { .. } => .Itself
-        .Side(_) | .SeePull(_) | .ToggleSide | .SideGrow(_) | .RollSide { .. } | .HoldSide(_, _) | .PullSide(_) => .Itself
-        .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .Scroll { .. } | .Slide { .. } => .Itself
-        .NewFile { .. } | .Trash(_) | .Naming(_) | .NamingDone | .Sift(_) | .SiftTake | .SiftEnd => .Itself
-        .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermReady | .TermClear | .TermGrow(_) | .TermTall | .TermKeys(_) | .TermWheel { .. } | .TermWish(_) => .Itself
-        .Choose | .LeaveNow(_) | .Leave | .Restart | .Answer(_) | .Close | .Fonts { .. } => .Itself
-        .OpenFrom { .. } | .Press { .. } | .RollWith { .. } | .Plant { .. } | .Frame { .. } | .Sweep { .. } | .Release | .Let { .. } => .Itself
-        .Menu { .. } | .MenuTake(_) | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Itself
-        .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) | .PadAt { .. } => .Itself
-        .Seek | .SeekText(_) | .SeekHow(_) | .SeekNext(_) | .ToNumber | .ToName | .Define | .Refer | .RefsRoll { .. } | .Back | .Ahead => .Itself
-        .Finder(_) | .FinderFor(_) | .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) | .FinderTake(_) => .Itself
+        .Drag { .. } | .Drop | .PullEdge { .. } | .SideGrow(_) | .RollSide { .. } | .HoldSide(_, _) | .PullSide(_) => .Stays
+        .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .Scroll { .. } | .Slide { .. } => .Stays
+        .Naming(_) | .NamingDone | .Sift(_) => .Stays
+        .TermReady | .TermClear | .TermGrow(_) | .TermTall | .TermWheel { .. } | .TermWish(_) => .Stays
+        .LeaveNow(_) | .Leave | .Restart | .Answer(_) | .Close | .Fonts { .. } => .Stays
+        .Sweep { .. } | .Release | .Let { .. } | .ChartOver { .. } => .Stays
+        .MenuTake(_) | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Stays
+        .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) => .Stays
+        .SeekText(_) | .SeekHow(_) | .RefsRoll { .. } | .HubFind(_) | .HubMove(_) => .Stays
+        .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) => .Stays
+        .SettingsPage(_) | .SetLook(_) => .Stays
+
+        .Project(_) | .Front(_) | .Pin(_) | .Keep(_) | .NextTab(_) | .NextPane | .Grab { .. } => .Itself
+        .Side(_) | .SeePull(_) | .ToggleSide | .NewFile { .. } | .Trash(_) | .SiftTake | .SiftEnd => .Itself
+        .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermKeys(_) => .Itself
+        .OpenFrom { .. } | .Press { .. } | .RollWith { .. } | .Plant { .. } | .Frame { .. } | .Menu { .. } | .PadAt { .. } => .Itself
+        .Seek | .SeekNext(_) | .ToNumber | .ToName | .Define | .Refer | .Back | .Ahead => .Itself
+        .Finder(_) | .FinderFor(_) | .FinderTake(_) | .Choose | .Settings => .Itself
         .NoteHere | .NoteAt { .. } | .NoteEdit { .. } | .NoteNow | .Say | .Reply { .. } | .Answers { .. } | .Follow(_) => .Itself
         // The graph takes its keys wherever one pressed in it.
-        .Chart(_) | .ChartStart { .. } | .ChartPick { .. } | .ChartPress { .. } | .ChartOver { .. } | .ChartAll { .. } | .ChartMore { .. } | .ChartTests(_) => .Itself
-        .HubTurn(_) | .HubClosed(_) | .HubFailed(_) | .HubMore | .HubFind(_) | .HubMove(_) | .HubTake => .Itself
+        .Chart(_) | .ChartStart { .. } | .ChartPick { .. } | .ChartPress { .. } | .ChartAll { .. } | .ChartMore { .. } | .ChartTests(_) => .Itself
+        .HubTurn(_) | .HubClosed(_) | .HubFailed(_) | .HubMore | .HubTake => .Itself
         .Switch { .. } | .NewBranch(_) | .DropTree(_) | .Sending | .SendFull | .Stage { .. } | .PutBack(_) | .Send(_) | .Verdicts => .Itself
-        .Settings | .SettingsPage(_) | .SetLook(_) => .Itself
     }
 }

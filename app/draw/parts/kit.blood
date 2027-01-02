@@ -70,11 +70,13 @@ fn type_of(s: State, size: f32, face: u8, rgb: codeblood.look.Hue) -> ui.Style {
 /// Text on one line, cut with an ellipsis where it doesn't fit.
 fn line(mut v: ui.View<Msg>, key: str, words: str, w: ui.Sizing, st: ui.Style) { v.text_box(key, words, w, px(std.f32.ceil(st.font.size_pt * 1.42)), v.style(st)) }
 /// The name of a file that has to fit: it is cut in the middle, where names that begin the same differ the least from their neighbours' ends.
+/// Where it can't, it is as short as it gets.
 fn short_of(mut v: ui.View<Msg>, name: str, font: ui.Font, most: f32) -> str {
     if wide(mut v, name, font) <= most { return name.clone() }
     let all = [c for c in name.chars()]
     let least = 4u64
     let keep = all.len()
+    let short = name.clone()
     while keep > least {
         keep -= 1
         let tail = std.num.min(keep / 2, 14)
@@ -83,8 +85,9 @@ fn short_of(mut v: ui.View<Msg>, name: str, font: ui.Font, most: f32) -> str {
         out.push("…")
         for i in all.len() - tail..all.len() { out.push_char(all[i]) }
         if wide(mut v, out, font) <= most { return out }
+        short = out
     }
-    name.clone()
+    short
 }
 /// The same, as wide as its words.
 fn word(mut v: ui.View<Msg>, key: str, words: str, st: ui.Style) { line(mut v, key, words, px(wide(mut v, words, st.font)), st) }

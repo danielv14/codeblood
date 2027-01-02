@@ -24,6 +24,27 @@ priv fn sh(dir: str, line: str) needs { std.sys.Process } {
     let ok = try { std.sys.Process.run_status(c)?.status is .Code { code: 0 } } catch { std.sys.IoError { .. } => false }
     assert ok
 }
+test "every file that ESLint and Prettier take their settings from counts as settings" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "mkdir -p node_modules/.bin && echo x > a.ts && printf '#!/bin/sh\\n' > node_modules/.bin/eslint && chmod 755 node_modules/.bin/eslint")
+        let missed: Vec<str> = []
+        for x in ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", ".eslintrc", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.json", ".eslintrc.yaml", ".eslintrc.yml"] {
+            sh(root, "touch $x")
+            if look(root, ["a.ts"], root, [], false).tools != ["ESLint"] { missed.push(x.clone()) }
+            sh(root, "rm $x")
+        }
+        sh(root, "mv node_modules/.bin/eslint node_modules/.bin/prettier")
+        for x in [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yaml", ".prettierrc.yml", ".prettierrc.toml", ".prettierrc.js", ".prettierrc.mjs", ".prettierrc.cjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", "prettier.config.js", "prettier.config.mjs", "prettier.config.cjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"] {
+            sh(root, "touch $x")
+            if look(root, ["a.ts"], root, [], false).tools != ["Prettier"] { missed.push(x.clone()) }
+            sh(root, "rm $x")
+        }
+        assert missed.is_empty()
+        t.close()?
+    }
+}
 test "a tool that took too long rests until somebody asks for it" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

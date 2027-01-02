@@ -2,10 +2,10 @@
 namespace codeblood
 
 priv fn smallest(home: str) -> Rig needs { pty.PtySys, std.os.Libc } {
-    let r = Rig { w: ui.Scene.open<Msg>(1024, 640.0, 520.0), s: State {}, home: home.clone() }
+    let r = Rig { w: ui.Scene.open<Msg>(1024, codeblood.own.LEAST.w, codeblood.own.LEAST.h), s: State {}, home: home.clone() }
     r.s.look.app_size = 18
     r.s.look.code_size = 18
-    r.tell(.Resized { w: 640.0, h: 520.0, focused: true })
+    r.tell(.Resized { w: codeblood.own.LEAST.w, h: codeblood.own.LEAST.h, focused: true })
     r.show()
     r
 }
@@ -30,7 +30,7 @@ test "in a small window with large letters no button lies on another" {
         r.open("$top/fix", [])
         let window = ui.key("window")
         // The list gives way, so that the page has half.
-        assert std.f32.abs(r.s.side_w() - (640.0 - r.s.rail_w()) * 0.5) < 1.0
+        assert std.f32.abs(r.s.side_w() - (codeblood.own.LEAST.w - r.s.rail_w()) * 0.5) < 1.0
         r.tell(.ToFile("src/a.ts"))
         r.settle()
         r.show()
@@ -50,6 +50,23 @@ test "in a small window with large letters no button lies on another" {
         r.settle()
         r.show()
         assert in_a_row(r, window.child("finder").child("panel").child("in").child("kinds"), ["Files and actions", "Search project", "Search changes", "Actions", "Worktrees"])
+        t.close()?
+    }
+}
+
+test "in a small window with large letters a long name leaves the buttons and the numbers of its file alone" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "seq 2000 > src/a-rather-long-name.ts && git add src/a-rather-long-name.ts && echo 1 >> src/a-rather-long-name.ts")
+        let r = smallest("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Changes))
+        r.settle()
+        r.show()
+        let k = r.s.side_list().find_index({ x => if x is .Changed { name, .. } { name == "a-rather-long-name.ts" } else { false } }) ?? 99
+        assert in_a_row(r, ui.key("window").child("side").child("list").index(k), ["n", "staged", "turns", "tally"])
         t.close()?
     }
 }

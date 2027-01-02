@@ -99,6 +99,13 @@ priv fn same_at_end(f: FileDiff) -> u64 {
 
 /// A file as it is, with nothing marked as changed.
 pub fn whole(path: str, text: Option<str>) -> FileDiff { of_text(path, text, .Same) }
+/// The lines of code that stands in no file. `lang` is as `tint` calls it.
+pub fn loose(text: str, lang: str) -> Vec<Line> {
+    let f = FileDiff { path: "", status: .Modified }
+    f.fill(text, .Same)
+    colour(mut f, lang)
+    f.lines
+}
 
 /// The same as `whole` of these rows, for a file that is `whole` already. It costs what was changed, and not the whole file.
 pub fn FileDiff.rewrite(mut f: FileDiff, rows: Vec<str>) {
@@ -151,14 +158,17 @@ priv fn of_text(path: str, text: Option<str>, kind: Kind) -> FileDiff {
         return f
     }
     f.print = std.hash.xxh64(std.bytes.of_str(t), 0)
+    f.fill(t, kind)
+    finish(mut f)
+    f
+}
+priv fn FileDiff.fill(mut f: FileDiff, t: str, kind: Kind) {
     let n: u64 = 0
     for l in lines_of(t) {
         n += 1
         f.lines.push(line_of(kind, if kind is .Added { 0 } else { n }, n, l))
     }
     if n > 0 { f.hunks.push(Hunk { from: 0, to: n, hidden: 0, about: "" }) }
-    finish(mut f)
-    f
 }
 
 /// Shows the lines before hunk `at` that the diff left out, or those after the last when `at` is the number of hunks.

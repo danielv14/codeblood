@@ -32,7 +32,7 @@ priv fn find_clashes(mut f: FileDiff) {
     }
 }
 priv fn finish(mut f: FileDiff) {
-    colour(mut f)
+    colour(mut f, language(f.path))
     find_clashes(mut f)
     pair(mut f)
 }
@@ -44,8 +44,7 @@ priv fn language(path: str) -> str {
     if end == "txt" || end == "log" || end == "csv" { "" } else { end }
 }
 /// The old and the new side are each read on their own, so that a comment opened on one doesn't colour the other.
-priv fn colour(mut f: FileDiff) {
-    let lang = language(f.path)
+priv fn colour(mut f: FileDiff, lang: str) {
     let own = f.hunks.len() == 1 && f.lines.len() > 0 && !f.tail && f.lines.all({ l => l.kind is .Same })
     f.states = []
     let spans: Vec<syntax.Span> = []

@@ -333,7 +333,7 @@ test "a row lights up wherever the pointer is on it, and has no box over the oth
                 r.tell(.Pointed)
                 let told = if r.s.hint is .Some(h) { if h.shown { h.words.clone() } else { "" } } else { "" }
                 if all[k] is .Folder { name, path, .. } {
-                    assert r.s.things_to_do(.Folder { path: path.clone(), open: false }).any({ x => if x.msg is .CopyText(p) { p == name } else { false } })
+                    assert r.s.things_to_do(r.s.folder_in_side(path, false)).any({ x => if x.msg is .CopyText(p) { p == name } else { false } })
                     assert told == (if name == long { long } else { "" })
                 }
                 r.turn(.Move { x: 700.0, y: 500.0 })

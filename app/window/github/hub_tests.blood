@@ -75,6 +75,42 @@ test "the hub stays in the panel beside what is opened from it" {
     assert s.talks() && !s.views[i].loading && !s.views[i].paper.is_empty()
 }
 
+test "an entry of the hub that is opened has the keyboard, from its field and from the terminal" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Hub))
+        r.s.jobs = []
+        let page: codeblood.github.Listed<codeblood.github.Pull> = codeblood.github.Listed { all: [listed(1, false, false), listed(2, false, false)], total: 2 }
+        r.tell(.Heard(.Pulls { root: r.s.root(), after: "", page }))
+        r.tell(.Heard(.Issues { root: r.s.root(), after: "", page: codeblood.github.Listed {} }))
+        r.show()
+        r.turn(.Focus { id: hub_id() })
+        r.type_("p2")
+        assert r.w.focused() == hub_id() && r.s.hub.words == "p2"
+        r.hit(.Down)
+        assert r.w.focused() == hub_id()
+        r.s.jobs = []
+        r.hit(.Enter)
+        assert r.front().goal.topic() == .Some(2) && r.w.focused() == code_id(r.front().id)
+        assert r.s.hub.words == "p2" && r.s.side is .Hub
+        r.tell(.HubFind(""))
+        r.s.term = true
+        r.s.arrange()
+        r.s.hold(.Term)
+        r.show()
+        r.turn(.Focus { id: term_id() })
+        let row = r.w.rect_of(ui.key("window").child("side").child("rows").index(1))
+        assert row.is_some()
+        if row is .Some(b) { r.press(b) }
+        assert r.s.held is .Code && r.w.focused() == code_id(r.front().id)
+        t.close()?
+    }
+}
+
 test "the hub shows those that are open or those that are closed" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r" }
@@ -181,6 +217,22 @@ test "a list is looked through here first and then on GitHub" {
     on(mut s, .Heard(.Hunt { root: "/r", words: "lane 30", found: codeblood.github.Found {} }), mut c)
     // What was typed since is asked for now.
     assert s.hunt.busy == .Some("lane 3")
+}
+
+test "what GitHub found stays found when the page that had it too is gone" {
+    let s = two_tabs()
+    hear(mut s, .Side(.Hub))
+    let first: codeblood.github.Listed<codeblood.github.Pull> = codeblood.github.Listed { all: [listed(1, false, false)], total: 2, next: "N" }
+    hear(mut s, .Heard(.Pulls { root: "/r", after: "", page: first.clone() }))
+    hear(mut s, .Heard(.Pulls { root: "/r", after: "N", page: codeblood.github.Listed { all: [listed(77, false, false)], total: 2 } }))
+    hear(mut s, .HubFind("p77"))
+    hear(mut s, .Heard(.Hunt { root: "/r", words: "p77", found: codeblood.github.Found { pulls: [listed(77, false, false)] } }))
+    assert [1u64 for r in s.hub_rows() if r is .Pull(_)].len() == 1
+    // The list is read again, which begins with the first page alone.
+    hear(mut s, .Heard(.Pulls { root: "/r", after: "", page: first }))
+    assert [1u64 for r in s.hub_rows() if r is .Pull(_)].len() == 1
+    hear(mut s, .HubFind(""))
+    assert [1u64 for r in s.hub_rows() if r is .Pull(_)].len() == 1 && s.pulls.numbered(77).is_none()
 }
 
 test "a search that GitHub didn't answer says so, and can be asked again" {

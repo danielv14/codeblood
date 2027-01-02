@@ -307,13 +307,13 @@ priv fn after_quotes(s: str) -> u64 {
         z = a + 1
     }
 }
-/// The name by which `syntax` knows what is said after a fence. What it doesn't know is code all the same.
-priv fn code_of(info: str) -> str {
+/// What is said after a fence, as `start` takes it. A language that `syntax` doesn't know is code all the same.
+pub fn code_of(info: str) -> str {
     let a = skip(info, 0)
     let z = a
     while z < info.len() && !is_space(info.byte(z)) && !is_of(info.byte(z), "{,:") { z += 1 }
     let name = std.text.ascii_lower_str(info[a..z].clone())
-    match name { "" | "text" | "txt" | "plain" | "plaintext" | "md" | "markdown" | "mermaid" => "", _ => if syntax.lang_from_name(name) == syntax.Lang.Plain { "generic" } else { name.clone() } }
+    match name { "" | "text" | "txt" | "plain" | "plaintext" | "log" | "csv" | "mermaid" => "", "md" | "mdx" | "markdown" => MARKDOWN, _ => if syntax.lang_from_name(name) == syntax.Lang.Plain { "generic" } else { name.clone() } }
 }
 
 priv fn put(mut out: Vec<syntax.Span>, end: u64, tone: syntax.Tone) {

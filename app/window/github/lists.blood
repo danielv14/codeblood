@@ -21,9 +21,10 @@ impl Entry for codeblood.github.Issue {
     fn is_open(x: codeblood.github.Issue) -> bool { x.stand is .Open }
     fn told(x: codeblood.github.Issue) -> str { "#${x.number} ${x.title} ${x.who} ${std.text.join(x.labels, " ")}" }
 }
-/// All of a kind that is here: the pages of the open ones and, once they were asked for, of the closed, and what was found beyond those.
-pub struct Lists<T> { pub open: Option<codeblood.github.Listed<T>>, pub shut: Option<codeblood.github.Listed<T>>, pub found: Vec<T> }
-pub fn no_lists<T>() -> Lists<T> { Lists { open: .None, shut: .None, found: [] } }
+/// All of a kind that is here: the pages of the open ones and, once they were asked for, of the closed, and what GitHub found. `beyond`:
+/// those of it that aren't in the pages.
+pub struct Lists<T> { pub open: Option<codeblood.github.Listed<T>>, pub shut: Option<codeblood.github.Listed<T>>, pub found: Vec<T>, pub beyond: Vec<T> }
+pub fn no_lists<T>() -> Lists<T> { Lists { open: .None, shut: .None, found: [], beyond: [] } }
 /// Each with its place among all, by which the rows know it.
 priv fn Lists.each<T>(l: Lists<T>, see: (u64, T) -> ()) {
     let at: u64 = 0
@@ -35,7 +36,7 @@ priv fn Lists.each<T>(l: Lists<T>, see: (u64, T) -> ()) {
         see(at, x)
         at += 1
     } }
-    for x in l.found {
+    for x in l.beyond {
         see(at, x)
         at += 1
     }
@@ -50,7 +51,7 @@ pub fn Lists.at<T: std.Clone>(l: Lists<T>, i: u64) -> Option<T> {
         if n < p.all.len() { return .Some(p.all[n].clone()) }
         n -= p.all.len()
     }
-    if n < l.found.len() { .Some(l.found[n].clone()) } else { .None }
+    if n < l.beyond.len() { .Some(l.beyond[n].clone()) } else { .None }
 }
 pub fn Lists.numbered<T: Entry + std.Clone>(l: Lists<T>, number: u64) -> Option<T> {
     let at: Option<u64> = .None
@@ -82,7 +83,7 @@ fn Lists.thin<T: Entry + std.Clone + std.Storable>(mut l: Lists<T>) {
     let paged: std.Set<u64> = std.Set.new()
     if l.open is .Some(p) { for x in p.all { let _ = paged.insert(x.number()) } }
     if l.shut is .Some(p) { for x in p.all { let _ = paged.insert(x.number()) } }
-    l.found = [x.clone() for x in l.found if !paged.contains(x.number())]
+    l.beyond = [x.clone() for x in l.found if !paged.contains(x.number())]
 }
 /// What the next page is asked for with. It is forgotten until the answer is here, so that it is asked for once.
 fn Lists.next_page<T: std.Storable>(mut l: Lists<T>, closed: bool) -> str {
@@ -106,6 +107,8 @@ fn State.forget_hunt(mut s: State) {
     s.hunt = Hunt {}
     s.pulls.found = []
     s.issues.found = []
+    s.pulls.thin()
+    s.issues.thin()
 }
 /// One question at a time: the next goes out when this one is back.
 fn State.hunt_on(mut s: State) {

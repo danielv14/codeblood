@@ -24,6 +24,18 @@ test "Markdown is taken apart" {
     assert all[8].kind is .Rule
 }
 
+test "code has the colours of the language that its fence names, as in the source" {
+    for (name, coloured) in [("ts", true), ("TypeScript", true), ("ts{1,3}", true), ("ts:a.ts", true), ("ruby", true), ("csharp", true), ("md", true), ("log", false), ("text", false), ("mermaid", false), ("", false)] {
+        let all = read("```$name\n**a** = \"b\"\n```\n")
+        assert all.len() == 1
+        let .Code(code) = all[0].kind else {
+            assert false
+            return
+        }
+        assert (name.clone(), code[0].runs.len() > 1) == (name.clone(), coloured)
+    }
+}
+
 test "an item of only code leaves no mark behind" {
     let all = read("- ```\n  code\n  ```\n\nAfter the list.\n")
     assert all.len() == 3 && all[0].kind is .Item(_) && all[1].kind is .Code(_) && all[2].kind is .Text

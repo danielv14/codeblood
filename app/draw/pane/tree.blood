@@ -31,7 +31,7 @@ priv fn draw_file_row(mut v: ui.View<Msg>, look: Signs, s: State, x: View, r: Si
         .Folder { depth, name, path, open } => {
             let most = room - depth.to_f32() * s.z(12.0)
             let st = type_of(s, 13.0, REGULAR, DIM)
-            tree_row(mut v, s, 0, w, depth, lit_from(s, depth), s.z(4.0), false, .Folder { path: path.clone(), open }) { v =>
+            tree_row(mut v, s, 0, w, depth, lit_from(s, depth), s.z(4.0), false, .Folder { path: path.clone(), open, view: .Some(id) }) { v =>
                 v.on_click(.Folder(path.clone()))
                 sign(mut v, look, s, "o", if open { .Down } else { .Right }, 14.0, 10.0, FAINT)
                 sign(mut v, look, s, "i", .Filled, 14.0, 13.0, DIM)

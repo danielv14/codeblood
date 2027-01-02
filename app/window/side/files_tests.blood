@@ -149,6 +149,18 @@ test "commits that are read again keep the pages after the first" {
     s.take_commits("", 0, [codeblood.repo.Commit { id: "c", ..c.clone() }])
     assert s.commits.all.len() == 1 && s.commits.page == 0
 }
+test "no commits found is still said while they are looked for again" {
+    let s = State { project: "/r", side: .Commits, sift: "zebra", commits: Commits { of: "/r", words: "zebra" } }
+    let told = s.side_nothing().name
+    s.ask_commits(false)
+    assert s.commits.busy && s.side_nothing().name == told
+    // Other words, or another worktree, are waited for.
+    s.sift = "horse"
+    assert s.side_nothing().wait
+    s.sift = "zebra"
+    s.commits.of = "/q"
+    assert s.side_nothing().wait
+}
 test "Enter takes only a commit that was found by these words, in this worktree" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r", w: 1200.0, h: 800.0, side: .Commits, commits: Commits { of: "/r", all: [codeblood.repo.Commit { id: "a", title: "A", who: "ada", age: "1h", pushed: true }] } }
@@ -232,6 +244,23 @@ test "a file and a folder are made where the other button was pressed, and nothi
         assert if r.s.finder is .Some(f) { !f.all.any({ x => x.group == "Files" }) } else { false }
         r.hit(.Escape)
 
+        // Another tab takes the keyboard from the name, by a key and by a press on it.
+        let tabs = r.s.layout.focused().tabs.clone()
+        assert tabs.len() > 1
+        for pressed in [false, true] {
+            r.tell(.NewFile { dir: "", folder: false })
+            r.settle()
+            r.turn(.Focus { id: naming_id() })
+            let was = r.front().id
+            if pressed {
+                let (x, room) = r.s.tab_row(r.s.layout.areas(r.s.stage())[0].1)
+                let (from, sizes) = r.s.tabs_in(r.s.layout.focused(), room)
+                let k = if r.s.layout.focused().at == from { 1u64 } else { 0 }
+                r.press(ui.Rect { x: x + (if k == 1 { sizes[0] } else { 0.0 }), y: r.s.stage().y, w: 60.0, h: r.s.tabs_h() })
+            } else { r.cmd('[', true) }
+            assert r.front().id != was && r.s.naming.is_none() && r.w.focused() != naming_id()
+        }
+
         // Escape makes nothing, and a name can't lead out of the project.
         r.tell(.NewFile { dir: "", folder: false })
         r.settle()
@@ -250,6 +279,25 @@ test "a file and a folder are made where the other button was pressed, and nothi
         r.hit(.Enter)
         assert r.s.toast.contains("Git ignores it") && r.front().goal.path == "a.log" && !r.files().contains("a.log")
         t.close()?
+    }
+}
+test "a name that was begun ends when one goes elsewhere, and not by itself or while it is written" {
+    let s = two_tabs()
+    hear(mut s, .Side(.Files))
+    let (here, other) = (s.here_id(), s.views[0].id)
+    let chosen = Item { label: "", msg: .NewFile { dir: "", folder: false } }
+    for m in [Msg.Grab { view: other, x: 400.0, y: 50.0 }, .NextTab(true), .NextPane, .Plant { view: here, x: 9.0, y: 9.0, clicks: 1 }, .Frame { view: here, x: 9.0, y: 9.0 }, .Back, .Chart(.Branch), .Term] {
+        hear(mut s, .Front(here))
+        hear(mut s, .NewFile { dir: "", folder: false })
+        assert s.naming.is_some()
+        hear(mut s, m.clone())
+        assert s.naming.is_none()
+    }
+    hear(mut s, .MenuWith(Menu { x: 9.0, y: 9.0, all: [chosen] }))
+    hear(mut s, .MenuTake(0))
+    for m in [Msg.Naming("a"), .Beat, .Hover { view: here, x: 9.0, y: 9.0 }, .ChartOver { view: here, x: 9.0, y: 9.0 }, .Pasted("x"), .RollSide { dy: 9.0, x: 9.0, y: 300.0 }, .Scroll { view: here, dy: 9.0 }, .SideGrow(300.0), .MenuOn { x: 9.0, y: 300.0, on: .Root }] {
+        hear(mut s, m.clone())
+        assert s.naming.is_some()
     }
 }
 test "a renamed file keeps its tab and what isn't saved, and one in the trash is gone from both" {

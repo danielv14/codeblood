@@ -30,7 +30,7 @@ test "the settings go away with Escape, wherever the keyboard was, and give it b
 
 test "the settings stand clear of the signs at the left edge" {
     provide { pty.PtySys, std.os.Libc } {
-        for (w, h) in [(1440.0f32, 900.0f32), (900.0, 620.0), (640.0, 420.0)] {
+        for (w, h) in [(1440.0f32, 900.0f32), (900.0, 620.0), (codeblood.own.LEAST.w, codeblood.own.LEAST.h)] {
             let r = Rig { w: ui.Scene.open<Msg>(1024, w, h), s: State { project: "/r", w, h, settings: .Some(.General) }, home: "/tmp/none" }
             r.show()
             let at = r.w.rect_of(ui.key("window").child("settings").child("panel")) ?? ui.Rect.zero()

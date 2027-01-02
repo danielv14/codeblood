@@ -11,7 +11,8 @@ pub enum Thing {
     Listed { view: u64, file: u64 }
     Pending { staged: bool, at: u64 }
     File(str)
-    Folder { path: str, open: bool }
+    /// `view`: the review whose changes it is among, or none among the files.
+    Folder { path: str, open: bool, view: Option<u64> = .None }
     Tree(u64)
     /// The project itself: what is below the last file.
     Root
@@ -60,17 +61,17 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             out
         }
         .Root => new_in("")
-        .Folder { path, open } => {
+        .Folder { path, open, view } => {
             let out: Vec<Item> = [Item { label: if open { "Close folder" } else { "Open folder" }, sign: .Some(.Folder), msg: .Folder(path.clone()) }]
             // Among the files there is a sign before the path, which is no part of it.
-            let files = s.side is .Files && path.starts_with("+")
+            let files = view.is_none()
             let dir = if files { path[1..].clone() } else { path.clone() }
             if files {
                 out.push(graph_from("$dir/"))
                 out.append_move(new_in(dir))
                 out.append_move(other_for(dir))
             }
-            out.append_move(s.about_path(dir, false))
+            out.append_move(s.about_path(dir, if view is .Some(id) { s.goal_of(id) is .Some(g) && !g.is_here() } else { false }))
             out
         }
         .Tree(i) => {
@@ -96,6 +97,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
         }
     }
 }
+fn State.folder_in_side(s: State, path: str, open: bool) -> Thing { .Folder { path: path.clone(), open, view: if s.side is .Files { .None } else if s.review_here() is .Some(i) { .Some(s.views[i].id) } else { .None } } }
 /// What lies there and has a list of its own. While one is open nothing under it is told of the pointer.
 fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
     for (p, r) in s.layout.areas(s.stage()) { if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + s.tabs_h() {
@@ -115,7 +117,7 @@ fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
     if k >= all.len() { return if s.side is .Files && !s.project.is_empty() { .Some(.Root) } else { .None } }
     match all[k] {
         .Tree(n) => .Some(.Tree(n))
-        .Folder { path, open, .. } => .Some(.Folder { path: path.clone(), open })
+        .Folder { path, open, .. } => .Some(s.folder_in_side(path, open))
         .Changed { file, .. } => .Some(.Changed(file))
         .File { path, .. } => .Some(.File(path.clone()))
         .Commit(n) => .Some(.Commit(n))

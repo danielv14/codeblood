@@ -59,7 +59,7 @@ test "the other button shows what can be done with a row, and a button in a row 
             r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Tree(i) })
             assert in_menu(r.s).contains("Go to worktree") == (r.s.trees[i].root != r.s.project)
         }
-        r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "src", open: false } })
+        r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "src", open: false, view: .Some(r.s.views[r.s.review_here() ?? 0].id) } })
         assert in_menu(r.s) == ["Open folder", "Copy path", "Open in VS Code"]
         t.close()?
     }
@@ -136,6 +136,14 @@ test "only a file has a path to copy, and only one on the disk is opened elsewhe
     hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Commit("c1"), against: "", files, tip: "h" })))
     let all = [x.label.clone() for x in s.things_to_do(.Listed { view: s.here_id(), file: 0 })]
     assert all.contains("Copy path") && !all.contains("Open in VS Code")
+    // A folder goes by the changes that it is among, whatever review is in front.
+    let commit = s.here_id()
+    hear(mut s, .Side(.Changes))
+    for (view, opens) in [(commit, false), (s.views[0].id, true)] {
+        hear(mut s, .Front(s.views[0].id))
+        let of = [x.label.clone() for x in s.things_to_do(.Folder { path: "src", open: true, view: .Some(view) })]
+        assert of.contains("Copy path") && of.contains("Open in VS Code") == opens
+    }
 }
 
 test "the list behind the dots ends under them" {

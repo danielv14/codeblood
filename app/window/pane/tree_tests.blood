@@ -68,7 +68,7 @@ test "the tree of a pull request gives its room back when it is hidden, listed i
         assert r.front().tree == 0.0 && r.front().w == all
         r.tell(.Side(.Hub))
         assert r.front().x == x
-        r.tell(.Resized { w: 640.0, h: 520.0, focused: true })
+        r.tell(.Resized { w: codeblood.own.LEAST.w, h: codeblood.own.LEAST.h, focused: true })
         assert r.front().tree == 0.0
         // Without the panel there is room for it.
         r.tell(.ToggleSide)

@@ -2,7 +2,7 @@
 namespace codeblood
 
 /// Something is on its way that Git or GitHub would only get half of.
-fn State.at_work(s: State) -> bool { s.posting || s.does(SENDING) || (if s.sending is .Some(x) { !x.busy.is_empty() } else { false }) }
+fn State.at_work(s: State) -> bool { s.posting || s.does(SENDING) || s.busy.any({ x => !x.root.is_empty() }) || (if s.sending is .Some(x) { !x.busy.is_empty() } else { false }) }
 pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 /// What the bar says while a review is on its way.
 const SENDING: str = "Sending the review"

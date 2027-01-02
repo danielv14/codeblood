@@ -367,6 +367,20 @@ test "a worktree waits for what goes on in it, and for nothing in another one" {
     assert s.ask.is_none() && s.toast.contains("Pushing")
 }
 
+test "the window asks before it closes on what goes on in a worktree" {
+    for words in ["Pulling", "Fixing"] {
+        let s = State { project: "/a" }
+        s.begin(words, "/a")
+        hear(mut s, .Leave)
+        assert !s.leaving && asks(s).contains("Close before this is done?")
+    }
+    // What is only read is begun again the next time.
+    let s = State { project: "/a" }
+    s.begin("Fetching")
+    hear(mut s, .Leave)
+    assert s.leaving
+}
+
 test "nothing of the project runs when the branch of somebody else comes" {
     let s = State { project: "/a", side: .Problems, checked: [Checked { root: "/a", sign: 1, busy: true }] }
     let c = ui.Cmds.new<Msg>()

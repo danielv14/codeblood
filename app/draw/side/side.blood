@@ -285,14 +285,14 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
         .Folder { depth, name, path, open } => {
             // Among the changes all of them have some.
             let inside: Uncommitted = if path.starts_with("+") { s.pending_in(path[1..], true) } else { .Nothing }
-            tree_row(mut v, s, k, s.side_w() - s.z(EDGE * 2.0), depth, lit_from(s, depth), s.z(4.0), false, .Folder { path: path.clone(), open }) { v =>
+            tree_row(mut v, s, k, s.side_w() - s.z(EDGE * 2.0), depth, lit_from(s, depth), s.z(4.0), false, s.folder_in_side(path, open)) { v =>
                 v.on_click(.Folder(path.clone()))
                 sign(mut v, look, s, "o", if open { .Down } else { .Right }, 14.0, 10.0, FAINT)
                 sign(mut v, look, s, "i", .Filled, 14.0, 13.0, DIM)
                 line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, pending_rgb(inside, DIM)))
             }
             if !(inside is .Nothing) { v.describe_label("$name${pending_told(inside)}") }
-            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(.Folder { path: path.clone(), open }))
+            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(s.folder_in_side(path, open)))
         }
         .File { depth, name, path } => {
             let on = if here is .Some(i) { s.views[i].goal.path == path } else { false }

@@ -24,7 +24,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     let had = s.menu.is_some()
     let (told, beside) = (s.offer_h(), s.side_w())
     // What is pressed elsewhere has nothing to do with the name that was begun.
-    if back || m is .Side(_) | .ToggleSide | .Project(_) | .Front(_) | .Press { .. } | .RollWith { .. } | .Finder(_) | .Seek | .Term | .Sending | .Settings { s.naming = .None }
+    if !(after is .Quiet | .Stays) { s.naming = .None }
     heed(mut s, move m, mut c)
     if s.term_fills() && (shows || !heard && front != s.here_id()) {
         s.term_tall = false
