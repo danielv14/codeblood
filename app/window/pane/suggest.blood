@@ -412,6 +412,8 @@ priv fn State.box_of(s: State, g: Suggest) -> Option<IdeasBox> {
     let w = std.f32.min(std.f32.clamp(long.to_f32() * s.cell + s.z(44.0), s.z(240.0), s.z(520.0)), s.w - 16.0)
     let h = rows.to_f32() * high + pad * 2.0
     // The names stand under the letters that they begin with.
-    let left = std.f32.clamp(x - s.z(30.0), 8.0, std.f32.max(s.w - w - 8.0, 8.0))
+    // But the numbers of the lines stay in sight.
+    let least = if s.view_at(g.view) is .Some(i) { s.views[i].x + s.columns(s.views[i]).code - 4.0 } else { 8.0 }
+    let left = std.f32.max(std.f32.min(std.f32.max(x - s.z(30.0), least), s.w - w - 8.0), 8.0)
     .Some(IdeasBox { x: std.f32.round(left), y: std.f32.round(if over { y - h - 2.0 } else { y + s.row() + 2.0 }), w, h, rows, over })
 }

@@ -84,9 +84,8 @@ fn draw_was(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
                 for i in 0..p.was.len() {
                     let at = from + i.to_f32() * s.row() - p.top
                     if at + s.row() <= from || at >= from + body { continue }
-                    let ln = p.was[i]
+                    // Without a number: the one it had is that of another line now.
                     box(mut v, 0.0, at, w, s.row(), s.part_ink(.BandGone, s.look.marks_part))
-                    number(mut v, s, ln.old, 0.0, at, k.number, FAINT)
                 }
                 v.col("code", ui.Box { w: px(w), h: px(head + body - up), pad: corner(k.code, 0.0) }) { v => v.stack("in", ui.Box { w: px(w - k.code), h: px(head + body - up), style: v.style(ui.Style { clip_children: true }) }) { v =>
                     let left = s.left(x, 0)
@@ -124,7 +123,8 @@ priv fn draw_was_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, p: Pe
         if head - up < s.z(24.0) { return }
         // In the least room it says it shorter, and the way on leads round to the one before as well.
         let least = w < s.z(240.0)
-        word(mut v, "t", if least { told_of(p.mark).replace(" lines", "").replace(" line", "") } else { told_of(p.mark) }, type_of(s, 13.0, MEDIUM, TEXT))
+        if !p.was.is_empty() && w > s.z(360.0) { word(mut v, "was", "Before", type_of(s, 13.0, MEDIUM, TEXT)) }
+        word(mut v, "t", if least { told_of(p.mark).replace(" lines", "").replace(" line", "") } else { told_of(p.mark) }, if !p.was.is_empty() && w > s.z(360.0) { type_of(s, 12.0, REGULAR, DIM) } else { type_of(s, 13.0, MEDIUM, TEXT) })
         v.spacer("g", px(s.z(4.0)), px(1.0))
         if n > 1 && w > s.z(300.0) { word(mut v, "n", "$at of $n", type_of(s, 12.0, REGULAR, DIM)) }
         v.space()

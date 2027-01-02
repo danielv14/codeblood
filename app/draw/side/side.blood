@@ -402,11 +402,11 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 if past || s.many_wrote() { draw_face(mut v, s, c.who, 16.0, s.writers()) }
                 line(mut v, "t", c.title, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on || past || !c.pushed { TEXT } else { DIM }))
                 let other = s.goal_between(n)
-                // Who it was says more than the end of a long title, but not than its beginning.
+                // Only the first of the names, so that there is one in each row also beside a long title.
                 if past {
                     let (st, room) = (type_of(s, 12.0, REGULAR, FAINT), s.side_w() - s.z(16.0 + 16.0 + 24.0 + 40.0) - (if other.is_some() { s.z(28.0) } else { 0.0 }))
-                    let name = short_of(mut v, c.who, st.font, room * 0.4)
-                    if wide(mut v, c.title, type_of(s, 13.0, MEDIUM, TEXT).font) + wide(mut v, name, st.font) <= room { word(mut v, "who", name, st) }
+                    let name = short_of(mut v, c.who.split(" ")[0], st.font, room * 0.3)
+                    word(mut v, "who", name, st)
                 }
                 if s.unpushed(n) { sign(mut v, look, s, "up", .Up, 14.0, 11.0, ACCENT) }
                 if other is .Some(g) { icon(mut v, look, s, "with", .Against, s.between_told(), .Visit { goal: g, keep: false }, 12.0, 20.0) }

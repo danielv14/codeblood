@@ -33,7 +33,12 @@ priv fn tip_sheet(mut v: ui.View<Msg>, s: State, t: Tip, most: f32) -> TipSheet 
     let apart = false
     if !t.words.is_empty() {
         for l in t.words.split("\n") {
-            let x = laid(mut v, s, [codeblood.paper.Bit { text: l.clone(), how: codeblood.paper.How {} }], most, TIP_SIZE, REGULAR)
+            // Who says it, and what it is called there, comes last and is paler.
+            let p = l.split(" (")
+            let cut = if p.len() > 1 && l.ends_with(")") { l.len() - p[p.len() - 1].len() - 2 } else { l.len() }
+            let bits: Vec<codeblood.paper.Bit> = [codeblood.paper.Bit { text: l[..cut].clone(), how: codeblood.paper.How {} }]
+            if cut < l.len() { bits.push(codeblood.paper.Bit { text: l[cut..].clone(), how: codeblood.paper.How { gone: true } }) }
+            let x = laid(mut v, s, bits, most, TIP_SIZE, REGULAR)
             let (w, h) = (x.w, x.h)
             out.put(.Words { laid: x, size: TIP_SIZE, face: REGULAR, rgb: TEXT, mark: "" }, 0.0, w, h, 0.0)
         }

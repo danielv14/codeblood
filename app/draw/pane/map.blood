@@ -26,13 +26,13 @@ fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>, marks: Vec<
             let (a, z) = (std.f32.max(k.from.to_f32() * m.row - m.roll, 0.0), std.f32.min(k.to.to_f32() * m.row - m.roll, m.h))
             if z >= 0.0 && a < m.h { box(mut v, m.left + 1.0, a, 2.0, std.f32.max(z - a, 2.0), s.part_ink(hue_of(x.changes[k.at].how), s.look.marks_part)) }
         }
+        // What is searched for is meant to be found. Where else a name stands is only told, as calmly as in the code.
+        let sought = s.seek_in_view(x).is_some()
         for p in same {
             let y = p.row.to_f32() * m.row - m.roll
             if y < 0.0 || y + m.row > m.h { continue }
-            // The whole line is lit a little, since a short name alone is easily missed.
-            box(mut v, m.left, y - 0.5, m.w, m.row, s.ink(AMBER, 0.05))
-            let w = std.f32.max(p.cols.to_f32() * m.letter, 4.0)
-            box(mut v, left + std.f32.min(p.col.to_f32() * m.letter, all - w), y - 0.5, w, m.row, s.faded(AMBER, CHOSEN_TEXT))
+            let w = std.f32.max(p.cols.to_f32() * m.letter, 5.0)
+            box(mut v, left + std.f32.min(p.col.to_f32() * m.letter, all - w), y - 0.5, w, m.row, if sought { s.faded(AMBER, CHOSEN_TEXT) } else { s.veil(0.6) })
         }
         // Where all of the file is in sight there is nowhere else to go.
         let fits = x.top == 0.0 && x.page.rows.len().to_f32() * s.row() <= x.h

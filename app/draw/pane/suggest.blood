@@ -44,7 +44,7 @@ priv fn draw_ideas(mut v: ui.View<Msg>, look: Signs, s: State, g: Suggest, b: Id
         }
         v.describe_label("Suggestions")
     }
-    if g.told is .Some((raw, more)) { if g.at < g.rows.len() && raw == g.rows[g.at].raw && (more.about != g.rows[g.at].name || !more.words.is_empty()) { draw_more(mut v, s, more, b) } }
+    if g.told is .Some((raw, more)) { if g.at < g.rows.len() && raw == g.rows[g.at].raw && (more.about != g.rows[g.at].name || !more.words.is_empty()) { draw_more(mut v, s, s.views[i].goal.path, more, b) } }
 }
 priv fn draw_idea(mut v: ui.View<Msg>, look: Signs, s: State, g: Suggest, before: str, k: u64, w: f32) {
     let (x, high, on) = (g.rows[k].clone(), s.idea_h(), k == g.at)
@@ -74,42 +74,46 @@ priv fn draw_idea(mut v: ui.View<Msg>, look: Signs, s: State, g: Suggest, before
     v.describe_label(if x.from.is_empty() { x.name.clone() } else { "${x.name} from ${x.from}" })
 }
 /// What is known of the chosen one, beside the list on the side with room.
-priv fn draw_more(mut v: ui.View<Msg>, s: State, more: codeblood.talk.More, b: IdeasBox) {
+priv fn draw_more(mut v: ui.View<Msg>, s: State, of: str, more: codeblood.talk.More, b: IdeasBox) {
     let (right, left) = (s.w - b.x - b.w - 12.0, b.x - 12.0)
     let most = std.f32.min(s.z(400.0), std.f32.max(right, left))
     if most < s.z(180.0) || more.about.is_empty() && more.words.is_empty() { return }
-    let rows = told_parts(mut v, s, more.about, [more.words.clone()], .None, most - s.z(TOLD_LEFT * 2.0))
+    let rows = told_parts(mut v, s, of, more.about, [more.words.clone()], .None, most - s.z(TOLD_LEFT * 2.0))
     let w = std.f32.min(rows_w(mut v, s, rows), most)
     let high = std.f32.min(rows_h(s, rows), std.f32.max(b.h, s.z(300.0)))
-    let y = if b.over { b.y + b.h - high } else { std.f32.min(b.y, std.f32.max(s.h - high - 8.0, 8.0)) }
+    // Its first line is beside the first of the list. One that is higher may not lie over the line with the caret.
+    let y = if b.over { std.f32.min(b.y, b.y + b.h - high) } else { std.f32.min(b.y, std.f32.max(s.h - high - 8.0, 8.0)) }
     float(mut v, s, "idea", if right >= w { b.x + b.w + 4.0 } else { b.x - w - 4.0 }, y, w, high) { v => draw_rows(mut v, s, told_in_room(s, rows, high)) }
 }
 
-/// A row of what is told. `parts`: what it is made of. `code`: in the letters of the code, with what is between two bytes lit.
-struct Told { words: str, code: bool = false, from: u64 = 0, to: u64 = 0, apart: bool = false }
+/// A row of what is told. `code`: in the letters and the colours of the code, with what is between two bytes of the row lit. `pale`: it
+/// says less than what stands before it.
+struct Told { words: str, code: Option<(codeblood.patch.Line, u64, u64)> = .None, from: u64 = 0, to: u64 = 0, apart: bool = false, pale: bool = false }
 const TOLD_LEFT: f32 = 10.0
-/// Code, and under it what is said of it, each broken to fit. `lit`: the bytes of the code that are meant now.
-priv fn told_parts(mut v: ui.View<Msg>, s: State, code: str, words: Vec<str>, lit: Option<(u64, u64)>, w: f32) -> Vec<Told> {
+/// Code of the file `of`, and under it what is said of it, each broken to fit. `lit`: the bytes of the code that are meant now.
+priv fn told_parts(mut v: ui.View<Msg>, s: State, of: str, code: str, words: Vec<str>, lit: Option<(u64, u64)>, w: f32) -> Vec<Told> {
     let out: Vec<Told> = []
-    let lines = code.split("\n")
+    let inked = codeblood.patch.loose(code, codeblood.tint.code_of(of.split(".")[of.split(".").len() - 1]))
+    let lines = [l.text.clone() for l in inked]
     if !code.is_empty() { for (l, a, z) in codeblood.page.broken(lines, std.num.max((w / s.cell).to_u64(), 10)) {
         let now = (0u64, 0u64)
         // Only what has one line can have a part that is meant.
         if lit is .Some((b, e)) { if lines.len() == 1 && std.num.max(a, b) < std.num.min(z, e) { now = (std.num.max(a, b) - a, std.num.min(z, e) - a) } }
-        out.push(Told { words: lines[l][a..z].clone(), code: true, from: now.0, to: now.1 })
+        out.push(Told { words: lines[l][a..z].clone(), code: .Some((inked[l].clone(), a, z)), from: now.0, to: now.1 })
     } }
     let font = font_of(s, 13.0)
-    for part in words {
-        if part.trim().is_empty() { continue }
+    for n in 0..words.len() {
+        let part = bare_words(words[n])
+        if part.is_empty() { continue }
         let first = !out.is_empty()
-        for l in part.trim().split("\n") { for r in told_rows(mut v, l, font, w) {
-            out.push(Told { words: r.clone(), apart: first })
+        for l in part.split("\n") { for r in told_rows(mut v, l, font, w) {
+            out.push(Told { words: r.clone(), apart: first, pale: n > 0 })
             first = false
         } }
     }
     out
 }
-priv fn told_h(s: State, r: Told) -> f32 { (if r.code { s.row() } else { s.z(19.0) }) + (if r.apart { s.z(8.0) } else { 0.0 }) }
+priv fn told_h(s: State, r: Told) -> f32 { (if r.code.is_some() { s.row() } else { s.z(19.0) }) + (if r.apart { s.z(8.0) } else { 0.0 }) }
 priv fn rows_h(s: State, rows: Vec<Told>) -> f32 {
     let h = s.z(14.0)
     for r in rows { h += told_h(s, r) }
@@ -121,20 +125,20 @@ priv fn told_in_room(s: State, rows: Vec<Told>, high: f32) -> Vec<Told> {
     let n = rows.len() - 1
     while n > 0 && rows_h(s, rows[0..n + 1].to_vec()) > high { n -= 1 }
     let out = rows[0..n + 1].to_vec()
-    out[n] = Told { words: "…", code: out[n].code, apart: out[n].apart }
+    out[n] = Told { words: "…", apart: out[n].apart, pale: out[n].pale }
     out
 }
 priv fn rows_w(mut v: ui.View<Msg>, s: State, rows: Vec<Told>) -> f32 {
     let w: f32 = 0.0
-    for r in rows { w = std.f32.max(w, if r.code { codeblood.patch.width(r.words).to_f32() * s.cell + 4.0 } else { wide(mut v, r.words, font_of(s, 13.0)) }) }
+    for r in rows { w = std.f32.max(w, if r.code.is_some() { codeblood.patch.width(r.words).to_f32() * s.cell + 4.0 } else { wide(mut v, r.words, font_of(s, 13.0)) }) }
     std.f32.ceil(w + s.z(TOLD_LEFT * 2.0))
 }
 priv fn draw_rows(mut v: ui.View<Msg>, s: State, rows: Vec<Told>) {
     v.decorative()
     v.col("in", ui.Box { h: .Hug, pad: insets(s.z(TOLD_LEFT), s.z(7.0)) }) { v => for k in 0..rows.len() {
         let r = rows[k]
-        v.col_ix(k, ui.Box { h: px(told_h(s, r)), justify: .End }) { v => if r.code { v.stack("c", ui.Box { h: px(s.row()) }) { v =>
-            idea_text(mut v, s, r.words, 0.0, s.row(), TEXT)
+        v.col_ix(k, ui.Box { h: px(told_h(s, r)), justify: .End }) { v => if r.code is .Some((ln, b, e)) { v.stack("c", ui.Box { h: px(s.row()) }) { v =>
+            write_runs(mut v, s, ln, b, e, 0.0, 0.0)
             let (a, z) = (r.from, std.num.min(r.to, r.words.trim_end().len()))
             if a < z {
                 let from = codeblood.patch.between_cols(r.words, 0, a).to_f32() * s.cell
@@ -142,7 +146,7 @@ priv fn draw_rows(mut v: ui.View<Msg>, s: State, rows: Vec<Told>) {
                 idea_text(mut v, s, r.words[a..z].clone(), from, s.row(), ACCENT)
                 box(mut v, from, s.row() - 3.0, w, 1.5, s.ink(ACCENT))
             }
-        } } else { line(mut v, "l", r.words, .Fill, type_of(s, 13.0, REGULAR, SOFT)) } }
+        } } else { line(mut v, "l", r.words, .Fill, type_of(s, 13.0, REGULAR, if r.pale { DIM } else { SOFT })) } }
     } }
 }
 
@@ -156,7 +160,8 @@ priv fn draw_call(mut v: ui.View<Msg>, look: Signs, s: State, k: Calling, hides:
     let most = std.f32.min(s.z(640.0), s.w - 16.0) - side - s.z(TOLD_LEFT * 2.0)
     let now: Option<(u64, u64)> = if k.call.part < f.parts.len() { .Some(f.parts[k.call.part]) } else { .None }
     let of = if k.call.part < f.of.len() { f.of[k.call.part].clone() } else { "" }
-    let rows = told_parts(mut v, s, f.words, [of, f.about.clone()], now, most)
+    let path = if s.view_at(k.view) is .Some(i) { s.views[i].goal.path.clone() } else { "" }
+    let rows = told_parts(mut v, s, path, f.words, [of, f.about.clone()], now, most)
     let w = std.f32.min(rows_w(mut v, s, rows), most + s.z(TOLD_LEFT * 2.0)) + side
     // What is said of it may be long, and the code around it is to be read too.
     let h = std.f32.min(rows_h(s, rows), s.z(220.0))

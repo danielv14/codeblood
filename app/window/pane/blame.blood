@@ -82,7 +82,7 @@ pub fn State.told_at(s: State, i: u64) -> Option<Behind> {
     let words = s.words_behind(v, line) ?? return .None
     let (row, _) = s.caret_spot(i, codeblood.edit.Place { line: line - 1, at: 0 }) ?? return .None
     let k = s.columns(v)
-    let x = k.code + s.start_behind(v, line, k.cols) - s.left(v, 0)
+    let x = k.code + s.start_behind(v, line) - s.left(v, 0)
     let room = v.w - k.turns - RULER - 6.0 - x
     if x < k.code || room < s.z(TOLD_LEAST) {
         // To the edge, or a letter would stick out behind it.
@@ -91,21 +91,16 @@ pub fn State.told_at(s: State, i: u64) -> Option<Behind> {
     }
     .Some(Behind { line, row, x, w: std.f32.min(s.long(words, 12.0) + 4.0, room), words })
 }
+/// None where it tells what is wrong in the line: one thing at a time. A menu still has the card.
 priv fn State.words_behind(s: State, v: View, line: u64) -> Option<str> {
+    if s.look.inline && told_at(s.problems(v.goal, v.goal.path), line).is_some() { return .None }
     .Some(match s.hand_of(v, line) ?? return .None {
         .New => "Uncommitted changes"
         .By { author, .. } => "${if author.yours { "You" } else { short_name(author.who) }}, ${s.since_then(v, author.at)}  ·  ${author.title()}"
     })
 }
-/// From where the line begins. What is wrong in it stands there first, as `draw_fault` has it.
-priv fn State.start_behind(s: State, v: View, line: u64, room: u64) -> f32 {
-    let cols = v.list[0].lines[line - 1].cols
-    let x = (cols + TOLD_GAP).to_f32() * s.cell
-    if !s.look.inline { return x }
-    let known = s.problems(v.goal, v.goal.path)
-    let words = words_of(known[told_at(known, line) ?? return x])
-    if v.text.is_some() || codeblood.page.stand_behind(cols, codeblood.patch.width(words), room) { x + s.long(words, 12.0) + s.cell * 2.0 } else { x }
-}
+/// From where the line begins.
+priv fn State.start_behind(s: State, v: View, line: u64) -> f32 { (v.list[0].lines[line - 1].cols + TOLD_GAP).to_f32() * s.cell }
 /// Of a very long name the first part, and the letters that the others begin with: what the commit is called says more.
 pub fn short_name(who: str) -> str {
     let p = [x.clone() for x in who.split(" ") if !x.is_empty()]
@@ -123,7 +118,7 @@ pub fn short_name(who: str) -> str {
 pub fn State.end_behind(s: State, v: View, k: Columns) -> f32 {
     let line = s.past_line(v)
     let words = s.words_behind(v, line) ?? return 0.0
-    s.start_behind(v, line, k.cols) + std.f32.min(s.long(words, 12.0), std.f32.max(k.room - AIR * s.cell, 0.0))
+    s.start_behind(v, line) + std.f32.min(s.long(words, 12.0), std.f32.max(k.room - AIR * s.cell, 0.0))
 }
 /// The pointer is at `x` and `y` in a pane. Whether it is on those words.
 fn State.over_told(mut s: State, i: u64, x: f32, y: f32) -> bool {

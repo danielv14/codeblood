@@ -481,11 +481,12 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>, marks
     } }
     let last: f32 = -9.0
     mark_strip(mut v, s, x, left)
+    let sought = s.seek_in_view(x).is_some()
     if !told { for p in same {
         let y = std.f32.floor(s.strip_y(x, p.row))
         if y < last + 3.0 { continue }
         last = y
-        box(mut v, left, y, RULER, 2.0, s.ink(AMBER))
+        box(mut v, left, y, RULER, 2.0, if sought { s.ink(AMBER) } else { s.veil(0.6) })
     } }
     v.col("at", ui.Box { w: px(x.w), h: px(x.h), pad: corner(left, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("strip", ui.Box { w: px(RULER), h: px(x.h) }) { v => v.col("in", ui.Box { w: px(RULER), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(RULER - 4.0), h: px(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(s.veil(0.32)), hover_bg: .Some(s.veil(0.55)) }) }) } }

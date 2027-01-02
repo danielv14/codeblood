@@ -44,7 +44,7 @@ fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
                 }
             } }
             if lay.apart { v.row("more", ui.Box { h: px(row), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)) }) { v => draw_lined(mut v, look, s, k, swaps, lined) } }
-            if open { v.row("with", ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
+            if open { v.row("with", ui.Box { h: px(row), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
                 let high = s.z(28.0)
                 let with = s.instead.with.clone()
                 sign(mut v, look, s, "i", .Swap, 18.0, 14.0, FAINT)
@@ -54,7 +54,10 @@ fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
                 v.on_key(.Enter, ui.Mods { cmd: true }, .SeekPut(true))
                 v.on_key(.Escape, ui.Mods {}, .SeekEnd)
                 draw_like(mut v, s, with, .SeekWith(codeblood.seek.With { like: !with.like, ..with.clone() }))
-                if !lay.low { draw_puts(mut v, s, k) }
+                if !lay.low {
+                    v.spacer("apart", px(s.z(2.0)), px(1.0))
+                    draw_puts(mut v, s, k)
+                }
             } }
             if open && lay.low { v.row("puts", ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: insets(s.z(8.0)) }) { v => draw_puts(mut v, s, k) } }
             if !k.wrong.is_empty() { v.row("wrong", ui.Box { h: px(s.z(28.0)), align: .Center, pad: insets(s.z(12.0)) }) { v => line(mut v, "t", k.wrong, .Fill, type_of(s, 12.0, REGULAR, GONE)) } }
@@ -62,7 +65,7 @@ fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
     }
 }
 /// How many there are. Right after all of them were replaced none is what one wanted.
-priv fn draw_found(mut v: ui.View<Msg>, s: State, x: View, k: Seek) { if !k.text.is_empty() { word(mut v, "n", s.seek_told(x, k), type_of(s, 12.0, REGULAR, if k.hits.is_empty() && s.undoes != x.id { GONE } else { DIM })) } }
+priv fn draw_found(mut v: ui.View<Msg>, s: State, x: View, k: Seek) { if !k.text.is_empty() { word(mut v, "n", s.seek_told(x, k), type_of(s, 12.0, REGULAR, DIM)) } }
 /// What writes the other words: here, or everywhere.
 priv fn draw_puts(mut v: ui.View<Msg>, s: State, k: Seek) {
     let none = k.hits.is_empty()
@@ -70,6 +73,7 @@ priv fn draw_puts(mut v: ui.View<Msg>, s: State, k: Seek) {
     if !none { hinted(mut v, s, "Only this one, and go to the next", "Enter") }
     // Of a pattern that was given up nobody knows what it would leave.
     let part = none || !k.wrong.is_empty()
+    v.spacer("between", px(s.z(2.0)), px(1.0))
     button(mut v, s, "all", "Replace all", .SeekPut(true), Look_ { off: part })
     if !part { hinted(mut v, s, if k.only { "All ${k.hits.len()} in the chosen lines" } else { "All ${if k.cut { "" } else { "${k.hits.len()} " }}in this file" }, if std.os.macos() { "⌘Enter" } else { "Ctrl Enter" }) }
 }

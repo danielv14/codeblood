@@ -66,7 +66,7 @@ pub fn NewName.told(c: NewName) -> (str, bool) {
     if !c.never.is_empty() { return (c.never.clone(), true) }
     if !c.wrong.is_empty() { return (c.wrong.clone(), true) }
     let .Some((places, files)) = c.found else { return ("Looking for where it is used", false) }
-    (if files > 1 { "${count(places, "place")} in $files files, saved at once" } else { "${count(places, "place")}, only in this file" }, false)
+    (if files > 1 { "${c.word.name}: ${count(places, "place")} in $files files, saved at once" } else { "${c.word.name}: ${count(places, "place")}, only in this file" }, false)
 }
 /// Whether pressing the button would do nothing.
 pub fn NewName.is_stuck(c: NewName) -> bool { !c.never.is_empty() || !c.wrong.is_empty() || c.text.trim().is_empty() || c.text.trim() == c.word.name }

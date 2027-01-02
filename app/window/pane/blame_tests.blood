@@ -38,6 +38,12 @@ test "behind the line with the caret stands who changed it, also while one write
         // A commit from elsewhere.
         r.cmd('s')
         r.settle()
+        // What is wrong in the line stands there alone.
+        let line = if r.front().text is .Some(x) { x.caret.line + 1 } else { 0 }
+        r.s.checked = [Checked { root: r.s.root(), sign: 1, busy: false, report: .Some(codeblood.checks.Report { problems: [codeblood.checks.Problem { path: "c.txt", line, col: 1, grave: .Wrong, words: "Not that", by: "" }] }) }]
+        assert r.told().is_empty()
+        r.s.checked = []
+        assert !r.told().is_empty()
         sh("${t.path()}/main", "git commit -qam All")
         for _ in 0..11 { r.tell(.Beat) }
         r.settle()

@@ -76,7 +76,7 @@ pub fn State.problems(s: State, g: Goal, path: str) -> Vec<codeblood.checks.Prob
     s.faults_of(g.root, path, old)
 }
 /// One row, with the name that the tool has for it.
-pub fn words_of(p: codeblood.checks.Problem) -> str { "${p.words.split("\n")[0]}  ${p.by}" }
+pub fn words_of(p: codeblood.checks.Problem) -> str { p.words.split("\n")[0].clone() }
 /// What is told about a line in the code: the first of what was found there. How a line is written isn't told.
 pub fn first_told(known: Vec<codeblood.checks.Problem>, line: u64) -> Option<codeblood.checks.Problem> {
     for p in known { if p.line == line && p.is_told() { return .Some(p.clone()) } }

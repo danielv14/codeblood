@@ -25,7 +25,7 @@ fn draw_who(mut v: ui.View<Msg>, look: Signs, s: State, c: WhoCard) {
     let i = s.view_at(c.view) ?? return
     let x = s.views[i]
     let hand = s.hand_of(x, c.line) ?? return
-    let w = std.f32.min(s.z(400.0), s.w - 16.0)
+    let w = std.f32.min(std.f32.min(s.z(400.0), std.f32.max(x.w - 16.0, s.z(320.0))), s.w - 16.0)
     let inner = w - s.z(28.0)
     let words = match hand { .New => "This line isn't in a commit yet", .By { author, .. } => author.words.clone() }
     let (big, small) = (type_of(s, 13.0, HALF, TEXT), type_of(s, 12.0, REGULAR, DIM))
@@ -39,7 +39,8 @@ fn draw_who(mut v: ui.View<Msg>, look: Signs, s: State, c: WhoCard) {
     let high = s.z(18.0)
     let rest = if rows.is_empty() { 0.0 } else { s.z(6.0) + high * std.f32.min(rows.len().to_f32(), TOLD_MOST) }
     let h = s.z(12.0) + title.len().to_f32() * high + rest + (if hand is .New { 0.0 } else { s.z(8.0 + 26.0) }) + s.z(8.0) + s.z(24.0) + s.z(12.0)
-    let left = std.f32.clamp(c.x - s.z(14.0), 8.0, std.f32.max(s.w - w - 8.0, 8.0))
+    // In its own pane, as far as there is room.
+    let left = std.f32.max(std.f32.min(std.f32.max(std.f32.min(c.x - s.z(14.0), x.x + x.w - w - 8.0), x.x + 8.0), s.w - w - 8.0), 8.0)
     // Under the row, where it hides neither the tabs nor what can be done with the file.
     let top = if c.y + s.row() + h < s.h - 8.0 { c.y + s.row() } else { std.f32.max(c.y - h, 8.0) }
     float(mut v, s, "card", left, top, w, h) { v =>
@@ -73,7 +74,7 @@ fn draw_who(mut v: ui.View<Msg>, look: Signs, s: State, c: WhoCard) {
             v.row("do", ui.Box { h: px(s.z(24.0)), gap: s.z(8.0), align: .Center }) { v =>
                 signed(mut v, look, s, "see", .Changes, if hand is .New { "See changes" } else { "Open commit" }, .Visit { goal: s.goal_of_hand(x, c.line, hand), keep: false })
                 // Where that is listed already there is nothing more to see.
-                if !(s.in_history(x.goal) && s.side is .Commits && s.side_shown) { signed(mut v, look, s, "past", .Clock, "File history", .History { path: x.goal.path.clone(), at: past_at(x.goal) }) }
+                if !(s.in_history(x.goal) && s.side is .Commits && s.side_shown) { signed(mut v, look, s, "past", .Clock, if w < s.z(360.0) { "History" } else { "File history" }, .History { path: x.goal.path.clone(), at: past_at(x.goal) }) }
                 v.space()
                 if hand is .By { author, .. } { if !author.web.is_empty() { icon(mut v, look, s, "web", OCTOCAT, "Open the commit on GitHub", .Browse(author.web.clone())) } }
                 if hand is .By { author, .. } { signed(mut v, look, s, "id", .Copy, codeblood.repo.brief(author.id), .CopyText(author.id.clone()), Look_ { quiet: true }, "Copy the whole number") }

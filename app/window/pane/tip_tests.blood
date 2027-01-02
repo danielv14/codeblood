@@ -128,3 +128,9 @@ test "a link that leads nowhere is only its words, and a table is its rows" {
     assert [b.link.clone() for b in all[0].bits if !b.link.is_empty()] == ["https://d.e"]
     assert all.len() == 3 && std.text.join([b.text.clone() for b in all[2].bits], "") == "1  ·  2"
 }
+
+test "where there is only room for words the marks go, and what is only a link" {
+    assert bare_words("The **first** of `two`.\n\n[MDN Reference](https://example.com)") == "The first of two."
+    assert bare_words("Takes\n\n- a\n- [b](https://example.com) too") == "Takes\n\n•  a\n•  b too"
+    assert bare_words("").is_empty()
+}

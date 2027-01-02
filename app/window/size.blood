@@ -87,7 +87,7 @@ pub fn State.term_head(s: State) -> f32 { if s.term_docked() { 0.0 } else { s.z(
 pub fn State.has_block_turns(s: State, v: View) -> bool { v.goal.path.is_empty() && v.goal.is_here() && !(v.goal.base is .Swap) && v.w >= s.z(330.0) }
 /// Where the columns of the code are, from the left of the pane. Side by side the right half is `half` further in. `room`: for the
 /// code of one side, in points. `turns`: what is kept free beside it for the buttons of a change, or for
-/// the map of a file.
+/// the map of a file, and always for the strip at the edge.
 @derive(Copy)
 pub struct Columns { pub number: f32, pub code: f32, pub half: f32, pub room: f32, pub cols: u64, pub turns: f32 }
 pub fn State.columns(s: State, v: View) -> Columns {
@@ -95,8 +95,8 @@ pub fn State.columns(s: State, v: View) -> Columns {
     let split = s.is_split(v)
     let half = if split { std.f32.floor(v.w * 0.5) } else { 0.0 }
     let code = std.f32.round((if split || !v.goal.path.is_empty() { number } else { number * 2.0 }) + s.cell * 2.0 + 10.0)
-    let turns = if s.has_block_turns(v) { s.row() * (if v.goal.base is .Unstaged { 2.0 } else { 1.0 }) + s.z(10.0) + RULER } else if s.map_w(v) > 0.0 { s.map_w(v) + RULER } else { 0.0 }
-    let room = std.f32.max((if split { half } else { v.w }) - code - 18.0 - turns, s.cell)
+    let turns = if s.has_block_turns(v) { s.row() * (if v.goal.base is .Unstaged { 2.0 } else { 1.0 }) + s.z(10.0) + RULER } else { s.map_w(v) + RULER }
+    let room = std.f32.max((if split { half } else { v.w }) - code - (if turns > RULER { 18.0 } else { 8.0 }) - turns, s.cell)
     Columns { number, code, half, turns, room, cols: std.num.max((room / s.cell).to_u64(), 10) }
 }
 /// How far the lines of a file can be rolled sideways: 0 when all of them fit. Behind the longest is some air.

@@ -68,10 +68,11 @@ fn tool_sizes(mut v: ui.View<Msg>, s: State, all: Vec<Tool>) -> Vec<(u8, f32, f3
 }
 /// The dots, with what there was no room for behind them. `x`, `y`: where its list ends at the right and begins, in the window.
 fn draw_rest(mut v: ui.View<Msg>, look: Signs, s: State, all: Vec<Tool>, how: Vec<Shown>, x: f32, y: f32) {
+    let high = if all.is_empty() { 24.0 } else { all[0].how.high() }
     // One that can't be pressed now keeps the dots where they are.
     let hides = [k for k in 0..all.len()].any({ k => how[k] is .Gone && all[k].acts() })
     let rest = [Item { label: if all[k].label.is_empty() { all[k].name() } else { all[k].label.clone() }, right: all[k].keys.clone(), sign: all[k].what, msg: all[k].msg.clone() } for k in 0..all.len() if how[k] is .Gone && all[k].acts() && !all[k].how.off]
-    if !rest.is_empty() { icon(mut v, look, s, "rest", .More, "More", .MenuWith(Menu { x, y, all: rest, ends: true }), 14.0, 24.0) } else if hides { resting(mut v, look, s, "rest", .More, "More") }
+    if !rest.is_empty() { icon(mut v, look, s, "rest", .More, "More", .MenuWith(Menu { x, y, all: rest, ends: true }), 14.0, high) } else if hides { resting(mut v, look, s, "rest", .More, "More", 14.0, high) }
 }
 priv fn words_w(mut v: ui.View<Msg>, t: Tool, font: ui.Font) -> f32 { std.f32.max(wide(mut v, t.label, font), if t.widest.is_empty() { 0.0 } else { wide(mut v, t.widest, font) }) }
 fn draw_one(mut v: ui.View<Msg>, look: Signs, s: State, t: Tool, how: Shown) {
@@ -93,11 +94,11 @@ fn draw_one(mut v: ui.View<Msg>, look: Signs, s: State, t: Tool, how: Shown) {
         return
     }
     if how is .Sign && t.how.off {
-        resting(mut v, look, s, t.key, sign_, t.name(), 13.0)
+        resting(mut v, look, s, t.key, sign_, t.name(), 13.0, t.how.high())
         return
     }
     if how is .Sign {
-        if t.how.main || t.how.on { v.row(t.key, ui.Box { w: .Hug, h: px(s.z(24.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if t.how.main { s.ink(ACCENT) } else { s.veil(0.26) }) }) }) { v => icon(mut v, look, s, "b", sign_, t.name(), t.msg.clone(), 13.0, 24.0, t.keys, rgb) } } else { icon(mut v, look, s, t.key, sign_, t.name(), t.msg.clone(), 13.0, 24.0, t.keys, rgb) }
+        if t.how.main || t.how.on { v.row(t.key, ui.Box { w: .Hug, h: px(s.z(t.how.high())), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if t.how.main { s.ink(ACCENT) } else { s.veil(0.26) }) }) }) { v => icon(mut v, look, s, "b", sign_, t.name(), t.msg.clone(), 13.0, t.how.high(), t.keys, rgb) } } else { icon(mut v, look, s, t.key, sign_, t.name(), t.msg.clone(), 13.0, t.how.high(), t.keys, rgb) }
         return
     }
     signed(mut v, look, s, t.key, sign_, t.label, t.msg.clone(), t.how)

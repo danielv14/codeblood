@@ -106,7 +106,7 @@ test "a new name is written in all files at once, and goes back in all of them" 
         r.to(2, 2)
         r.hit(.F { n: 2 })
         assert r.s.new_name.is_some() && r.w.focused() == new_name_id()
-        if r.s.new_name is .Some(c) { assert c.told() == ("5 places in 4 files, saved at once", false) && c.is_stuck() }
+        if r.s.new_name is .Some(c) { assert c.told() == ("${c.word.name}: 5 places in 4 files, saved at once", false) && c.is_stuck() }
         // The old name is chosen, so that one only writes.
         r.type_("2x")
         if r.s.new_name is .Some(c) { assert c.text == "2x" && c.told() == ("A name can't begin with a number", true) }

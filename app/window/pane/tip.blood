@@ -134,6 +134,23 @@ pub fn tip_parts(words: str) -> Vec<codeblood.paper.Part> {
     }
     out
 }
+/// The same without any looks, for where there is only room for words. A part that is nothing but links is left out, since none can be
+/// pressed there.
+pub fn bare_words(words: str) -> str {
+    let out = ""
+    let item = false
+    for p in tip_parts(words) {
+        let now = ""
+        if p.kind is .Code(lines) { now = std.text.join([l.text.clone() for l in lines], "\n") } else if p.bits.any({ b => b.link.is_empty() && !b.text.trim().is_empty() }) { for b in p.bits { now.push(b.text) } }
+        if now.trim().is_empty() { continue }
+        let listed = p.kind is .Item(_)
+        if !out.is_empty() { out.push(if item && listed { "\n" } else { "\n\n" }) }
+        if listed { out.push("•  ") }
+        out.push(now.trim_end())
+        item = listed
+    }
+    out
+}
 priv fn only_pages(b: codeblood.paper.Bit) -> codeblood.paper.Bit {
     let far = b.link.starts_with("https://") || b.link.starts_with("http://")
     codeblood.paper.Bit { link: if far { b.link.clone() } else { "" }, picture: .None, ..b.clone() }

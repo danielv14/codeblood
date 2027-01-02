@@ -43,6 +43,9 @@ test "names are offered while one writes, and one from another file brings its i
         r.type_("l")
         assert offered_in(r) == ["lane", "laneOf", "lanes"] && chosen_idea(r) == "lane"
         assert (if r.s.suggest is .Some(g) { if g.told is .Some(x) { x.1.words == "Said." } else { false } } else { false })
+        // The numbers of the lines stay in sight.
+        let code = r.front().x + r.s.columns(r.front()).code
+        assert (if r.s.ideas_at() is .Some(b) { b.x >= code - 5.0 } else { false })
         r.hit(.Up)
         assert chosen_idea(r) == "lanes"
         r.hit(.Up)

@@ -62,11 +62,11 @@ priv fn wrong_rows(s: State, x: View) -> Vec<(u64, codeblood.checks.Grave)> {
 fn mark_map(mut v: ui.View<Msg>, s: State, x: View, m: Mini) {
     for (row, grave) in wrong_rows(s, x) {
         let y = row.to_f32() * m.row - m.roll
-        if y >= 0.0 && y + m.row <= m.h { box(mut v, m.left, y - 0.5, m.w, m.row, s.faded(colour_of(grave), 0.4 * s.look.inline_part.to_f32() / 100.0)) }
+        if y >= 0.0 && y + m.row <= m.h { box(mut v, m.left, y - 0.5, m.w, m.row, s.faded(colour_of(grave), 0.22 * s.look.inline_part.to_f32() / 100.0)) }
     }
 }
 /// A warning is never over an error.
 fn mark_strip(mut v: ui.View<Msg>, s: State, x: View, left: f32) {
     let all = wrong_rows(s, x)
-    for worst in [false, true] { for (row, grave) in all { if (grave is .Wrong) == worst { box(mut v, left + RULER * 0.5, std.f32.floor(s.strip_y(x, row)), RULER * 0.5, 3.0, s.part_ink(colour_of(grave), s.look.inline_part)) } } }
+    for worst in [false, true] { for (row, grave) in all { if (grave is .Wrong) == worst { box(mut v, left + RULER * 0.6, std.f32.floor(s.strip_y(x, row)), RULER * 0.4, 3.0, s.part_ink(colour_of(grave), s.look.inline_part)) } } }
 }

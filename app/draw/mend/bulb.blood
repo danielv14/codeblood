@@ -11,8 +11,8 @@ fn draw_bulb(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
     let k = s.columns(x)
     // Between the mark of what is changed and the code, which both keep their place.
     let side = std.f32.min(s.row(), std.f32.max(k.code - s.bar_x(x) - 5.0, s.z(14.0)))
-    let left = k.code - side
+    let left = k.code - side - 2.0
     v.col_at("bulb", line, ui.Box { w: px(left + side), h: px(y + s.row()), pad: corner(left, y + std.f32.floor((s.row() - side) * 0.5)), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
-        icon(mut v, look, s, "b", .Bulb, "Quick fixes", .Fixes, 14.0, side / s.look.scale(), key("."), AMBER)
+        icon(mut v, look, s, "b", .Bulb, "Quick fixes", .Fixes, 12.0, side / s.look.scale(), key("."), AMBER)
     }
 }
