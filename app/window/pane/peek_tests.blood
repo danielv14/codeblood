@@ -1,0 +1,76 @@
+/// The marks beside what is changed in a file, and what comes up when one is pressed.
+namespace codeblood
+
+fn mark_button(r: Rig, at: u64) -> Option<ui.Rect> { r.w.rect_of(ui.key("window").child("stage").index(r.front().id).child("code").child("mark").index(at).child("in")) }
+fn in_peek(r: Rig, key: str) -> Option<ui.Rect> { r.w.rect_of(ui.key("window").child("stage").index(r.front().id).child("code").child("peek").child("in").child("head").child(key)) }
+fn text_in(r: Rig) -> str { if r.front().text is .Some(t) { t.text() } else { "" } }
+fn at_mark(r: Rig) -> u64 { if r.s.peeked(r.front()) is .Some(p) { p.mark.from } else { 0 } }
+
+test "a press on a mark shows what stood there, and it can be put back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main main && cd main && printf 'one\\ntwo\\nthree\\nfour\\nfive\\nsix\\nseven' > a.txt && git add . && git commit -qm first && git worktree add -q ../fix -b fix && cd ../fix && printf 'zero\\none\\n2\\nthree\\nfive\\nsix' > a.txt")
+        let r = rig("$top/own")
+        r.open("$top/fix", ["a.txt"])
+        let now = text_in(r)
+        // The last line has no break after it in either of them, so it is the same whatever comes after it.
+        assert marked(r.front()) == [(.Added, 1, 2), (.Changed, 3, 4), (.Gone, 5, 5), (.Gone, 7, 7)]
+        let rows = r.front().page.rows.len()
+        r.press(mark_button(r, 1) ?? ui.Rect.zero())
+        let p = r.s.peeked(r.front())
+        assert p.is_some()
+        if p is .Some(x) { assert [l.text.clone() for l in x.was] == ["two"] && x.was[0].old == 2 }
+        // The page has made room, and what follows stands under that.
+        assert r.front().page.rows.len() == rows + r.s.peek_rows(r.front()) && r.front().page.room() == .Some(3)
+        // The same mark hides it, and so does Esc.
+        r.press(mark_button(r, 1) ?? ui.Rect.zero())
+        assert r.s.peek.is_none() && r.front().page.rows.len() == rows
+        r.press(mark_button(r, 2) ?? ui.Rect.zero())
+        assert r.s.peeks()
+        r.hit(.Escape)
+        assert r.s.peek.is_none() && r.front().page.rows.len() == rows
+        // Each of them is put back, also at the beginning and at the end, and comes again with one undo.
+        for (k, want) in [(0u64, "one\n2\nthree\nfive\nsix"), (1, "zero\none\ntwo\nthree\nfive\nsix"), (2, "zero\none\n2\nthree\nfour\nfive\nsix"), (3, "zero\none\n2\nthree\nfive\nsix\nseven")] {
+            r.press(mark_button(r, k) ?? ui.Rect.zero())
+            r.press(in_peek(r, "undo") ?? ui.Rect.zero())
+            assert text_in(r) == want
+            assert r.s.peek.is_none() && r.front().changes.len() == 3
+            r.cmd('z')
+            assert text_in(r) == now && r.front().changes.len() == 4
+        }
+        t.close()?
+    }
+}
+
+test "the keys go from one change of a file to the next, and round" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main main && cd main && seq 1 300 > a.txt && git add . && git commit -qm first && git worktree add -q ../fix -b fix && cd ../fix && sed -i.old -e '5s/.*/x/' -e '200,240d' a.txt && rm a.txt.old")
+        let r = rig("$top/own")
+        r.open("$top/fix", ["a.txt"])
+        r.hit(.F { n: 3 }, ui.Mods { opt: true })
+        assert at_mark(r) == 5 && r.front().top == 0.0
+        r.hit(.F { n: 3 }, ui.Mods { opt: true })
+        assert at_mark(r) == 200
+        // All of what is shown is in sight, and the wheel rolls it and not the page.
+        let v = r.front()
+        let y = (v.page.room() ?? 0).to_f32() * r.s.row() - v.top
+        assert y >= 0.0 && y + r.s.peek_rows(v).to_f32() * r.s.row() <= v.h
+        r.turn(.Wheel { x: v.x + 200.0, y: v.y + y + r.s.row() * 5.0, dx: 0.0, dy: 60.0 })
+        assert r.front().top == v.top
+        if r.s.peek is .Some(p) { assert p.top == 60.0 }
+        r.hit(.F { n: 3 }, ui.Mods { opt: true })
+        assert at_mark(r) == 5
+        r.hit(.F { n: 3 }, ui.Mods { opt: true, shift: true })
+        assert at_mark(r) == 200
+        // What is written changes what there is to show.
+        r.type_("y")
+        r.hit(.F { n: 3 }, ui.Mods { opt: true, shift: true })
+        assert at_mark(r) == 5
+        r.press(in_peek(r, "x") ?? ui.Rect.zero())
+        assert r.s.peek.is_none()
+        t.close()?
+    }
+}

@@ -91,33 +91,7 @@ pub fn root_of(dir: str) -> Option<(str, str)> needs { std.sys.Process, std.sys.
 /// found out before the slow part, so it is cheap to ask again and again.
 /// `only`: these files and no others, which takes much less time.
 pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Option<Review> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let (tip, note): (str, str) = ("", "")
-    let (from, to, against): (str, str, str) = match base {
-        .Branch => {
-            let main = main_branch(root)
-            let fork = fork_from(root, main)
-            // Without a word about it this would look like all that the branch has done.
-            if fork.is_empty() && !main.is_empty() { note = "Git can't see where this branch left $main, so only what isn't committed is shown.${if is_shallow(root) { " Not all of its history is here: git fetch --unshallow" } else { "" }}" }
-            if fork.is_empty() { (last_commit(root), "", "last commit") } else { (fork, "", main.replace("origin/", "")) }
-        }
-        .Uncommitted => (last_commit(root), "", "last commit")
-        .Staged => (last_commit(root), INDEX.clone(), "last commit")
-        .Unstaged => ("", "", "what is staged")
-        .Commit(id) => (parent_of(root, id), id.clone(), brief(id))
-        .Ref { name, onto } => {
-            let on = if onto.is_empty() { main_branch(root) } else { onto.clone() }
-            // The name may stand for another commit in a moment.
-            tip = word(root, ["rev-parse", "--verify", "--quiet", "$name^{commit}"])
-            let what = if tip.is_empty() { name.clone() } else { tip.clone() }
-            let fork = word(root, ["merge-base", what.clone(), on.clone()])
-            // All of it is in the other branch already: then it is compared with what that was before it was merged.
-            if !tip.is_empty() && fork == tip {
-                let merge = (git(root, ["rev-list", "--merges", "--first-parent", "--ancestry-path", "--reverse", "$tip..$on"]) ?? "").split("\n")[0].trim()
-                if !merge.is_empty() { fork = word(root, ["merge-base", "$merge^1", tip.clone()]) }
-            }
-            (if fork.is_empty() { EMPTY_TREE.clone() } else { fork }, what, on.replace("origin/", ""))
-        }
-    }
+    let Ends { from, to, against, tip, note } = ends(root, base)
     // The two parts of what isn't committed show a moved file as two, as `standing` lists them.
     let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", if base is .Staged | .Unstaged { "--no-renames" } else { "--find-renames" }, "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
     if to == INDEX { args.push("--cached") }
@@ -159,6 +133,46 @@ pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Optio
     let paths = [f.path.clone() for f in found]
     for i in codeblood.tree.order(paths) { out.files.push(std.mem.replace(mut found[i], codeblood.patch.whole("", .None))) }
     .Some(out)
+}
+
+/// What the two sides of a review are read from. `from`: "" for the index. `note`: why that isn't what was asked for.
+priv struct Ends { priv from: str, priv to: str, priv against: str, priv tip: str, priv note: str }
+priv fn ends(root: str, base: Base) -> Ends needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (tip, note): (str, str) = ("", "")
+    let (from, to, against): (str, str, str) = match base {
+        .Branch => {
+            let main = main_branch(root)
+            let fork = fork_from(root, main)
+            // Without a word about it this would look like all that the branch has done.
+            if fork.is_empty() && !main.is_empty() { note = "Git can't see where this branch left $main, so only what isn't committed is shown.${if is_shallow(root) { " Not all of its history is here: git fetch --unshallow" } else { "" }}" }
+            if fork.is_empty() { (last_commit(root), "", "last commit") } else { (fork, "", main.replace("origin/", "")) }
+        }
+        .Uncommitted => (last_commit(root), "", "last commit")
+        .Staged => (last_commit(root), INDEX.clone(), "last commit")
+        .Unstaged => ("", "", "what is staged")
+        .Commit(id) => (parent_of(root, id), id.clone(), brief(id))
+        .Ref { name, onto } => {
+            let on = if onto.is_empty() { main_branch(root) } else { onto.clone() }
+            // The name may stand for another commit in a moment.
+            tip = word(root, ["rev-parse", "--verify", "--quiet", "$name^{commit}"])
+            let what = if tip.is_empty() { name.clone() } else { tip.clone() }
+            let fork = word(root, ["merge-base", what.clone(), on.clone()])
+            // All of it is in the other branch already: then it is compared with what that was before it was merged.
+            if !tip.is_empty() && fork == tip {
+                let merge = (git(root, ["rev-list", "--merges", "--first-parent", "--ancestry-path", "--reverse", "$tip..$on"]) ?? "").split("\n")[0].trim()
+                if !merge.is_empty() { fork = word(root, ["merge-base", "$merge^1", tip.clone()]) }
+            }
+            (if fork.is_empty() { EMPTY_TREE.clone() } else { fork }, what, on.replace("origin/", ""))
+        }
+    }
+    Ends { from, to, against, tip, note }
+}
+/// The text that a file is compared with: what it was where the review of `base` begins, or for one that came after that, what the
+/// last commit has. "" when it has never been committed. `was`: what it was called there.
+pub fn text_before(root: str, base: Base, path: str, was: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let from = ends(root, base).from
+    if text_at(root, if from.is_empty() { INDEX.clone() } else { from }, was) is .Some(t) { return t }
+    if base is .Commit(_) | .Ref { .. } { "" } else { text_at(root, "HEAD", path) ?? "" }
 }
 
 /// What a commit says of itself.

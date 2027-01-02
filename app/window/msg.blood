@@ -91,6 +91,11 @@ pub enum Msg {
     Open { path: str, line: u64, col: u64 }
     OpenNow { path: str, line: u64, col: u64 }
     NextChange(bool)
+    /// Shows what stood where the mark `at` is, or hides it.
+    Peek { view: u64, at: u64 }
+    PeekRoll(f32)
+    PeekUndo
+    PeekEnd
     NextFile(bool)
     Fold { view: u64, file: u64 }
     /// Opens a file of the review by itself.

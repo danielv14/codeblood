@@ -6,7 +6,7 @@ priv const STROKE: f32 = 0.45
 /// And a place with the text that is chosen, which has to be found among them at once.
 priv const CHOSEN_TEXT: f32 = 0.75
 
-fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>) {
+fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>, marks: Vec<Lies>) {
     let m = s.map_of(x) ?? return
     let all = m.w - s.z(6.0)
     let left = m.left + s.z(6.0)
@@ -21,6 +21,11 @@ fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>) {
             if y >= 0.0 && y + m.row <= m.h { draw_strokes(mut v, s, x.list[r.file].lines[l], left, y, all, m) }
         }
         mark_map(mut v, s, x, m)
+        // Beside the lines, as in the code.
+        for k in marks {
+            let (a, z) = (std.f32.max(k.from.to_f32() * m.row - m.roll, 0.0), std.f32.min(k.to.to_f32() * m.row - m.roll, m.h))
+            if z >= 0.0 && a < m.h { box(mut v, m.left + 1.0, a, 2.0, std.f32.max(z - a, 2.0), s.ink(hue_of(x.changes[k.at].how))) }
+        }
         for p in same {
             let y = p.row.to_f32() * m.row - m.roll
             if y < 0.0 || y + m.row > m.h { continue }

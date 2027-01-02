@@ -93,28 +93,14 @@ pub fn State.changed_here(s: State, v: View) -> Option<codeblood.patch.FileDiff>
     for f in s.views[i].list { if f.path == path && !(f.status is .Deleted) { return .Some(f.clone()) } }
     .None
 }
-/// What the line with this number in the file is: new, or right after some that are gone. Lines that were written since then have moved.
-pub fn State.change_at(s: State, v: View, line: u64) -> Option<codeblood.patch.Kind> {
-    if v.is_dirty() || line == 0 { return .None }
-    let i = s.review_of(v.goal.base) ?? return .None
-    let k = s.views[i].list.find_index({ f => f.path == v.goal.path }) ?? return .None
-    let f = s.views[i].list[k]
-    // All of a new one is new, which says nothing.
-    if f.status is .Added { return .None }
-    for h in f.hunks {
-        if h.from >= h.to { continue }
-        let gone = false
-        for n in h.from..h.to {
-            let l = f.lines[n]
-            if l.kind is .Gone { gone = true } else {
-                if l.new == line { return if l.kind is .Added { .Some(.Added) } else if gone { .Some(.Gone) } else { .None } }
-                if l.new > line { return .None }
-                gone = false
-            }
-        }
-    }
-    .None
+/// What a file was called where the review that it is compared in begins; "" for what has no lines to compare.
+fn State.called_before(s: State, g: Goal) -> str {
+    if !(g.what() is .File) { return "" }
+    if s.review_of(g.base) is .Some(i) { if s.views[i].review is .Some(r) { for f in r.files { if f.path == g.path { if f.status is .Renamed(from) { return from.clone() } } } } }
+    g.path.clone()
 }
+/// Finds out anew which lines are changed, after the file or what it is compared with became another.
+fn View.mark_changes(mut v: View) { v.changes = if v.list.len() == 1 { v.list[0].marks(v.before) } else { [] } }
 /// What marks and notes are kept under: a worktree, or something that is read without one.
 pub fn State.place(s: State, g: Goal) -> str {
     match g.base {

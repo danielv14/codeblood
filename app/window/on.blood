@@ -34,6 +34,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     if s.offer_h() != told || s.side_w() != beside || s.trees_off() { s.arrange() }
     s.follow_tree()
     s.leave_refs()
+    s.fit_peek()
     s.fit_draft()
     s.list_changes()
     s.count_changed()
@@ -177,6 +178,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Open { path, line, col } => s.open_file(move path, line, col, mut c)
         .OpenNow { path, line, col } => s.open_now(move path, line, col, mut c)
         .NextChange(down) => s.next_change(down)
+        .Peek { view, at } => s.peek_at(view, at)
+        .PeekRoll(dy) => s.roll_peek(dy)
+        .PeekUndo => s.undo_peek()
+        .PeekEnd => s.peek = .None
         .NextFile(down) => s.next_file(down)
         .Fold { view, file } => s.fold_file(view, file)
         .OpenFrom { view, file } => s.open_from(view, file, mut c)

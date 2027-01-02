@@ -11,6 +11,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     v.stack("code", ui.Box { w: if x.tree > 0.0 { px(x.w) } else { .Fill }, h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         let row = s.row()
         let (first, end) = s.rows_seen(x)
+        let marks = x.marked_rows()
         // In a part of its own: the toolkit goes through what is over the keys again whenever the pointer moves.
         v.stack("ink", ui.Box { w: px(x.w), h: px(x.h) }) { v =>
             let k = s.columns(x)
@@ -55,6 +56,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                     .Gap | .Head | .Room | .Picture => {}
                 }
             }
+            draw_bars(mut v, s, x, marks)
             // Over that, and each in a part that cuts off what is rolled out of it, or the code would run over the numbers.
             if k.half > 0.0 {
                 draw_side_of(mut v, s, i, "old", 0.0, k.half, first, end, k)
@@ -72,7 +74,8 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         let sweeps = s.sweep.is_some()
         v.on_input { move e => code_input(e, id, writes, held, sweeps) }
         if writes { v.cursor(.Text) }
-        draw_map(mut v, s, x, same)
+        draw_mark_buttons(mut v, s, x, marks)
+        draw_map(mut v, s, x, same, marks)
         let file: u64 = codeblood.patch.NONE
         for n in first..end {
             let r = x.page.rows[n]
@@ -107,11 +110,12 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             if s.has_block(i, r.file, l) { draw_block_turns(mut v, look, s, x, r.file, l, n, y) }
         }
         draw_talk_deeds(mut v, look, s, x, cover)
+        draw_was(mut v, look, s, x)
         if x.goal.is_here() && x.list.any({ f => f.clashes }) { draw_sides(mut v, s, x, cover) }
         // Over the headers, or they would cut it into pieces. In a part of its own, as the code is.
         v.stack("ruler", ui.Box { w: px(x.w), h: px(x.h), style: v.style(ui.Style { blocks_input: false }) }) { v =>
             v.decorative()
-            draw_ruler(mut v, s, i, same)
+            draw_ruler(mut v, s, i, same, marks)
         }
         if !x.has_name() { if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) } }
         if x.list.is_empty() { draw_nothing(mut v, look, s, x) }
@@ -230,12 +234,6 @@ priv fn draw_ground(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row
         box(mut v, x0, y, 3.0, row, s.ink(if gone { GONE } else { ADDED }, 0.8))
     }
     if own { if x.text is .Some(t) { if t.caret.line + 1 == ln.new && t.mark == t.caret { box(mut v, x0, y, w, row, s.veil(0.11)) } } }
-    if own && ln.clash == .No { match s.change_at(x, ln.new) {
-        .Some(.Added) => box(mut v, x0, y, 3.0, row, s.ink(ADDED, 0.8))
-        // Between two lines something is gone.
-        .Some(.Gone) => box(mut v, x0, y - 2.0, 9.0, 4.0, s.ink(GONE, 0.9), 2.0)
-        _ => {}
-    } }
     // One column of numbers beside each other, else both: before and after.
     let lit = if own { if x.text is .Some(t) { t.caret.line + 1 == ln.new } else { false } } else { false }
     let ink_ = if lit { DIM } else { FAINT }
@@ -461,7 +459,7 @@ priv fn draw_slides(mut v: ui.View<Msg>, s: State, i: u64, first: u64, end: u64,
 }
 
 /// Which part of the page is in sight.
-priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>) {
+priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>, marks: Vec<Lies>) {
     let x = s.views[i]
     let high = x.page.rows.len().to_f32() * s.row()
     if high <= x.h { return }
@@ -470,6 +468,10 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>) {
     let (id, left, sweeps) = (x.id, x.w - RULER, s.sweep.is_some())
     // In a file by itself it also tells where else the same stands, unless the map beside it has room for all of that.
     let told = if s.map_of(x) is .Some(m) { m.has_all(x) } else { false }
+    if !told { for m in marks {
+        let y = std.f32.floor(s.strip_y(x, m.from))
+        box(mut v, left, y, 3.0, std.f32.max(s.strip_y(x, m.to) - y, 3.0), s.ink(hue_of(x.changes[m.at].how)))
+    } }
     let last: f32 = -9.0
     mark_strip(mut v, s, x, left)
     if !told { for p in same {

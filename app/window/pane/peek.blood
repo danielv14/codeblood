@@ -1,0 +1,151 @@
+/// What stood in a file before a change, shown under the change when its mark is pressed, and the way from one change to the next.
+namespace codeblood
+
+/// No more lines than this are in sight at once. The rest is rolled.
+priv const PEEK_MOST: u64 = 12
+/// `mark`: one of `View.changes`. When that is no longer among them there is nothing to show. `was`: the lines that are gone, coloured.
+pub struct Peek { pub view: u64, pub mark: codeblood.patch.Mark, pub was: Vec<codeblood.patch.Line>, pub top: f32 = 0.0 }
+
+/// Where a mark lies on the page: its first row and the one after its last. Of what is gone both are the row under the place.
+@derive(Copy, Eq, Show)
+pub struct Lies { pub at: u64, pub from: u64, pub to: u64 }
+/// Where all of them lie. Both sides of a merge are others than before, so there it says nothing.
+pub fn View.marked_rows(v: View) -> Vec<Lies> {
+    let out: Vec<Lies> = []
+    if v.changes.is_empty() || v.list.len() != 1 || v.list[0].clashes { return out }
+    let (k, last, from) = (0u64, 0u64, codeblood.patch.NONE)
+    for n in 0..v.page.rows.len() {
+        let l = v.page.rows[n].line(true) ?? continue
+        let line = l + 1
+        if k < v.changes.len() && v.changes[k].from == line {
+            from = n
+            if v.changes[k].how is .Gone {
+                // Right under the line before it, over what may stand between the two.
+                out.push(Lies { at: k, from: last, to: last })
+                k += 1
+                from = codeblood.patch.NONE
+                if k < v.changes.len() && v.changes[k].from == line { from = n }
+            }
+        }
+        last = n + 1
+        if from != codeblood.patch.NONE && line + 1 == v.changes[k].to {
+            out.push(Lies { at: k, from, to: last })
+            k += 1
+            from = codeblood.patch.NONE
+        }
+    }
+    if k < v.changes.len() && v.changes[k].how is .Gone { out.push(Lies { at: k, from: last, to: last }) }
+    out
+}
+
+/// The change that a view shows the old lines of.
+pub fn State.peeked(s: State, v: View) -> Option<Peek> {
+    let p = s.peek.clone() ?? return .None
+    if p.view == v.id && v.changes.contains(p.mark) { .Some(p) } else { .None }
+}
+/// Whether that is so in the pane in use.
+fn State.peeks(s: State) -> bool { if s.here() is .Some(i) { s.peeked(s.views[i]).is_some() } else { false } }
+/// How many of the old lines are in sight, in a pane that keeps some of its own code beside them.
+fn State.peek_lines(s: State, v: View, p: Peek) -> u64 { std.num.min(p.was.len(), std.num.clamp((v.h / s.row()).to_u64() / 2, 2, PEEK_MOST)) }
+/// The rows that the line over them takes.
+fn State.peek_head(s: State) -> u64 { std.f32.ceil(s.z(32.0) / s.row()).to_u64() }
+fn State.peek_rows(s: State, v: View) -> u64 { if s.peeked(v) is .Some(p) { s.peek_head() + s.peek_lines(v, p) } else { 0 } }
+/// The row of the page that stands right under the change, where the room for it begins.
+fn View.under_mark(v: View, m: codeblood.patch.Mark) -> u64 {
+    for l in v.marked_rows() { if v.changes[l.at] == m { return l.to } }
+    v.page.rows.len()
+}
+/// The page makes room for what is shown, and closes up again when that goes.
+fn State.fit_peek(mut s: State) {
+    for i in 0..s.views.len() {
+        let g = s.views[i].laid ?? continue
+        if g.peek != (if s.peeked(s.views[i]) is .Some(p) { p.mark.from } else { 0 }) { s.lay(i) }
+    }
+}
+/// Shows what stood where a mark is, or hides it again.
+fn State.peek_at(mut s: State, view: u64, at: u64) {
+    s.front(view)
+    s.hold(.Code)
+    let i = s.here() ?? return
+    if at >= s.views[i].changes.len() { return }
+    let m = s.views[i].changes[at]
+    if s.peeked(s.views[i]) is .Some(p) { if p.mark == m {
+        s.peek = .None
+        return
+    } }
+    s.show_peek(i, m)
+}
+priv fn State.show_peek(mut s: State, i: u64, m: codeblood.patch.Mark) {
+    s.untip()
+    s.peek = .Some(Peek { view: s.views[i].id, mark: m, was: s.views[i].list[0].gone_in(s.views[i].before, m) })
+    s.lay(i)
+    let v = s.views[i]
+    let (from, n) = (v.under_mark(m), s.peek_rows(v))
+    let (a, z) = (from - std.num.min(from, std.num.min(m.to - m.from, 3) + 1), from + n + 1)
+    let (top, end) = (a.to_f32() * s.row(), z.to_f32() * s.row())
+    // What is far away comes to the middle, and else no more is rolled than is needed.
+    if end < v.top || top > v.top + v.h { s.scroll_to(i, (top + end - v.h) * 0.5) } else if top < v.top { s.scroll_to(i, top) } else if end > v.top + v.h { s.scroll_to(i, std.f32.min(end - v.h, top)) }
+}
+fn State.roll_peek(mut s: State, dy: f32) {
+    let p = s.peek.clone() ?? return
+    let i = s.view_at(p.view) ?? return
+    let most = (p.was.len() - s.peek_lines(s.views[i], p)).to_f32() * s.row()
+    s.peek = .Some(Peek { top: std.f32.clamp(p.top + dy, 0.0, most), ..p })
+}
+/// To the next change of a file, from the one that is shown or else from the caret, and after the last to the first.
+fn State.next_mark(mut s: State, i: u64, down: bool) {
+    let v = s.views[i]
+    let n = v.changes.len()
+    if n == 0 || v.list[0].clashes {
+        s.say("Nothing is changed in this file")
+        return
+    }
+    let here = if v.text is .Some(t) { t.caret.line + 1 } else { (v.top / s.row()).to_u64() + 1 }
+    let to = if s.peeked(v) is .Some(p) {
+        let k = v.changes.find_index({ m => m == p.mark }) ?? 0
+        if down { (k + 1) % n } else { (k + n - 1) % n }
+    } else if down { v.changes.find_index({ m => m.from >= here }) ?? 0 } else {
+        let k = n
+        for j in 0..n { if v.changes[j].from < here { k = j } }
+        if k == n { n - 1 } else { k }
+    }
+    let m = v.changes[to]
+    // At the end of its line, since a name that the caret comes to is lit wherever it stands.
+    if v.text is .Some(t) {
+        let line = std.num.min(m.from, t.lines.len()) - 1
+        s.write(i, .To { place: codeblood.edit.Place { line, at: t.lines[line].len() }, keep: false })
+    }
+    s.show_peek(i, m)
+}
+/// Whether the old lines can be put back. One that was too long to be read in whole can't.
+pub fn State.can_put_back(s: State, v: View, m: codeblood.patch.Mark) -> bool {
+    if v.text.is_none() { return false }
+    for k in m.old - 1..m.old - 1 + m.gone { if k >= v.before.len() || codeblood.patch.width(v.before[k]) >= codeblood.patch.COLS_MOST { return false } }
+    true
+}
+/// Puts back what stood there. It is written like anything else, so that it can be undone and has to be saved.
+fn State.undo_peek(mut s: State) {
+    let i = s.here() ?? return
+    let m = (s.peeked(s.views[i]) ?? return).mark
+    if !s.can_put_back(s.views[i], m) { return }
+    let t = s.views[i].text.clone() ?? return
+    let old = [s.views[i].before[k].clone() for k in m.old - 1..m.old - 1 + m.gone]
+    let (from, to, last) = (m.from - 1, m.to - 1, t.lines.len() - 1)
+    let end = codeblood.edit.Place { line: last, at: t.lines[last].len() }
+    let words = ""
+    let (a, z) = if to <= last {
+        for l in old { words.push("$l\n") }
+        (codeblood.edit.Place { line: from, at: 0 }, codeblood.edit.Place { line: to, at: 0 })
+    } else if from > 0 {
+        // Nothing follows, so the break before it goes with it.
+        for l in old { words.push("\n$l") }
+        (codeblood.edit.Place { line: from - 1, at: t.lines[from - 1].len() }, end)
+    } else {
+        words = std.text.join(old, "\n")
+        (codeblood.edit.Place {}, end)
+    }
+    s.peek = .None
+    s.write(i, .To { place: a, keep: false })
+    s.write(i, .To { place: z, keep: true })
+    s.write(i, .Put(words))
+}

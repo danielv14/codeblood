@@ -42,6 +42,9 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "sidebar" => .ToggleSide
         "file" => .ToFile(with)
         "goto" => .Open { path: with, line: 0, col: 0 }
+        // `change=down`: to the next change, and in a file what stood there.
+        "change" => .NextChange(with != "up")
+        "undo-peek" => .PeekUndo
         "scroll" => .Scroll { view, dy: x }
         // `slide=300,200`: as much to the right, in the file at that height.
         "slide" => .Slide { view, y, dx: x }

@@ -37,7 +37,8 @@ pub enum Job {
     Post { root: str, number: u64, what: codeblood.github.Post }
     /// `at`: the commit it is read from, or "" for the disk.
     /// `asked`: when, in the count of `State.asked`.
-    Text { root: str, at: str, path: str, asked: u64 }
+    /// `was`: also what the file is compared with in `base`, where it was called that. "" when nobody needs it.
+    Text { root: str, at: str, path: str, asked: u64, base: codeblood.repo.Base = .Branch, was: str = "" }
     /// `known`: the stamp of the one that is here.
     Picture { place: codeblood.picture.Place, known: str }
     /// Fills in the lines before a hunk.
@@ -113,8 +114,8 @@ pub enum News {
     Shifts { root: str, head: str, all: Vec<codeblood.repo.Shift> }
     /// With the topic as it is after that.
     Posted { root: str, what: codeblood.github.Post, problem: str, topic: Option<codeblood.github.Topic> }
-    /// `exact`: it can be written back without harm.
-    Text { root: str, at: str, path: str, asked: u64, text: Option<str>, exact: bool, gone: bool = false, large: bool = false }
+    /// `exact`: it can be written back without harm. `before`: what it is compared with, "" when there was no such file. None when nobody asked.
+    Text { root: str, at: str, path: str, asked: u64, text: Option<str>, exact: bool, gone: bool = false, large: bool = false, before: Option<str> = .None }
     Picture { place: codeblood.picture.Place, got: codeblood.picture.Got }
     Fill { view: u64, path: str, hunk: u64, print: u64, text: Option<str> }
     /// `served`: by a server that knows the language. `lacks`: why there was none.

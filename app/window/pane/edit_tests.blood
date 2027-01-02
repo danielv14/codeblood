@@ -66,7 +66,7 @@ test "who types on while it is saved has more than the disk, and nothing old com
         r.tell(.Write)
         r.settle()
         assert !r.front().is_dirty() && !old.is_empty()
-        for j in old { if j is .Text { root, at, path, asked } { r.tell(.Heard(.Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: .Some("old"), exact: true })) } }
+        for j in old { if j is .Text { root, at, path, asked, .. } { r.tell(.Heard(.Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: .Some("old"), exact: true })) } }
         assert (if r.front().text is .Some(x) { x.lines[0].starts_with("xy") } else { false })
         t.close()?
     }

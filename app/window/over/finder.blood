@@ -199,6 +199,10 @@ fn State.actions(s: State) -> Vec<Item> {
             act(mut out, "Previous file", "P", .NextFile(false))
         } else if !v.goal.is_talk() {
             act(mut out, "Save", key("S"), .Write)
+            if v.goal.what() is .File {
+                act(mut out, "Next change", either("⌥F3", "Alt F3"), .NextChange(true))
+                act(mut out, "Previous change", either("⌥⇧F3", "Alt ⇧F3"), .NextChange(false))
+            }
             act(mut out, "Go to line", either("⌃G", ""), .ToNumber)
             act(mut out, "Comment or uncomment the lines", key("/"), .Comment)
             if v.text.is_some() {

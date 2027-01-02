@@ -91,7 +91,7 @@ pub fn Msg.after(m: Msg) -> After {
 
         .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Again(_) => .Page
         .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page
-        .NextChange(_) | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
+        .NextChange(_) | .Peek { .. } | .PeekUndo | .PeekEnd | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
         .Write | .Preview | .SeekEnd | .Comment => .Page
         .RefsAt(_) | .RefsFile(_) | .RefsTake(_) | .RefsHold | .RefsAgain | .RefsOpen { .. } => .Page
         .NoteDone | .NoteCancel | .NoteDrop { .. } | .ClearNotes | .Settle { .. } | .Reopen(_) | .Submit(_) => .Page
@@ -101,7 +101,7 @@ pub fn Msg.after(m: Msg) -> After {
         .LookForUpdate | .Update | .UpdateLater => .Page
 
         .Drag { .. } | .Drop | .PullEdge { .. } | .SideGrow(_) | .RollSide { .. } | .HoldSide(_, _) | .PullSide(_) => .Stays
-        .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .Scroll { .. } | .Slide { .. } => .Stays
+        .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .PeekRoll(_) | .Scroll { .. } | .Slide { .. } => .Stays
         .Naming(_) | .NamingDone | .Sift(_) => .Stays
         .TermReady | .TermClear | .TermGrow(_) | .TermTall | .TermWheel { .. } | .TermWish(_) => .Stays
         .LeaveNow(_) | .Leave | .Restart | .Answer(_) | .Close | .Fonts { .. } => .Stays

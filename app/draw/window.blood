@@ -71,6 +71,8 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     if std.os.macos() { v.key(.Char { ch: 'g' }, ui.Mods { ctrl: true }, .ToNumber) }
     v.key(.F { n: 12 }, ui.Mods {}, .Define)
     v.key(.F { n: 12 }, ui.Mods { shift: true }, .Refer)
+    v.key(.F { n: 3 }, ui.Mods { opt: true }, .NextChange(true))
+    v.key(.F { n: 3 }, ui.Mods { opt: true, shift: true }, .NextChange(false))
     v.key(.F { n: 8 }, ui.Mods {}, .NextFault(true))
     v.key(.F { n: 8 }, ui.Mods { shift: true }, .NextFault(false))
     v.key(.F { n: 4 }, ui.Mods {}, .RefsAt(1))

@@ -189,3 +189,32 @@ test "the two sides of a conflict are told apart" {
     assert !f.clashes && f.lines.all({ l => l.clash is .No })
     assert !whole("a.md", .Some("<<<<<<< is a mark\nof Git")).clashes
 }
+
+test "the marks beside a file say what came, what is another and what is gone" {
+    let all: Vec<(str, str, Vec<(Change, u64, u64)>)> = [
+        ("a\nb\nc\n", "a\nb\nc\n", [])
+        ("a\nc\n", "a\nb\nc\n", [(.Added, 2, 3)])
+        ("a\nb\nc\n", "a\nc\n", [(.Gone, 2, 2)])
+        ("a\nb\n", "b\n", [(.Gone, 1, 1)])
+        ("a\nb\n", "a\n", [(.Gone, 2, 2)])
+        ("a\nb\nc\n", "a\nx\ny\nc\n", [(.Changed, 2, 4)])
+        ("a\nb\nc\nd\ne\n", "new\na\nb\nd\nE\n", [(.Added, 1, 2), (.Gone, 4, 4), (.Changed, 5, 6)])
+        // Only the ends of the lines are others.
+        ("a\r\nb\r\n", "a\nb", [])
+        ("", "a\n", [])
+    ]
+    for (old, now, want) in all {
+        let (f, was) = (whole("a.ts", .Some(now.clone())), rows_of(old))
+        let found = f.marks(was)
+        assert [(m.how, m.from, m.to) for m in found] == want
+        // With the old lines put where the marks are, it is the old text again.
+        let (back, next): (Vec<str>, u64) = ([], 1)
+        for m in found {
+            for n in next..m.from { back.push(f.lines[n - 1].text.clone()) }
+            for n in m.old..m.old + m.gone { back.push(was[n - 1].clone()) }
+            next = m.to
+        }
+        for n in next..f.lines.len() + 1 { back.push(f.lines[n - 1].text.clone()) }
+        assert was.is_empty() || back == was
+    }
+}

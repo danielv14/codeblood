@@ -393,18 +393,50 @@ test "what the page shows is chosen with words, until nothing else is left to gi
     assert that_fits(all, 200.0, 10.0, 24.0) == [.Sign, .All, .Gone, .Gone]
 }
 
-test "an open file shows which of its lines are changed" {
-    let s = State { project: "/r", look: codeblood.look.Look { smart: false } }
-    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
-    hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: codeblood.patch.parse("diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -1,4 +1,4 @@\n one\n+two\n three\n-gone\n four\n"), tip: "h" })))
-    hear(mut s, .Visit { goal: Goal { root: "/r", path: "b.ts" }, keep: true })
-    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: 9, text: .Some("one\ntwo\nthree\nfour\n"), exact: true }))
-    let v = s.views[1]
-    assert s.changed_here(v).is_some()
-    assert s.change_at(v, 1).is_none()
-    assert s.change_at(v, 2) == .Some(.Added)
-    assert s.change_at(v, 3).is_none()
-    assert s.change_at(v, 4) == .Some(.Gone)
+fn marked(v: View) -> Vec<(codeblood.patch.Change, u64, u64)> { [(m.how, m.from, m.to) for m in v.changes] }
+test "an open file shows which of its lines are changed, also before that is saved" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        // `a.ts` has one line that the branch changed, and `n.ts` was never committed.
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        assert marked(r.front()) == [(.Changed, 2, 3)]
+        r.tell(.Type(.Go { way: .Top, keep: false }))
+        r.tell(.Type(.Put("new\n")))
+        let v = r.front()
+        assert v.is_dirty() && marked(v) == [(.Added, 1, 2), (.Changed, 3, 4)]
+        r.tell(.Write)
+        r.settle()
+        assert !r.front().is_dirty() && r.front().changes == v.changes
+        r.tell(.Type(.Undo))
+        r.tell(.Type(.Go { way: .Bottom, keep: false }))
+        r.tell(.Type(.Go { way: .Up, keep: false }))
+        r.tell(.Type(.Drop))
+        assert marked(r.front()) == [(.Gone, 2, 2)]
+        r.tell(.Type(.Undo))
+        r.tell(.Write)
+        r.settle()
+        r.tell(.OpenNow { path: "src/n.ts", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.path == "src/n.ts" && r.front().changes.is_empty()
+        // Once it is committed, what comes to it after that is told.
+        sh("$top/fix", "git add . && git commit -qm third && echo 'more;' >> src/n.ts")
+        r.tell(.Beat)
+        r.settle()
+        for i in 0..r.s.views.len() { r.s.refresh(i) }
+        r.settle()
+        assert marked(r.front()) == [(.Added, 2, 3)]
+        // A file that got another name is compared with what it was under the old one.
+        sh("$top/fix", "git mv src/b.ts src/moved.ts && git commit -qam fourth")
+        for i in 0..r.s.views.len() { r.s.refresh(i) }
+        r.settle()
+        r.tell(.OpenNow { path: "src/moved.ts", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.path == "src/moved.ts" && marked(r.front()) == [(.Changed, 3, 4)]
+        t.close()?
+    }
 }
 
 test "all that was written about a commit is there, and the rows are broken to fit" {

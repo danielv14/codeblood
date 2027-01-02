@@ -187,7 +187,7 @@ fn State.draft_rows(s: State, x: View) -> u64 { if s.draft is .Some(d) { if d.vi
 fn State.fit_draft(mut s: State) {
     for i in 0..s.views.len() {
         let g = s.views[i].laid ?? continue
-        let now = s.draft_rows(s.views[i])
+        let now = s.draft_rows(s.views[i]) + s.peek_rows(s.views[i])
         if g.draft == now || !s.in_sight(s.views[i].id) { continue }
         s.lay(i)
         if now <= g.draft { continue }

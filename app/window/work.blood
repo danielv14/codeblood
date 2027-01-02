@@ -47,9 +47,10 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             let problem = codeblood.github.post(root, number, what)
             .Some(.Posted { root: root.clone(), what: what.clone(), topic: if problem.is_empty() { .Some(codeblood.github.topic(root, number, now())) } else { .None }, problem })
         }
-        .Text { root, at, path, asked } => {
+        .Text { root, at, path, asked, base, was } => {
+            let before: Option<str> = if was.is_empty() { .None } else { .Some(codeblood.repo.text_before(root, base, path, was)) }
             let x: Option<codeblood.repo.OnDisk> = if at.is_empty() { codeblood.repo.on_disk(root, path) } else { .None }
-            .Some(if x is .Some(d) { .Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: .Some(d.text.clone()), exact: d.exact } } else { .Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: text_of(root, at, path), exact: true, gone: if at.is_empty() { codeblood.repo.is_missing(root, path) } else { !codeblood.repo.has(root, "$at:$path") }, large: at.is_empty() && codeblood.repo.is_large(root, path) } })
+            .Some(if x is .Some(d) { .Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: .Some(d.text.clone()), exact: d.exact, before } } else { .Text { root: root.clone(), at: at.clone(), path: path.clone(), asked, text: text_of(root, at, path), exact: true, gone: if at.is_empty() { codeblood.repo.is_missing(root, path) } else { !codeblood.repo.has(root, "$at:$path") }, large: at.is_empty() && codeblood.repo.is_large(root, path), before } })
         }
         .Picture { place, known } => .Some(.Picture { place: place.clone(), got: codeblood.picture.fetch(place, known) })
         .Fill { view, root, at, path, hunk, print } => .Some(.Fill { view, path: path.clone(), hunk, print, text: text_of(root, at, path) })

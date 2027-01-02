@@ -1,0 +1,136 @@
+/// The marks beside the lines of a file that aren't what they were, and under one of them what stood there.
+namespace codeblood
+
+fn hue_of(how: codeblood.patch.Change) -> codeblood.look.Hue { match how { .Added => ADDED, .Changed => AMBER, .Gone => GONE } }
+/// Where the marks stand, between the number of a line and its code.
+priv fn State.bar_x(s: State, x: View) -> f32 { s.columns(x).number + std.f32.round(s.cell) }
+/// How high the stripes are of what is changed, so that it isn't told from what is new by its colour alone.
+priv const STRIPE: f32 = 2.0
+
+fn draw_bars(mut v: ui.View<Msg>, s: State, x: View, marks: Vec<Lies>) {
+    let at = s.bar_x(x)
+    for m in marks {
+        let (a, z) = (std.f32.max(m.from.to_f32() * s.row() - x.top, 0.0), std.f32.min(m.to.to_f32() * s.row() - x.top, x.h))
+        let (how, rgb) = (x.changes[m.at].how, hue_of(x.changes[m.at].how))
+        match how {
+            .Gone => box(mut v, at, m.to.to_f32() * s.row() - x.top - 2.0, 9.0, 4.0, s.ink(rgb), 2.0)
+            .Added => box(mut v, at, a, 3.0, z - a, s.ink(rgb, 0.9))
+            .Changed => {
+                box(mut v, at, a, 3.0, z - a, s.ink(rgb, 0.45))
+                // They go along with the lines when these are rolled.
+                let y = a + STRIPE - (a + x.top) % (STRIPE * 2.0)
+                while y < z {
+                    if y + STRIPE > a { box(mut v, at, std.f32.max(y, a), 3.0, std.f32.min(y + STRIPE, z) - std.f32.max(y, a), s.ink(rgb)) }
+                    y += STRIPE * 2.0
+                }
+            }
+        }
+    }
+}
+/// What a change is, in words.
+fn told_of(m: codeblood.patch.Mark) -> str {
+    match m.how {
+        .Added => "${count(m.to - m.from, "line")} added"
+        .Changed => "${count(std.num.max(m.to - m.from, m.gone), "line")} changed"
+        .Gone => "${count(m.gone, "line")} removed"
+    }
+}
+/// A mark is pressed to see what stood there. It is easier to meet than it is wide, and grows under the pointer.
+fn draw_mark_buttons(mut v: ui.View<Msg>, s: State, x: View, marks: Vec<Lies>) {
+    let left = s.bar_x(x) - 4.0
+    let w = s.columns(x).code - 4.0 - left
+    for m in marks {
+        let gone = x.changes[m.at].how is .Gone
+        let (a, z) = (m.from.to_f32() * s.row() - x.top - (if gone { 6.0 } else { 0.0 }), m.to.to_f32() * s.row() - x.top + (if gone { 6.0 } else { 0.0 }))
+        let (from, to) = (std.f32.max(a, 0.0), std.f32.min(z, x.h))
+        if to <= from { continue }
+        v.col_at("mark", m.at, ui.Box { w: px(left + w), h: px(to), pad: corner(left, from), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+            v.stack("in", ui.Box { w: px(w), h: px(to - from), style: v.style(ui.Style { radius: 3.0, hover_bg: .Some(s.ink(hue_of(x.changes[m.at].how), 0.35)) }) }) { v =>
+                v.on_click(.Peek { view: x.id, at: m.at })
+                v.cursor(.Pointer)
+                hinted(mut v, s, if gone || x.changes[m.at].how is .Changed { "${told_of(x.changes[m.at])}. Press to see what was there" } else { told_of(x.changes[m.at]) })
+            }
+            v.describe_label(told_of(x.changes[m.at]))
+        }
+    }
+}
+
+/// What stood there, in the room that the page keeps for it. Its numbers and its code stand under those of the page.
+fn draw_was(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    let p = s.peeked(x) ?? return
+    let row = x.page.room() ?? return
+    let (k, n) = (s.columns(x), s.peek_lines(x, p))
+    let (y, w) = (row.to_f32() * s.row() - x.top, x.w - std.f32.max(k.turns, RULER))
+    let (head, body) = (s.peek_head().to_f32() * s.row(), n.to_f32() * s.row())
+    if y > x.h || y + head + body < 0.0 { return }
+    let rolls = p.was.len() > n
+    let rgb = hue_of(p.mark.how)
+    // What is over the upper edge can't be a distance, so there the whole of it is moved.
+    let up = std.f32.max(-y, 0.0)
+    v.col("peek", ui.Box { w: px(w), h: px(std.f32.max(y, 0.0) + head + body - up), pad: corner(0.0, std.f32.max(y, 0.0)), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("in", ui.Box { w: px(w), h: px(head + body - up), style: v.style(ui.Style { overlay: true, bg: .Some(s.ink(RAISED)), clip_children: true, blocks_input: true }) }) { v =>
+            unseen(mut v, s, "f", told_of(p.mark), .Nothing)
+            v.on_input { move e => match e.kind {
+                .Wheel { dy, .. } => if rolls { .Send(.PeekRoll(dy)) } else { .Pass }
+                _ => .Pass
+            } }
+            v.stack("old", ui.Box { w: px(w), h: px(head + body - up) }) { v =>
+                v.decorative()
+                let from = head - up
+                for i in 0..p.was.len() {
+                    let at = from + i.to_f32() * s.row() - p.top
+                    if at + s.row() <= from || at >= from + body { continue }
+                    let ln = p.was[i]
+                    box(mut v, 0.0, at, w, s.row(), s.ink(.BandGone))
+                    number(mut v, s, ln.old, 0.0, at, k.number, FAINT)
+                }
+                v.col("code", ui.Box { w: px(w), h: px(head + body - up), pad: corner(k.code, 0.0) }) { v => v.stack("in", ui.Box { w: px(w - k.code), h: px(head + body - up), style: v.style(ui.Style { clip_children: true }) }) { v =>
+                    let left = s.left(x, 0)
+                    for i in 0..p.was.len() {
+                        let at = from + i.to_f32() * s.row() - p.top
+                        if at + s.row() <= from || at >= from + body { continue }
+                        let ln = p.was[i]
+                        let (a, z) = (codeblood.patch.byte_at(ln.text, (left / s.cell).to_u64()), codeblood.patch.byte_at(ln.text, ((left + w) / s.cell).to_u64() + 1))
+                        if ln.to > ln.from { box(mut v, codeblood.patch.between_cols(ln.text, 0, ln.from).to_f32() * s.cell - left, at + 1.0, codeblood.patch.between_cols(ln.text, ln.from, ln.to).to_f32() * s.cell, s.row() - 2.0, s.ink(.WordGone), 3.0) }
+                        write_runs(mut v, s, ln, a, z, codeblood.patch.between_cols(ln.text, 0, a).to_f32() * s.cell - left, at)
+                    }
+                } }
+            }
+            // In a part of its own, or what is rolled under the line over them would lie on it.
+            v.stack("edge", ui.Box { w: px(w), h: px(head + body - up), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+                v.decorative()
+                box(mut v, 0.0, 0.0, w, head - up, s.ink(RAISED))
+                box(mut v, 0.0, -up, w, 1.0, s.ink(rgb, 0.8))
+                box(mut v, 0.0, head - up + body - 1.0, w, 1.0, s.ink(rgb, 0.8))
+                if rolls {
+                    let t = thumb_of(body, (p.was.len() - n).to_f32() * s.row(), p.top, 20.0)
+                    box(mut v, w - 8.0, head - up + t.at, 5.0, t.long, s.veil(0.4), 2.5)
+                }
+            }
+            if up < head { draw_was_head(mut v, look, s, x, p, w, head, up) }
+        }
+    }
+}
+/// What changed there, which of the changes it is, and what can be done with it.
+priv fn draw_was_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, p: Peek, w: f32, head: f32, up: f32) {
+    let (n, at) = (x.changes.len(), (x.changes.find_index({ m => m == p.mark }) ?? 0) + 1)
+    let wide = w > s.z(430.0)
+    // Rolled half out of sight, its buttons stay where they can be pressed.
+    v.row("head", ui.Box { w: px(w), h: px(head - up), gap: s.z(4.0), align: .Center, pad: ui.Insets { left: std.f32.round(s.columns(x).number * 0.4), top: 0.0, right: s.z(6.0), bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        if head - up < s.z(24.0) { return }
+        // In the least room it says it shorter, and the way on leads round to the one before as well.
+        let least = w < s.z(240.0)
+        word(mut v, "t", if least { told_of(p.mark).replace(" lines", "").replace(" line", "") } else { told_of(p.mark) }, type_of(s, 13.0, MEDIUM, TEXT))
+        v.spacer("g", px(s.z(4.0)), px(1.0))
+        if n > 1 && w > s.z(300.0) { word(mut v, "n", "$at of $n", type_of(s, 12.0, REGULAR, DIM)) }
+        v.space()
+        if s.can_put_back(x, p.mark) {
+            if wide { signed(mut v, look, s, "undo", .Undo, "Undo this change", .PeekUndo, Look_ { quiet: true, rgb: SOFT }) } else { icon(mut v, look, s, "undo", .Undo, "Undo this change", .PeekUndo) }
+        }
+        if n > 1 {
+            if !least { icon(mut v, look, s, "up", .Up, "Previous change", .NextChange(false), 13.0, 24.0, either("⌥⇧F3", "Alt ⇧F3")) }
+            icon(mut v, look, s, "down", .Down, "Next change", .NextChange(true), 13.0, 24.0, either("⌥F3", "Alt F3"))
+        }
+        icon(mut v, look, s, "x", .Close, "Close", .PeekEnd, 11.0, 24.0, "Esc")
+    }
+}

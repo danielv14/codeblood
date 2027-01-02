@@ -1,0 +1,69 @@
+/// Which lines of a file aren't what they were, for the marks beside their numbers.
+namespace codeblood.patch
+
+@derive(Copy, Eq, Show)
+pub enum Change { Added, Changed, Gone }
+/// The lines with the numbers `from` to `to`, without the last. Of what is gone nothing is left, so there both are the line that came up
+/// in its place, which is one more than there are when it stood at the end. `old` and `gone`: the first of the old lines that were
+/// there, and how many.
+@derive(Copy, Eq, Show)
+pub struct Mark { pub how: Change, pub from: u64, pub to: u64, pub old: u64, pub gone: u64 }
+/// The lines of a text as `whole` has them.
+pub fn rows_of(text: str) -> Vec<str> { [line_of(.Same, 0, 0, l).text.clone() for l in lines_of(text)] }
+
+/// What became of `old` in a file that is `whole`. Where nothing was before, all is new, which says nothing.
+/// It is asked at every letter that is written, so only what lies between the first and the last change is compared.
+pub fn FileDiff.marks(f: FileDiff, old: Vec<str>) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    let (was, now) = (old.len(), f.lines.len())
+    if was == 0 || now == 0 { return out }
+    let least = std.num.min(was, now)
+    let (a, back) = (0u64, 0u64)
+    while a < least && f.lines[a].text == old[a] { a += 1 }
+    while back < least - a && f.lines[now - 1 - back].text == old[was - 1 - back] { back += 1 }
+    let (left, right): (str, str) = ("", "")
+    for i in a..was - back { left.push("${old[i]}\n") }
+    for i in a..now - back { right.push("${f.lines[i].text}\n") }
+    // What goes and what comes at one place belong together.
+    let (gone, from, to, before) = (0u64, a + 1, a + 1, a + 1)
+    for e in diff.diff_lines(std.bytes.of_str(left), std.bytes.of_str(right)) {
+        match e.op {
+            .Delete => gone += e.a_len
+            .Insert => to += e.b_len
+            .Equal => {
+                if mark_of(before, gone, from, to) is .Some(m) { out.push(m) }
+                before += gone + e.a_len
+                gone = 0
+                from = to + e.b_len
+                to = from
+            }
+        }
+    }
+    if mark_of(before, gone, from, to) is .Some(m) { out.push(m) }
+    out
+}
+/// The old lines that a mark stands for, coloured, with what differs in each from the one that came in its place.
+pub fn FileDiff.gone_in(f: FileDiff, old: Vec<str>, m: Mark) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if m.gone == 0 { return out }
+    let text = ""
+    for l in old { text.push("$l\n") }
+    let all = whole(f.path, .Some(text)).lines
+    for k in 0..m.gone {
+        if m.old - 1 + k >= all.len() { break }
+        let l = all[m.old - 1 + k].clone()
+        l.kind = .Gone
+        l.new = 0
+        if m.from + k < m.to {
+            let (a, z, _) = differs(l.text, f.lines[m.from - 1 + k].text)
+            l.from = a
+            l.to = z
+        }
+        out.push(l)
+    }
+    out
+}
+priv fn mark_of(old: u64, gone: u64, from: u64, to: u64) -> Option<Mark> {
+    if gone == 0 && from == to { return .None }
+    .Some(Mark { how: if from == to { .Gone } else if gone == 0 { .Added } else { .Changed }, from, to, old, gone })
+}

@@ -30,7 +30,7 @@ fn State.load(mut s: State, i: u64) {
             s.views[i].list = [codeblood.patch.whole(g.path, .None)]
             s.look_for(i, true)
         }
-        .File | .Paper => s.ask_text(g)
+        .File | .Paper => s.ask_text(g, s.called_before(g))
     }
 }
 priv fn State.load_review(mut s: State, i: u64) {
@@ -60,9 +60,10 @@ fn State.write_paper(mut s: State, i: u64) {
     s.views[i].loading = false
     s.views[i].paper = paper
 }
-fn State.ask_text(mut s: State, g: Goal) {
+/// `was`: as in `Job.Text`.
+fn State.ask_text(mut s: State, g: Goal, was: str = "") {
     s.asked += 1
-    s.jobs.push(.Text { root: g.root.clone(), at: g.at(), path: g.path.clone(), asked: s.asked })
+    s.jobs.push(.Text { root: g.root.clone(), at: g.at(), path: g.path.clone(), asked: s.asked, base: g.base.clone(), was: was.clone() })
 }
 /// Asks again, unless it can't have changed.
 fn State.refresh(mut s: State, i: u64) {
@@ -76,7 +77,7 @@ fn State.refresh(mut s: State, i: u64) {
         }
         .File | .Paper => {
             s.look_for(i, true)
-            s.ask_text(g)
+            s.ask_text(g, s.called_before(g))
         }
         .Picture => s.look_for(i, true)
         .Chart => s.ask_chart(g)
@@ -175,7 +176,7 @@ fn State.heard(mut s: State, move n: News) {
         .Link { root, number } => s.take_link(root, number)
         .Shifts { root, head, all } => s.take_shifts(root, head, all)
         .Posted { root, what, problem, topic } => s.posted(what, problem, if s.is_kin(root) { topic } else { .None })
-        .Text { root, at, path, asked, text, exact, gone, large } => {
+        .Text { root, at, path, asked, text, exact, gone, large, before } => {
             s.show_ref(root, at, path, text)
             for i in 0..s.views.len() { if s.views[i].goal.path == path && s.views[i].goal.root == root && s.views[i].goal.at() == at {
                 s.views[i].loading = false
@@ -183,6 +184,8 @@ fn State.heard(mut s: State, move n: News) {
                     s.take_text(i, text, exact, gone)
                     if large && s.views[i].list.len() == 1 { s.views[i].list[0].large = true }
                 }
+                if before is .Some(t) { s.views[i].before = codeblood.patch.rows_of(t) }
+                s.views[i].mark_changes()
             } }
         }
         .Picture { place, got } => s.take_picture(place, got)

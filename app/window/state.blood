@@ -88,6 +88,9 @@ pub struct View {
     /// The text of a file on the disk, to write in, and the print of the one it was made from.
     pub text: Option<codeblood.edit.Text> = .None
     pub disk: u64 = 0
+    /// The lines of what a file by itself is compared with, and what has become of them, also of what isn't saved.
+    pub before: Vec<str> = []
+    pub changes: Vec<codeblood.patch.Mark> = []
     /// There is no such file on the disk.
     pub gone: bool = false
     /// When it was last written from here: what was read before that is old.
@@ -103,9 +106,10 @@ pub struct View {
     pub label: Label = Label {}
 }
 
-/// All of a pane that its page depends on: a wider one with room for as many letters has the same.
+/// All of a pane that its page depends on: a wider one with room for as many letters has the same. `peek`: the line of the change that is
+/// shown with what was there, or 0.
 @derive(Copy, Eq, Show)
-pub struct Gauge { pub split: bool, pub cols: u64, pub row: f32, pub draft: u64, pub inline: bool = false }
+pub struct Gauge { pub split: bool, pub cols: u64, pub row: f32, pub draft: u64, pub inline: bool = false, pub peek: u64 = 0 }
 
 /// All that is open in a worktree which isn't in front. `home`: its main worktree.
 pub struct Desk { pub root: str, pub home: str, pub layout: codeblood.panes.Layout, pub views: Vec<View>, pub folders: std.Set<str> = std.Set.new(), pub side_top: f32 = 0.0, pub term: bool = false }
@@ -384,5 +388,7 @@ pub struct State {
     pub copied: str = ""
     /// What is chosen in code that can only be read.
     pub picked: Option<Picked> = .None
+    /// The change whose old lines are shown.
+    pub peek: Option<Peek> = .None
     pub paste: bool = false
 }

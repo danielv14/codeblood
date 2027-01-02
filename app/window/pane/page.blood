@@ -75,7 +75,7 @@ fn State.anchor_of(s: State, i: u64) -> Option<codeblood.page.Anchor> { s.views[
 fn State.lay(mut s: State, i: u64) { s.lay_at(i, s.anchor_of(i)) }
 fn State.gauge(s: State, i: u64) -> Gauge {
     let v = s.views[i]
-    Gauge { split: s.is_split(v), cols: s.columns(v).cols, row: s.row(), draft: s.draft_rows(v), inline: s.look.inline && v.text.is_none() }
+    Gauge { split: s.is_split(v), cols: s.columns(v).cols, row: s.row(), draft: s.draft_rows(v) + s.peek_rows(v), inline: s.look.inline && v.text.is_none(), peek: if s.peeked(v) is .Some(p) { p.mark.from } else { 0 } }
 }
 fn State.lay_at(mut s: State, i: u64, anchor: Option<codeblood.page.Anchor>) {
     let row = s.row()
@@ -85,11 +85,12 @@ fn State.lay_at(mut s: State, i: u64, anchor: Option<codeblood.page.Anchor>) {
     let notes = if s.views[i].goal.path.is_empty() { s.memory.notes(s.place(s.views[i].goal)) } else { [] }
     if s.draft is .Some(d) { if d.view == s.views[i].id && d.to.is_none() { for k in 0..notes.len() { if notes[k].path == d.note.path && notes[k].line == d.note.line && notes[k].old == d.note.old { notes[k].words = "" } } } }
     s.views[i].page = codeblood.page.build(s.views[i].list, shut, notes, codeblood.page.Shape { split: g.split, cols: g.cols, bare: s.views[i].has_name() }, s.threads_in(s.views[i]), s.views[i].turned.items_view().to_vec(), [s.picture_rows(s.views[i], f) for f in s.views[i].list], [s.remarks(s.views[i], f.path) for f in s.views[i].list])
-    if g.draft > 0 { if s.draft is .Some(d) { if s.under_line(s.views[i], d) is .Some(at) {
+    let at: Option<u64> = if s.peeked(s.views[i]) is .Some(p) { .Some(s.views[i].under_mark(p.mark)) } else if s.draft is .Some(d) { if s.under_line(s.views[i], d) is .Some(n) { .Some(n + 1) } else { .None } } else { .None }
+    if g.draft > 0 { if at is .Some(n) {
         let page = std.mem.replace(mut s.views[i].page, codeblood.page.Page {})
-        page.free(at + 1, g.draft)
+        page.free(n, g.draft)
         s.views[i].page = move page
-    } } }
+    } }
     s.views[i].laid = .Some(g)
     s.count_hits(i)
     if anchor is .Some(a) { if s.views[i].page.find(s.views[i].list, a) is .Some(n) { s.views[i].top = n.to_f32() * row + into } }
@@ -233,6 +234,10 @@ fn State.roll_page(mut s: State, view: u64, dy: f32) {
 }
 fn State.next_change(mut s: State, down: bool) {
     let i = s.here() ?? return
+    if s.views[i].goal.what() is .File {
+        s.next_mark(i, down)
+        return
+    }
     let here = (s.views[i].top / s.row()).to_u64() + ABOVE
     if s.views[i].page.next_change(s.views[i].list, here, down) is .Some(row) { s.show_row(i, row) } else if !down { s.scroll_to(i, 0.0) }
 }
