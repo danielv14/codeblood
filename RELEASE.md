@@ -1,8 +1,12 @@
-# v1.2.0
+# v1.3.0
 
-- See what GitHub Actions runs and why it failed
-- Your search goes along from list to list
-- Unread files keep undo, stage and conflicts
-- Text is easier to read in all five themes
-- Buttons stay apart in a small window
-- A commit that fails says why first
+- Pull new commits from the bar at the top
+- A pull request shows its files as a tree
+- Changes of a pull request open at once
+- See which files use a name, folder by folder
+- Files and commits follow what changes on disk
+- Fira Code comes with the app
+- Lines and colors in the file tree, in Settings
+- Closed pull requests load in large repositories
+- Long pages have even spaces between words
+- More room for the code, and no empty tabs
