@@ -21,6 +21,8 @@ fn State.load(mut s: State, i: u64) {
         }
         .Chart => {
             s.views[i].loading = false
+            // One that came while its tab was away starts somewhere else.
+            s.chart_enter(i, g.folder)
             s.ask_chart(g)
         }
         .Picture => {

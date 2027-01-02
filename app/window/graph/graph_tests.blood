@@ -55,6 +55,15 @@ test "the arrow back goes to where one started before" {
     assert started(s) == "src/lane/" && s.charts[0].recent.len() == 3
 }
 
+test "a graph that was read while one was in another worktree starts where one asked" {
+    let s = State { project: "/r" }
+    hear(mut s, .ChartStart { base: .Branch, at: "src/core/" })
+    s.turn_to("/other")
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(graph_made()) }))
+    s.turn_to("/r")
+    assert started(s) == "src/core/" && page(s).goal.folder == "src/core/"
+}
+
 test "what is chosen stays chosen when the code is read again" {
     let s = graph_open()
     let id = page(s).id

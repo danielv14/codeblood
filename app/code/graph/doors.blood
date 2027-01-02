@@ -63,10 +63,20 @@ priv fn listed(code: str) -> Vec<(str, str)> {
     }
     out
 }
+/// Where the `from` is that a path comes after. A name can be called that too, and the path can have it in it.
+priv fn told_from(code: str) -> Option<u64> {
+    let i: u64 = 0
+    loop {
+        i = code.find_from("from", i) ?? return .None
+        let rest = code[i + 4..].trim()
+        if rest.starts_with("'") || rest.starts_with("\"") { return .Some(i) }
+        i += 4
+    }
+}
 /// `import … from` and `export … from`.
 priv fn Doors.link(mut d: Doors, code: str, to: u64) -> Vec<str> {
     let out: Vec<str> = []
-    let cut = std.text.rfind(code, "from") ?? return out
+    let cut = told_from(code) ?? return out
     let said = untyped(code[6..std.num.max(cut, 6)].trim())
     let names = listed(said)
     if code.starts_with("export") {

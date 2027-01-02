@@ -50,6 +50,15 @@ test "an import from a file that only passes things on leads to the file that ha
     assert all == ["a.ts kit/src/money/vat.ts", "b.ts kit/src/time.ts", "c.ts kit/src/table.vue", "c.ts kit/src/log.ts", "c.ts kit/src/raw.ts", "d.ts kit/src/index.ts", "d.ts kit/src/log.ts", "e.ts kit/src/index.ts", "f.ts kit/src/index.ts", "g.ts kit/src/index.ts", "h.ts kit/src/index.ts"]
 }
 
+test "a name in the path that has the word from in it takes nothing from what is passed on" {
+    let rows: Vec<Row> = [
+        row("kit/index.ts", "export * from './date-from'"), row("kit/index.ts", "export { from } from \"./from\"")
+        row("kit/date-from.ts", "export const day = 1"), row("kit/from.ts", "export const from = 1")
+        row("a.ts", "import { day } from './kit'"), row("b.ts", "import { from } from './kit'")
+    ]
+    assert [x.clone() for x in told(graph(rows)) if !x.starts_with("kit/")] == ["a.ts kit/date-from.ts", "b.ts kit/from.ts"]
+}
+
 test "Python, C and Blood are read too" {
     let python: Vec<Row> = [row("shop/cart.py", "from .models import Line"), row("shop/cart.py", "from shop import prices, other"), row("shop/models.py", "import shop.prices as p"), row("shop/prices.py", ""), row("shop/__init__.py", "")]
     assert told(graph(python)) == ["shop/cart.py shop/models.py", "shop/cart.py shop/prices.py", "shop/models.py shop/prices.py"]

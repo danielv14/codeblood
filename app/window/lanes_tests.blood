@@ -31,6 +31,14 @@ test "where lines went is asked for each commit" {
     assert taken(x, .Front) == ["b", "a"]
 }
 
+test "of a graph only the last that was asked for is left" {
+    let (post, all) = (std.sync.Mutex.new(Post {}), bells())
+    defer { let _ = std.sync.Mutex.into_inner(move post) }
+    let x = Lanes { post, bells: all }
+    for base in [codeblood.repo.Base.Branch, .Uncommitted, .Branch] { x.put(.Chart { root: "/r", base: base.clone(), known: 0 }) }
+    assert taken(x, .Back).len() == 2
+}
+
 test "what was found stands there until the window takes it" {
     let (post, all) = (std.sync.Mutex.new(Post {}), bells())
     defer { let _ = std.sync.Mutex.into_inner(move post) }
