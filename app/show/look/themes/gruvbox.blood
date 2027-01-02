@@ -1,0 +1,18 @@
+/// The dark one of Gruvbox, by Pavel Pertsev (https://github.com/morhetz/gruvbox), for what Gruvbox Theme gives it to in VS Code:
+/// https://github.com/jdinhify/vscode-theme-gruvbox (MIT, see licenses).
+namespace codeblood.look
+
+fn gruvbox() -> Made {
+    Made {
+        label: "Gruvbox", about: "Warm, retro colors", light: false, veil: (GRUVBOX.text, 0.5)
+        ansi: [0x3c3836, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984, 0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2]
+        hue: { h => GRUVBOX.hue(h) }
+    }
+}
+priv const GRUVBOX: Palette = Palette {
+    back: 0x282828, side: 0x1d2021, raised: 0x2e2d2c, over: 0x343230, mark: 0x3c3836, badge: 0x504945, squares: 0x665c54
+    text: 0xebdbb2, soft: 0xd5c4a1, dim: 0xbdae93, faint: 0xb2a593, out: 0x81756a
+    accent: 0x8eada1, on_accent: 0x1d2021, caret: 0xebdbb2, chosen: 0x689d6a
+    added: 0xb8bb26, gone: 0xfc8375, amber: 0xfabd2f, merged: 0xb79bd9, pink: 0xd3869b, sky: 0x8ec07c, clay: 0xfe8019
+    keyword: 0xfc7363, written: 0xb8bb26, comment: 0xa89c90, constant: 0xd4889d, kind: 0xfabd2f, function: 0x8ec07c, property: 0x83a598, operator: 0xfe8019, punctuation: 0xaa9b86
+}

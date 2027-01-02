@@ -135,9 +135,6 @@ priv fn theme_groups(s: State) -> Vec<(str, str, Vec<codeblood.look.Theme>)> {
     let (light, dark) = ([t for t in codeblood.look.THEMES if t.is_light()], [t for t in codeblood.look.THEMES if !t.is_light()])
     match s.look.mode { .Light => [("light", "Light themes", light)], .Dark => [("dark", "Dark themes", dark)], .Mac => [("light", "When the Mac is light", light), ("dark", "When the Mac is dark", dark)] }
 }
-priv fn about_theme(t: codeblood.look.Theme) -> str {
-    match t { .Own => "The default", .Latte => "Soft colors", .Frappe => "The lightest background", .Macchiato => "A medium background", .Mocha => "The darkest background" }
-}
 /// Light, dark or as the Mac is, and then each theme with the window small in its own colours. A press puts it on at once.
 priv fn draw_themes(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool) {
     v.scroll("all", ui.Box { h: .Fill, gap: s.z(GROUP_GAP) }) { v =>
@@ -154,7 +151,7 @@ priv fn draw_themes(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool) {
                     v.stack("peek", ui.Box { w: px(s.z(PEEK_W)), h: px(s.z(PEEK_H)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(of_theme(t, .Back)), border_w: 1.0, border: .Some(s.veil(0.4)), clip_children: true }) }) { v => draw_peek(mut v, s, t) }
                     v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
                         line(mut v, "t", t.label(), .Fill, type_of(s, 13.0, MEDIUM, TEXT))
-                        line(mut v, "a", about_theme(t), .Fill, type_of(s, 12.0, REGULAR, DIM))
+                        line(mut v, "a", t.about(), .Fill, type_of(s, 12.0, REGULAR, DIM))
                     }
                     if on { sign(mut v, look, s, "c", .Check, 18.0, 14.0, ACCENT) }
                 }

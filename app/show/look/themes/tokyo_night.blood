@@ -1,0 +1,17 @@
+/// Tokyo Night, for what it is for in VS Code: https://github.com/tokyo-night/tokyo-night-vscode-theme (MIT, see licenses).
+namespace codeblood.look
+
+fn tokyo_night() -> Made {
+    Made {
+        label: "Tokyo Night", about: "Neon on a deep blue night", light: false, veil: (TOKYO_NIGHT.text, 0.45)
+        ansi: [0x363b54, 0xf7768e, 0x73daca, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0x787c99, 0x363b54, 0xf7768e, 0x73daca, 0xe0af68, 0x7aa2f7, 0xbb9af7, 0x7dcfff, 0xacb0d0]
+        hue: { h => TOKYO_NIGHT.hue(h) }
+    }
+}
+priv const TOKYO_NIGHT: Palette = Palette {
+    back: 0x1a1b26, side: 0x16161e, raised: 0x1f2230, over: 0x25293b, mark: 0x292e42, badge: 0x363b54, squares: 0x414868
+    text: 0xc0caf5, soft: 0xb4bde5, dim: 0xa9b1d6, faint: 0x9098bd, out: 0x656c8b
+    accent: 0x7aa2f7, on_accent: 0x16161e, caret: 0xc0caf5, chosen: 0x515c7e
+    added: 0x9ece6a, gone: 0xf7768e, amber: 0xe0af68, merged: 0xbb9af7, pink: 0xbb9af7, sky: 0x7dcfff, clay: 0xff9e64
+    keyword: 0xbb9af7, written: 0x9ece6a, comment: 0x8a90a8, constant: 0xff9e64, kind: 0x0db9d7, function: 0x7aa2f7, property: 0x7dcfff, operator: 0x89ddff, punctuation: 0x89ddff
+}

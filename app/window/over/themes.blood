@@ -15,7 +15,7 @@ fn State.theme_items(s: State) -> Vec<Item> {
 fn State.untry_theme(mut s: State) { if std.mem.replace(mut s.tried_over, .None) is .Some(t) { s.look.theme = t } }
 /// Shows the one that is chosen in the list, for as long as the list is open. Nothing is written to the disk.
 fn State.try_theme(mut s: State) {
-    let f = s.finder.clone() ?? return
-    if !(f.kind is .Themes) || f.at >= f.all.len() { return }
-    if f.all[f.at].msg is .SetLook(l) { if l.theme != s.look.theme { s.tried_over = .Some(std.mem.replace(mut s.look.theme, l.theme)) } }
+    // The list is long, and this comes after every message while it is open, so it is only looked at.
+    let want: Option<codeblood.look.Theme> = if s.finder is .Some(f) { if f.kind is .Themes && f.at < f.all.len() { if f.all[f.at].msg is .SetLook(l) { .Some(l.theme) } else { .None } } else { .None } } else { .None }
+    if want is .Some(t) { if t != s.look.theme { s.tried_over = .Some(std.mem.replace(mut s.look.theme, t)) } }
 }

@@ -1,0 +1,17 @@
+/// Atom's One Dark, as One Dark Pro has it in VS Code: https://github.com/Binaryify/OneDark-Pro (MIT, see licenses).
+namespace codeblood.look
+
+fn one_dark() -> Made {
+    Made {
+        label: "One Dark", about: "The classic from Atom", light: false, veil: (ONE_DARK.text, 0.5)
+        ansi: [0x3f4451, 0xe05561, 0x8cc265, 0xd18f52, 0x4aa5f0, 0xc162de, 0x42b3c2, 0xd7dae0, 0x4f5666, 0xff616e, 0xa5e075, 0xf0a45d, 0x4dc4ff, 0xde73ff, 0x4cd1e0, 0xe6e6e6]
+        hue: { h => ONE_DARK.hue(h) }
+    }
+}
+priv const ONE_DARK: Palette = Palette {
+    back: 0x282c34, side: 0x21252b, raised: 0x2c3039, over: 0x30343f, mark: 0x3e4452, badge: 0x3e4452, squares: 0x4f5666
+    text: 0xc5cad3, soft: 0xbcc2cc, dim: 0xabb2bf, faint: 0x9fa7b6, out: 0x747a85
+    accent: 0x61afef, on_accent: 0x181a1f, caret: 0x528bff, chosen: 0x677696
+    added: 0x98c379, gone: 0xe78e95, amber: 0xe5c07b, merged: 0xcf8ee2, pink: 0xc678dd, sky: 0x56b6c2, clay: 0xd19a66
+    keyword: 0xcd8ae1, written: 0x98c379, comment: 0x9fa3aa, constant: 0xd19a66, kind: 0xe5c07b, function: 0x61afef, property: 0xe6888f, operator: 0x56b6c2, punctuation: 0xabb2bf
+}

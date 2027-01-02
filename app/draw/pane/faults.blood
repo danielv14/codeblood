@@ -12,8 +12,7 @@ fn place_of_problem(text: str, p: codeblood.checks.Problem) -> (u64, u64) {
     }
     (b, if p.end > p.col { unit_to_byte(text, p.end - 1) } else if codeblood.find.name_at(text, b) is .Some((_, n)) { n } else { std.num.min(b + 1, text.len()) })
 }
-/// How much is left of the colour of what nobody uses. On a light ground it can't be read with as little.
-fn State.unused_part(s: State) -> f32 { if s.look.theme.is_light() { 0.8 } else { 0.55 } }
+fn State.unused_part(s: State) -> f32 { s.look.theme.unused() }
 /// Where in a line that is.
 fn unused_in(ln: codeblood.patch.Line, known: Vec<codeblood.checks.Problem>) -> Vec<(u64, u64)> { [place_of_problem(ln.text, p) for p in known if p.unused && p.line == ln.new] }
 /// Which of them has its words behind a line: the first error, or else the first warning.

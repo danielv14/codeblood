@@ -1,0 +1,18 @@
+/// Dracula, for what it is for in VS Code: https://github.com/dracula/visual-studio-code (MIT, see licenses). What can be pressed is
+/// cyan, since purple is for what is merged.
+namespace codeblood.look
+
+fn dracula() -> Made {
+    Made {
+        label: "Dracula", about: "Bright pink and green", light: false, veil: (DRACULA.text, 0.42)
+        ansi: [0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2, 0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff]
+        hue: { h => DRACULA.hue(h) }
+    }
+}
+priv const DRACULA: Palette = Palette {
+    back: 0x282a36, side: 0x21222c, raised: 0x2c2e3b, over: 0x323443, mark: 0x44475a, badge: 0x44475a, squares: 0x565a70
+    text: 0xf8f8f2, soft: 0xe2e2e0, dim: 0xc6c8d1, faint: 0xa9adc0, out: 0x777b8d
+    accent: 0x8be9fd, on_accent: 0x191a21, caret: 0xf8f8f2, chosen: 0x6272a4
+    added: 0x50fa7b, gone: 0xff8888, amber: 0xffb86c, merged: 0xc098f9, pink: 0xff79c6, sky: 0x8be9fd, clay: 0xffb86c
+    keyword: 0xff79c6, written: 0xf1fa8c, comment: 0x99a3c4, constant: 0xbd93f9, kind: 0x8be9fd, function: 0x50fa7b, property: 0xf8f8f2, operator: 0xff79c6, punctuation: 0xf8f8f2
+}
