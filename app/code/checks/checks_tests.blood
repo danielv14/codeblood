@@ -5,6 +5,8 @@ test "type errors are read" {
     assert all.len() == 2
     assert all[0] == Problem { path: "apps/web/src/b.ts", line: 2, col: 7, grave: .Wrong, words: "Type 'number' is not assignable to type 'string'.", by: "TS2322" }
     assert all[1].path == "apps/x/a(b).ts" && all[1].line == 10 && all[1].words == "Odd: yes."
+    // One outside the worktree isn't taken for a file in it.
+    assert tsc_in("../../../shared/x.ts(1,1): error TS1: No.\n", "apps/web")[0].path == "../../../shared/x.ts"
 }
 
 test "what ESLint, oxlint and Prettier say is read" {

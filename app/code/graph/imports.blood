@@ -10,17 +10,6 @@ pub fn joined(dir: str, more: str) -> Option<str> {
     }
     .Some(std.text.join(out, "/"))
 }
-/// A folder and all that it lies in, the nearest first and "" last.
-priv fn above(dir: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let at = dir.clone()
-    while !at.is_empty() {
-        out.push(at.clone())
-        at = codeblood.patch.dir_of(at)
-    }
-    out.push("")
-    out
-}
 priv fn in_dir(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
 priv fn script_file(at: str, known: Map<str, u64>) -> Option<u64> {
     if known.lookup(at) is .Some(i) { return .Some(i) }
@@ -91,7 +80,7 @@ priv fn starred(pattern: str, what: str) -> Option<str> {
 priv fn source_file(at: str, dir: str, known: Map<str, u64>, stems: Map<str, u64>) -> Option<u64> {
     if script_file(at, known) is .Some(i) { return .Some(i) }
     // What is built isn't there. It is made from a file in `src` with the same path, or the same name.
-    for built in above(at) {
+    for built in codeblood.patch.above(at) {
         if built.len() <= dir.len() { break }
         let name = codeblood.patch.name_of(built)
         if !["build", "dist", "lib", "out"].any({ x => x == name }) { continue }
@@ -235,7 +224,7 @@ priv fn Shorts.leads(x: Shorts, dir: str, what: str, known: Map<str, u64>) -> (O
     let missing: Option<str> = .None
     // Such a name says just where its file is, so one that is only called the same is another.
     let stems: Map<str, u64> = Map.new()
-    for a in above(dir) {
+    for a in codeblood.patch.above(dir) {
         let c = x.configs.get_view(a) ?? continue
         let home = if c.base is .Some(base) { base.clone() } else { c.dir.clone() }
         // The one that says the most before its `*` counts, and one without before all.
@@ -260,7 +249,7 @@ priv fn Shorts.leads(x: Shorts, dir: str, what: str, known: Map<str, u64>) -> (O
         if c.base.is_some() { if script_file(joined(home, what) ?? break, known) is .Some(i) { return (.Some(i), .None) } }
         break
     }
-    if what.starts_with("#") { for a in above(dir) {
+    if what.starts_with("#") { for a in codeblood.patch.above(dir) {
         let pack = x.packs.get_view(a) ?? continue
         if pack.leads(what, known, stems) is .Some(i) { return (.Some(i), .None) }
         for k in 0..pack.ways.len() { if missing.is_none() && !pack.ways[k].1.ends_with(".d.ts") && starred(pack.ways[k].0, what) is .Some(inner) { missing = .Some(codeblood.patch.name_of(pack.ways[k].1.replace("*", inner))) } }
@@ -303,7 +292,7 @@ priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: 
         let rest = if short { what[2..].clone() } else { what.clone() }
         if short || what.contains("/") && !what.starts_with("@") {
             let hit: Option<u64> = .None
-            for a in above(dir) { for more in ["src", "", "app"] { if hit.is_none() && (short || more != "app") { hit = script_file(in_dir(a, in_dir(more, rest)), known) } } }
+            for a in codeblood.patch.above(dir) { for more in ["src", "", "app"] { if hit.is_none() && (short || more != "app") { hit = script_file(in_dir(a, in_dir(more, rest)), known) } } }
             if hit is .Some(i) {
                 out.push(i)
                 continue
@@ -362,7 +351,7 @@ priv fn told_python(r: Row, known: Map<str, u64>) -> Vec<u64> {
         let dots: u64 = 0
         while dots < name.len() && name.byte(dots) == '.' { dots += 1 }
         let way = name[dots..].clone().replace(".", "/")
-        let homes: Vec<str> = if dots > 0 { [joined(dir, std.text.join([".." for _ in 1..dots], "/")) ?? continue] } else { above(dir) }
+        let homes: Vec<str> = if dots > 0 { [joined(dir, std.text.join([".." for _ in 1..dots], "/")) ?? continue] } else { codeblood.patch.above(dir) }
         for h in homes {
             let at = if way.is_empty() { h.clone() } else { in_dir(h, way) }
             let hit = false
@@ -384,6 +373,6 @@ priv fn told_c(r: Row, known: Map<str, u64>) -> Vec<u64> {
     let p = r.code.split("\"")
     if p.len() < 2 { return [] }
     let dir = codeblood.patch.dir_of(r.path)
-    for a in above(dir) { for more in ["", "include", "src"] { if known.lookup(joined(in_dir(a, more), p[1]) ?? continue) is .Some(i) { return [i] } } }
+    for a in codeblood.patch.above(dir) { for more in ["", "include", "src"] { if known.lookup(joined(in_dir(a, more), p[1]) ?? continue) is .Some(i) { return [i] } } }
     []
 }

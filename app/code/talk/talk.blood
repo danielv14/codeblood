@@ -110,13 +110,8 @@ priv fn to_install(kind: str) -> str {
 priv fn program_for(kind: str, root: str, path: str) -> Found needs { std.sys.Fs, std.sys.Env } {
     if kind == "typescript" {
         let node = codeblood.tools.find("node")
-        let dir = codeblood.patch.dir_of(path)
-        loop {
-            let at = if dir.is_empty() { root.clone() } else { "$root/$dir" }
-            if typescript_in(at, node) is .Some(x) { return x }
-            if dir.is_empty() { return .Lacks(to_install(kind)) }
-            dir = codeblood.patch.dir_of(dir)
-        }
+        for dir in codeblood.patch.above(codeblood.patch.dir_of(path)) { if typescript_in(if dir.is_empty() { root.clone() } else { "$root/$dir" }, node) is .Some(x) { return x } }
+        return .Lacks(to_install(kind))
     }
     let known: Vec<(str, Vec<str>)> = match kind {
         "python" => [("pyright-langserver", ["--stdio"]), ("basedpyright-langserver", ["--stdio"])]
@@ -331,30 +326,11 @@ priv fn inside(root: str, path: str) -> Option<str> {
     if p.starts_with("node_modules/") || p.contains("/node_modules/") { .None } else { .Some(p) }
 }
 
-fn uri_of(path: str) -> str {
-    let out = "file://"
-    let hex = "0123456789ABCDEF"
-    for b in std.bytes.of_str(path) {
-        let plain = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 47 || b == 45 || b == 46 || b == 95 || b == 126
-        if plain { out.push(std.text.from_utf8_lossy([b])) } else { out.push("%${hex[(b / 16).to_u64()..(b / 16).to_u64() + 1]}${hex[(b % 16).to_u64()..(b % 16).to_u64() + 1]}") }
-    }
+fn uri_of(path: str) -> str { "file://${std.text.join([std.enc.percent_encode(std.bytes.of_str(x), .Component) for x in path.split("/")], "/")}" }
+fn path_of(uri: str) -> str {
+    let out = ""
+    std.enc.push_percent_decode_lossy(mut out, uri.replace("file://", ""))
     out
 }
-fn path_of(uri: str) -> str {
-    let raw = std.bytes.of_str(uri.replace("file://", ""))
-    let out: Vec<u8> = []
-    let i: u64 = 0
-    while i < raw.len() {
-        if raw[i] == 37 && i + 2 < raw.len() {
-            out.push(nibble(raw[i + 1]) * 16 + nibble(raw[i + 2]))
-            i += 3
-        } else {
-            out.push(raw[i])
-            i += 1
-        }
-    }
-    std.text.from_utf8_lossy(out.view_of())
-}
-priv fn nibble(b: u8) -> u8 { if b >= 97 && b <= 102 { b - 87 } else if b >= 65 && b <= 70 { b - 55 } else if b >= 48 && b <= 57 { b - 48 } else { 0 } }
 /// Whether there is a server to ask about files like this one.
 pub fn knows(path: str) -> bool { !kind_of(path).is_empty() }

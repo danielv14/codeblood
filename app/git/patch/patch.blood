@@ -229,6 +229,17 @@ pub fn dir_of(path: str) -> str {
     let n = std.text.rfind(path, "/") ?? return ""
     path[0..n].clone()
 }
+/// A folder and all that it lies in, the nearest first and "" last.
+pub fn above(dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = dir.clone()
+    while !at.is_empty() {
+        out.push(at.clone())
+        at = dir_of(at)
+    }
+    out.push("")
+    out
+}
 
 // Columns
 

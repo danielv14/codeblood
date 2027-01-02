@@ -146,10 +146,8 @@ pub fn broken(lines: Vec<str>, room: u64) -> Vec<(u64, u64, u64)> {
     let out: Vec<(u64, u64, u64)> = []
     for i in 0..lines.len() {
         let long = codeblood.patch.width(lines[i])
-        for k in 0..cuts(lines[i], long, room).len() {
-            let (a, z) = part_of(lines[i], long, room, k)
-            out.push((i, a, z))
-        }
+        let all = cuts(lines[i], long, room)
+        for k in 0..all.len() { out.push((i, all[k], if k + 1 < all.len() { all[k + 1] } else { lines[i].len() })) }
     }
     out
 }

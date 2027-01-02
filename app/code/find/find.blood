@@ -107,39 +107,25 @@ pub fn is_brought(lines: Vec<str>, line: u64) -> bool {
 const MAKERS: [str; 27] = ["function", "function*", "class", "interface", "type", "enum", "const", "let", "var", "def", "fn", "func", "struct", "trait", "impl", "mod", "module", "namespace", "service", "layer", "macro", "object", "protocol", "union", "val", "static", "record"]
 
 fn makes(code: str, name: str) -> bool {
-    let i: u64 = 0
-    loop {
-        i = code.find_from(name, i) ?? return false
-        let end = i + name.len()
+    for i in all_in(code, name) {
         let before = std.text.trim(code[0..i])
-        let after = std.text.trim(code[end..])
-        let whole = (i == 0 || !is_part(code.byte(i - 1))) && (end >= code.len() || !is_part(code.byte(end)))
-        if whole {
-            let n = std.text.rfind(before, " ") ?? std.u64.MAX
-            let last = if n == std.u64.MAX { before.clone() } else { before[n + 1..].clone() }
-            for x in MAKERS { if last == x { return true } }
-            // A method in a class: its name, what it takes, and the brace that opens it.
-            if after.starts_with("(") && code.ends_with("{") && !before.ends_with(".") && !before.contains("(") && !before.contains("=") {
-                let held = ["if", "for", "while", "switch", "return", "await", "catch", "else"]
-                if !held.any({ w => before == w || before.ends_with(" $w") }) { return true }
-            }
+        let after = std.text.trim(code[i + name.len()..])
+        let words = before.split(" ")
+        for x in MAKERS { if words[words.len() - 1] == x { return true } }
+        // A method in a class: its name, what it takes, and the brace that opens it.
+        if after.starts_with("(") && code.ends_with("{") && !before.ends_with(".") && !before.contains("(") && !before.contains("=") {
+            let held = ["if", "for", "while", "switch", "return", "await", "catch", "else"]
+            if !held.any({ w => before == w || before.ends_with(" $w") }) { return true }
         }
-        i = end
     }
+    false
 }
 /// The names that a line makes.
 pub fn made_in(code: str) -> Vec<str> {
     let line = code.trim()
     let out: Vec<str> = []
     if is_import(line) { return out }
-    let i: u64 = 0
-    while i < line.len() {
-        if name_at(line, i) is .Some((a, z)) {
-            let name = line[a..z].clone()
-            if !out.contains(name) && makes(line, name) { out.push(name) }
-            i = z
-        } else { i += 1 }
-    }
+    for name in names_in(line) { if !out.contains(name) && makes(line, name) { out.push(name.clone()) } }
     out
 }
 

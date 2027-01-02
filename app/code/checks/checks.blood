@@ -43,13 +43,14 @@ const SECONDS_ASKED: u64 = 900
 /// Looks at the files `paths`, and with TypeScript at all that depends on them. `cache`: a folder of our own. `rest`: the tools that
 /// are left out. `asked`: somebody waits for it, so each gets more time.
 pub fn look(root: str, paths: Vec<str>, cache: str, rest: Vec<str>, asked: bool) -> Report needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let r = Report { slow: rest.clone(), asked, idle: !paths.any({ p => std.sys.Fs.exists("$root/$p") ?? false }) }
-    let mine = [p.clone() for p in paths if is_script(p) && (std.sys.Fs.exists("$root/$p") ?? false)]
-    let form = [p.clone() for p in paths if is_formed(p) && (std.sys.Fs.exists("$root/$p") ?? false)]
+    let there = [p.clone() for p in paths if has("$root/$p")]
+    let r = Report { slow: rest.clone(), asked, idle: there.is_empty() }
+    let mine = [p.clone() for p in there if is_script(p)]
+    let form = [p.clone() for p in there if is_formed(p)]
     if !mine.is_empty() && bin(root, "", "").is_none() {
         r.lacks = "Type errors show when packages are installed"
         r.cure = "npm install"
-        for (mark, command) in [("bun.lock", "bun install"), ("bun.lockb", "bun install"), ("pnpm-lock.yaml", "pnpm install"), ("yarn.lock", "yarn"), ("package-lock.json", "npm ci")] { if std.sys.Fs.exists("$root/$mark") ?? false {
+        for (mark, command) in [("bun.lock", "bun install"), ("bun.lockb", "bun install"), ("pnpm-lock.yaml", "pnpm install"), ("yarn.lock", "yarn"), ("package-lock.json", "npm ci")] { if has("$root/$mark") {
             r.cure = command.clone()
             break
         } }
@@ -68,20 +69,16 @@ pub fn look(root: str, paths: Vec<str>, cache: str, rest: Vec<str>, asked: bool)
     }
     for (dir, own) in by_home(root, mine, ESLINT_MARKS) {
         let .Some(eslint) = bin(root, dir, "eslint") else { continue }
-        let args: Vec<str> = ["--format", "json", "--no-error-on-unmatched-pattern", "--"]
-        for p in own { args.push("$root/$p") }
-        r.run("ESLint", root, dir, eslint, args) { out, _ => eslint_in(out, root) }
+        r.run("ESLint", root, dir, eslint, eslint_args(root, own)) { out, _ => eslint_in(out, root) }
     }
     if !mine.is_empty() { if bin(root, "", "oxlint") is .Some(oxlint) {
         let args: Vec<str> = ["--format", "json", "--"]
         args.append_cloned(mine)
         r.run("oxlint", root, "", oxlint, args) { out, _ => oxlint_in(out) }
     } }
-    if !form.is_empty() && has_prettier(root) { if bin(root, "", "prettier") is .Some(prettier) {
-        let args: Vec<str> = ["--list-different", "--ignore-unknown", "--"]
-        args.append_cloned(form)
+    if prettier_for(root, form) is .Some((prettier, args)) {
         r.run("Prettier", root, "", prettier, args) { out, _ => prettier_in(out) }
-    } }
+    }
     r.problems.sort_by { a, b => if a.path != b.path { std.Ord.cmp(a.path, b.path) } else { std.Ord.cmp(a.line * 100_000 + a.col, b.line * 100_000 + b.col) } }
     r
 }
@@ -109,23 +106,21 @@ priv fn infos(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.s
 /// Has ESLint and Prettier put right what they can, in that order. Answers what went wrong, or "". The tools only say how a file should be. It is
 /// written here, and only over the text that they were given: an agent may have written there meanwhile.
 pub fn fix(root: str, paths: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let there = [p.clone() for p in paths if std.sys.Fs.exists("$root/$p") ?? false]
+    let there = [p.clone() for p in paths if has("$root/$p")]
     let done = false
     let missed: std.Set<str> = std.Set.new()
     let how = codeblood.tools.How { seconds: 120 }
     for (dir, own) in by_home(root, [p.clone() for p in there if is_script(p)], ESLINT_MARKS) {
         let .Some(eslint) = bin(root, dir, "eslint") else { continue }
         let was = [codeblood.repo.text(root, p) ?? "" for p in own]
-        let args: Vec<str> = ["--fix-dry-run", "--format", "json", "--no-error-on-unmatched-pattern", "--"]
-        for p in own { args.push("$root/$p") }
+        let args: Vec<str> = ["--fix-dry-run"]
+        args.append_move(eslint_args(root, own))
         let .Some(x) = codeblood.tools.report(eslint, "$root/$dir", args, how) else { return "ESLint took too long." }
         done = true
         for (path, now) in eslint_fixes(x.out, root) { for k in 0..own.len() { if own[k] == path && !codeblood.repo.swap(root, path, was[k], now) { let _ = missed.insert(path.clone()) } } }
     }
     let form = [p.clone() for p in there if is_formed(p)]
-    if !form.is_empty() && has_prettier(root) { if bin(root, "", "prettier") is .Some(prettier) {
-        let args: Vec<str> = ["--list-different", "--ignore-unknown", "--"]
-        args.append_cloned(form)
+    if prettier_for(root, form) is .Some((prettier, args)) {
         let .Some(x) = codeblood.tools.report(prettier, root, args, how) else { return "Prettier took too long." }
         done = true
         let wrong = ""
@@ -140,7 +135,7 @@ pub fn fix(root: str, paths: Vec<str>) -> str needs { std.sys.Process, std.sys.E
         // It ends badly also when it only found something to do.
         if wrong.is_empty() && !x.ok && !x.err.trim().is_empty() { wrong = first_line(x.err) }
         if !wrong.is_empty() { return wrong }
-    } }
+    }
     if missed.len() > 0 { return "${codeblood.count(missed.len(), "file")} changed meanwhile and ${if missed.len() == 1 { "was" } else { "were" }} left alone. Fix again when nobody writes there" }
     if done { "" } else { "This worktree has neither Prettier nor ESLint ready to use." }
 }
@@ -168,69 +163,64 @@ priv fn first_line(s: str) -> str { s.trim().split("\n")[0].trim() }
 fn is_script(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.links == .Some(.Script) } else { false } }
 priv fn is_formed(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.formed } else { false } }
 
+priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 /// `path/in/root/name`, where `dir` may be "".
 priv fn under(root: str, dir: str, name: str) -> str { if dir.is_empty() { "$root/$name" } else { "$root/$dir/$name" } }
 
 /// The program of a package, from `dir` upwards but never out of the worktree. Without a name: the folder that they are in.
 fn bin(root: str, dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
-    let at = dir.clone()
-    loop {
+    for at in codeblood.patch.above(dir) {
         let file = under(root, at, if name.is_empty() { "node_modules" } else { "node_modules/.bin/$name" })
-        if std.sys.Fs.exists(file) ?? false { return .Some(file) }
-        if at.is_empty() { return .None }
-        at = codeblood.patch.dir_of(at)
+        if has(file) { return .Some(file) }
     }
+    .None
 }
 
 /// The files, together with the nearest folder above them that has one of `marks`. Files without one are left out.
 priv fn by_home(root: str, paths: Vec<str>, marks: [str]) -> Vec<(str, Vec<str>)> needs { std.sys.Fs } {
     let out: Vec<(str, Vec<str>)> = []
     for p in paths {
-        let dir = codeblood.patch.dir_of(p)
-        let found = false
-        loop {
-            for m in marks { if std.sys.Fs.exists(under(root, dir, m)) ?? false { found = true } }
-            if found || dir.is_empty() { break }
-            dir = codeblood.patch.dir_of(dir)
-        }
-        if !found { continue }
-        let known = false
-        for i in 0..out.len() { if out[i].0 == dir {
-            out[i].1.push(p.clone())
-            known = true
-        } }
-        if !known { out.push((dir, [p.clone()])) }
+        let dir = (for d in codeblood.patch.above(codeblood.patch.dir_of(p)) { if has_one(root, d, marks) { break Option.Some(d.clone()) } } else { Option.None }) ?? continue
+        if out.find_index({ x => x.0 == dir }) is .Some(i) { out[i].1.push(p.clone()) } else { out.push((dir, [p.clone()])) }
     }
     out
 }
-/// Only where the project says that it wants it: without settings it would find fault with everything.
-priv fn has_prettier(root: str) -> bool needs { std.sys.Fs } {
-    for x in [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.toml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"] { if std.sys.Fs.exists("$root/$x") ?? false { return true } }
-    (std.sys.Fs.read_text("$root/package.json") ?? "").contains("\"prettier\":")
+priv fn has_one(root: str, dir: str, names: [str]) -> bool needs { std.sys.Fs } {
+    for x in names { if has(under(root, dir, x)) { return true } }
+    false
 }
+priv fn eslint_args(root: str, paths: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["--format", "json", "--no-error-on-unmatched-pattern", "--"]
+    for p in paths { out.push("$root/$p") }
+    out
+}
+/// Prettier, and what it is asked to find those with that aren't as it wants. Only where the project says that it wants it: without
+/// settings it would find fault with everything.
+priv fn prettier_for(root: str, paths: Vec<str>) -> Option<(str, Vec<str>)> needs { std.sys.Fs } {
+    if paths.is_empty() || !(has_one(root, "", PRETTIER_MARKS) || (std.sys.Fs.read_text("$root/package.json") ?? "").contains("\"prettier\":")) { return .None }
+    let args: Vec<str> = ["--list-different", "--ignore-unknown", "--"]
+    args.append_cloned(paths)
+    .Some((bin(root, "", "prettier")?, args))
+}
+const PRETTIER_MARKS: [str; 18] = [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.toml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"]
 
 // What each of them prints
 
-/// src/b.ts(2,7): error TS2322: Type 'number' is not assignable to type 'string'.
+/// src/b.ts(2,7): error TS2322: Type 'number' is not assignable to type 'string'. Where the file is, is told as seen from `dir`.
 fn tsc_in(out: str, dir: str) -> Vec<Problem> {
     let all: Vec<Problem> = []
     for raw in out.split("\n") {
         let row = raw.clone()
         let at = row.find("): error TS") ?? continue
         let open = std.text.rfind(row[0..at], "(") ?? continue
+        let file = row[0..open].clone()
         let place = row[open + 1..at].clone().split(",")
         if place.len() != 2 { continue }
         let rest = row[at + 9..].clone()
         let colon = rest.find(": ") ?? continue
-        all.push(Problem { path: joined(dir, row[0..open].clone()), line: std.num.parse_u64(place[0]) ?? 1, col: std.num.parse_u64(place[1]) ?? 1, grave: .Wrong, words: rest[colon + 2..].trim(), by: rest[0..colon].clone() })
+        all.push(Problem { path: codeblood.graph.joined(dir, file) ?? file.clone(), line: std.num.parse_u64(place[0]) ?? 1, col: std.num.parse_u64(place[1]) ?? 1, grave: .Wrong, words: rest[colon + 2..].trim(), by: rest[0..colon].clone() })
     }
     all
-}
-/// tsc tells where a file is as seen from its own folder.
-priv fn joined(dir: str, path: str) -> str {
-    let parts: Vec<str> = if dir.is_empty() { [] } else { dir.split("/") }
-    for x in path.split("/") { if x == ".." { let _ = (try parts.pop()).ok() } else if x != "." { parts.push(x.clone()) } }
-    std.text.join(parts, "/")
 }
 
 @derive(std.Json)
