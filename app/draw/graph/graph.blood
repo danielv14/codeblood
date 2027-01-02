@@ -136,7 +136,7 @@ priv fn tip(mut k: ui.canvas.Ctx, s: State, w: Wire) {
 
 /// The name of a side, how much there is on it, and a way to the rest.
 priv fn draw_flank(mut v: ui.View<Msg>, s: State, id: u64, c: Chart, sheet: Sheet, f: Flank) {
-    let all = if f.used { c.near.used.clone() } else { c.near.users.clone() }
+    let all = c.side(f.used)
     let n = codeblood.graph.total(all)
     let side = if f.used { "used" } else { "users" }
     at_place(mut v, side, f.x, f.y, sheet.side, s.z(FLANK_HEAD)) { v => v.row("r", ui.Box { h: px(s.z(40.0)), align: .Start }) { v =>
@@ -161,7 +161,7 @@ priv fn draw_flank(mut v: ui.View<Msg>, s: State, id: u64, c: Chart, sheet: Shee
 
 /// The head of a folder beside the start. Its name chooses it, and the sight starts there.
 priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart, k: Card) {
-    let p = if k.used { c.near.used[k.at].clone() } else { c.near.users[k.at].clone() }
+    let p = c.side(k.used)[k.at].clone()
     let high = s.z(CARD_HEAD)
     let both = !(c.start is .Change) && !p.direct.is_empty() && c.near.is_mutual(p)
     let more = if both { "Each uses the other" } else if p.direct.is_empty() { "Through others" } else { "" }

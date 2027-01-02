@@ -54,18 +54,14 @@ pub fn files_of(g: Graph, at: Start, tests: bool) -> Vec<u64> {
     match at {
         .Nowhere => []
         .File(p) => [i for i in all if g.files[i].path == p]
-        .Change => {
-            let out = [i for i in all if !(g.files[i].stand is .Same)]
-            let code = [i for i in out if tests || !g.files[i].is_test]
-            // A change to nothing but tests is one all the same.
-            if code.is_empty() { out } else { code }
-        }
-        .Folder(p) => {
-            let out = [i for i in all if is_in(g.files[i].path, p)]
-            let code = [i for i in out if tests || !g.files[i].is_test]
-            if code.is_empty() { out } else { code }
-        }
+        .Change => without_tests(g, [i for i in all if !(g.files[i].stand is .Same)], tests)
+        .Folder(p) => without_tests(g, [i for i in all if is_in(g.files[i].path, p)], tests)
     }
+}
+/// Unless `tests`. A change to nothing but tests is one all the same, and so is a folder of them.
+priv fn without_tests(g: Graph, all: Vec<u64>, tests: bool) -> Vec<u64> {
+    let code = [i for i in all if tests || !g.files[i].is_test]
+    if code.is_empty() { all.clone() } else { code }
 }
 /// The deepest folder that has all of these files.
 priv fn common(g: Graph, files: Vec<u64>) -> str {

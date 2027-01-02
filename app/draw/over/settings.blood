@@ -35,7 +35,8 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
             v.col("pages", ui.Box { w: px(pages), h: .Fill, gap: s.z(2.0), pad: insets(s.z(10.0), s.z(PAGE_Y)), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
                 v.row("head", ui.Box { h: px(s.z(26.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => if !signs { line(mut v, "t", "Settings", .Fill, type_of(s, 13.0, HALF, TEXT)) } }
                 gap(mut v, "g", s.z(8.0))
-                for (p, label, what) in [(SettingsPage.General, "General", Sign.Gear), (SettingsPage.Theme, "Theme", Sign.Paint), (SettingsPage.Fonts, "Fonts and sizes", Sign.Letters), (SettingsPage.Updates, "Software update", Sign.Fetch)] {
+                for (p, what) in [(SettingsPage.General, Sign.Gear), (SettingsPage.Theme, Sign.Paint), (SettingsPage.Fonts, Sign.Letters), (SettingsPage.Updates, Sign.Fetch)] {
+                    let label = p.label()
                     let on = p == page
                     v.row(label, ui.Box { h: px(s.z(28.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(10.0)), style: row_style(mut v, s, on) }) { v =>
                         v.on_click(.SettingsPage(p))
@@ -50,7 +51,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
             }
             v.col("page", ui.Box { h: .Fill, gap: s.z(14.0), pad: ui.Insets { left: s.z(PAGE_X), top: s.z(PAGE_Y), right: s.z(PAGE_X), bottom: if rolls { 0.0 } else { s.z(PAGE_Y) } } }) { v =>
                 v.row("head", ui.Box { h: px(s.z(26.0)), align: .Center }) { v =>
-                    line(mut v, "t", match page { .General => "General", .Theme => "Theme", .Fonts => "Fonts and sizes", .Updates => "Software update" }, .Fill, type_of(s, 16.0, HALF, TEXT))
+                    line(mut v, "t", page.label(), .Fill, type_of(s, 16.0, HALF, TEXT))
                     icon(mut v, look, s, "x", .Close, "Close", .Close, 12.0, 24.0, "Esc")
                 }
                 match page {
@@ -68,6 +69,8 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
         }
     }
 }
+
+priv fn SettingsPage.label(p: SettingsPage) -> str { match p { .General => "General", .Theme => "Theme", .Fonts => "Fonts and sizes", .Updates => "Software update" } }
 
 // General
 

@@ -79,21 +79,12 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
     let window = std.sync.Mutex.new(0u64)
     defer { let _ = std.sync.Mutex.into_inner(move window) }
     let out: u8 = 0
+    // What one looks at has two.
+    let own: Vec<Lane> = [.Front, .Front, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web]
     scope {
         let disk = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Disk, lanes, home, window) } }
         let hands = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        // What one looks at has two.
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Front, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Front, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Back, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Checks, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Words, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Lint, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Net, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Pull, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Hub, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Pictures, lanes, home, window) } })
-        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Web, lanes, home, window) } })
+        for k in 0..own.len() { hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(own[k], lanes, home, window) } }) }
         let i = fork { while codeblood.term.watch(eyes) {
             spoke.with { mut x => x = true }
             ring(window)

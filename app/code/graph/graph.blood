@@ -183,10 +183,10 @@ pub fn of_rows(now: Vec<str>, rows: Vec<Row>, was: Vec<Row>, changes: Vec<Change
     } } }
     let old = linked(was, before, Map.new(), mut lost)
     let (here, there): (std.Set<u64>, std.Set<u64>) = (std.Set.new(), std.Set.new())
-    for l in out.links { let _ = here.insert(l.from * (NONE + 1) + l.to) }
-    for l in old { let _ = there.insert(l.from * (NONE + 1) + l.to) }
-    for l in mut out.links { if !there.contains(l.from * (NONE + 1) + l.to) { l.stand = .Came } }
-    for l in old { if !here.contains(l.from * (NONE + 1) + l.to) { out.links.push(Link { stand: .Went, ..l }) } }
+    for l in out.links { let _ = here.insert(pair(l.from, l.to)) }
+    for l in old { let _ = there.insert(pair(l.from, l.to)) }
+    for l in mut out.links { if !there.contains(pair(l.from, l.to)) { l.stand = .Came } }
+    for l in old { if !here.contains(pair(l.from, l.to)) { out.links.push(Link { stand: .Went, ..l }) } }
     out
 }
 /// The folders with a file that says that they are a package. The one at the top is all of it, so it isn't told.
@@ -208,6 +208,8 @@ fn Lost.take(mut x: Lost, said: str) {
     x.n += 1
     if x.such.is_empty() { x.such = said.clone() }
 }
+/// What two files go by together.
+priv fn pair(from: u64, to: u64) -> u64 { from * (NONE + 1) + to }
 /// Each pair of files once.
 priv fn linked(rows: Vec<Row>, known: Map<str, u64>, others: Map<str, u64>, mut lost: Lost) -> Vec<Link> {
     let out: Vec<Link> = []
@@ -230,6 +232,6 @@ priv fn linked(rows: Vec<Row>, known: Map<str, u64>, others: Map<str, u64>, mut 
         for to in found { takes.push(Take { from, to, line: r.line, names: taken.clone() }) }
     }
     doors.end()
-    for t in takes { for to in doors.leads(t) { if to != t.from && seen.insert(t.from * (NONE + 1) + to) { out.push(Link { from: t.from, to, line: t.line }) } } }
+    for t in takes { for to in doors.leads(t) { if to != t.from && seen.insert(pair(t.from, to)) { out.push(Link { from: t.from, to, line: t.line }) } } }
     out
 }

@@ -57,7 +57,7 @@ fn State.take_chart(mut s: State, root: str, base: codeblood.repo.Base, graph: O
         s.charts[k].pick = match c.pick {
             .Nothing => .Nothing
             .File(_) => if s.charts[k].graph.files.find_index({ f => f.path == file }) is .Some(f) { Pick.File(f) } else { .Nothing }
-            .Party { used, .. } => if beside is .Some((path, own)) { if (if used { s.charts[k].near.used.clone() } else { s.charts[k].near.users.clone() }).find_index({ p => p.path == path && p.own == own }) is .Some(at) { Pick.Party { used, at } } else { .Nothing } } else { .Nothing }
+            .Party { used, .. } => if beside is .Some((path, own)) { if s.charts[k].side(used).find_index({ p => p.path == path && p.own == own }) is .Some(at) { Pick.Party { used, at } } else { .Nothing } } else { .Nothing }
         }
         return
     }
@@ -109,10 +109,12 @@ priv fn Chart.look_around(mut c: Chart) {
     c.near = codeblood.graph.near(c.graph, c.start, codeblood.graph.Reach { all: c.all, tests: c.tests })
     c.over = .None
 }
+/// The folders on that side of the start.
+pub fn Chart.side(c: Chart, used: bool) -> Vec<codeblood.graph.Party> { if used { c.near.used.clone() } else { c.near.users.clone() } }
 /// The folder that is chosen.
 pub fn Chart.picked(c: Chart) -> Option<codeblood.graph.Party> {
     let .Party { used, at } = c.pick else { return .None }
-    if used { c.near.used.get_cloned(at) } else { c.near.users.get_cloned(at) }
+    c.side(used).get_cloned(at)
 }
 /// What has the light now: under the pointer, or else what is chosen.
 pub fn Chart.lit(c: Chart) -> Pick { if c.over is .Some(f) { .File(f) } else { c.pick } }
@@ -121,8 +123,8 @@ pub fn Chart.ties(c: Chart) -> (codeblood.graph.Ties, Vec<u64>) {
     match c.lit() {
         .Nothing => (codeblood.graph.Ties {}, [])
         .File(f) => (codeblood.graph.ties_of(c.graph, c.near, f), [f])
-        .Party { used, at } => {
-            let p = (if used { c.near.used.get_cloned(at) } else { c.near.users.get_cloned(at) }) ?? return (codeblood.graph.Ties {}, [])
+        .Party { used, .. } => {
+            let p = c.picked() ?? return (codeblood.graph.Ties {}, [])
             let all = p.direct.clone()
             all.append_cloned(p.far)
             (codeblood.graph.ties_with(c.graph, c.near, p, used), all)

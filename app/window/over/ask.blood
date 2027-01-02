@@ -98,15 +98,17 @@ fn State.saved(mut s: State, well: bool) {
 }
 /// The files that somebody has written in and not saved, in whichever worktree. What is on its way to the disk isn't one of them.
 fn State.unsaved(s: State) -> Vec<str> {
-    let out: Vec<str> = []
-    for v in s.views { if v.is_dirty() && !v.is_on_its_way() && v.goal.topic().is_none() { out.push(codeblood.patch.name_of(v.goal.path)) } }
-    for d in s.desks { for v in d.views { if v.is_dirty() && !v.is_on_its_way() && v.goal.topic().is_none() { out.push("${codeblood.patch.name_of(v.goal.path)} in ${codeblood.patch.name_of(d.root)}") } } }
+    ["${codeblood.patch.name_of(g.path)}$where_" for (g, where_) in s.written_in() if g.topic().is_none()]
+}
+/// All that somebody has written in and that isn't saved or sent, nor on its way to the disk. With each goes " in " and the worktree, or "" for the one in front.
+priv fn State.written_in(s: State) -> Vec<(Goal, str)> {
+    let out: Vec<(Goal, str)> = [(v.goal.clone(), "") for v in s.views if v.is_dirty() && !v.is_on_its_way()]
+    for d in s.desks { for v in d.views { if v.is_dirty() && !v.is_on_its_way() { out.push((v.goal.clone(), " in ${codeblood.patch.name_of(d.root)}")) } } }
     out
 }
 /// Words that are kept nowhere else than in the window; "" when there are none.
 fn State.unsent_words(s: State) -> str {
-    for v in s.views { if v.is_dirty() { if v.goal.topic() is .Some(n) { return "your comment on #$n" } } }
-    for d in s.desks { for v in d.views { if v.is_dirty() { if v.goal.topic() is .Some(n) { return "your comment on #$n in ${codeblood.patch.name_of(d.root)}" } } } }
+    for (g, where_) in s.written_in() { if g.topic() is .Some(n) { return "your comment on #$n$where_" } }
     if s.draft is .Some(d) { if d.busy || d.text.changed() { return "your ${if d.to.is_some() { "reply" } else { "note" }} on ${codeblood.patch.name_of(d.note.path)}:${d.note.line}" } }
     for (_, d) in s.left_off { return "the ${if d.to.is_some() { "reply" } else { "note" }} you began on ${codeblood.patch.name_of(d.note.path)}:${d.note.line}" }
     if s.sending is .Some(x) { if !x.text.text().trim().is_empty() { return "the commit message in ${codeblood.patch.name_of(x.root)}" } }
