@@ -10,6 +10,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         s.type_into(mut c)
         return
     }
+    s.untry_theme()
     // What was pressed needs no telling. What comes by itself says nothing of the pointer.
     if !(after is .Quiet) {
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
@@ -49,6 +50,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     s.open_changed(mut c)
     s.remember()
     s.leave_written()
+    s.try_theme()
     if goes { s.hold(.Code) }
     if !covered && s.is_covered() { s.back_to = .Some(holder) }
     if back || asked != s.ask.is_some() { s.type_into(mut c) }
@@ -160,6 +162,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .MacDark(dark) => {
             s.mac_dark = dark
             if s.look.mode is .Mac { s.set_look(s.look.turn(.Mac, dark)) }
+            if s.finder.clone() is .Some(f) { if f.kind is .Themes { s.reopen_finder(f.text) } }
         }
         .ToggleSince => s.turn_since()
         .Folder(path) => s.turn_folder(path)

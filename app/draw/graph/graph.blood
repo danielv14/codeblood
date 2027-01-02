@@ -101,12 +101,12 @@ priv fn draw_boxes(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
         if b.zone is .Start && c.start is .File(_) { continue }
         let (is_now, is_kin) = (now.contains(b.file), kin.contains(b.file))
         // What has nothing to do with the one in the light steps back.
-        let part: f32 = if light && !is_now && !is_kin { if b.named { 0.6 } else { 0.4 } } else { 1.0 }
-        let fill = if is_now { s.ink(ACCENT) } else if is_kin { s.faded(ACCENT, if b.named { 0.3 } else { 0.6 }) } else if b.named { s.faded(.Grey(2), part) } else { s.faded(.Grey(if b.weight == 2 { 6 } else if b.weight == 1 { 4 } else { 1 }), part) }
+        let part: f32 = if light && !is_now && !is_kin { if !b.named { 0.4 } else if s.look.theme.is_light() { 0.85 } else { 0.65 } } else { 1.0 }
+        let fill = if is_now { s.ink(ACCENT) } else if is_kin { s.faded(ACCENT, if b.named { 0.3 } else { 0.6 }) } else if b.named { s.faded(.Grey(if b.weight == 0 { 0 } else { 2 }), part) } else { s.faded(.Grey(if b.weight == 2 { 6 } else if b.weight == 1 { 4 } else { 1 }), part) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: b.x, y: b.y, w: b.w, h: b.h }, fill, radius: s.z(3.5) })
         if b.named {
             let name = short_of(mut v, codeblood.patch.name_of(c.graph.files[b.file].path), font, b.w - s.z(18.0))
-            put_words(mut v, s, name, b.x + s.z(9.0), b.y + (b.h - std.f32.ceil(font.size_pt * 1.42)) * 0.5, b.w, font, if is_now { ON_ACCENT } else { TEXT }, if is_now || is_kin { 1.0 } else { part })
+            put_words(mut v, s, name, b.x + s.z(9.0), b.y + (b.h - std.f32.ceil(font.size_pt * 1.42)) * 0.5, b.w, font, if is_now { ON_ACCENT } else if b.weight == 0 && !is_kin { DIM } else { TEXT }, if is_now || is_kin { 1.0 } else { part })
         }
     }
 }
@@ -166,27 +166,32 @@ priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart,
     let p = c.side(k.used)[k.at].clone()
     let high = s.z(CARD_HEAD)
     let both = !(c.start is .Change) && !p.direct.is_empty() && c.near.is_mutual(p)
-    let more = if both { "Each uses the other" } else if p.direct.is_empty() { "Through others" } else { "" }
+    // The card has room for a word, and the hint for what it means.
+    let (more, means) = if both { ("mutual", "Each uses the other") } else if p.direct.is_empty() { ("indirect", "Only through other files") } else { ("", "") }
     let code = codeblood.graph.Start.Folder(p.path.clone()).code()
     at_place(mut v, "${if k.used { "used" } else { "users" }} $code${if p.own { " own" } else { "" }}", k.x, k.y, k.w, high) { v => v.row("r", ui.Box { h: .Fill, align: .Center, pad: corner(0.0, 0.0) }) { v =>
         let some = p.direct.len() + p.far.len()
         let n = if some == p.files.len() { count(some, "file") } else { "$some of ${count(p.files.len(), "file")}" }
         let less = type_of(s, 12.0, REGULAR, DIM)
+        let start = wide(mut v, "Start here", font_of(s, 12.0, MEDIUM)) + s.z(37.0 + 6.0)
         let row = ui.Box { h: .Fill, gap: s.z(7.0), align: .Center, pad: insets(s.z(CARD_PAD)), style: v.style(ringed(s, ui.Style { radius: s.z(8.0), bg: .Some(clear()), hover_bg: .Some(s.veil(0.14)) })) }
         v.row("name", row) { v =>
             v.on_click(.ChartPick { view: id, pick: .Party { used: k.used, at: k.at } })
             sign(mut v, look, s, "i", .Folder, 14.0, 13.0, DIM)
             let st = type_of(s, 13.0, MEDIUM, TEXT)
-            let room = k.w - s.z(CARD_PAD * 2.0 + 21.0 + 7.0 + 30.0) - wide(mut v, n, less.font)
+            let room = k.w - s.z(CARD_PAD * 2.0 + 21.0) - start
             v.col("t", ui.Box { justify: .Center }) { v =>
                 line(mut v, "n", short_of(mut v, s.party_name(c, p), st.font, room), .Fill, st)
-                if !more.is_empty() { line(mut v, "m", more, .Fill, type_of(s, 11.0, REGULAR, if both { AMBER } else { DIM })) }
+                v.row("m", ui.Box { gap: s.z(6.0) }) { v =>
+                    word(mut v, "c", n, less)
+                    if !more.is_empty() { line(mut v, "m", more, .Fill, type_of(s, 12.0, REGULAR, if both { AMBER } else { DIM })) }
+                }
             }
-            word(mut v, "c", n, less)
         }
-        v.describe_label("${s.party_name(c, p)}, $n${if more.is_empty() { "" } else { ". $more" }}")
-        hinted(mut v, s, "${if p.path.is_empty() { "The top folder" } else { p.path }}${if p.own { ", only the files right in it" } else { "" }}")
-        icon(mut v, look, s, "go", .Aim, "Start here", .ChartStart { base: c.base.clone(), at: code.clone() }, 15.0, 28.0)
+        v.describe_label("${s.party_name(c, p)}, $n${if more.is_empty() { "" } else { ". $means" }}")
+        hinted(mut v, s, "${if p.path.is_empty() { "The top folder" } else { p.path }}${if p.own { ", only the files right in it" } else { "" }}${if means.is_empty() { "" } else { ". $means" }}")
+        signed(mut v, look, s, "go", .Aim, "Start here", .ChartStart { base: c.base.clone(), at: code.clone() }, Look_ { quiet: true })
+        v.spacer("end", px(s.z(6.0)), px(1.0))
     } }
 }
 

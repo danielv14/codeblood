@@ -59,7 +59,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 
 | | |
 | --- | --- |
-| `⌘P` | Files and actions, with the files you opened last first. All actions are here, with their keys |
+| `⌘P` | Files and actions, with the files you opened last first. All actions are here, with their keys. "Change theme" shows each theme as you go through them |
 | `⌘F`, `⌘G` / `⇧⌘G` | Search on the page, next and previous hit |
 | `⌥⌘F` | Replace in this file (`Ctrl H` on Linux) |
 | `⇧⌘F` | Search the project, and replace in it. `Enter` or `F4` goes to the next result, with `⇧` to the one before. `↓` goes into the list, where `Delete` takes one out and `⌘Enter` replaces it |

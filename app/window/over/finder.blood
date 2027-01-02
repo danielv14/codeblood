@@ -25,10 +25,10 @@ pub fn hub_id() -> ui.Id { ui.key("window").child("side").child("find").child("i
 /// The lists that Tab goes through.
 pub const KINDS: [FinderKind; 6] = [.All, .Symbols, .Project, .Changes, .Actions, .Trees]
 /// Whether Tab goes to it.
-pub fn FinderKind.is_turned(k: FinderKind) -> bool { !(k is .Repos | .Heads | .Make | .Starts) }
+pub fn FinderKind.is_turned(k: FinderKind) -> bool { !(k is .Repos | .Heads | .Make | .Starts | .Themes) }
 /// The same where there is little room, for those that stand beside each other.
-pub fn FinderKind.brief(k: FinderKind) -> str { match k { .All => "Files", .Symbols => "Functions", .Project => "Project", .Changes => "Changes", _ => k.label() } }
-pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and actions", .Symbols => "Functions and types", .Project => "Search project", .Changes => "Search changes", .Actions => "Actions", .Trees => "Worktrees", .Repos => "Repositories", .Heads => "Find a branch, or name a new one", .Make => "Name of the new branch", .Starts => "Find a folder or a file to start from" } }
+pub fn FinderKind.brief(k: FinderKind) -> str { match k { .All => "All", .Symbols => "Functions", .Project => "Text", .Changes => "Changes", _ => k.label() } }
+pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and actions", .Symbols => "Functions and types", .Project => "Search project", .Changes => "Search changes", .Actions => "Actions", .Trees => "Worktrees", .Repos => "Repositories", .Heads => "Find a branch, or name a new one", .Make => "Name of the new branch", .Starts => "Find a folder or a file to start from", .Themes => "Choose a theme" } }
 
 const SHOWN_MOST: u64 = 400
 
@@ -85,6 +85,11 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
         .Make => f.all = s.new_heads(text)
         .Starts => f.all = s.start_items(text, SHOWN_MOST)
         .Actions => f.all = ranked(text, s.deeds(text), SHOWN_MOST)
+        .Themes => {
+            f.all = ranked(text, s.theme_items(), SHOWN_MOST)
+            // The one that is on is chosen, so that nothing changes before one looks at another.
+            if text.trim().is_empty() { f.at = f.all.find_index({ x => x.sign == .Some(.Check) }) ?? 0 }
+        }
         .All => {
             if s.names_of != root && !root.is_empty() { s.ask_names(root) }
             let changed = s.changed_items()
@@ -340,12 +345,12 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, if s.look.guides { "Hide indent guides in the code" } else { "Show indent guides in the code" }, "", .SetLook(codeblood.look.Look { guides: !s.look.guides, ..s.look.clone() }))
     act(mut out, if s.look.lines { "Hide indent guides in the file tree" } else { "Show indent guides in the file tree" }, "", .SetLook(codeblood.look.Look { lines: !s.look.lines, ..s.look.clone() }))
     act(mut out, if s.look.tinted { "Hide file icon colors" } else { "Show file icon colors" }, "", .SetLook(codeblood.look.Look { tinted: !s.look.tinted, ..s.look.clone() }))
+    act(mut out, "Change theme", "", .Finder(.Themes))
     act(mut out, "Settings", key(","), .Settings)
     act(mut out, "Settings: editor", "", .SettingsPage(.Editor))
     act(mut out, "Settings: theme", "", .SettingsPage(.Theme))
     act(mut out, "Settings: fonts and sizes", "", .SettingsPage(.Fonts))
     for m in codeblood.look.MODES { if m != s.look.mode { act(mut out, "Appearance: ${m.label()}", "", .SetLook(s.look.turn(m, s.mac_dark))) } }
-    for t in codeblood.look.THEMES { if t != s.look.theme { act(mut out, "Theme: ${t.label()}", "", .SetLook(s.look.wear(t, s.mac_dark))) } }
     if !s.version.is_empty() {
         act(mut out, "Check for updates of ${codeblood.look.NAME}", "", .LookForUpdate)
         act(mut out, "Restart ${codeblood.look.NAME}", "", .Restart)

@@ -5,7 +5,7 @@ namespace codeblood
 @derive(Copy, Eq, Show)
 pub enum Tab { Branches, Changes, Files, Search, Commits, Problems, Hub }
 @derive(Copy, Eq, Show)
-pub enum FinderKind { All, Symbols, Actions, Changes, Project, Trees, Repos, Heads, Make, Starts }
+pub enum FinderKind { All, Symbols, Actions, Changes, Project, Trees, Repos, Heads, Make, Starts, Themes }
 
 /// A name in the code: all places in sight where it stands are lit. `col` from 1, in UTF-16 units; 0 when no server can be asked. A line
 /// that is gone has only the number `old`.
@@ -373,6 +373,8 @@ pub struct State {
     pub match_: codeblood.seek.How = codeblood.seek.How {}
 
     pub finder: Option<Finder> = .None
+    /// The theme that is on, while the list of them shows another in its place.
+    pub tried_over: Option<codeblood.look.Theme> = .None
     pub symbols: Symbols = Symbols {}
     /// Where the pointer was last seen over it. Rows that come or roll under one that rests are not chosen.
     pub finder_at: Option<(f32, f32)> = .None

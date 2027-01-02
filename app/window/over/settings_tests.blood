@@ -82,7 +82,7 @@ test "each help in the editor is turned off and on with a press in the settings"
             ("typing", "Autocomplete", codeblood.look.Look { ideas: false, ..was.clone() })
             ("typing", "Parameter hints", codeblood.look.Look { calls: false, ..was.clone() })
             ("around", "Indent guides", codeblood.look.Look { guides: false, ..was.clone() })
-            ("typing", "Save when you leave a file", codeblood.look.Look { autosave: true, ..was.clone() })
+            ("saving", "Save when you leave a file", codeblood.look.Look { autosave: true, ..was.clone() })
             ("errors", "Error messages", codeblood.look.Look { inline: false, ..was.clone() })
             ("git", "Mark changed lines", codeblood.look.Look { marks: false, ..was.clone() })
             ("git", "Git blame", codeblood.look.Look { blame: false, ..was.clone() })
@@ -90,7 +90,7 @@ test "each help in the editor is turned off and on with a press in the settings"
         // Some of them are further down than there is room for.
         let within = r.w.rect_of(all) ?? ui.Rect.zero()
         for (group, name, want) in off {
-            r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: if group == "typing" || group == "around" { 2000.0 } else { -2000.0 } })
+            r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: if group == "typing" || group == "saving" || group == "around" { 2000.0 } else { -2000.0 } })
             for look in [want.clone(), was.clone()] {
                 r.press(r.w.rect_of(all.child(group).child("in").child(name)) ?? ui.Rect.zero())
                 assert r.s.look == look
@@ -176,11 +176,20 @@ test "a theme is chosen with a press in the settings, and the window and what is
         let r = rig("${t.path()}/own")
         r.tell(.SettingsPage(.Theme))
         r.show()
-        let all = ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("themes").child("in")
-        for want in [codeblood.look.Theme.Latte, .Frappe, .Own] {
-            r.press(r.w.rect_of(all.child(want.label())) ?? ui.Rect.zero())
+        let all = ui.key("window").child("settings").child("panel").child("in").child("page").child("all")
+        for want in [codeblood.look.Theme.Frappe, .Own] {
+            r.press(r.w.rect_of(all.child("dark").child("in").child(want.label())) ?? ui.Rect.zero())
             assert r.s.look.theme == want && r.s.settings == .Some(.Theme)
         }
+        // The light ones are only there when one of them can be on.
+        assert r.w.rect_of(all.child("light")).is_none()
+        r.tell(.MacDark(true))
+        r.tell(.SetLook(r.s.look.turn(.Mac, true)))
+        r.show()
+        r.press(r.w.rect_of(all.child("light").child("in").child("Catppuccin Latte")) ?? ui.Rect.zero())
+        assert r.s.look.mode == .Mac && r.s.look.theme == .Own && r.s.look.light == .Latte
+        r.press(r.w.rect_of(all.child("dark").child("in").child("Catppuccin Mocha")) ?? ui.Rect.zero())
+        assert r.s.look.mode == .Mac && r.s.look.theme == .Mocha
         t.close()?
     }
 }

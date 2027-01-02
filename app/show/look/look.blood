@@ -121,6 +121,12 @@ pub fn Look.wear(l: Look, t: Theme, dark: bool) -> Look {
     if !(l.mode is .Mac) || t.is_light() == dark { out.mode = if t.is_light() { .Light } else { .Dark } }
     out
 }
+/// With `t` for when the Mac is of that kind, which it needn't be now.
+pub fn Look.keep(l: Look, t: Theme, dark: bool) -> Look {
+    let out = l.clone()
+    if t.is_light() { out.light = t } else { out.dark = t }
+    out.turn(.Mac, dark)
+}
 /// With the theme that was chosen last for `m`.
 pub fn Look.turn(l: Look, m: Mode, dark: bool) -> Look {
     let out = l.clone()

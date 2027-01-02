@@ -286,3 +286,65 @@ test "a long line is cut between words, and no more than it takes to see what wa
     let long = "${"x".repeat(60)}plan${"y".repeat(60)}"
     assert around_hit(long, codeblood.seek.Sought.of("plan", codeblood.seek.How {}), 40).contains("plan")
 }
+
+test "a theme is seen while one goes through the list of them, and is kept only when it is taken" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let old = r.s.look.clone()
+        // It is found by what one would type.
+        r.cmd('p')
+        r.type_("theme")
+        assert r.list().all[0].label == "Change theme"
+        r.hit(.Enter)
+        assert r.list().kind is .Themes && r.list().all.len() == codeblood.look.THEMES.len() + 1
+        assert r.list().all[r.list().at].label == old.theme.label() && r.s.look == old
+        r.hit(.Down)
+        assert r.s.look.theme is .Latte
+        r.hit(.Down)
+        assert r.s.look.theme is .Frappe
+        // What comes meanwhile neither ends the trying nor keeps it.
+        r.tell(.Beat)
+        assert r.s.look.theme is .Frappe && r.s.tried_over == .Some(old.theme)
+        r.hit(.Escape)
+        assert r.s.finder.is_none() && r.s.look == old && codeblood.own.read(r.home, .Look).is_empty()
+        // A press beside it does the same.
+        r.cmd('p')
+        r.type_("theme")
+        r.hit(.Enter)
+        r.hit(.Down)
+        assert r.s.look.theme is .Latte
+        r.turn(.Down { x: 20.0, y: r.s.h - 20.0 })
+        r.turn(.Up { x: 20.0, y: r.s.h - 20.0 })
+        assert r.s.finder.is_none() && r.s.look == old
+        // And with words the one that fits them best is shown.
+        r.cmd('p')
+        r.type_("theme")
+        r.hit(.Enter)
+        r.type_("mocha")
+        assert r.s.look.theme is .Mocha
+        r.hit(.Enter)
+        r.settle()
+        assert r.s.finder.is_none() && r.s.look.theme is .Mocha && r.s.look.dark is .Mocha && r.s.tried_over.is_none()
+        assert codeblood.look.from_text(codeblood.own.read(r.home, .Look)).theme is .Mocha
+        t.close()?
+    }
+}
+
+test "the list of themes can have the theme go with the Mac, also when that changes meanwhile" {
+    let s = State { mac_dark: true }
+    hear(mut s, .Finder(.Themes))
+    hear(mut s, .FinderTake(.Some(0)))
+    assert s.look.mode is .Mac && s.look.theme is .Own
+    hear(mut s, .Finder(.Themes))
+    assert (s.finder.clone() ?? Finder { kind: .All }).at == 0
+    hear(mut s, .FinderMove(3))
+    assert s.look.theme is .Frappe
+    hear(mut s, .MacDark(false))
+    assert s.look.theme is .Frappe && s.tried_over == .Some(.Latte)
+    hear(mut s, .Close)
+    assert s.look.mode is .Mac && s.look.theme is .Latte && s.look.dark is .Own
+}

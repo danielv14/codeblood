@@ -36,11 +36,13 @@ const PARTIES_MOST: u64 = 7
 const FILES_MOST: u64 = 240
 /// The boxes of the start have names when there are no more than this.
 const NAMED_MOST: u64 = 12
+/// Those of a folder beside it have them when there are no more than this.
+const NAMED_BESIDE: u64 = 5
 const BOX: f32 = 13.0
 const BOX_AIR: f32 = 4.0
 /// The same air within every frame.
 const CARD_PAD: f32 = 10.0
-const CARD_HEAD: f32 = 42.0
+const CARD_HEAD: f32 = 46.0
 const NAME_ROW: f32 = 26.0
 /// What stands over the sides: their name, and how many files.
 const FLANK_HEAD: f32 = 48.0
@@ -99,6 +101,8 @@ priv fn State.lay_files(s: State, mut out: Sheet, zone: Zone, files: Vec<u64>, x
     for k in 0..files.len() { out.cells.push(Cell { zone, file: files[k], x: x + (k % row).to_f32() * (size + air), y: y + (k / row).to_f32() * (size + air), w: size, h: size, weight: weight(files[k]) }) }
     y + ((files.len() + row - 1) / row).to_f32() * (size + air) - air
 }
+/// How much a file of it has to do with the start.
+priv fn codeblood.graph.Party.weight_of(p: codeblood.graph.Party, f: u64) -> u8 { if p.direct.contains(f) { 2 } else if p.far.contains(f) { 1 } else { 0 } }
 priv fn State.lay_side(s: State, mut out: Sheet, c: Chart, all: Vec<codeblood.graph.Party>, used: bool, x: f32, top: f32) -> f32 {
     let pad = s.z(CARD_PAD)
     let w = out.side
@@ -112,7 +116,11 @@ priv fn State.lay_side(s: State, mut out: Sheet, c: Chart, all: Vec<codeblood.gr
             some.truncate(FILES_MOST)
             some
         }
-        let end = s.lay_files(mut out, if used { .Used } else { .Users }, files, x + pad, y + s.z(CARD_HEAD), w - pad * 2.0, { f => if p.direct.contains(f) { 2 } else if p.far.contains(f) { 1 } else { 0 } }) + pad
+        let zone: Zone = if used { .Used } else { .Users }
+        let end = if files.len() <= NAMED_BESIDE {
+            for i in 0..files.len() { out.cells.push(Cell { zone, file: files[i], x: x + pad, y: y + s.z(CARD_HEAD + i.to_f32() * NAME_ROW), w: w - pad * 2.0, h: s.z(NAME_ROW - 4.0), named: true, weight: p.weight_of(files[i]) }) }
+            y + s.z(CARD_HEAD + files.len().to_f32() * NAME_ROW - 4.0) + pad
+        } else { s.lay_files(mut out, zone, files, x + pad, y + s.z(CARD_HEAD), w - pad * 2.0, { f => p.weight_of(f) }) + pad }
         out.cards.push(Card { used, at: k, x, y, w, h: end - y })
         y = end + s.z(10.0)
     }

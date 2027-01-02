@@ -1,0 +1,21 @@
+/// The list of themes in the palette. The one that is chosen there is seen at once, and is only kept when it is taken.
+namespace codeblood
+
+/// Every theme, and the one that goes with the Mac. The one that is on has a check.
+fn State.theme_items(s: State) -> Vec<Item> {
+    let same = s.look.mode is .Mac
+    let out: Vec<Item> = [Item { label: codeblood.look.Mode.Mac.label(), detail: "${s.look.light.label()} or ${s.look.dark.label()}", sign: .Some(if same { .Check } else { .Paint }), msg: .SetLook(s.look.turn(.Mac, s.mac_dark)) }]
+    for t in codeblood.look.THEMES {
+        let on = !same && t == s.look.theme
+        out.push(Item { label: t.label(), detail: if t.is_light() { "Light" } else { "Dark" }, sign: .Some(if on { .Check } else { .Paint }), msg: .SetLook(s.look.wear(t, s.mac_dark)) })
+    }
+    out
+}
+/// Puts back the theme that is on, so that nothing that is done goes by the one that is only tried.
+fn State.untry_theme(mut s: State) { if std.mem.replace(mut s.tried_over, .None) is .Some(t) { s.look.theme = t } }
+/// Shows the one that is chosen in the list, for as long as the list is open. Nothing is written to the disk.
+fn State.try_theme(mut s: State) {
+    let f = s.finder.clone() ?? return
+    if !(f.kind is .Themes) || f.at >= f.all.len() { return }
+    if f.all[f.at].msg is .SetLook(l) { if l.theme != s.look.theme { s.tried_over = .Some(std.mem.replace(mut s.look.theme, l.theme)) } }
+}

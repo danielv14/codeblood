@@ -20,7 +20,7 @@ fn draw_new_name(mut v: ui.View<Msg>, look: Signs, s: State, c: NewName) {
             v.row("ask", ui.Box { h: px(high), gap: s.z(8.0), align: .Center }) { v =>
                 v.row("edge", ui.Box { h: px(high), align: .Center, pad: insets(s.z(4.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if never { s.veil(0.1) } else { clear() }), border_w: 1.0, border: .Some(if never { clear() } else if c.wrong.is_empty() { s.ink(ACCENT) } else { s.ink(GONE) }) }) }) { v =>
                     // It keeps the keyboard, so that Escape closes the box.
-                    v.field("f", "New name for ${c.word.name}", if never { "" } else { c.text.clone() }, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, never || c.text.is_empty()) }) { move t => .NewNameText(t) }
+                    v.field("f", "New name for ${c.word.name}", if never { "" } else { c.text.clone() }, ui.FieldSpec { h: px(high), style: if never { still_style(mut v, s, high) } else { field_style(mut v, s, high, 13.0, c.text.is_empty()) } }) { move t => .NewNameText(t) }
                     v.on_key(.Enter, ui.Mods {}, .NewNameDone)
                     v.on_key(.Escape, ui.Mods {}, .NewNameEnd)
                 }
@@ -36,4 +36,9 @@ fn draw_new_name(mut v: ui.View<Msg>, look: Signs, s: State, c: NewName) {
             if !cure.is_empty() { v.row("cure", ui.Box { h: px(s.z(28.0)), align: .Center }) { v => signed(mut v, look, s, "run", .Terminal, "Run $cure in the terminal", .InTerminal(cure.clone())) } }
         }
     }
+}
+/// A field that takes nothing now has no caret.
+priv fn still_style(mut v: ui.View<Msg>, s: State, h: f32) -> ui.StyleId {
+    let pt = 13.0 * s.look.scale()
+    v.style(ui.Style { bg: .Some(clear()), border_w: 0.0, color: .Some(s.ink(FAINT)), caret_ink: .Some(clear()), pad: insets(s.z(4.0), std.f32.round((h - pt * 1.25) * 0.5)), font: ui.Font.sized(pt, REGULAR) })
 }
