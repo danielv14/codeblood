@@ -503,7 +503,7 @@ priv fn terminals(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, mut term
             .Clear => terms.clear(root, s.clock)
         }
     }
-    if terms.fit(root, w, h, fit, s.term_held && s.focused, s.clock) { moved = true }
+    if terms.fit(root, w, h, fit, s.held is .Term && s.focused, s.clock) { moved = true }
     let (fresh, more) = terms.turn(root, s.clock)
     wishes.append_move(move more)
     for x in wishes { tell(mut r, mut s, .TermWish(x.clone())) }

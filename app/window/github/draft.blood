@@ -4,7 +4,7 @@ namespace codeblood
 /// The words that are written now, wherever they stand: in the message of a commit, in a note, or in the file or the topic in front.
 fn State.pad(s: State) -> Option<codeblood.edit.Text> {
     if s.verdicts { return .Some(s.remark.clone()) }
-    if s.send_held { if s.sending is .Some(x) { return .Some(x.text.clone()) } }
+    if s.held is .Send { if s.sending is .Some(x) { return .Some(x.text.clone()) } }
     if s.drafting() { if s.draft is .Some(d) { return .Some(d.text.clone()) } }
     if s.here() is .Some(i) { s.views[i].text.clone() } else { .None }
 }
@@ -13,12 +13,12 @@ pub fn State.drafting(s: State) -> bool { if s.draft is .Some(d) { s.in_sight(d.
 /// Whether more than one place is written at in the file in front.
 fn State.has_chosen(s: State) -> bool { if s.in_code() && s.here() is .Some(i) { if s.views[i].text is .Some(t) { t.is_many() || t.caret != t.mark } else { false } } else { false } }
 fn State.write_on(mut s: State, move step: codeblood.edit.Step) {
-    if s.ask.is_some() || step.adds() && (s.verdicts || s.send_held || s.drafting() || s.talks()) { return }
+    if s.ask.is_some() || step.adds() && (s.verdicts || s.held is .Send || s.drafting() || s.talks()) { return }
     if s.verdicts {
         let _ = s.remark.do(move step)
         return
     }
-    if s.send_held { if std.mem.replace(mut s.sending, .None) is .Some(x) {
+    if s.held is .Send { if std.mem.replace(mut s.sending, .None) is .Some(x) {
         let text = x.text.clone()
         if x.busy.is_empty() { let _ = text.do(move step) }
         s.sending = .Some(Sending { text, problem: "", ..x })
@@ -200,8 +200,8 @@ fn State.answer_in(mut s: State, view: u64, move thread: str, mut c: ui.Cmds<Msg
     if s.view_at(view) is .Some(i) {
         s.views[i].answers = thread
         s.front(view)
-        s.term_held = false
-        s.say_back = true
+        s.hold(.Code)
+        s.back_to = .Some(.Say)
         s.type_into(mut c)
     }
 }

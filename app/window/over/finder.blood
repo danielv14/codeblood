@@ -26,7 +26,6 @@ pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and act
 
 const SHOWN_MOST: u64 = 400
 
-/// Opens the palette, or fills it for another text.
 /// Lists the files anew under the same words. The row that was chosen stays so, wherever it is now.
 fn State.reopen_finder(mut s: State, text: str) {
     let old = std.mem.replace(mut s.finder, .None) ?? return
@@ -35,6 +34,7 @@ fn State.reopen_finder(mut s: State, text: str) {
     let was = old.all[old.at].clone()
     if s.finder is .Some(f) { if f.all.find_index({ x => x.label == was.label && x.detail == was.detail && x.group == was.group }) is .Some(k) { s.finder = .Some(Finder { at: k, from: std.num.min(old.from, k), held: old.held, ..f.clone() }) } }
 }
+/// Opens the palette, or fills it for another text.
 fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
     let old = std.mem.replace(mut s.finder, .None)
     let f = Finder { kind, text: text.clone() }
@@ -305,13 +305,7 @@ fn State.show_finder(mut s: State, k: FinderKind, mut c: ui.Cmds<Msg>) {
     let kept = if s.finder is .Some(f) { if k.is_turned() && f.kind.is_turned() { f.text.clone() } else { "" } } else { "" }
     let text = if !kept.is_empty() { kept.clone() } else if k is .Project { if s.here() is .Some(i) { if s.views[i].text is .Some(t) { t.chosen() } else { "" } } else { "" } } else { "" }
     if text.contains("\n") { text = "" }
-    // From one list to another nobody else had the keyboard in between.
-    if s.finder.is_none() {
-        s.term_back = s.term_held
-        s.send_back = s.send_held
-        s.say_back = s.says_in(s.here_id())
-        s.finder_at = .None
-    }
+    if s.finder.is_none() { s.finder_at = .None }
     if k is .Heads { s.ask_heads() }
     s.whole = if text.is_empty() || !kept.is_empty() { ui.Id.none() } else { finder_id() }
     s.open_finder(k, text)
@@ -355,11 +349,10 @@ fn State.finder_take(mut s: State, k: Option<u64>, mut c: ui.Cmds<Msg>) {
     if std.mem.replace(mut s.finder, .None) is .Some(f) {
         let at = k ?? f.at
         if at >= f.all.len() { return }
-        // What was chosen decides who has the keyboard.
-        s.term_back = false
-        s.send_back = false
-        s.say_back = false
+        // What was chosen decides who has the keyboard, unless it lies over all too.
+        let back = std.mem.replace(mut s.back_to, .None)
         on(mut s, f.all[at].msg.clone(), mut c)
+        if s.is_covered() { s.back_to = back }
         if s.finder.is_none() { s.type_into(mut c) }
     }
 }

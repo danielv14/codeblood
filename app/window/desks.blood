@@ -14,8 +14,7 @@ fn State.turn_to(mut s: State, root: str) {
     s.side_top = 0.0
     s.naming = .None
     s.term = false
-    s.term_held = false
-    s.term_back = false
+    s.hold(.Code)
     s.term_in = []
     s.hover = .None
     s.rest = .None

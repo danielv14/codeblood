@@ -147,9 +147,9 @@ pub struct State {
     pub h: f32 = 800.0
     /// The terminal of `project` is open: a tab in `layout`, or under the panes.
     pub term: bool = false
-    /// It has the keyboard. `term_back`: and gets it back when what lies over all is closed.
-    pub term_held: bool = false
-    pub term_back: bool = false
+    /// What has the keyboard, and what gets it back when what lies over all is closed. See `window/keyboard.blood`.
+    pub held: Holder = .Code
+    pub back_to: Option<Holder> = .None
     pub term_h: f32 = 260.0
     /// It takes all the room under the tabs, and not only `term_h`.
     pub term_tall: bool = false
@@ -329,9 +329,6 @@ pub struct State {
     /// What one says about all of it there.
     pub remark: codeblood.edit.Text = codeblood.edit.Text.new("")
     pub sending: Option<Sending> = .None
-    /// Whether the panel is open.
-    /// Its message has the keyboard. `send_back`: and gets it back when what lies over all is closed.
-    pub send_held: bool = false
     /// The worktree that was come to without tabs, until it is known whether there are changes to open one for.
     pub opens: str = ""
     /// How many files the branch of a worktree has changed, as it was last read, and which worktree that is.
@@ -344,9 +341,6 @@ pub struct State {
     pub went_line: u64 = 0
     /// A list was rolled under the pointer, which is here. The window hears nothing of what came under it before the pointer moves.
     pub rolled: Option<(f32, f32)> = .None
-    pub send_back: bool = false
-    /// The box under the conversation in front gets the keyboard the next time that somebody does.
-    pub say_back: bool = false
     /// How far the page of a conversation is to roll, and its view.
     pub talk_roll: Option<(u64, f32)> = .None
     /// Messages that were begun in other worktrees.

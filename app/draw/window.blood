@@ -42,7 +42,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     v.key(.Char { ch: 'j' }, cmd, .Term)
     v.key(.Char { ch: '`' }, if std.os.macos() { ui.Mods { ctrl: true } } else { cmd }, .Term)
     // In the terminal the keys belong to the program there, but for those that no program on a Mac gets.
-    let theirs = s.term_held && s.finder.is_none() && !s.verdicts && s.ask.is_none()
+    let theirs = s.held is .Term && s.finder.is_none() && !s.verdicts && s.ask.is_none()
     if theirs && !std.os.macos() {
         v.key(.Char { ch: 'p' }, more, .Finder(.Actions))
         return
@@ -64,8 +64,8 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
         return
     }
     if s.layout.focused().shown() is .Some(id) { v.key(.Char { ch: 'w' }, cmd, .CloseTab(id)) }
-    if s.send_held { v.key(.Enter, more, .Send(.Both)) }
-    v.key(.Enter, cmd, if s.send_held { .Send(.Commit) } else if s.drafting() { if s.pull_here().is_some() || s.replies() { .NoteNow } else { .NoteDone } } else if s.talks() { .Say } else if s.pull_here().is_some() { .Verdicts } else { .Sending })
+    if s.held is .Send { v.key(.Enter, more, .Send(.Both)) }
+    v.key(.Enter, cmd, if s.held is .Send { .Send(.Commit) } else if s.drafting() { if s.pull_here().is_some() || s.replies() { .NoteNow } else { .NoteDone } } else if s.talks() { .Say } else if s.pull_here().is_some() { .Verdicts } else { .Sending })
     v.key(.Tab, ui.Mods { ctrl: true }, .NextTab(true))
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .NextTab(false))
     if std.os.macos() { v.key(.Char { ch: 'g' }, ui.Mods { ctrl: true }, .ToNumber) }
@@ -90,7 +90,7 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
     v.col_at("tabs", p.id, ui.Box { w: px(r.x + r.w), h: px(r.y + s.tabs_h()), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.row("tabs", ui.Box { h: px(s.tabs_h()), gap: s.z(TAB_GAP), align: .Center, style: v.style(ui.Style { bg: .Some(s.ink(SIDE)), clip_children: true }) }) { v =>
             v.spacer("before", px(x - r.x - s.z(TAB_GAP)), px(1.0))
-            for k in from..from + some { draw_tab(mut v, look, s, p.tabs[k], k, sizes[k - from], k == p.at, if p.tabs[k] == TERM_TAB { s.term_held } else { front }) }
+            for k in from..from + some { draw_tab(mut v, look, s, p.tabs[k], k, sizes[k - from], k == p.at, if p.tabs[k] == TERM_TAB { s.held is .Term } else { front }) }
             if some < p.tabs.len() {
                 let rest = [Item { label: s.tab_title(p.tabs[k]), sign: .Some(s.tab_sign(p.tabs[k])), msg: .Front(p.tabs[k]) } for k in 0..p.tabs.len() if k < from || k >= from + some]
                 let n = rest.len()

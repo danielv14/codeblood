@@ -150,7 +150,7 @@ fn State.press(mut s: State, view: u64, x: f32, y: f32, clicks: u32, follow: boo
     s.tip = .None
     s.rest = .None
     s.front(view)
-    s.term_held = false
+    s.hold(.Code)
     let i = s.here() ?? return
     let row = s.row_at(i, y)
     let v = s.views[i].id
@@ -287,8 +287,7 @@ fn State.over(mut s: State, view: u64, x: f32, y: f32) {
 fn State.plant(mut s: State, view: u64, x: f32, y: f32, clicks: u32, mut c: ui.Cmds<Msg>) {
     s.untip()
     s.front(view)
-    s.term_held = false
-    s.send_held = false
+    s.hold(.Code)
     let i = s.here() ?? return
     if s.place_at(i, x, y) is .Some(p) {
         let had = if s.views[i].text is .Some(t) { t.carets().len() } else { 0 }
@@ -301,8 +300,7 @@ fn State.plant(mut s: State, view: u64, x: f32, y: f32, clicks: u32, mut c: ui.C
 fn State.begin_frame(mut s: State, view: u64, x: f32, y: f32, mut c: ui.Cmds<Msg>) {
     s.untip()
     s.front(view)
-    s.term_held = false
-    s.send_held = false
+    s.hold(.Code)
     let i = s.here() ?? return
     if s.views[i].text is .Some(t) {
         // From the caret that is there, as the other ways to choose with Shift.
@@ -372,8 +370,7 @@ fn State.let_pulled(mut s: State, copy: bool) {
 fn State.menu_at(mut s: State, view: u64, x: f32, y: f32, mut c: ui.Cmds<Msg>) {
     s.untip()
     s.front(view)
-    s.term_held = false
-    s.send_held = false
+    s.hold(.Code)
     s.type_into(mut c)
     if s.view_at(view) is .Some(i) { s.open_menu(i, x, y) }
 }

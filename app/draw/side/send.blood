@@ -13,9 +13,9 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
     let some = !paths.is_empty()
     let (stuck, silent) = (x.clashes(), x.text.text().trim().is_empty())
     v.col("commit", ui.Box { h: px(s.send_h()), pad: insets(s.z(EDGE)) }) { v =>
-        v.stack("words", ui.Box { h: px(s.words_h(x)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)), border_w: 1.0, border: .Some(if s.send_held { s.ink(ACCENT, 0.55) } else { clear() }) }) }) { v =>
+        v.stack("words", ui.Box { h: px(s.words_h(x)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)), border_w: 1.0, border: .Some(if s.held is .Send { s.ink(ACCENT, 0.55) } else { clear() }) }) }) { v =>
             unseen(mut v, s, "f", "Commit message", .SendHeld(true))
-            let held = s.send_held
+            let held = s.held is .Send
             v.on_input { move e => match e.kind {
                 .Focus => .Send(.SendHeld(true))
                 .Blur => .Send(.SendHeld(false))

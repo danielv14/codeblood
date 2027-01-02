@@ -2,20 +2,21 @@
 namespace codeblood
 
 pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
-    // A button that is clicked takes the keyboard. After these one goes on with the page.
-    let goes = m is .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Visit { .. }
-    let back = goes || m is .Fold { .. } | .Read { .. } | .Folder(_) | .CloseFolders | .ToggleSplit | .ToggleTree | .ToggleSince | .ToggleOrder | .Write | .Preview | .CloseTab(_) | .Lacks | .Browse(_) | .CopyNotes | .CopyTopic | .Reopen(_) | .Fix
+    let after = m.after()
+    let goes = after is .Goes
+    let back = goes || after is .Page
     if m is .Close && s.menu.is_some() {
         s.menu = .None
         s.type_into(mut c)
         return
     }
     // What was pressed needs no telling. What comes by itself says nothing of the pointer.
-    if !(m is .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Synced | .Agent(_) | .Spin(_) | .Rested | .Roll | .ChartGlide | .ChartTug | .Hover { .. } | .HoverOut | .TermHeld(_) | .SendHeld(_) | .Point { .. } | .PointOut | .Pointed) {
+    if !(after is .Quiet) {
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
         if !(m is .MenuTake(_)) { s.menu = .None }
     }
     let asked = s.ask.is_some()
+    let (covered, holder) = (s.is_covered(), s.holder())
     // What one asks to see isn't left under a terminal that has all the room.
     let (shows, heard, front) = (goes || m is .Front(_), m is .Heard(_), s.here_id())
     // A button in the settings takes the keyboard, and the box takes it back.
@@ -37,7 +38,8 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     s.list_changes()
     s.count_changed()
     s.open_changed(mut c)
-    if goes { s.term_held = false }
+    if goes { s.hold(.Code) }
+    if !covered && s.is_covered() { s.back_to = .Some(holder) }
     if back || asked != s.ask.is_some() { s.type_into(mut c) }
     if !had && s.menu.is_some() || !set && s.settings.is_some() { c.focus(menu_id()) }
 }
@@ -58,10 +60,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Beat => s.beat()
         .Stir(x) => s.stir(x)
         .Heard(n) => {
-            let (was, had) = (s.send_held, s.refs_open())
+            let (was, had) = (s.held is .Send, s.refs_open())
             s.heard(move n)
             // What came may have opened a tab, or sent what was written.
-            if was && !s.send_held || s.refs_open() && !had || s.layout.focused().shown() != s.typed { s.type_into(mut c) }
+            if was && !(s.held is .Send) || s.refs_open() && !had || s.layout.focused().shown() != s.typed { s.type_into(mut c) }
         }
         .Quiet => if !s.toast_bad && s.clock + 1_000_000 >= s.toast_due { s.hush() }
         .Hush => s.hush()
@@ -69,13 +71,9 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Visit { goal, keep } => {
             s.keep_spot()
             s.visit(goal, keep, .None)
-            s.type_into(mut c)
         }
         .Project(root) => s.to_project(move root, mut c)
-        .Topic { number } => {
-            s.open_topic(number)
-            s.type_into(mut c)
-        }
+        .Topic { number } => s.open_topic(number)
         .Say => {
             s.say_it()
             // What is sent is done with, and one reads on.
@@ -88,10 +86,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Settle { number, thread, done } => s.post(number, .Settle { thread, done })
         .Reply { view, thread } => if s.view_at(view) is .Some(i) { s.begin_reply(i, thread, mut c) }
         .Answers { view, thread } => s.answer_in(view, move thread, mut c)
-        .Run(id) => {
-            s.open_run(id)
-            s.type_into(mut c)
-        }
+        .Run(id) => s.open_run(id)
         .CopyTopic => s.copy_topic()
         .Follow(link) => s.follow(link, mut c)
         .Front(id) => s.to_tab(id, mut c)
@@ -101,10 +96,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             if s.here() is .Some(i) { s.views[i].pinned = true }
         }
         .CloseTab(id) => s.shut_tab(id, mut c)
-        .CloseOthers(id) => {
-            s.close_others(id)
-            s.type_into(mut c)
-        }
+        .CloseOthers(id) => s.close_others(id)
         .NextTab(ahead) => s.next_tab(ahead, mut c)
         .NextPane => s.next_pane(mut c)
         .Split(side) => s.split_view(side)
@@ -122,9 +114,9 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .TermHide => s.term_hide(mut c)
         .TermMove => s.term_move(mut c)
-        .TermReady => if s.term_held { c.focus(term_id()) }
+        .TermReady => if s.held is .Term { c.focus(term_id()) }
         .TermClear => s.term_in.push(.Clear)
-        .TermHeld(yes) => s.term_held = yes && s.term
+        .TermHeld(yes) => if yes && s.term { s.held = .Term } else if s.held is .Term { s.held = .Code }
         .SideGrow(x) => s.grow_side(x)
         .TermGrow(y) => s.grow_term(y)
         .TermTall => {
@@ -155,17 +147,11 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .CloseFolders => s.close_folders()
         .NewFile { dir, folder } => s.new_file(dir, folder, mut c)
-        .Rename(path) => {
-            s.begin_rename(path)
-            s.type_into(mut c)
-        }
+        .Rename(path) => s.begin_rename(path)
         .Trash(path) => s.ask_trash(path)
         .Naming(text) => if s.naming is .Some(n) { s.naming = .Some(Naming { text, wrong: "", ..n.clone() }) }
         .NamingDone => s.name_it()
-        .NamingEnd => {
-            s.naming = .None
-            s.type_into(mut c)
-        }
+        .NamingEnd => s.naming = .None
         .RollSide { dy, x, y } => {
             s.roll_side(s.side_at() + dy)
             s.rolled = .Some((x, y))
@@ -253,10 +239,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .MenuAt { x, y } => if s.thing_at(x, y) is .Some(what) { heed(mut s, .MenuOn { x, y, on: what }, mut c) }
         .SeekNext(ahead) => if s.seeks() { s.next_hit(ahead) } else { s.begin_seek(mut c) }
-        .SeekEnd => {
-            s.seek = .None
-            s.type_into(mut c)
-        }
+        .SeekEnd => s.seek = .None
         .ToNumber => {
             on(mut s, .Finder(.All), mut c)
             s.open_finder(.All, ":")
@@ -271,19 +254,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .RefsAt(d) => s.next_ref(d)
         .RefsFile(d) => s.next_ref_file(d)
         .RefsRoll { dy, code } => s.roll_refs(dy, code)
-        .RefsTake(k) => {
-            s.choose_ref(k)
-            s.type_into(mut c)
-        }
-        .RefsHold => s.type_into(mut c)
-        .RefsAgain => {
-            s.again_refs()
-            s.type_into(mut c)
-        }
-        .RefsOpen { line } => if s.refs is .Some(r) {
-            s.open_ref(r.at, line)
-            s.type_into(mut c)
-        }
+        .RefsTake(k) => s.choose_ref(k)
+        .RefsHold => {}
+        .RefsAgain => s.again_refs()
+        .RefsOpen { line } => if s.refs is .Some(r) { s.open_ref(r.at, line) }
         .Back => s.go_back(mut c)
         .Ahead => s.go_ahead(mut c)
 
@@ -297,15 +271,9 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
 
         .NoteHere => if s.hover is .Some((view, row)) { if s.view_at(view) is .Some(i) { s.begin_note(i, row, true, mut c) } } else { s.say("Click a line number to write a note there") }
         .NoteAt { view, row, right } => if s.view_at(view) is .Some(i) { s.begin_note(i, row, right, mut c) }
-        .NoteDone => {
-            s.keep_note()
-            s.type_into(mut c)
-        }
+        .NoteDone => s.keep_note()
         .NoteNow => s.note_now()
-        .NoteCancel => {
-            s.drop_draft()
-            s.type_into(mut c)
-        }
+        .NoteCancel => s.drop_draft()
         .NoteEdit { view, note } => if s.view_at(view) is .Some(i) {
             let all = s.memory.notes(s.place(s.views[i].goal))
             if note < all.len() && s.done_drafting() { s.write_note(i, all[note].clone(), mut c) }
@@ -375,29 +343,16 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .DropTree(root) => s.ask_drop(root)
         .SendFull => if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(Sending { full: !x.full, ..x }) }
         .Sending => s.begin_send(mut c)
-        .SendHeld(yes) => s.send_held = yes
+        .SendHeld(yes) => if yes { s.held = .Send } else if s.held is .Send { s.held = .Code }
         .Stage { path, on } => s.stage_one(path, on, mut c)
-        .StageBlock { view, file, line, on } => {
-            s.stage_block(view, file, line, on)
-            s.type_into(mut c)
-        }
-        .Undo(path) => {
-            s.undo_file(path)
-            s.type_into(mut c)
-        }
-        .UndoBlock { view, file, line } => {
-            s.undo_block(view, file, line)
-            s.type_into(mut c)
-        }
-        .Solve { view, path, line, keep } => {
-            s.solve(view, path, line, keep)
-            s.type_into(mut c)
-        }
+        .StageBlock { view, file, line, on } => s.stage_block(view, file, line, on)
+        .Undo(path) => s.undo_file(path)
+        .UndoBlock { view, file, line } => s.undo_block(view, file, line)
+        .Solve { view, path, line, keep } => s.solve(view, path, line, keep)
         .PutBack(id) => s.bring_back(id, mut c)
         .Part { path, staged } => {
-            s.send_held = false
+            s.let_go_of(.Send)
             s.show_part(path, staged)
-            s.type_into(mut c)
         }
         .Send(what) => s.send_now(what, mut c)
         .PullIn => s.pull_in()
@@ -442,52 +397,6 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
 fn turn(mut set: std.Set<str>, x: str) { if !set.remove(x) { let _ = set.insert(x.clone()) } }
 
 fn State.save(mut s: State) { s.jobs.push(.Save { memory: s.memory.text() }) }
-
-/// The keyboard goes to the text in front, or to nothing: then its letters are commands.
-fn State.type_into(mut s: State, mut c: ui.Cmds<Msg>) {
-    if s.ask.is_some() {
-        c.focus(ask_id())
-        return
-    }
-    if s.finder.is_some() { return }
-    if s.settings.is_some() {
-        c.focus(menu_id())
-        return
-    }
-    if s.verdicts {
-        c.focus(remark_id())
-        return
-    }
-    if s.naming.is_some() {
-        c.focus(naming_id())
-        return
-    }
-    if s.refs_open() {
-        c.focus(refs_id())
-        return
-    }
-    if std.mem.replace(mut s.send_back, false) { s.send_held = true }
-    s.send_held = s.send_held && s.writes()
-    if s.send_held {
-        c.focus(send_id())
-        return
-    }
-    if std.mem.replace(mut s.term_back, false) && s.term { s.term_held = true }
-    if s.term_held && s.term && !s.drafting() {
-        s.typed = s.layout.focused().shown()
-        c.focus(term_id())
-        return
-    }
-    if s.drafting() {
-        c.focus(draft_id())
-        return
-    }
-    let id = s.layout.focused().shown() ?? return
-    s.typed = .Some(id)
-    if id == TERM_TAB { s.term_held = true }
-    let says = std.mem.replace(mut s.say_back, false) && s.talks()
-    c.focus(if id == TERM_TAB { term_id() } else if says { say_id(id) } else { code_id(id) })
-}
 
 fn State.resize(mut s: State, w: f32, h: f32, focused: bool) {
     if focused && !s.focused {

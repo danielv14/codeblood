@@ -195,7 +195,7 @@ test "a worktree that another program makes comes by itself, and is new until on
         assert r.s.came.is_empty() && r.front().goal.root == fox && r.names() == ["src/a.ts", "src/b.ts"]
         // A review is asked for in its terminal.
         r.tell(.AskReview)
-        assert r.s.term_held && r.s.term_in.is_empty()
+        assert r.s.held is .Term && r.s.term_in.is_empty()
         r.tell(.Agent(codeblood.agent.Heard { term: fox.clone(), at: fox.clone(), does: .None }))
         assert r.s.term_in.len() == 1
         t.close()?

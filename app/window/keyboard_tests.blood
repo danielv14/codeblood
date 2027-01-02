@@ -1,0 +1,56 @@
+namespace codeblood
+
+/// `two_tabs` with something to commit, whose message is written over the list.
+priv fn writing() -> State {
+    let s = two_tabs()
+    s.sending = .Some(Sending { root: "/r", now: .Some(codeblood.repo.Standing { branch: "b", loose: [codeblood.repo.Pending { path: "a.ts", sign: "M" }] }) })
+    s.side = .Changes
+    s
+}
+
+test "what lies over all gives the keyboard back to what had it" {
+    for what in [Holder.Term, Holder.Send] { for over in [Msg.Finder(.All), .Settings, .LeaveNow(["bun"])] {
+        let s = writing()
+        s.term = true
+        s.hold(what)
+        hear(mut s, over.clone())
+        // The field that came takes it, and the window tells so.
+        hear(mut s, if what is .Term { .TermHeld(false) } else { .SendHeld(false) })
+        assert s.held is .Code
+        hear(mut s, .Close)
+        assert !s.is_covered() && s.held == what
+    } }
+}
+
+test "what is chosen in the palette and lies over all too gives it back as well" {
+    let s = writing()
+    s.term = true
+    s.hold(.Term)
+    hear(mut s, .Finder(.Actions))
+    hear(mut s, .TermHeld(false))
+    hear(mut s, .FinderText("Settings: theme"))
+    hear(mut s, .FinderTake(.Some(0)))
+    assert s.settings.is_some() && s.finder.is_none()
+    hear(mut s, .Close)
+    assert s.held is .Term
+}
+
+test "one at a time has the keyboard, and another tab takes it from the message" {
+    let s = writing()
+    s.term = true
+    s.hold(.Term)
+    hear(mut s, .Sending)
+    assert s.held is .Send
+    hear(mut s, .NextTab(true))
+    assert s.held is .Code && s.typed == .Some(s.here_id())
+}
+
+test "after a button over the page one goes on with the page" {
+    for m in [Msg.NextChange(true), .NextFile(false), .ReadOn, .MoreAbout(1), .Trust, .CopyText("x"), .Split(.Right)] {
+        let s = two_tabs()
+        hear(mut s, .Front(1))
+        s.typed = .None
+        hear(mut s, m.clone())
+        assert s.typed == .Some(s.here_id())
+    }
+}

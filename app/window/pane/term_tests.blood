@@ -9,27 +9,27 @@ test "the terminal takes the room under the panes, and each worktree has its own
         r.open("$top/fix", [])
         let all = r.s.stage().h
         r.tell(.Term)
-        assert r.s.term && r.s.term_held && r.s.stage().h == all - r.s.term_room().h
+        assert r.s.term && r.s.held is .Term && r.s.stage().h == all - r.s.term_room().h
         // It is dragged no further than leaves room for both.
         r.tell(.TermGrow(-500.0))
         assert r.s.stage().h >= 120.0
         r.tell(.Project("$top/main"))
-        assert !r.s.term && !r.s.term_held && r.s.stage().h == all
+        assert !r.s.term && !(r.s.held is .Term) && r.s.stage().h == all
         r.tell(.Project("$top/fix"))
-        assert r.s.term && !r.s.term_held
+        assert r.s.term && !(r.s.held is .Term)
         // The palette gives the keyboard back to it.
         r.tell(.Term)
         r.tell(.Finder(.All))
         r.tell(.TermHeld(false))
         r.tell(.Close)
-        assert r.s.term_held
+        assert r.s.held is .Term
         // What it wants pasted goes to it and not into the page.
         r.tell(.Pasted("ls"))
         assert r.s.term_in.len() == 1
         // A file that a program in it wrote about is opened.
         r.tell(.TermWish(.Open { path: "src/b.ts", line: 3, col: 1 }))
         r.settle()
-        assert r.front().goal.path == "src/b.ts" && !r.s.term_held
+        assert r.front().goal.path == "src/b.ts" && !(r.s.held is .Term)
         r.tell(.TermWish(.Ended("$top/fix")))
         assert !r.s.term && r.s.stage().h == all
         // Programs in a terminal hold the window once.
@@ -70,27 +70,27 @@ test "the terminal can be a tab beside the code, and stays the same one" {
         r.tell(.TermMove)
         r.show()
         // The code has all of the height again, and is still what is read.
-        assert r.s.term_docked() && r.s.term_seen() && r.s.term_held && r.s.stage().h == all.h
+        assert r.s.term_docked() && r.s.term_seen() && r.s.held is .Term && r.s.stage().h == all.h
         assert r.s.layout.panes().len() == 2 && r.front().id == view && r.s.review_here().is_some()
         assert r.s.term_room().x > all.x + all.w * 0.4 && r.s.view_at(view) is .Some(i) && r.s.views[i].w < all.w * 0.6
         // A file opens beside it and not over it.
         r.tell(.TermWish(.Open { path: "src/b.ts", line: 3, col: 1 }))
         r.settle()
-        assert r.front().goal.path == "src/b.ts" && r.s.term_seen() && !r.s.term_held
+        assert r.front().goal.path == "src/b.ts" && r.s.term_seen() && !(r.s.held is .Term)
         // From pane to pane, and back.
         r.tell(.NextPane)
-        assert r.s.term_held
+        assert r.s.held is .Term
         r.tell(.NextPane)
-        assert !r.s.term_held && r.front().goal.path == "src/b.ts"
+        assert !(r.s.held is .Term) && r.front().goal.path == "src/b.ts"
         // Among the tabs of the code it is before them or behind them.
         let pane = r.s.layout.focus
         r.s.layout.put(TERM_TAB, pane, .Middle)
         r.tell(.Front(TERM_TAB))
         assert r.s.layout.panes().len() == 1 && r.s.term_seen() && r.front().goal.root == "$top/fix"
         r.tell(.Front(view))
-        assert !r.s.term_seen() && !r.s.term_held && r.s.term && r.front().id == view
+        assert !r.s.term_seen() && !(r.s.held is .Term) && r.s.term && r.front().id == view
         r.tell(.Term)
-        assert r.s.term_seen() && r.s.term_held
+        assert r.s.term_seen() && r.s.held is .Term
         // Each worktree has its own, and it isn't there at the next start.
         r.tell(.Project("$top/main"))
         assert !r.s.term && !r.s.term_docked()
@@ -103,7 +103,7 @@ test "the terminal can be a tab beside the code, and stays the same one" {
         r.tell(.Term)
         assert r.s.term_docked()
         r.tell(.TermMove)
-        assert r.s.term && !r.s.term_docked() && r.s.term_held && r.s.stage().h < all.h
+        assert r.s.term && !r.s.term_docked() && r.s.held is .Term && r.s.stage().h < all.h
         t.close()?
     }
 }
@@ -127,12 +127,12 @@ test "a program in a terminal holds the window until one says that it may stop" 
 test "the terminal gets the keyboard back also after a second list" {
     let s = two_tabs()
     s.term = true
-    s.term_held = true
+    s.hold(.Term)
     hear(mut s, .Finder(.All))
     hear(mut s, .TermHeld(false))
     hear(mut s, .Finder(.Trees))
     hear(mut s, .Close)
-    assert s.term_held
+    assert s.held is .Term
 }
 
 test "the terminal takes all the room and gets back to where it was" {

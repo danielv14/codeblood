@@ -13,7 +13,7 @@ fn State.agent_heard(mut s: State, h: codeblood.agent.Heard) {
 }
 /// Opens the terminal with a command written in it, for the user to start.
 fn State.type_command(mut s: State, command: str, mut c: ui.Cmds<Msg>) {
-    if !s.term_held { s.term_turn(mut c) }
+    if !(s.held is .Term) { s.term_turn(mut c) }
     s.command = command.clone()
     s.writes_in = s.project.clone()
     s.writes_at = s.beats

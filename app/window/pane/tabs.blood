@@ -93,10 +93,10 @@ fn State.front(mut s: State, id: u64) {
     let was = s.layout.focus
     s.untip()
     s.layout.show(id)
-    if id == TERM_TAB { s.term_held = true }
+    if id == TERM_TAB { s.hold(.Term) }
     s.settle(was)
     s.arrange()
-    if !s.term_seen() { s.term_held = false }
+    if !s.term_seen() { s.let_go_of(.Term) }
     if s.view_at(id) is .Some(i) { if s.views[i].goal.topic() is .Some(n) {
         s.see_topic(n)
         s.get_ready(n)
@@ -238,7 +238,7 @@ fn State.lay_place(mut s: State, place: str) { for i in 0..s.views.len() { if s.
 
 fn State.to_tab(mut s: State, id: u64, mut c: ui.Cmds<Msg>) {
     s.front(id)
-    s.term_held = false
+    s.hold(.Code)
     s.type_into(mut c)
 }
 fn State.shut_tab(mut s: State, id: u64, mut c: ui.Cmds<Msg>) {
@@ -249,20 +249,21 @@ fn State.shut_tab(mut s: State, id: u64, mut c: ui.Cmds<Msg>) {
     s.close_tab(id)
 }
 fn State.next_tab(mut s: State, ahead: bool, mut c: ui.Cmds<Msg>) {
+    s.let_go_of(.Send)
     let p = s.layout.focused()
     let n = p.tabs.len()
     if n > 1 { s.front(p.tabs[(p.at + (if ahead { 1 } else { n - 1 })) % n]) }
     s.type_into(mut c)
 }
 fn State.next_pane(mut s: State, mut c: ui.Cmds<Msg>) {
-    if s.term_held { if s.layout.pane_of(TERM_TAB) is .Some(p) { s.layout.focus = p.id } }
+    if s.held is .Term { if s.layout.pane_of(TERM_TAB) is .Some(p) { s.layout.focus = p.id } }
     s.layout.next_pane()
-    s.term_held = false
+    s.hold(.Code)
     if s.layout.focused().shown() is .Some(id) { s.front(id) }
     s.type_into(mut c)
 }
 fn State.grab_tab(mut s: State, view: u64, x: f32, y: f32, mut c: ui.Cmds<Msg>) {
-    s.term_held = false
+    s.hold(.Code)
     s.front(view)
     s.hold = .Some(Hold { view, x0: x, y0: y, x, y, on: false })
     s.type_into(mut c)

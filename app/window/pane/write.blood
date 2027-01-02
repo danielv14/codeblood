@@ -21,7 +21,7 @@ pub fn byte_to_unit(l: str, at: u64) -> u64 {
     n
 }
 /// Whether the keyboard writes in the file in front.
-fn State.in_code(s: State) -> bool { !s.verdicts && !s.send_held && !s.drafting() && !s.talks() && (if s.here() is .Some(i) { s.views[i].text.is_some() } else { false }) }
+fn State.in_code(s: State) -> bool { !s.verdicts && !(s.held is .Send) && !s.drafting() && !s.talks() && (if s.here() is .Some(i) { s.views[i].text.is_some() } else { false }) }
 fn State.copy_code(mut s: State) { if s.pad() is .Some(t) {
     let all = t.copied()
     s.copied = clip_text(all)
@@ -103,7 +103,7 @@ fn State.cut(mut s: State) {
     } }
 }
 fn State.pasted(mut s: State, move x: str) {
-    if s.term_held { if !x.is_empty() { s.term_in.push(.Keys(.Paste(x))) } } else if !x.is_empty() {
+    if s.held is .Term { if !x.is_empty() { s.term_in.push(.Keys(.Paste(x))) } } else if !x.is_empty() {
         // What was copied here goes back caret by caret, and a line over the line.
         let each: Vec<str> = [x.clone()]
         let line = false
@@ -116,16 +116,16 @@ fn State.pasted(mut s: State, move x: str) {
 }
 fn State.pad_at(mut s: State, view: u64, place: codeblood.edit.Place, clicks: u32, keep: bool, mut c: ui.Cmds<Msg>) {
     // The message of the panel for commits is in no pane, and neither is the summary of a review.
-    if view == REVIEW_PAD { if !s.verdicts { return } } else if view == 0 { s.send_held = true } else if !s.drafting() {
+    if view == REVIEW_PAD { if !s.verdicts { return } } else if view == 0 { s.hold(.Send) } else if !s.drafting() {
         s.front(view)
-        s.say_back = true
+        s.back_to = .Some(.Say)
     }
     s.sweep = .Some((0, false))
     s.write_on(clicked(place, clicks, keep))
     s.type_into(mut c)
 }
 fn State.comment_out(mut s: State) {
-    if s.send_held { return }
+    if s.held is .Send { return }
     let i = s.here() ?? return
     s.write(i, .Comment)
 }

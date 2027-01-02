@@ -72,12 +72,12 @@ test "over the list stands what can be committed, and a change is taken back and
         assert on_disk("$top/fix", "src/a.ts").contains("other = 2") && !r.names().contains("src/a.ts")
         // From the list it is staged, and nothing is written yet.
         r.click(r.s.side_list().find_index({ x => if x is .Changed { name, .. } { name == "n.ts" } else { false } }) ?? 99, "turn")
-        assert r.s.parts_of("src/n.ts") == (true, false) && r.s.writes() && !r.s.send_held
+        assert r.s.parts_of("src/n.ts") == (true, false) && r.s.writes() && !(r.s.held is .Send)
         // The message doesn't change the list under it.
         let all = r.files()
         r.tell(.Sending)
         r.settle()
-        assert r.s.send_held && r.files() == all
+        assert r.s.held is .Send && r.files() == all
         // With nothing to commit it is gone.
         r.hit(.Escape)
         sh("$top/fix", "git add . && git -c user.name=t -c user.email=t@t commit -qm all")

@@ -14,7 +14,7 @@ fn State.term_turn(mut s: State, mut c: ui.Cmds<Msg>) {
         s.say("Open a repository first")
         return
     }
-    if s.term && s.term_held {
+    if s.term && s.held is .Term {
         s.term_hide(mut c)
         return
     }
@@ -26,16 +26,14 @@ fn State.term_turn(mut s: State, mut c: ui.Cmds<Msg>) {
     if s.term_docked() { s.front(TERM_TAB) }
     s.finder = .None
     s.settings = .None
-    s.send_held = false
     s.verdicts = false
-    s.term_held = true
+    s.hold(.Term)
     c.focus(term_id())
 }
 fn State.term_hide(mut s: State, mut c: ui.Cmds<Msg>) {
     if !s.term { return }
     s.term = false
-    s.term_held = false
-    s.term_back = false
+    s.let_go_of(.Term)
     s.layout.close(TERM_TAB)
     s.arrange()
     s.type_into(mut c)
@@ -57,7 +55,7 @@ fn State.term_move(mut s: State, mut c: ui.Cmds<Msg>) {
     s.term_keep(tab)
     s.arrange()
     if !s.term { s.term_turn(mut c) } else {
-        s.term_held = true
+        s.hold(.Term)
         s.type_into(mut c)
     }
 }
@@ -91,7 +89,7 @@ fn State.term_wish(mut s: State, move w: codeblood.term.Wish, mut c: ui.Cmds<Msg
             }
             s.keep_spot()
             s.visit(Goal { root: s.project.clone(), path: p, line, col }, true, .None)
-            s.term_held = false
+            s.hold(.Code)
             s.type_into(mut c)
         }
         .Ended(root) => {
@@ -128,8 +126,8 @@ fn State.grow_term(mut s: State, y: f32) {
     s.arrange()
 }
 fn State.term_keys(mut s: State, move k: ui.terminal.PaneInput, mut c: ui.Cmds<Msg>) {
-    if k is .PointerDown { .. } && !s.term_held {
-        s.term_held = true
+    if k is .PointerDown { .. } && !(s.held is .Term) {
+        s.hold(.Term)
         c.focus(term_id())
     }
     if k is .Key(e) { s.answered(e) }

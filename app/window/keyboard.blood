@@ -1,0 +1,122 @@
+/// Who has the keyboard: what holds it, what gets it back from what lay over all, and where it goes after each message.
+namespace codeblood
+
+/// `Code` is the page in front, whatever that is, and `Say` the box under a conversation. While something lies over all, or the keyboard is
+/// in a field of its own, it is `Code` too.
+@derive(Copy, Eq, Show)
+pub enum Holder { Code, Term, Send, Say }
+
+/// It is taken, and nobody waits for it any more.
+fn State.hold(mut s: State, x: Holder) {
+    s.held = x
+    s.back_to = .None
+}
+/// The same, but only from this one.
+fn State.let_go_of(mut s: State, x: Holder) {
+    if s.held == x { s.held = .Code }
+    if s.back_to == .Some(x) { s.back_to = .None }
+}
+/// Whether something lies over all and has the keyboard as long as it is there.
+fn State.is_covered(s: State) -> bool { s.ask.is_some() || s.finder.is_some() || s.settings.is_some() || s.verdicts }
+/// What is to have it again when something that comes over all now is gone.
+fn State.holder(s: State) -> Holder { if s.says_in(s.here_id()) { .Say } else { s.held } }
+
+/// The keyboard goes to the text in front, or to nothing: then its letters are commands.
+fn State.type_into(mut s: State, mut c: ui.Cmds<Msg>) {
+    if s.ask.is_some() {
+        c.focus(ask_id())
+        return
+    }
+    if s.finder.is_some() { return }
+    if s.settings.is_some() {
+        c.focus(menu_id())
+        return
+    }
+    if s.verdicts {
+        c.focus(remark_id())
+        return
+    }
+    if s.naming.is_some() {
+        c.focus(naming_id())
+        return
+    }
+    if s.refs_open() {
+        c.focus(refs_id())
+        return
+    }
+    let back = std.mem.replace(mut s.back_to, .None)
+    if back is .Some(x) { if !(x is .Say) { s.held = x } }
+    if s.held is .Send && !s.writes() || s.held is .Term && !s.term { s.held = .Code }
+    if s.held is .Send {
+        c.focus(send_id())
+        return
+    }
+    if s.held is .Term && !s.drafting() {
+        s.typed = s.layout.focused().shown()
+        c.focus(term_id())
+        return
+    }
+    if s.drafting() {
+        c.focus(draft_id())
+        return
+    }
+    let id = s.layout.focused().shown() ?? return
+    s.typed = .Some(id)
+    if id == TERM_TAB { s.held = .Term }
+    c.focus(if id == TERM_TAB { term_id() } else if back is .Some(.Say) && s.talks() { say_id(id) } else { code_id(id) })
+}
+
+/// What becomes of the keyboard after a message. A button that is clicked takes it, so each message has to say who has it then.
+@derive(Copy, Eq, Show)
+pub enum After {
+    /// Nobody pressed anything: it comes by itself, or from the pointer that only moves. Nothing changes.
+    Quiet
+    /// What is done says it itself, or the keyboard stays where it is.
+    Itself
+    /// One goes on with the page, or with what lies over it.
+    Page
+    /// The same, at a place that was gone to: nothing else has the keyboard there.
+    Goes
+}
+/// There is no `_` here, so that nobody makes a button that keeps the keyboard without knowing it.
+pub fn Msg.after(m: Msg) -> After {
+    match m {
+        .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Synced | .Agent(_) | .Spin(_) => .Quiet
+        .Rested | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed => .Quiet
+        .ChartGlide | .ChartTug | .TermHeld(_) | .SendHeld(_) => .Quiet
+
+        .Visit { .. } | .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } => .Goes
+
+        .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Topic { .. } | .Run(_) | .Again(_) => .Page
+        .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page
+        .NextChange(_) | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
+        .Write | .Preview | .SeekEnd | .Comment => .Page
+        .RefsAt(_) | .RefsFile(_) | .RefsTake(_) | .RefsHold | .RefsAgain | .RefsOpen { .. } => .Page
+        .NoteDone | .NoteCancel | .NoteDrop { .. } | .ClearNotes | .Settle { .. } | .Reopen(_) | .Submit(_) => .Page
+        .Undo(_) | .UndoBlock { .. } | .StageBlock { .. } | .Solve { .. } | .Part { .. } | .PullIn | .Fetch => .Page
+        .Lacks | .Fix | .Trust | .Browse(_) | .Elsewhere => .Page
+        .CopyNotes | .CopyTopic | .CopyPlace | .CopyText(_) | .CopyTask(_) => .Page
+        .LookForUpdate | .Update | .UpdateLater => .Page
+
+        .Project(_) | .Front(_) | .Pin(_) | .Keep(_) | .NextTab(_) | .NextPane | .Grab { .. } | .Drag { .. } | .Drop | .PullEdge { .. } => .Itself
+        .Side(_) | .SeePull(_) | .ToggleSide | .SideGrow(_) | .RollSide { .. } | .HoldSide(_, _) | .PullSide(_) => .Itself
+        .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .Scroll { .. } | .Slide { .. } => .Itself
+        .NewFile { .. } | .Trash(_) | .Naming(_) | .NamingDone | .Sift(_) | .SiftTake | .SiftEnd => .Itself
+        .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermReady | .TermClear | .TermGrow(_) | .TermTall | .TermKeys(_) | .TermWheel { .. } | .TermWish(_) => .Itself
+        .Choose | .LeaveNow(_) | .Leave | .Restart | .Answer(_) | .Close | .Fonts { .. } => .Itself
+        .OpenFrom { .. } | .Press { .. } | .Plant { .. } | .Frame { .. } | .Sweep { .. } | .Release | .Let { .. } => .Itself
+        .Menu { .. } | .MenuTake(_) | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Itself
+        .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) | .PadAt { .. } => .Itself
+        .Seek | .SeekText(_) | .SeekHow(_) | .SeekNext(_) | .ToNumber | .ToName | .Define | .Refer | .RefsRoll { .. } | .Back | .Ahead => .Itself
+        .Finder(_) | .FinderFor(_) | .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) | .FinderTake(_) => .Itself
+        .NoteHere | .NoteAt { .. } | .NoteEdit { .. } | .NoteNow | .Say | .Reply { .. } | .Answers { .. } | .Follow(_) => .Itself
+        // The graph takes its keys wherever one pressed in it.
+        .Chart(_) | .ChartOpen { .. } | .ChartShow { .. } | .ChartChanges(_) | .ChartShut(_) | .ChartFind { .. } | .ChartTake(_) => .Itself
+        .ChartMove { .. } | .ChartGuess { .. } | .ChartAcross | .ChartPick { .. } | .ChartPress { .. } | .ChartOver { .. } => .Itself
+        .ChartZoom { .. } | .ChartPan { .. } | .ChartGrab { .. } | .ChartDrop { .. } | .ChartGo { .. } | .ChartSlip { .. } => .Itself
+        .ChartChange { .. } | .ChartMore { .. } | .ChartFar(_) | .ChartFace { .. } | .ChartFit(_) | .ChartTests(_) | .ChartMarks(_) | .ChartPut { .. } | .ChartBack { .. } => .Itself
+        .HubTurn(_) | .HubClosed(_) | .HubFailed(_) | .HubMore | .HubFind(_) | .HubMove(_) | .HubTake => .Itself
+        .Switch { .. } | .NewBranch(_) | .DropTree(_) | .Sending | .SendFull | .Stage { .. } | .PutBack(_) | .Send(_) | .Verdicts => .Itself
+        .Settings | .SettingsPage(_) | .SetLook(_) => .Itself
+    }
+}

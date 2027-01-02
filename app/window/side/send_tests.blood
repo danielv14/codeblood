@@ -12,7 +12,7 @@ test "files are staged and committed in the side bar, and what isn't staged stay
         r.open("$top/fix", [])
         r.tell(.ToggleSide)
         r.hit(.Enter, ui.Mods { cmd: true })
-        assert r.s.writes() && r.s.side_shown && r.s.send_held
+        assert r.s.writes() && r.s.side_shown && r.s.held is .Send
         r.turn(.Focus { id: send_id() })
         r.hit(.Enter, ui.Mods { cmd: true })
         assert r.panel().problem.starts_with("Write")
@@ -26,16 +26,16 @@ test "files are staged and committed in the side bar, and what isn't staged stay
         r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Uncommitted }, keep: false })
         r.settle()
         r.click(2, "turn")
-        assert r.panel().takes() == (["README.md"], false) && r.s.send_held
+        assert r.panel().takes() == (["README.md"], false) && r.s.held is .Send
         r.click(1)
-        assert r.front().goal.base is .Staged && r.names() == ["README.md"] && !r.s.send_held
+        assert r.front().goal.base is .Staged && r.names() == ["README.md"] && !(r.s.held is .Send)
         // The code has the keyboard now, and its letters are no part of the message.
         r.type_("j")
         assert r.panel().text.text() == "Say more\nand why"
         r.click(3)
         assert r.front().goal.base is .Unstaged && r.front().list[r.s.file_at_top(r.s.here() ?? 9)].path == "src/n.ts"
         r.hit(.Enter, ui.Mods { cmd: true })
-        assert r.s.send_held
+        assert r.s.held is .Send
         r.hit(.Enter, ui.Mods { cmd: true })
         assert r.s.toast == "Committed" && r.panel().text.text().is_empty()
         sh("$top/fix", "test \"$(git log -1 --format=%B | head -2 | tr '\\n' '|')\" = 'Say more|and why|' && test \"$(git status --porcelain)\" = '?? src/n.ts'")
@@ -43,12 +43,12 @@ test "files are staged and committed in the side bar, and what isn't staged stay
         assert r.front().goal.base is .Uncommitted && r.names() == ["src/n.ts"]
         r.hit(.Escape)
         r.hit(.Escape)
-        assert !r.s.send_held && !r.s.side_shown
+        assert !(r.s.held is .Send) && !r.s.side_shown
 
         // With nothing staged it is all of it. The words are there again after it was closed, or was left for another worktree, and
         // the branch of somebody else runs no hooks.
         r.hit(.Enter, ui.Mods { cmd: true })
-        assert r.s.send_held
+        assert r.s.held is .Send
         r.type_("Later")
         assert r.panel().text.text() == "Later"
         r.tell(.Project("$top/main"))
@@ -122,7 +122,7 @@ test "the message of a commit gives back the keyboard and the side bar, and mark
         let top_at = r.front().top
         r.hit(.Enter, ui.Mods { cmd: true })
         r.cmd('b')
-        assert !r.s.send_held && !r.s.side_shown
+        assert !(r.s.held is .Send) && !r.s.side_shown
         r.type_("n")
         assert r.front().top > top_at
         r.cmd('b')

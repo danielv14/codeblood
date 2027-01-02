@@ -145,8 +145,7 @@ priv fn State.hold_refs(mut s: State) {
     s.tip = .None
     s.rest = .None
     s.hover = .None
-    s.send_held = false
-    s.term_held = false
+    s.hold(.Code)
 }
 /// Opens the box again, where it was left.
 fn State.again_refs(mut s: State) {
@@ -171,7 +170,7 @@ fn State.leave_refs(mut s: State) {
     if !s.refs_open() { return }
     let here: Option<u64> = if s.here() is .Some(i) { .Some(s.views[i].id) } else { .None }
     let r = std.mem.replace(mut s.refs, .None) ?? return
-    r.open = here == .Some(r.view) && !s.send_held && !s.term_held
+    r.open = here == .Some(r.view) && s.held is .Code
     s.refs = .Some(move r)
 }
 
