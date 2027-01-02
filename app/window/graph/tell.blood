@@ -121,9 +121,9 @@ priv fn State.tell_all(s: State, mut out: Vec<ChartRow>, c: Chart, view: u64) {
     }
     if p.groups.is_empty() { return }
     out.push(.Head("To look closer"))
-    say(mut out, "Scroll with ⌘, pinch, or turn the wheel of a mouse to zoom, and drag beside the folders to move the map.")
-    say(mut out, "Drag a file or a folder to another folder to see what the code would be like. It is only moved in here, and can be copied as a message for Claude.")
-    say(mut out, "Press a folder to open it where it stands, and its name to close it. The sign that comes at the right of a folder when you point at it shows only what that has to do with. So does a press on a file or an arrow, and one beside them shows all again. Press a file twice to open it.${if p.flows.any({ f => f.around && !f.against }) { " An arrow is left out where others lead to the same folder, until you choose one of the two." } else { "" }}")
+    say(mut out, "Pinch, or scroll with ⌘, to zoom. Drag an empty place to move the map.")
+    say(mut out, "Press a folder to open it, and its name to close it. Press a file twice to open it.")
+    say(mut out, "Drag a file or a folder into another to try it there. Nothing is moved on disk.")
 }
 /// What was changed, where, and first of all whether it brought something that goes the wrong way.
 priv fn State.tell_change(s: State, mut out: Vec<ChartRow>, c: Chart, view: u64) {
