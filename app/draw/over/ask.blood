@@ -113,7 +113,7 @@ fn draw_verdicts(mut v: ui.View<Msg>, look: Signs, s: State) {
                     // GitHub takes neither of one's own work.
                     if mine { return }
                     signed(mut v, look, s, "no", .Revise, "Request changes", .Submit(.Changes), Look_ { tall: true, rgb: GONE, off: !read || !says })
-                    signed(mut v, look, s, "yes", .Check, if slim { "Approve" } else { "Approve #$n" }, .Submit(.Approve), Look_ { tall: true, main: true, off: !read })
+                    signed(mut v, look, s, "yes", .Check, if slim { "Approve" } else { "Approve #$n" }, .Submit(.Approve), Look_ { tall: true, main: !warns.any({ w => w.1 is .Gone || w.1 is .Amber }), rgb: ADDED, off: !read })
                 }
             }
         }

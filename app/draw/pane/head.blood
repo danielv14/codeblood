@@ -20,9 +20,11 @@ priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y:
             let (few, tiny) = (x.w < s.z(330.0), x.w < s.z(240.0))
             let bad: Vec<codeblood.checks.Problem> = if tiny { [] } else { [p.clone() for p in s.problems(x.goal, d.path)] }
             let tight = x.w < s.z(360.0) && !bad.is_empty()
+            // Whether the box for the next commit has its words. Without them it would look like the one for what is read, so then only the list has it.
+            let wordy = x.w >= s.z(620.0) || !small && !s.lists_changes()
             let head = type_of(s, 13.0, HALF, if read { DIM } else { TEXT })
             if !tiny { file_icon(mut v, look, s, "i", d.path) }
-            line(mut v, "n", codeblood.patch.name_of(d.path), px(std.f32.min(wide(mut v, codeblood.patch.name_of(d.path), head.font), std.f32.max(x.w - s.z(if tiny { 116.0 } else if few { if bad.is_empty() { 190.0 } else { 215.0 } } else if small { if bad.is_empty() || tight { 212.0 } else { 252.0 } } else { 282.0 }), s.z(40.0)))), head)
+            line(mut v, "n", codeblood.patch.name_of(d.path), px(std.f32.min(wide(mut v, codeblood.patch.name_of(d.path), head.font), std.f32.max(x.w - s.z(if tiny { 116.0 } else if few { if bad.is_empty() { 222.0 } else { 247.0 } } else if small { if bad.is_empty() || tight { 222.0 } else { 262.0 } } else if wordy { 340.0 } else { 282.0 }), s.z(40.0)))), head)
             let dir = codeblood.patch.dir_of(d.path)
             let told = match d.status { .Added => "new", .Deleted => "deleted", .Renamed(from) => "was $from", .Modified => "" }
             line(mut v, "d", if few { "" } else if told.is_empty() { if small { "" } else { dir } } else if dir.is_empty() { told } else { "$dir  ·  $told" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
@@ -33,14 +35,15 @@ priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y:
             if reading is .ChangedSince && !few { word(mut v, "since", if x.w < s.z(620.0) { "changed" } else { "changed since you read it" }, type_of(s, 12.0, REGULAR, ACCENT)) }
             if x.goal.is_here() && !few && !(x.goal.base is .Swap) {
                 // As wide for all files, so that the numbers before them stand under each other.
-                v.row("turns of", ui.Box { w: if small { .Hug } else { px(s.z(44.0)) }, h: px(s.z(24.0)), align: .Center, justify: .End }) { v => draw_turns(mut v, look, s, d.path, if part { s.turns_in(d.path, x.goal.base is .Staged) } else { s.turns_of(d.path) }) }
+                let turns = if part { s.turns_in(d.path, x.goal.base is .Staged) } else { s.turns_of(d.path) }
+                v.row("turns of", ui.Box { w: if small { .Hug } else if wordy { px(s.z(22.0 + 33.0) + wide(mut v, "Staged", font_of(s, 12.0, MEDIUM))) } else { px(s.z(44.0)) }, h: px(s.z(24.0)), align: .Center, justify: .End }) { v => if wordy { draw_staging(mut v, look, s, d.path, turns) } else if s.lists_changes() { draw_undo(mut v, look, s, d.path, turns) } else { draw_turns(mut v, look, s, d.path, turns) } }
             }
             if !(d.status is .Deleted) && !few { icon(mut v, look, s, "open", .Out, if x.goal.is_here() { "Open the file" } else { "Open the file as it is here" }, .OpenFrom { view: id, file: f }, 13.0) }
             if part { return }
             v.row("read", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(5.0), align: .Center, pad: insets(s.z(7.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), bg: .Some(clear()), hover_bg: .Some(s.veil(0.3)) })) }) { v =>
                 v.on_click(.Read { view: id, file: f })
                 sign(mut v, look, s, "c", if read { .Boxed } else { .Box }, 14.0, 13.0, if read { ADDED } else { DIM })
-                if !small { word(mut v, "t", if read { "Read" } else { "Mark as read" }, type_of(s, 12.0, MEDIUM, if read { FAINT } else { DIM })) }
+                if !tiny { word(mut v, "t", if read || small { "Read" } else { "Mark as read" }, type_of(s, 12.0, MEDIUM, if read { FAINT } else { DIM })) }
             }
             v.describe_label(if read { "Read. Press to take the mark away" } else { "Mark ${d.path} as read" })
             if small { hinted(mut v, s, if read { "Read" } else { "Mark as read" }) }

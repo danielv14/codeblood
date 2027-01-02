@@ -7,7 +7,7 @@ fn draw_topic_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
     let x = s.views[i]
     let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
     if s.topic(n) is .Some(t) {
-        if !t.off.is_empty() { left.push(Tool { key: "n", label: "#$n", what: .Some(.Talk), rank: 9 }) } else if t.pull.is_some() { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "Issue #$n", what: .Some(if t.stand is .Open { .Issue } else { .Check }), rank: 9 }) }
+        if !t.off.is_empty() { left.push(Tool { key: "n", label: "#$n", what: .Some(.Talk), rank: 9 }) } else if t.pull.is_some() { left = sides(s, n, x.goal, x.w) } else { left.push(Tool { key: "n", label: "Issue #$n", what: .Some(if t.stand is .Open { .Issue } else { .Check }), rank: 9 }) }
         if t.off.is_empty() {
             right.push(Tool { key: "web", label: "Open on GitHub", what: .Some(.Out), msg: .Browse(t.url.clone()), how: Look_ { quiet: true }, rank: 4 })
             if t.pull.is_some() && t.stand is .Open && x.goal.base is .Ref { .. } {
@@ -16,7 +16,7 @@ fn draw_topic_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
             right.push(Tool { key: "copy", label: "Copy for Claude", what: .Some(.Copy), msg: .CopyTopic, how: Look_ { quiet: true }, rank: 3, tip: "Copies all of it, to paste into Claude" })
             if t.stand is .Open { if t.pull is .Some(p) { right.push(Tool { key: "end", label: if p.mine { "Comment" } else if x.w < s.z(380.0) { "Review" } else { "Finish review" }, what: .Some(if p.mine { .Talk } else { .Check }), msg: .Verdicts, whole: true, how: Look_ { main: true }, rank: CHOICE }) } }
         }
-    } else if s.pulls.numbered(n).is_some() { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "#$n", what: .Some(s.tab_sign(x.id)), rank: 9 }) }
+    } else if s.pulls.numbered(n).is_some() { left = sides(s, n, x.goal, x.w) } else { left.push(Tool { key: "n", label: "#$n", what: .Some(s.tab_sign(x.id)), rank: 9 }) }
     draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
 }
 /// The way to the worktree that has the branch of a pull request, when one does.
@@ -24,10 +24,12 @@ fn tree_tool(s: State, pull: Option<codeblood.github.Pull>) -> Option<Tool> {
     let tree = if pull is .Some(p) { s.root_of(p.local_branch()) } else { "" }
     if tree.is_empty() { .None } else { .Some(Tool { key: "out", label: "Open worktree", what: .Some(.Branch), msg: .Project(tree), how: Look_ { quiet: true }, rank: 3, tip: "Goes to the worktree that has this branch" }) }
 }
-/// The two sides of a pull request: what is said about it and its code. They stand in the same place over both.
-fn sides(s: State, n: u64, g: Goal) -> Vec<Tool> {
+/// The two sides of a pull request: what is said about it and its code. They stand in the same place over both. In a bar that is `w` wide and narrow they are words without signs.
+fn sides(s: State, n: u64, g: Goal, w: f32) -> Vec<Tool> {
     let talk = g.topic().is_some()
-    [Tool { rank: CHOICE, ..way_tool(s, n, talk) }, Tool { key: "code", label: "Changes", what: .Some(.Changes), msg: .Visit { goal: Goal { path: "", shown: false, line: 0, ..g.clone() }, keep: false }, how: Look_ { on: !talk, quiet: talk }, rank: CHOICE }]
+    let (narrow, least) = (w < s.z(580.0), w < s.z(380.0))
+    let way = way_tool(s, n, talk)
+    [Tool { rank: CHOICE, label: if least { "Conversation" } else { way.label.clone() }, what: if narrow { .None } else { way.what }, ..way }, Tool { key: "code", label: "Changes", what: if narrow { .None } else { .Some(.Changes) }, msg: .Visit { goal: Goal { path: "", shown: false, line: 0, ..g.clone() }, keep: false }, how: Look_ { on: !talk, quiet: talk }, rank: CHOICE }]
 }
 priv fn way_tool(s: State, n: u64, on: bool) -> Tool {
     let all = if s.topic(n) is .Some(t) { t.count() } else { 0 }
@@ -39,7 +41,7 @@ fn talk_tools(s: State, n: u64, way: bool) -> Vec<Tool> {
     let t = s.topic(n) ?? return out
     if !t.off.is_empty() { return out }
     let (words, went) = t.tests()
-    if !words.is_empty() && !(went is .Well) { out.push(Tool { key: "tests", label: words, what: .Some(if went is .Badly { .Alert } else { .Clock }), msg: .Topic { number: n }, tip: "Show the checks", how: Look_ { rgb: if went is .Badly { GONE } else { AMBER } }, whole: went is .Badly, rank: 7 }) }
+    if !words.is_empty() && !(went is .Well) { out.push(Tool { key: "tests", parts: true, label: words, what: .Some(if went is .Badly { .Alert } else { .Clock }), msg: .Topic { number: n }, tip: "Show the checks", how: Look_ { rgb: if went is .Badly { GONE } else { AMBER } }, whole: went is .Badly, rank: 7 }) }
     if way { out.push(way_tool(s, n, false)) }
     out
 }

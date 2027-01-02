@@ -26,10 +26,20 @@ fn draw_hub(mut v: ui.View<Msg>, look: Signs, s: State) {
             if !s.hub.words.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear the search", .HubFind(""), 10.0, 20.0) }
         }
     }
-    if s.hub.kind is .Runs { v.row("sieve", ui.Box { h: px(s.hub_sieve()), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for (label, failed) in [("All", false), ("Failed", true)] { button(mut v, s, label, label, .HubFailed(failed), Look_ { on: s.hub.failed == failed, quiet: s.hub.failed != failed }) } } } else if s.hub_sieve() > 0.0 { v.row("sieve", ui.Box { h: px(s.hub_sieve()), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for (label, closed) in [("Open", false), ("Closed", true)] { button(mut v, s, label, label, .HubClosed(closed), Look_ { on: s.hub.closed == closed, quiet: s.hub.closed != closed }) } } }
+    if s.hub.kind is .Runs { v.row("sieve", ui.Box { h: px(s.hub_sieve()), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for (label, failed) in [("All", false), ("Failed", true)] { sieve_word(mut v, s, label, .HubFailed(failed), s.hub.failed == failed) } } } else if s.hub_sieve() > 0.0 { v.row("sieve", ui.Box { h: px(s.hub_sieve()), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for (label, closed) in [("Open", false), ("Closed", true)] { sieve_word(mut v, s, label, .HubClosed(closed), s.hub.closed == closed) } } }
     draw_hub_rows(mut v, look, s, s.side_room(), w)
 }
 
+/// One of the two parts of a list. They are quieter than the kinds over them, and the line tells which it is without its colour.
+priv fn sieve_word(mut v: ui.View<Msg>, s: State, label: str, move msg: Msg, on: bool) {
+    v.stack("of $label", ui.Box { w: .Hug, h: px(s.z(28.0)) }) { v =>
+        v.row("in", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center }) { v => button(mut v, s, label, label, msg, Look_ { quiet: true, rgb: if on { TEXT } else { DIM } }) }
+        if on {
+            v.describe(ui.SELECTED, "")
+            v.col("line", ui.Box { h: .Fill, justify: .End, pad: insets(s.z(9.0)), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("l", ui.Box { h: px(2.0), style: v.style(ui.Style { bg: .Some(s.ink(ACCENT)), radius: 1.0 }) }) }
+        }
+    }
+}
 priv fn draw_hub_rows(mut v: ui.View<Msg>, look: Signs, s: State, room: f32, w: f32) {
     let all = s.hub_rows()
     if all.is_empty() {

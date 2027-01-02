@@ -129,8 +129,8 @@ priv fn Sign.lines(x: Sign) -> str {
         .Fetch => "<path d='M8 2.4v7.8M4.8 7.2L8 10.4l3.2-3.2M2.8 13.4h10.4'/>"
         .File => "<path d='M9.2 1.9H4.6A1.3 1.3 0 0 0 3.3 3.2v9.6a1.3 1.3 0 0 0 1.3 1.3h6.8a1.3 1.3 0 0 0 1.3-1.3V5.4z'/><path d='M9.2 1.9v3.5h3.5'/>"
         .Folder => "<path d='M1.9 4.6A1.3 1.3 0 0 1 3.2 3.3h3l1.6 1.8h5a1.3 1.3 0 0 1 1.3 1.3v5a1.3 1.3 0 0 1-1.3 1.3H3.2a1.3 1.3 0 0 1-1.3-1.3z'/>"
-        // A folder among files, where the outline alone looks too much like theirs.
-        .Filled => "<path fill='#fff' d='M1.9 4.6A1.3 1.3 0 0 1 3.2 3.3h3l1.6 1.8h5a1.3 1.3 0 0 1 1.3 1.3v5a1.3 1.3 0 0 1-1.3 1.3H3.2a1.3 1.3 0 0 1-1.3-1.3z'/>"
+        // A folder among files, where the outline alone looks too much like theirs, and a full one is heavier than any name.
+        .Filled => "<path fill='#fff' fill-opacity='.35' d='M1.9 4.6A1.3 1.3 0 0 1 3.2 3.3h3l1.6 1.8h5a1.3 1.3 0 0 1 1.3 1.3v5a1.3 1.3 0 0 1-1.3 1.3H3.2a1.3 1.3 0 0 1-1.3-1.3z'/>"
         .FilePlus => "<path d='M12.7 7V5.4L9.2 1.9H4.6A1.3 1.3 0 0 0 3.3 3.2v9.6a1.3 1.3 0 0 0 1.3 1.3h2.6M9.2 1.9v3.5h3.5M11.6 9.4v4.8M9.2 11.8H14'/>"
         .FolderPlus => "<path d='M14.1 7V6.4a1.3 1.3 0 0 0-1.3-1.3h-5L6.2 3.3h-3a1.3 1.3 0 0 0-1.3 1.3v6.8a1.3 1.3 0 0 0 1.3 1.3h4M11.7 8.6v4.8M9.3 11h4.8'/>"
         .Cloud => "<path d='M4.6 12.6a2.9 2.9 0 0 1-.4-5.8 4 4 0 0 1 7.7.9 2.5 2.5 0 0 1-.3 4.9z'/>"

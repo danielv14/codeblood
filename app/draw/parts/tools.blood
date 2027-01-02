@@ -3,8 +3,9 @@ namespace codeblood
 
 /// A button of a bar, or only words when `msg` is `.Nothing`. `rank`: the lowest gives way first when the pane is narrow. `tip`: what it is
 /// when its words don't say so, or when they aren't shown. `widest`: the widest that the words get, for those that change while one reads.
-/// Their room is kept, so that nothing beside them moves. `whole`: it is never only its sign, such as a box to tick.
-struct Tool { key: str, label: str = "", widest: str = "", what: Option<Sign> = .None, whole: bool = false, msg: Msg = .Nothing, how: Look_ = Look_ {}, rank: u8 = 5, tip: str = "", keys: str = "" }
+/// Their room is kept, so that nothing beside them moves. `whole`: it is never only its sign, such as a box to tick. `parts`: it begins a
+/// group, which has air before it. `behind`: it always stands behind the dots, for what one seldom needs there.
+struct Tool { key: str, label: str = "", widest: str = "", what: Option<Sign> = .None, whole: bool = false, parts: bool = false, behind: bool = false, msg: Msg = .Nothing, how: Look_ = Look_ {}, rank: u8 = 5, tip: str = "", keys: str = "" }
 /// The rank of what keeps its words as long as it can: what the page shows is chosen there.
 const CHOICE: u8 = 10
 /// How much of it is shown.
@@ -44,11 +45,20 @@ fn draw_tools(mut v: ui.View<Msg>, look: Signs, s: State, x: f32, y: f32, w: f32
     // Words begin where the name of a tab and of a file do. A button has that air in itself.
     let bare = !left.is_empty() && !left[0].acts()
     // Between the two sides there is always some air.
-    let how = that_fits(sizes, w - s.z(EDGE) * 2.0 - s.z(if bare { 20.0 } else { 12.0 }), apart, box_)
+    // A narrow bar has no room for that.
+    let lead = if w < s.z(600.0) { 0.0 } else { s.z(12.0) }
+    let front = [k for k in 0..all.len() if !all[k].behind]
+    let fits = that_fits([(sizes[k].0, sizes[k].1 + (if all[k].parts { lead } else { 0.0 }), if sizes[k].2 > 0.0 && all[k].parts { sizes[k].2 + lead } else { sizes[k].2 }) for k in front], w - s.z(EDGE) * 2.0 - s.z(if bare { 20.0 } else { 12.0 }) - (if front.len() < all.len() { box_ + apart } else { 0.0 }), apart, if front.len() < all.len() { -apart } else { box_ })
+    let how: Vec<Shown> = [.Gone for _ in all]
+    for n in 0..front.len() { how[front[n]] = fits[n] }
+    // The ways up and down go together.
+    for k in 1..all.len() { if all[k].key == "down" && how[k - 1] is .Gone { how[k] = .Gone } }
     v.row("bar", ui.Box { h: px(s.bar_h()), gap: apart, align: .Center, pad: insets(s.z(EDGE)), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         if bare { v.spacer("lead", px(0.0), px(1.0)) }
         for k in 0..all.len() {
             if k == left.len() { v.space() }
+            // The bar has its air on both sides of this too.
+            if lead > 0.0 && all[k].parts && !(how[k] is .Gone) { v.spacer("lead$k", px(lead - apart), px(1.0)) }
             draw_one(mut v, look, s, all[k], how[k])
         }
         if left.len() == all.len() { v.space() }

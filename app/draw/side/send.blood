@@ -84,11 +84,36 @@ fn draw_work(mut v: ui.View<Msg>, look: Signs, s: State) {
     }
 }
 /// What can be done with a file that isn't committed: take its changes back, and stage it or not.
-fn draw_turns(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns) {
+fn draw_turns(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns) { draw_turns_as(mut v, look, s, path, t, (if t.loose { .Plus } else { .Minus }, DIM)) }
+/// The same where the files of the next commit are chosen: a box that is ticked once all of the file goes with it, and half full when a part does.
+fn draw_ticks(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns) { draw_turns_as(mut v, look, s, path, t, ticked(t)) }
+priv fn ticked(t: Turns) -> (Sign, codeblood.look.Hue) { if t.staged && t.loose { (.Half, ACCENT) } else if t.staged { (.Boxed, ACCENT) } else { (.Box, DIM) } }
+priv fn staging_told(path: str, t: Turns) -> str { if t.clash { "Mark $path as solved" } else if t.loose { "Stage $path" } else { "Unstage $path" } }
+/// Only what takes its changes back.
+fn draw_undo(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns) {
+    if t.undoes() { icon(mut v, look, s, "undo", if t.new { .Bin } else { .Undo }, if t.new { "Move $path to the Trash. Git doesn't have it" } else if s.half_shown(path) { "Undo all changes in $path, also those you have read" } else { "Undo the changes in $path" }, .Undo(path.clone()), 13.0, 22.0) }
+}
+priv fn draw_turns_as(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns, how: (Sign, codeblood.look.Hue)) {
     if !t.any() { return }
     v.row("turns", ui.Box { w: .Hug, h: px(s.z(22.0)) }) { v =>
-        if t.undoes() { icon(mut v, look, s, "undo", if t.new { .Bin } else { .Undo }, if t.new { "Move $path to the Trash. Git doesn't have it" } else if s.half_shown(path) { "Undo all changes in $path, also those you have read" } else { "Undo the changes in $path" }, .Undo(path.clone()), 13.0, 22.0) }
-        icon(mut v, look, s, "turn", if t.loose { .Plus } else { .Minus }, if t.clash { "Mark $path as solved" } else if t.loose { "Stage $path" } else { "Unstage $path" }, .Stage { path: path.clone(), on: t.loose }, 12.0, 22.0)
+        draw_undo(mut v, look, s, path, t)
+        icon(mut v, look, s, "turn", how.0, staging_told(path, t), .Stage { path: path.clone(), on: t.loose }, if how.0 is .Plus | .Minus { 12.0 } else { 13.0 }, 22.0, "", how.1)
+    }
+}
+
+/// The same over the code of the file, where there is room to say what the box is for.
+fn draw_staging(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns) {
+    if !t.any() { return }
+    v.row("turns", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center }) { v =>
+        draw_undo(mut v, look, s, path, t)
+        let (what, rgb) = ticked(t)
+        v.row("turn", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(5.0), align: .Center, pad: insets(s.z(7.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), bg: .Some(clear()), hover_bg: .Some(s.veil(0.3)) })) }) { v =>
+            v.on_click(.Stage { path: path.clone(), on: t.loose })
+            sign(mut v, look, s, "c", what, 14.0, 13.0, rgb)
+            word(mut v, "t", if t.clash { "Solved" } else if t.loose { "Stage" } else { "Staged" }, type_of(s, 12.0, MEDIUM, if t.loose { DIM } else { FAINT }))
+        }
+        v.describe_label(staging_told(path, t))
+        hinted(mut v, s, staging_told(path, t))
     }
 }
 
@@ -101,7 +126,7 @@ fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u
         .Pile { staged, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ui.Insets { top: s.z(HEAD_H) - s.side_row(), ..ends(s) } }) { v =>
             word(mut v, "t", if staged { "Staged" } else { "Not staged" }, type_of(s, 12.0, MEDIUM, DIM))
             line(mut v, "n", "$n", .Fill, type_of(s, 12.0, REGULAR, FAINT))
-            icon(mut v, look, s, "all", if staged { .Minus } else { .Plus }, if staged { "Unstage all" } else { "Stage all" }, .Stage { path: "", on: !staged }, 12.0, 22.0)
+            icon(mut v, look, s, "all", if staged { .Boxed } else { .Box }, if staged { "Unstage all" } else { "Stage all" }, .Stage { path: "", on: !staged }, 13.0, 22.0, "", if staged { ACCENT } else { DIM })
         }
         .Pending { staged, at } => {
             let all = if staged { now.staged } else { now.loose }
@@ -119,7 +144,7 @@ fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u
                 line(mut v, "n", shown, px(wide(mut v, shown, st.font)), st)
                 line(mut v, "d", codeblood.patch.dir_of(f.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
                 if f.sign == "U" { word(mut v, "s", "conflict", type_of(s, 12.0, REGULAR, AMBER)) }
-                draw_turns(mut v, look, s, f.path, s.turns_in(f.path, staged))
+                draw_ticks(mut v, look, s, f.path, s.turns_in(f.path, staged))
             }
             let about = "${f.path}, ${if f.sign == "U" { "conflict" } else if staged { "staged" } else { "not staged" }}"
             v.describe_label(about)

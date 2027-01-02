@@ -397,7 +397,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 let turns = if s.works_here() { s.turns_of(f.path) } else { Turns {} }
                 // The numbers stand under each other at the edge, and so do the buttons before them. A file without buttons has their place for its folder.
                 let end = if turns.any() { tally } else { tally_of(mut v, s, i, f) }
-                let most = s.side_w() - s.z(EDGE * 2.0 + 8.0 + 40.0 + 6.0) - deep(s, depth).left - end - s.z(6.0 + (if turns.undoes() { 50.0 } else if turns.any() { 28.0 } else { 0.0 }) + (if turns.staged { 20.0 } else { 0.0 }) + (if wrong || careful { 20.0 } else { 0.0 }) + (if reading is .ChangedSince { 16.0 } else { 0.0 }))
+                let most = s.side_w() - s.z(EDGE * 2.0 + 8.0 + 40.0 + 6.0) - deep(s, depth).left - end - s.z(6.0 + (if turns.undoes() { 50.0 } else if turns.any() { 28.0 } else { 0.0 }) + (if wrong || careful { 20.0 } else { 0.0 }) + (if reading is .ChangedSince { 16.0 } else { 0.0 }))
                 // And more than the sign of its kind, which its end tells as well.
                 if wide(mut v, name, st.font) > most {
                     let (what, rgb, _) = status_sign(f)
@@ -410,9 +410,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 line(mut v, "d", dir_in(mut v, s, dir, far.font, most - wide(mut v, shown, st.font)), .Fill, far)
                 if wrong || careful { sign(mut v, look, s, "bad", if wrong { .Alert } else { .Warning }, 14.0, 12.0, if read { FAINT } else if wrong { GONE } else { AMBER }) }
                 if reading is .ChangedSince { sign(mut v, look, s, "r", .Dot, 10.0, 9.0, ACCENT) }
-                // Beside the button that takes it back.
-                if turns.staged { sign(mut v, look, s, "staged", if turns.loose { .Half } else { .Full }, 14.0, 12.0, ACCENT) }
-                draw_turns(mut v, look, s, f.path, turns)
+                draw_ticks(mut v, look, s, f.path, turns)
                 if end > 0.0 { v.row("tally", ui.Box { w: px(end), h: px(row), gap: gap_, align: .Center, justify: .End }) { v => if read { sign(mut v, look, s, "r", .Check, 14.0, 12.0, ADDED) } else if !s.is_slim() { counts(mut v, s, f.added, f.gone) } } }
             }
             let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }

@@ -75,6 +75,30 @@ test "files are staged and committed in the side bar, and what isn't staged stay
     }
 }
 
+test "the box over the code stages a file and takes it out again" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "echo more >> README.md")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Changes))
+        r.tell(.Visit { goal: Goal { root: r.s.root(), base: .Uncommitted }, keep: false })
+        r.settle()
+        r.show()
+        let f = r.names().find_index({ x => x == "README.md" }) ?? 99
+        let turns = ui.key("window").child("stage").index(r.front().id).child("code").child("head").index(f).child("in").child("turns of").child("turns")
+        for on in [true, false] {
+            r.press(r.w.rect_of(turns.child("turn")) ?? ui.Rect.zero())
+            r.settle()
+            r.show()
+            assert r.s.parts_of("README.md") == (on, !on)
+        }
+        t.close()?
+    }
+}
+
 test "what Git or a hook said begins with what is wrong, and the rest can be had" {
     let why = codeblood.repo.plain("Author identity unknown\n\n*** Please tell me who you are.\n\nRun\n\n  git config --global user.email \"you@example.com\"\n  git config --global user.name \"Your Name\"\n\nto set your account's default identity.\nOmit --global to set the identity only in this repository.\n\nfatal: unable to auto-detect email address")
     let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Changes }

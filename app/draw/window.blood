@@ -299,7 +299,7 @@ priv fn draw_about(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
 /// Over a review: what it is compared with, how far one has come, and what can be done with it.
 priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     let x = s.views[i]
-    let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
+    let (left, right, files): (Vec<Tool>, Vec<Tool>, Vec<Tool>) = ([], [], [])
     let (done, all) = s.progress(x)
     match x.goal.base {
         .Branch | .Uncommitted | .Staged | .Unstaged => {
@@ -339,11 +339,11 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             } }
         }
         .Ref { .. } => {
-            if x.number() is .Some(n) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "id", label: "Branch on the server", what: .Some(.Cloud), rank: 7 }) }
+            if x.number() is .Some(n) { left = sides(s, n, x.goal, x.w + x.tree) } else { left.push(Tool { key: "id", label: "Branch on the server", what: .Some(.Cloud), rank: 7 }) }
             // While the panel lists them there is nothing to show.
             if x.has_tree() && !s.tree_in_side(x) {
                 let room = s.tree_fits(x.w + x.tree)
-                left.push(Tool { key: "tree", label: "Files", what: .Some(.Tree), msg: .ToggleTree, how: Look_ { on: x.tree > 0.0, quiet: true, off: !room }, rank: 5, tip: if !room { "The files need a wider pane" } else if x.tree > 0.0 { "Hide the files" } else { "Show the files beside the changes" } })
+                files.push(Tool { key: "tree", parts: true, label: "Files", what: .Some(.Tree), msg: .ToggleTree, how: Look_ { on: x.tree > 0.0, quiet: true, off: !room }, rank: 5, tip: if !room { "The files need a wider pane" } else if x.tree > 0.0 { "Hide the files" } else { "Show the files beside the changes" } })
             }
         }
     }
@@ -356,19 +356,20 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             let none = !x.since && !s.has_read(x)
             right.push(Tool { key: "since", label: "Only unread", what: .Some(.Sift), msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since, off: none }, rank: 1, tip: if none { "Nothing is marked as read" } else if x.since { "Show all of it" } else { "Hide what is marked as read" } })
         }
-        if !(x.goal.base is .Since { .. } | .Swap) { right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" }) }
-        right.push(Tool { key: "up", what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 4 })
-        right.push(Tool { key: "down", what: .Some(.Down), msg: .NextChange(true), tip: "Next change", keys: "J", rank: 4 })
+        right.push(Tool { key: "up", parts: true, what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 6 })
+        right.push(Tool { key: "down", what: .Some(.Down), msg: .NextChange(true), tip: "Next change", keys: "J", rank: 6 })
+        right.append_cloned(files)
         let fits = x.w > s.cell * SPLIT_COLS
-        right.push(Tool { key: "split", label: "Side by side", what: .Some(.Beside), msg: .ToggleSplit, how: Look_ { on: s.look.split && fits, quiet: true, off: !fits }, tip: if fits { "" } else { if x.tree > 0.0 { "Side by side needs a wider pane. Hide the files to make room" } else { "Side by side needs a wider pane" } }, keys: if fits { "S" } else { "" }, rank: 2 })
-    }
+        right.push(Tool { key: "split", parts: files.is_empty(), label: "Side by side", what: .Some(.Beside), msg: .ToggleSplit, how: Look_ { on: s.look.split && fits, quiet: true, off: !fits }, tip: if fits { "" } else { if x.tree > 0.0 { "Side by side needs a wider pane. Hide the files to make room" } else { "Side by side needs a wider pane" } }, keys: if fits { "S" } else { "" }, rank: 2 })
+        if !(x.goal.base is .Since { .. } | .Swap) { right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), behind: x.pull.is_some(), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" }) }
+    } else { right.append_cloned(files) }
     if s.number_of(x) is .Some(n) { right.append_cloned(talk_tools(s, n, x.number().is_none())) }
-    if x.goal.base is .Ref { .. } { if tree_tool(s, x.pull) is .Some(y) { right.push(y) } }
+    if x.goal.base is .Ref { .. } { if tree_tool(s, x.pull) is .Some(y) { right.push(Tool { behind: true, ..y }) } }
     if x.goal.is_here() && !(x.goal.base is .Branch | .Swap) && !s.writes() && (all > 0 || x.goal.is_part() && s.has_turns()) { right.push(Tool { key: "send", label: "Commit", what: .Some(.Commits), msg: .Sending, how: Look_ { quiet: true }, rank: 6 }) }
     if s.theirs(x) { right.push(Tool { key: "ask", label: "Review with Claude", what: .Some(.Terminal), msg: .AskReview, how: Look_ { quiet: true }, rank: 3 }) }
     if x.pull.is_some() && (if x.review is .Some(r) { r.problem.is_empty() || !r.files.is_empty() } else { false }) {
         let own = if x.pull is .Some(p) { p.mine } else { false }
-        right.push(Tool { key: "end", label: if own { "Comment" } else if x.w < s.z(380.0) { "Review" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, whole: true, how: Look_ { main: true }, keys: key("Enter"), rank: CHOICE })
+        right.push(Tool { key: "end", label: if own { "Comment" } else if x.w < s.z(380.0) { "Review" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, whole: true, parts: true, how: Look_ { main: true }, keys: key("Enter"), rank: CHOICE })
     }
     draw_tools(mut v, look, s, x.x - x.tree, x.y - x.over, x.w + x.tree, left, right)
 }
