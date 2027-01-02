@@ -41,6 +41,8 @@ pub struct Look {
 /// What the app is called where a person reads it. The command is `codeblood`.
 pub const NAME: str = "Codeblood"
 pub const OWN: str = "Geist"
+/// The other one for code that comes with the program.
+pub const FIRA: str = "Fira Code"
 
 pub const SIDE: u64 = 304
 pub const SIDE_LEAST: u64 = 240
@@ -64,7 +66,7 @@ pub fn Look.scale(l: Look) -> f32 { l.app_size.to_f32() / 13.0 }
 /// How high a line of code is.
 pub fn Look.row(l: Look) -> f32 { std.f32.round(l.code_size.to_f32() * (match l.code_air { .Compact => 1.4, .Normal => 1.55, .Relaxed => 1.8 })) }
 
-/// Families that are often there. Which of them are is for the window to find out.
+/// Families that are often there, after the one that always is. Which of them are is for the window to find out.
 pub fn families(code: bool) -> Vec<str> {
-    if code { ["SF Mono", "Menlo", "Monaco", "JetBrains Mono", "Fira Code", "Cascadia Code", "Berkeley Mono", "MonoLisa", "Commit Mono", "IBM Plex Mono", "Source Code Pro", "Hack", "Iosevka", "Monaspace Neon", "Roboto Mono", "Ubuntu Mono", "DejaVu Sans Mono", "Liberation Mono", "Courier New"] } else { ["SF Pro Text", "Inter", "Helvetica Neue", "Avenir Next", "IBM Plex Sans", "Roboto", "Ubuntu", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Georgia", "Arial"] }
+    if code { [FIRA, "SF Mono", "Menlo", "Monaco", "JetBrains Mono", "Cascadia Code", "Berkeley Mono", "MonoLisa", "Commit Mono", "IBM Plex Mono", "Source Code Pro", "Hack", "Iosevka", "Monaspace Neon", "Roboto Mono", "Ubuntu Mono", "DejaVu Sans Mono", "Liberation Mono", "Courier New"] } else { ["SF Pro Text", "Inter", "Helvetica Neue", "Avenir Next", "IBM Plex Sans", "Roboto", "Ubuntu", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Georgia", "Arial"] }
 }

@@ -14,7 +14,7 @@ out=${1:?"Say which folder Codeblood.app is to be put in."}
 here=$(cd "$(dirname "$0")/.." && pwd -P)
 
 if [ "$out" = --parts ]; then
-    for x in tools/get.sh tools/clang.sh app/package.blood app/main.blood app/licenses app/assets/icon.iconset/icon_512x512@2x.png app/assets/fonts/{nerd-symbols,geist-regular,geist-mono-regular}.ttf; do
+    for x in tools/get.sh tools/clang.sh app/package.blood app/main.blood app/licenses app/assets/icon.iconset/icon_512x512@2x.png app/assets/fonts/{nerd-symbols,geist-regular,geist-mono-regular,fira-code-regular}.ttf; do
         [ -e "$here/$x" ] || stop "tools/bundle.sh takes $x, which isn't there."
     done
     exit

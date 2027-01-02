@@ -9,6 +9,12 @@ test "a look comes back as it was, and a strange one as the usual" {
     assert from_text(Look { code_size: 900 }.text()).code_size == SIZE_MOST
 }
 
+test "the font for code that comes with the program is offered once, before those of the computer" {
+    let all = families(true)
+    assert all[0] == FIRA
+    assert all.filter({ x => x == FIRA }).len() == 1
+}
+
 test "lines stand closer or further apart at every size" {
     assert Look {}.row() == 20.0
     for n in SIZE_LEAST..=SIZE_MOST {

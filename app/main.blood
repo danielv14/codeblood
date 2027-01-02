@@ -298,7 +298,7 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
                 let _ = w.font(APP_FACES, "$dir/geist-regular.ttf", 0) && w.font(CODE_FACES, "$dir/geist-mono-regular.ttf", 0)
                 // Each stays at a face of its own, for the settings to write its name with.
                 for x in codeblood.look.families(false) { if w.font(APP_FACES + 1 + app.len().to_u8(), x, 0) { app.push(x.clone()) } }
-                for x in codeblood.look.families(true) { if w.font(CODE_FACES + 1 + code.len().to_u8(), x, 0) { code.push(x.clone()) } }
+                for x in codeblood.look.families(true) { if w.font(CODE_FACES + 1 + code.len().to_u8(), family_at(dir, x), 0) { code.push(x.clone()) } }
             }
             tell(mut r, mut s, .Fonts { app, code })
         }

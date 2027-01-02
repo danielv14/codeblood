@@ -10,12 +10,14 @@ priv fn dress(mut w: ui.Window, l: codeblood.look.Look) needs { ui.WindowHost, s
     let dir = fonts_dir()
     if !w.font(ICONS, "$dir/nerd-symbols.ttf", 0) { std.sys.Stdio.eprintln("font not loaded: nerd-symbols") }
     for (face, weight, file) in [(REGULAR, 0u8, "geist-regular"), (MEDIUM, 1, "geist-medium"), (HALF, 2, "geist-half"), (MONO, 0, "geist-mono-regular"), (ITALIC, 0, "geist-italic"), (MEDIUM_ITALIC, 1, "geist-medium-italic")] {
-        if if face == MONO { own(mut w, face, l.code_font, weight) } else { face != ITALIC && face != MEDIUM_ITALIC && own(mut w, face, l.app_font, weight) } { continue }
+        if if face == MONO { own(mut w, face, dir, l.code_font, weight) } else { face != ITALIC && face != MEDIUM_ITALIC && own(mut w, face, dir, l.app_font, weight) } { continue }
         if !w.font(face, "$dir/$file.ttf", weight) { std.sys.Stdio.eprintln("font not loaded: $file") }
     }
 }
-/// Whether a font of this computer was wanted and found.
-priv fn own(mut w: ui.Window, face: u8, family: str, weight: u8) -> bool needs { ui.WindowHost } { family != codeblood.look.OWN && w.font(face, family, weight) }
+/// Whether another font than the usual one was wanted and found.
+priv fn own(mut w: ui.Window, face: u8, dir: str, family: str, weight: u8) -> bool needs { ui.WindowHost } { family != codeblood.look.OWN && w.font(face, family_at(dir, family), weight) }
+/// What the window finds a family by: its file when it comes with the program, and else its name.
+priv fn family_at(dir: str, family: str) -> str { if family == codeblood.look.FIRA { "$dir/fira-code-regular.ttf" } else { family.clone() } }
 /// Beside the program, in a Mac app among its resources, or for one that was built elsewhere in `app`, where it then has to be started.
 priv fn fonts_dir() -> str needs { std.sys.Fs, std.sys.Process } {
     let me = codeblood.patch.dir_of(std.sys.Process.self_path() ?? "")
