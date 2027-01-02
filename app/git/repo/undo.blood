@@ -134,7 +134,7 @@ priv fn after(root: str, x: Undone) -> Undone needs { std.sys.Fs } { Undone { no
 /// Has Git apply one change by itself. It is looked up anew: what is shown may be from before somebody wrote in the file.
 priv fn turn(root: str, base: Base, b: Block, how: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let name = codeblood.patch.name_of(b.path)
-    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", "--src-prefix=a/", "--dst-prefix=b/"]
+    let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--unified=0", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/"]
     if base is .Staged { args.push("--cached") }
     let from = left_of(root, base)
     if !from.is_empty() { args.push(from) }

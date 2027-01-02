@@ -63,7 +63,7 @@ test "one change of several is taken back or staged by itself" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
         let root = t.path().clone()
-        sh(root, "git init -q -b main && printf '1\\r\\n2\\r\\n3\\r\\n4\\r\\n5\\r\\n6' > 'a b.txt' && git add . && git commit -qm first && git switch -qc fix && printf '1\\r\\n2\\r\\n3\\r\\n4\\r\\n5\\r\\nsix' > 'a b.txt' && git commit -qam second")
+        sh(root, "git init -q -b main && git config diff.interHunkContext 5 && printf '1\\r\\n2\\r\\n3\\r\\n4\\r\\n5\\r\\n6' > 'a b.txt' && git add . && git commit -qm first && git switch -qc fix && printf '1\\r\\n2\\r\\n3\\r\\n4\\r\\n5\\r\\nsix' > 'a b.txt' && git commit -qam second")
         // A line that went, one that came and the last one, which has no end.
         sh(root, "printf '1\\r\\n3\\r\\nnew\\r\\n4\\r\\n5\\r\\nsix' > 'a b.txt'")
         let last = change(root, .Branch, "a b.txt", 2)
