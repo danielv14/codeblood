@@ -253,7 +253,7 @@ priv fn beside(s: State, room: f32) -> bool { room >= s.z(560.0) }
 /// The sample has room for two lines of the code, whatever their size. Both samples are equally high, so that the lists begin level.
 priv fn sample_h(s: State) -> f32 { std.f32.max(s.look.row() * 2.0, s.z(36.0)) + s.z(24.0) }
 priv fn app_h(s: State) -> f32 { s.z(28.0) + sample_h(s) + s.z(16.0) + (s.fonts_app.len() + 1).to_f32() * s.z(FONT_H) }
-priv fn code_h(s: State) -> f32 { s.z(28.0) * 2.0 + sample_h(s) + s.z(24.0) + (s.fonts_code.len() + 1).to_f32() * s.z(FONT_H) }
+priv fn code_h(s: State) -> f32 { s.z(28.0) * 3.0 + sample_h(s) + s.z(32.0) + (s.fonts_code.len() + 1).to_f32() * s.z(FONT_H) }
 
 priv fn draw_fonts(mut v: ui.View<Msg>, look: Signs, s: State, room: f32) {
     if beside(s, room) {
@@ -267,13 +267,17 @@ priv fn both(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool) {
     let l = s.look
     column(mut v, look, s, "app", "The app", l.app_font, l.app_size, s.fonts_app, APP_FACES, rolls, { font, size => .SetLook(codeblood.look.Look { app_font: font.clone(), app_size: size, ..l.clone() }) }) { _v => }
     column(mut v, look, s, "code", "The code", l.code_font, l.code_size, s.fonts_code, CODE_FACES, rolls, { font, size => .SetLook(codeblood.look.Look { code_font: font.clone(), code_size: size, ..l.clone() }) }) { v =>
-        v.row("air", ui.Box { h: px(s.z(28.0)), gap: s.z(2.0), align: .Center }) { v =>
-            line(mut v, "t", "Line height", .Fill, type_of(s, 13.0, REGULAR, DIM))
-            for (a, label) in [(codeblood.look.Air.Compact, "Compact"), (codeblood.look.Air.Normal, "Normal"), (codeblood.look.Air.Relaxed, "Relaxed")] {
-                let on = a == l.code_air
-                button(mut v, s, label, label, .SetLook(codeblood.look.Look { code_air: a, ..l.clone() }), Look_ { on, quiet: !on })
-                if on { v.describe(ui.SELECTED, "") }
-            }
+        one_of(mut v, s, "weight", "Weight", [(w.label(), w == l.code_weight, Msg.SetLook(codeblood.look.Look { code_weight: w, ..l.clone() })) for w in codeblood.look.WEIGHTS])
+        one_of(mut v, s, "air", "Line height", [(label.clone(), a == l.code_air, Msg.SetLook(codeblood.look.Look { code_air: a, ..l.clone() })) for (a, label) in [(codeblood.look.Air.Compact, "Compact"), (codeblood.look.Air.Normal, "Normal"), (codeblood.look.Air.Relaxed, "Relaxed")]])
+    }
+}
+/// A row with a name and a button for each that it can be: what it says, whether it is that now, and what it does.
+priv fn one_of(mut v: ui.View<Msg>, s: State, key: str, name: str, all: Vec<(str, bool, Msg)>) {
+    v.row(key, ui.Box { h: px(s.z(28.0)), gap: s.z(2.0), align: .Center }) { v =>
+        line(mut v, "t", name, .Fill, type_of(s, 13.0, REGULAR, DIM))
+        for (label, on, msg) in all {
+            button(mut v, s, label, label, msg.clone(), Look_ { on, quiet: !on })
+            if on { v.describe(ui.SELECTED, "") }
         }
     }
 }

@@ -10,7 +10,7 @@ fn State.open_settings(mut s: State, p: SettingsPage) {
 fn State.set_look(mut s: State, move l: codeblood.look.Look) {
     let old = s.look.clone()
     s.look = move l
-    s.dress = s.dress || old.app_font != s.look.app_font || old.code_font != s.look.code_font || old.code_size != s.look.code_size
+    s.dress = s.dress || old.app_font != s.look.app_font || old.code_font != s.look.code_font || old.code_size != s.look.code_size || old.code_weight != s.look.code_weight
     s.jobs.push(.SaveLook(s.look.text()))
     if old.row() != s.look.row() { s.stretch(s.look.row() / old.row()) }
     s.arrange()

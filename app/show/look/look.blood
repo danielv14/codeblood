@@ -5,6 +5,17 @@ namespace codeblood.look
 @derive(Copy, Eq, Show, std.Json)
 pub enum Air { Compact, Normal, Relaxed }
 
+/// How thick the letters of the code are. A family that has no such letters gives the nearest it has.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Weight { Regular, Medium, Half }
+pub const WEIGHTS: [Weight; 3] = [.Regular, .Medium, .Half]
+
+pub fn Weight.label(w: Weight) -> str { match w { .Regular => "Regular", .Medium => "Medium", .Half => "Semibold" } }
+/// What its files end with.
+pub fn Weight.file(w: Weight) -> str { match w { .Regular => "regular", .Medium => "medium", .Half => "half" } }
+/// What the window calls it, for a family of the computer.
+pub fn Weight.step(w: Weight) -> u8 { match w { .Regular => 0, .Medium => 1, .Half => 2 } }
+
 /// The layers of one folder of a project, from the first to the last, each with the paths of what is in it.
 @derive(Eq, Show, std.Json)
 pub struct Layers { pub root: str, pub at: str, pub rows: Vec<Vec<str>> }
@@ -17,6 +28,7 @@ pub struct Look {
     pub code_font: str = OWN
     pub code_size: u64 = 13
     pub code_air: Air = .Normal
+    pub code_weight: Weight = .Regular
     /// Old and new beside each other.
     pub split: bool = false
     /// Files in the order they are best read.
