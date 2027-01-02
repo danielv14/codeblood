@@ -98,12 +98,24 @@ fn draw_tip(mut v: ui.View<Msg>, look: Signs, s: State, t: Tip) {
     // The name that it is about.
     at_place(mut v, "tip-name", t.x, t.y, codeblood.patch.width(t.word.name).to_f32() * s.cell, s.row()) { v => box(mut v, -1.0, 1.0, codeblood.patch.width(t.word.name).to_f32() * s.cell + 2.0, s.row() - 2.0, s.veil(0.24), 3.0) }
     let w = std.f32.ceil(sheet.w) + side * 2.0
-    let all = std.f32.ceil(sheet.h) + rim * 2.0
     // Right at the line, so that the pointer meets nothing else on its way. Over it, or else where there is more room.
     // The tabs and the name of the file stay in sight.
     let top = if s.view_at(t.view) is .Some(i) { s.views[i].y + s.cover(s.views[i]) } else { 0.0 }
     let (above, below) = (t.y - top, s.h - t.y - s.row() - 8.0)
-    let h = std.f32.min(all, std.f32.min(s.z(TIP_H), std.f32.max(above, below)))
+    // It ends between two lines of the code, and cuts none, where there is room for that.
+    let (whole, room) = (std.f32.ceil(sheet.h) + rim * 2.0, std.f32.min(s.z(TIP_H), std.f32.max(above, below)))
+    let even = std.f32.ceil(whole / s.row()) * s.row()
+    let all = if even <= room { even } else { whole }
+    // What is added for that is shared by all that is told: over and under each part between the lines.
+    let more = (all - whole) / (2 * (1 + [1u64 for p in sheet.all if p.ink is .Rule].len())).to_f32()
+    rim += more
+    let down: f32 = 0.0
+    for p in mut sheet.all {
+        if p.ink is .Rule { down += more }
+        p.y += down
+        if p.ink is .Rule { down += more }
+    }
+    let h = std.f32.min(all, room)
     let most = all - h
     let y = if h <= above { t.y - h } else { t.y + s.row() }
     let x = std.f32.clamp(t.x - side, 8.0, std.f32.max(s.w - w - 8.0, 8.0))

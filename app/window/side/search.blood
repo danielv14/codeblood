@@ -516,7 +516,7 @@ pub fn State.search_fields(s: State) -> f32 {
     n.to_f32() * s.search_row() + s.z(4.0)
 }
 /// Whether all that can be turned on stands in one row.
-pub fn State.search_wide(s: State) -> bool { s.side_w() - s.z(EDGE * 2.0) >= s.pill_w("Aa") + s.pill_w("Word") + s.pill_w(".*") + s.pill_w("Replace") + s.pill_w("Folders") + s.z(56.0) }
+pub fn State.search_wide(s: State) -> bool { s.side_w() - s.z(EDGE * 2.0) >= s.pill_w("Aa") + s.pill_w("Word") + s.pill_w("Regex") + s.pill_w("Replace") + s.pill_w("Folders") + s.z(56.0) }
 pub fn State.search_fits(s: State) -> bool { s.h - s.top_h() - s.side_head_h() - s.search_fields() >= s.side_row() * 5.0 }
 
 fn State.search_nothing(s: State) -> Empty {

@@ -33,17 +33,20 @@ pub fn State.can_swap(s: State, v: View) -> bool { v.text.is_some() && v.goal.to
 
 /// How wide the search is.
 pub fn State.seek_w(s: State, w: f32) -> f32 { std.f32.min(s.z(610.0), w - s.z(16.0)) }
-/// How its parts stand where there is less room. `under`: what there is to choose has a row of its own, in two rows with `apart`. `low`: so has
+/// How its parts stand where there is less room. `brief`: what opens the other field has no words. `under`: what there is to choose has a row of its own, in two rows with `apart`. `low`: so has
 /// what puts the other words there. `few`: how many were found stands in that first row too.
 @derive(Copy)
-pub struct SeekLay { pub under: bool = false, pub few: bool = false, pub apart: bool = false, pub low: bool = false }
+pub struct SeekLay { pub brief: bool = false, pub under: bool = false, pub few: bool = false, pub apart: bool = false, pub low: bool = false }
 pub fn State.seek_lay(s: State, v: View, w: f32) -> SeekLay {
     let (swaps, room) = (s.can_swap(v), s.seek_w(w) - s.z(18.0))
-    let match_w = s.pill_w("Aa") + s.pill_w("Word") + s.pill_w(".*")
+    let match_w = s.pill_w("Aa") + s.pill_w("Word") + s.pill_w("Regex")
     let more = (if s.seek_lines(v) { s.pill_w("Chosen lines") } else { 0.0 }) + (if swaps { s.pill_w("Replace") + s.z(18.0) } else { 0.0 })
     let (found, field) = (s.long("999 of 999", 12.0) + s.z(8.0), s.z(226.0))
+    // Before anything gets a row of its own, what opens the other field is only a sign.
+    let brief = swaps && room < field + found + match_w + more && room >= field + found + match_w + more - s.pill_w("Replace") - s.z(18.0) + s.z(28.0)
+    if brief { more += s.z(28.0) - s.pill_w("Replace") - s.z(18.0) }
     let (under, few) = (room < field + found + match_w + more, room < field + found)
-    SeekLay { under, few, apart: under && more > 0.0 && room < match_w + more + (if few { found } else { 0.0 }), low: room < s.z(150.0) + s.pill_w("AB") + s.pill_w("Replace") + s.pill_w("Replace all") }
+    SeekLay { brief, under, few, apart: under && more > 0.0 && room < match_w + more + (if few { found } else { 0.0 }), low: room < s.z(150.0) + s.pill_w("Keep case") + s.pill_w("Replace one") + s.pill_w("Replace all") }
 }
 /// About how wide a button with these words is, with the air after it.
 pub fn State.pill_w(s: State, words: str) -> f32 { s.long(words, 12.0) + s.z(24.0) + 5.0 }

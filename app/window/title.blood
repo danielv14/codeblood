@@ -52,7 +52,7 @@ priv fn State.title_now(s: State, v: View) -> str {
         .Chart => return "Graph: ${s.base_title(v.goal)}"
         .Topic(n) => return s.topic_title(n)
         .Run(id) => return s.run_title(id)
-        .File | .Paper | .Picture => return "${codeblood.patch.name_of(v.goal.path)}${if v.goal.shown { " (preview)" } else { "" }}"
+        .File | .Paper | .Picture => return codeblood.patch.name_of(v.goal.path)
         .Review => {}
     }
     if v.pull is .Some(p) { return "#${p.number} ${p.title}" }

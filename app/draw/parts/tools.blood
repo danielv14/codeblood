@@ -13,7 +13,7 @@ const CHOICE: u8 = 10
 enum Shown { All, Sign, Gone }
 
 fn Tool.name(t: Tool) -> str { if t.tip.is_empty() { t.label.clone() } else { t.tip.clone() } }
-priv fn Tool.acts(t: Tool) -> bool { !(t.msg is .Nothing) }
+fn Tool.acts(t: Tool) -> bool { !(t.msg is .Nothing) }
 
 /// What to show of each so that it all fits in `room`. `all`: for each its rank, how wide it is, and how wide its sign is, or 0. First
 /// the words go, and only then whole buttons: behind the dots, which take `dots`. What is a `CHOICE` is left until nothing else is.

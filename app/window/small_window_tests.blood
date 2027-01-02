@@ -57,12 +57,13 @@ test "in a small window with large letters no button lies on another" {
         r.show()
         assert r.front().goal.path == "src/a.ts"
         let line_ = window.child("stage").index(r.front().id).child("name").child("in")
-        assert in_a_row(r, line_, ["d", "diff", "seek"])
+        // Where the file lies gives way to what can be done with it.
+        assert in_a_row(r, line_, ["diff", "seek"]) && r.w.rect_of(line_.child("d")).is_none()
         // What was written but not saved has its button there too.
         r.turn(.Focus { id: code_id(r.front().id) })
         r.type_("x")
         r.show()
-        assert r.front().is_dirty() && in_a_row(r, line_, ["d", "save"])
+        assert r.front().is_dirty() && in_a_row(r, line_, ["save", "seek"])
         r.tell(.Finder(.Project))
         r.settle()
         r.show()

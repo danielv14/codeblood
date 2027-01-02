@@ -196,7 +196,8 @@ priv fn draw_tab(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, k: u64, w:
     let title = s.tab_title(id)
     let (stays, dirty, wrong) = if s.view_at(id) is .Some(i) { (s.stays(s.views[i]), s.views[i].is_dirty(), !s.views[i].goal.path.is_empty() && s.problems(s.views[i].goal, s.views[i].goal.path).any({ p => p.grave is .Wrong })) } else { (true, false, false) }
     let (wide_, h) = (w - s.z(TAB_GAP), s.z(28.0))
-    v.stack_ix(k, ui.Box { w: px(wide_), h: px(h), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if !on && v.hover_within(v.scope_id().index(k)) { s.veil(ROW_OVER) } else { clear() }) }) }) { v =>
+    let over = v.hover_within(v.scope_id().index(k))
+    v.stack_ix(k, ui.Box { w: px(wide_), h: px(h), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if !on && over { s.veil(ROW_OVER) } else { clear() }) }) }) { v =>
         // Of the tabs that are shown the one with the keyboard has the colour.
         if on { box(mut v, s.z(INSET), h - 2.0, wide_ - s.z(INSET) * 2.0, 2.0, if front { s.ink(ACCENT) } else { s.veil(0.4) }, 1.0) }
         let held = s.hold.is_some()
@@ -215,15 +216,15 @@ priv fn draw_tab(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, k: u64, w:
         }
         if held { v.cursor(.Pointer) }
         v.describe_label(title)
-        if !held { hinted(mut v, s, title) }
+        if !held { hinted(mut v, s, if s.view_at(id) is .Some(i) { match s.views[i].goal.what() { .File | .Paper | .Picture => s.views[i].goal.path.clone(), _ => title } } else { title }) }
         v.row("in", ui.Box { h: .Fill, gap: s.z(4.0), align: .Center, pad: ui.Insets { left: s.z(INSET - 2.0), top: 0.0, right: s.z(INSET - 4.0), bottom: 0.0 }, style: v.style(ui.Style { blocks_input: false }) }) { v =>
             // One that the next takes the place of is fainter and leans, until it is kept.
             let rgb: codeblood.look.Hue = if wrong { GONE } else if !on || !front { DIM } else if stays { TEXT } else { SOFT }
             let face = if on { MEDIUM } else { REGULAR }
             sign(mut v, look, s, "what", s.tab_sign(id), 16.0, 13.0, s.tint(s.tab_sign(id), if on { DIM } else { FAINT }))
             line(mut v, "t", title, .Fill, type_of(s, 13.0, if stays { face } else { leaning(face) }, rgb))
-            if dirty { sign(mut v, look, s, "d", .Dot, 12.0, 12.0, ACCENT) }
-            if on || w > s.z(80.0) { icon(mut v, look, s, "x", .Close, "Close $title", .CloseTab(id), 11.0, 20.0) }
+            // What isn't saved has a dot in the place of the cross, until the pointer is there. So the tab is as wide as before.
+            if dirty && !over { sign(mut v, look, s, "d", .Dot, 20.0, 12.0, ACCENT) } else if on || w > s.z(80.0) { icon(mut v, look, s, "x", .Close, "Close $title", .CloseTab(id), 11.0, 20.0) }
         }
     }
 }

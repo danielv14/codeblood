@@ -88,13 +88,14 @@ pub fn State.told_at(s: State, i: u64) -> Option<Behind> {
     let room = v.w - k.turns - RULER - 6.0 - x
     if words.is_empty() || x < k.code || room < s.z(TOLD_LEAST) {
         // To where the code ends, or a letter would stick out behind it.
-        let (w, from) = (s.z(24.0), k.code - LEAD)
+        let (least, from) = (s.z(20.0), k.code - LEAD)
+        let w = if room < s.z(TOLD_LEAST) { std.f32.ceil(least / s.cell) * s.cell } else { least }
         return .Some(Behind { line, row, x: from + s.whole_letters(v.w - k.turns - from, v) - w, w, words: "" })
     }
     .Some(Behind { line, row, x, w: std.f32.min(s.long(words, 12.0) + 4.0, room), words })
 }
 /// What is kept free for that sign at the end of a line that tells what is wrong in it.
-pub fn State.past_room(s: State, i: u64, line: u64) -> f32 { if s.past_line(s.views[i]) == line && s.told_at(i) is .Some(t) && t.words.is_empty() { t.w + 4.0 } else { 0.0 } }
+pub fn State.past_room(s: State, i: u64, line: u64) -> f32 { if s.past_line(s.views[i]) == line && s.told_at(i) is .Some(t) && t.words.is_empty() { t.w } else { 0.0 } }
 /// None where it tells what is wrong in the line.
 priv fn State.words_behind(s: State, v: View, line: u64) -> Option<str> {
     if s.look.inline && told_at(s.problems(v.goal, v.goal.path), line).is_some() { return .None }

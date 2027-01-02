@@ -41,7 +41,7 @@ fn draw_problems(mut v: ui.View<Msg>, s: State, x: View, ln: codeblood.patch.Lin
     let words = words_of(known[k])
     if x.text.is_none() && !codeblood.page.stand_behind(ln.cols, codeblood.patch.width(words), s.columns(x).cols) { return }
     let from = at + (cols_in(ln, a, z) + 3).to_f32() * s.cell
-    if edge - from > s.z(90.0) { paint(mut v, s, words, from, y, edge - from - 4.0, colour_of(known[k].grave), 12.0, s.look.inline_part) }
+    if edge - from > s.z(90.0) { paint(mut v, s, words, from, y, edge - from, colour_of(known[k].grave), 12.0, s.look.inline_part) }
 }
 /// Up and down in steps of a point, each step a little over the next so that no gap is seen.
 fn wave(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, fill: ui.Color) {

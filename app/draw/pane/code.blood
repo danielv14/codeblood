@@ -482,7 +482,6 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>, marks
         box(mut v, left, y, 3.0, std.f32.max(s.strip_y(x, m.to) - y, 3.0), s.part_ink(hue_of(x.changes[m.at].how), s.look.marks_part))
     } }
     let last: f32 = -9.0
-    mark_strip(mut v, s, x, left)
     let sought = s.seek_in_view(x).is_some()
     if !told { for p in same {
         let y = std.f32.floor(s.strip_y(x, p.row))
@@ -490,6 +489,8 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>, marks
         last = y
         if sought { box(mut v, left + 4.0, y, RULER - 4.0, 2.0, s.ink(ACCENT)) } else { box(mut v, left, y, RULER, 2.0, s.veil(0.6)) }
     } }
+    // What is wrong is over all the rest.
+    mark_strip(mut v, s, x, left)
     v.col("at", ui.Box { w: px(x.w), h: px(x.h), pad: corner(left, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("strip", ui.Box { w: px(RULER), h: px(x.h) }) { v => v.col("in", ui.Box { w: px(RULER), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(RULER - 4.0), h: px(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(s.veil(0.32)), hover_bg: .Some(s.veil(0.55)) }) }) } }
         v.on_input { move e => roll_input(e, id, left, .Strip, sweeps) }

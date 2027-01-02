@@ -104,8 +104,8 @@ fn draw_was(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
             v.stack("edge", ui.Box { w: px(w), h: px(head + body - up), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
                 v.decorative()
                 box(mut v, 0.0, 0.0, w, head - up, s.ink(RAISED))
-                box(mut v, 0.0, -up, w, 1.0, s.ink(rgb, 0.8))
-                box(mut v, 0.0, head - up + body - 1.0, w, 1.0, s.ink(rgb, 0.8))
+                box(mut v, 0.0, -up, w, 1.0, s.ink(rgb, 0.45))
+                box(mut v, 0.0, head - up + body - 1.0, w, 1.0, s.ink(rgb, 0.45))
                 if rolls {
                     let t = thumb_of(body, (p.was.len() - n).to_f32() * s.row(), p.top, 20.0)
                     box(mut v, w - 8.0, head - up + t.at, 5.0, t.long, s.veil(0.4), 2.5)
@@ -125,8 +125,7 @@ priv fn draw_was_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, p: Pe
         // In the least room it says it shorter, and the way on leads round to the one before as well.
         let least = w < s.z(240.0)
         word(mut v, "t", if least { told_of(p.mark).replace(" lines", "").replace(" line", "") } else { told_of(p.mark) }, type_of(s, 13.0, MEDIUM, TEXT))
-        v.spacer("g", px(s.z(4.0)), px(1.0))
-        if n > 1 && w > s.z(300.0) { word(mut v, "n", "·  $at of $n", type_of(s, 12.0, REGULAR, DIM)) }
+        if n > 1 && w > s.z(300.0) { word(mut v, "n", "· $at of $n", type_of(s, 12.0, REGULAR, DIM)) }
         v.space()
         if s.can_put_back(x, p.mark) {
             if wide { signed(mut v, look, s, "undo", .Undo, "Undo this change", .PeekUndo, Look_ { quiet: true, rgb: SOFT }) } else { icon(mut v, look, s, "undo", .Undo, "Undo this change", .PeekUndo) }

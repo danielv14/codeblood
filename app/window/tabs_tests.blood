@@ -216,3 +216,30 @@ test "tabs that don't fit are in a list, and the one in front is always seen" {
     }
     assert s.tabs_in(some_tabs(5, 4), 60.0).1.len() == 1
 }
+
+test "what isn't saved has a dot where the cross is, and the tab stays as wide" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.s.clock += 1
+        r.turn(.Move { x: 600.0, y: 600.0 })
+        let p = r.s.layout.focused()
+        let tab = ui.key("window").child("stage").child("tabs").index(p.id).child("tabs").index(p.at)
+        let dot = tab.child("in").child("d")
+        let cross = tab.child("in").child("x")
+        let before = r.w.rect_of(tab) ?? ui.Rect.zero()
+        assert before.w > 0.0 && r.w.rect_of(dot).is_none() && r.w.rect_of(cross).is_some()
+        r.type_("x")
+        assert r.front().is_dirty() && r.w.rect_of(dot).is_some() && r.w.rect_of(cross).is_none()
+        assert (r.w.rect_of(tab) ?? ui.Rect.zero()).w == before.w
+        // The pointer brings the cross back.
+        r.turn(.Move { x: before.x + 20.0, y: before.y + before.h * 0.5 })
+        assert r.w.rect_of(dot).is_none() && r.w.rect_of(cross).is_some()
+        r.press(r.w.rect_of(cross) ?? ui.Rect.zero())
+        assert r.s.ask is .Some(_)
+        t.close()?
+    }
+}
