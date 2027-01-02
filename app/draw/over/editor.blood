@@ -53,11 +53,11 @@ fn editor_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 {
     out + s.row() * 5.0 + s.z(SHOWN_H) * 8.0 + s.z(6.0)
 }
 /// A switch with its picture beside it, or under it.
-priv fn pictured_h(mut v: ui.View<Msg>, s: State, about: str, w: f32, under: bool) -> f32 {
+fn pictured_h(mut v: ui.View<Msg>, s: State, about: str, w: f32, under: bool) -> f32 {
     if under { s.z(SWITCH_H + PIC_H + 8.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { std.f32.max(s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(58.0 + PIC_W)), s.z(PIC_H + 10.0)) }
 }
 /// Whether there is too little room for what one pulls, or for a picture, beside its words.
-priv fn slides_under(s: State, w: f32) -> bool { w < s.z(440.0) }
+fn slides_under(s: State, w: f32) -> bool { w < s.z(440.0) }
 fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f32) {
     let l = s.look
     let under = slides_under(s, room)

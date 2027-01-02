@@ -24,7 +24,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
         .Bar => rail_page_h(mut v, s, room)
         .Editor => editor_h(mut v, s, room)
         .Theme => themes_h(mut v, s, room)
-        .Fonts => if beside(s, room) { std.f32.max(app_h(s), code_h(s)) } else { app_h(s) + s.z(GROUP_GAP) + code_h(s) }
+        .Fonts => if beside(s, room) { smooth_h(mut v, s, room) + s.z(14.0) + std.f32.max(app_h(s), code_h(s)) } else { smooth_h(mut v, s, room) + app_h(s) + s.z(GROUP_GAP) * 2.0 + code_h(s) }
         .Updates => updates_h(mut v, s, room)
     }
     let top = std.f32.clamp(s.h * 0.12, 16.0, s.z(110.0))
@@ -61,7 +61,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
                     .Bar => draw_rail_page(mut v, look, s, rolls, room)
                     .Editor => draw_editor(mut v, look, s, rolls, room)
                     .Theme => draw_themes(mut v, look, s, rolls)
-                    .Fonts => draw_fonts(mut v, look, s, room, if need > h { .Fill } else { px(inner) })
+                    .Fonts => draw_fonts(mut v, look, s, room, if need > h { .Fill } else { px(std.f32.max(app_h(s), code_h(s))) })
                     .Updates => draw_updates(mut v, look, s, room, need > h)
                 }
             }
@@ -273,11 +273,22 @@ priv fn sample_h(s: State) -> f32 { std.f32.max(s.look.row() * 2.0, s.z(36.0)) +
 priv fn app_h(s: State) -> f32 { s.z(FONT_PAD) * 2.0 + s.z(28.0) + sample_h(s) + s.z(16.0 + FONT_NAME_H + 8.0) + (s.fonts_app.len() + 1).to_f32() * s.z(FONT_H) }
 priv fn code_h(s: State) -> f32 { s.z(FONT_PAD) * 2.0 + s.z(28.0) * 3.0 + sample_h(s) + s.z(32.0 + FONT_NAME_H + 8.0) + (s.fonts_code.len() + 1).to_f32() * s.z(FONT_H) }
 
+priv fn smooth_switch(s: State) -> (str, str, bool, Msg) {
+    let l = s.look
+    ("Font smoothing", "Draws letters a little thicker and softer, as VS Code does", l.smooth, .SetLook(codeblood.look.Look { smooth: !l.smooth, ..l.clone() }))
+}
+priv fn smooth_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 { room - in_group(s, room) + pictured_h(mut v, s, smooth_switch(s).1, in_group(s, room), slides_under(s, room)) }
+/// It is for both, so it stands over them.
+priv fn draw_smooth(mut v: ui.View<Msg>, look: Signs, s: State, room: f32) {
+    v.col("smooth", ui.Box { h: px(smooth_h(mut v, s, room)), justify: .Center, pad: insets(s.z(4.0), s.z(4.0)), style: group_style(mut v, s) }) { v => draw_switch(mut v, look, s, smooth_switch(s), .Some(.Smooth), slides_under(s, room)) }
+}
 /// `high`: as high as the longer of the two lists, or as there is room for.
 priv fn draw_fonts(mut v: ui.View<Msg>, look: Signs, s: State, room: f32, high: ui.Sizing) {
     if beside(s, room) {
+        draw_smooth(mut v, look, s, room)
         v.row("two", ui.Box { h: high, gap: s.z(12.0) }) { v => both(mut v, look, s, true) }
     } else { v.scroll("two", ui.Box { h: .Fill, gap: s.z(GROUP_GAP) }) { v =>
+        draw_smooth(mut v, look, s, room)
         both(mut v, look, s, false)
         gap(mut v, "end", s.z(20.0))
     } }

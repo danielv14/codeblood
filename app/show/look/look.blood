@@ -37,6 +37,8 @@ pub struct Look {
     pub code_size: u64 = 13
     pub code_air: Air = .Normal
     pub code_weight: Weight = .Regular
+    /// All letters are drawn a little thicker and softer, as most programs on a Mac have them.
+    pub smooth: bool = true
     /// Old and new beside each other.
     pub split: bool = false
     /// Files in the order they are best read.

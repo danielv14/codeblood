@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #ifdef __APPLE__
+#include <stdbool.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 
@@ -89,7 +90,19 @@ uint64_t codeblood_seen(void) {
     }
     return 0;
 }
+// The toolkit forbids font smoothing just before it draws a letter for its store, and has no setting for it. This is found before the
+// call of the same name in CoreGraphics, which only the toolkit's own code calls by it, and asks for it instead. A letter that is in
+// the store stays as it is until its font is loaded again.
+extern void CGContextSetShouldSmoothFonts(void *context, bool on);
+static bool smooth = true;
+void CGContextSetAllowsFontSmoothing(void *context, bool on);
+void CGContextSetAllowsFontSmoothing(void *context, bool on) {
+    (void)on;
+    CGContextSetShouldSmoothFonts(context, smooth);
+}
+uint64_t codeblood_smooth(uint64_t on) { smooth = on != 0; return 1; }
 #else
+uint64_t codeblood_smooth(uint64_t on) { return on; }
 uint64_t codeblood_seen(void) { return 1; }
 uint64_t codeblood_dark(void) { return 1; }
 uint64_t codeblood_wear(uint64_t dark) { return dark & 0; }

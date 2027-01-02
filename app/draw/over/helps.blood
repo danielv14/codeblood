@@ -2,15 +2,19 @@
 namespace codeblood
 
 @derive(Copy)
-enum Help { Author, Names, Params, Guides, Map, Form, Leave }
+enum Help { Author, Names, Params, Guides, Map, Form, Leave, Smooth }
 const PIC_W: f32 = 196.0
 const PIC_H: f32 = 64.0
 /// How large the letters in them are.
 priv const PIC_LETTER: f32 = 11.0
 
-/// One that is turned off is pale, and still says what it would be.
+/// The points of an `a` on a screen, of nine parts each: as the font has it, and with font smoothing.
+priv const HARD_A: [str; 16] = ["00000000000000", "00026777410000", "00599999981000", "04996324897000", "19950000199200", "15610000079400", "00000000169500", "00003468999500", "01699999789500", "08985320059500", "49810000069500", "59600000089500", "59800000699500", "29974347979962", "03999999418993", "00135531000231"]
+priv const SOFT_A: [str; 16] = ["00000010000000", "00058999720000", "01899999993000", "07998556999100", "39970000499500", "48830000099700", "00000001389700", "00025789999800", "03899999999800", "29998642089800", "69940000089800", "79900000299800", "79920001899800", "49996679999984", "06999999739995", "00367763002452"]
+
+/// One that is turned off is pale, and still says what it would be. The letters are as they would be drawn.
 fn draw_help(mut v: ui.View<Msg>, s: State, what: Help, on: bool) {
-    v.stack("picture", ui.Box { w: px(s.z(PIC_W)), h: px(s.z(PIC_H)), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), border_w: 1.0, border: .Some(s.veil(0.3)), radius: s.z(6.0), clip_children: true, opacity: if on { 1.0 } else { 0.45 } }) }) { v =>
+    v.stack("picture", ui.Box { w: px(s.z(PIC_W)), h: px(s.z(PIC_H)), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), border_w: 1.0, border: .Some(s.veil(0.3)), radius: s.z(6.0), clip_children: true, opacity: if on || what is .Smooth { 1.0 } else { 0.45 } }) }) { v =>
         v.decorative()
         match what {
             .Author => {
@@ -61,6 +65,18 @@ fn draw_help(mut v: ui.View<Msg>, s: State, what: Help, on: bool) {
                 paint_small(mut v, s, x + s.z(8.0), 0.9, "before", s.ink(FAINT))
                 let y = tiny(mut v, s, 1, 2.7, "x = { a: 1, b: 2 }", TEXT)
                 paint_small(mut v, s, y + s.z(8.0), 2.7, "after", s.ink(ADDED))
+            }
+            .Smooth => {
+                // One letter, so large that its points are seen, and some code as it is now.
+                let (rows, size) = (if on { SOFT_A } else { HARD_A }, s.z(3.0))
+                let top = (s.z(PIC_H) - rows.len().to_f32() * size) * 0.5
+                // The bytes of the digits begin at 48.
+                for y in 0..rows.len() { for x in 0..rows[y].len() {
+                    let part = (rows[y].byte(x) - 48).to_f32() / 9.0
+                    if part > 0.0 { box(mut v, s.z(20.0) + x.to_f32() * size, top + y.to_f32() * size, size, size, s.ink(TEXT, part)) }
+                } }
+                let _ = tiny_at(mut v, s, s.z(84.0), 1.4, "let a = [", TEXT)
+                let _ = tiny_at(mut v, s, s.z(84.0), 2.7, "  ...all]", TEXT)
             }
             .Leave => {
                 // The tab that was left, and the one that is in front now.

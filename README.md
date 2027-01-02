@@ -99,7 +99,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⌃A`, `⌃E`, `⌃K`, `⌃J` and so on | What a Mac knows everywhere: the edges of the line, delete to its end, join with the next |
 | `⌘[` / `⌘]` | Back and forward, as the arrows at the top of the window and the buttons at the side of the mouse |
 | `⌘\` / `⇧⌘\` | Split right / down |
-| `⌘,` | Settings: what is shown, which tabs stay open, where the icons of the side bar stand, what helps in the editor, the theme, fonts, sizes, weight and line height, and updates of the app |
+| `⌘,` | Settings: what is shown, which tabs stay open, where the icons of the side bar stand, what helps in the editor, the theme, fonts, sizes, weight, line height and font smoothing, and updates of the app |
 
 </details>
 

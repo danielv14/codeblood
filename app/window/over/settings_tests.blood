@@ -152,6 +152,28 @@ test "the letters of the code get thicker with a press in the settings" {
     }
 }
 
+test "font smoothing is turned off and on with a press in the settings, in a small window too" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        for (w, h) in [(1280.0f32, 800.0f32), (codeblood.own.LEAST.w, codeblood.own.LEAST.h)] {
+            let r = rig("${t.path()}/own")
+            r.tell(.Resized { w, h, focused: true })
+            r.tell(.SettingsPage(.Fonts))
+            r.show()
+            let page = ui.key("window").child("settings").child("panel").child("in").child("page")
+            let at = if r.w.rect_of(page.child("smooth")).is_some() { page } else { page.child("two") }
+            r.s.dress = false
+            for want in [false, true] {
+                r.press(r.w.rect_of(at.child("smooth").child("Font smoothing")) ?? ui.Rect.zero())
+                assert r.s.look.smooth == want && codeblood.look.from_text(r.s.look.text()).smooth == want
+                // The letters are drawn again only when the fonts are.
+                assert std.mem.replace(mut r.s.dress, false)
+            }
+        }
+        t.close()?
+    }
+}
+
 test "a press on nothing in the settings leaves them open, and one beside them closes them" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

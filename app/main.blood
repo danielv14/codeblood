@@ -9,6 +9,7 @@ shareable extern service Bell {
 /// `side`: the next press on a button at the side of the mouse, as `State.side_button` takes it, or 0.
 /// `dark`: whether the Mac itself is dark. `wear`: makes all that the Mac draws for this program light or dark, whatever it is itself.
 /// `room`: how large a window can be on the main screen, the width above the lower 32 bits, or 0 when that isn't known.
+/// `smooth`: whether letters that are drawn from now on are smoothed as the Mac does it.
 /// `seen`: whether any of a window is in sight, and not only behind others, in the Dock or on another desktop.
 extern service Top {
     fn movable(on: u64) -> u64 = "codeblood_movable"
@@ -18,6 +19,7 @@ extern service Top {
     fn wear(dark: u64) -> u64 = "codeblood_wear"
     fn room() -> u64 = "codeblood_room"
     fn seen() -> u64 = "codeblood_seen"
+    fn smooth(on: u64) -> u64 = "codeblood_smooth"
 }
 
 /// How it is started. `codeblood [PATH[:LINE] | WORKTREE | pr NUMBER]` opens that, in the window that is there already if there is one.
@@ -239,6 +241,8 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
         if s.dress {
             s.dress = false
             let l = s.look.clone()
+            // The fonts are loaded anew after it, and with them every letter is drawn again.
+            let _ = Top.smooth(if l.smooth { 1 } else { 0 })
             let _ = r.with_window(ui.app.MAIN) { mut w => dress(mut w, l) }
             dressed = true
             turns = std.num.min(turns, WARM - 4)
