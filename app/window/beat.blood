@@ -18,6 +18,9 @@ fn State.look_around(mut s: State) {
 }
 /// So many beats after it was asked last Git is asked again, whatever happened.
 const ASK_BEATS: u64 = 10
+/// Somebody who looks at it sees at once what may have been missed. Until then it may take a minute: in a large repository asking
+/// costs more than all the rest that is done at rest.
+priv fn State.ask_beats(s: State) -> u64 { if s.focused { ASK_BEATS } else { MINUTE } }
 fn State.beat(mut s: State) {
     s.beats += 1
     s.tell_saving()
@@ -34,7 +37,7 @@ fn State.beat(mut s: State) {
     let shown = [p.shown() ?? 0 for (p, _) in s.layout.areas(s.stage())]
     if s.lists_changes() { if s.review_here() is .Some(i) { if !shown.contains(s.views[i].id) { shown.push(s.views[i].id) } } }
     // As long as nothing changes Git has nothing new to say. It is asked now and then even so: a change can be missed.
-    let still = s.watched == s.project && !s.stirred && s.asked_for == shown && s.beats < s.asked_at + ASK_BEATS
+    let still = s.watched == s.project && !s.stirred && s.asked_for == shown && s.beats < s.asked_at + s.ask_beats()
     let busy = false
     let asked: Vec<Goal> = []
     for id in shown {
@@ -74,7 +77,8 @@ fn State.beat(mut s: State) {
     if s.bulb_due.is_none() { s.seek_bulb() }
     // Some shells don't tell when they are ready.
     s.write_command(s.beats > s.writes_at + 3)
-    if s.beats % 10 == 0 { s.look_around() }
+    // Of the other worktrees nobody tells. Where they are listed their numbers still follow.
+    if s.beats % (if s.shows_trees() { ASK_BEATS } else { s.ask_beats() }) == 0 { s.look_around() }
     s.listen()
     s.look_for_update()
     s.label_tabs()

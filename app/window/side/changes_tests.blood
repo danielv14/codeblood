@@ -121,6 +121,36 @@ test "git is asked again when something changed, when another view comes in sigh
         t.close()?
     }
 }
+/// At how many of the next beats the changes are read, and the other worktrees looked for.
+priv fn asked_in(mut s: State, beats: u64) -> (u64, u64) {
+    let (reads, looks) = (0u64, 0u64)
+    for _ in 0..beats {
+        s.jobs = []
+        hear(mut s, .Beat)
+        for i in 0..s.views.len() { s.views[i].loading = false }
+        if s.jobs.any({ j => j is .Read { .. } }) { reads += 1 }
+        if s.jobs.any({ j => j is .Trees { .. } }) { looks += 1 }
+    }
+    (reads, looks)
+}
+test "git is asked less often when nobody looks and nothing was told" {
+    let s = two_tabs()
+    hear(mut s, .Stir(.Watched("/r")))
+    let _ = asked_in(mut s, MINUTE)
+    assert asked_in(mut s, 2 * MINUTE) == (12, 12)
+    hear(mut s, .Resized { w: s.w, h: s.h, focused: false })
+    let _ = asked_in(mut s, MINUTE)
+    assert asked_in(mut s, 2 * MINUTE) == (2, 2)
+    // What is told is still asked for at the next beat that counts.
+    hear(mut s, .Stir(.Moved("/r")))
+    assert asked_in(mut s, 3).0 == 1
+    // The numbers of the other worktrees are in sight.
+    s.side_shown = true
+    s.side = .Branches
+    assert asked_in(mut s, 2 * MINUTE) == (2, 4)
+    hear(mut s, .Resized { w: s.w, h: s.h, focused: true })
+    assert asked_in(mut s, 1).0 == 1
+}
 test "the number at the left follows the disk while only what isn't committed is shown" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
