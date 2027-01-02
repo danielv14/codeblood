@@ -134,6 +134,12 @@ test "the hub shows those that are open or those that are closed" {
     assert numbers(s) == [5] && s.hub_count(.Pulls) == "1"
 }
 
+test "a pull request has the colour that it has on GitHub" {
+    assert stands_as(listed(4, false, true)) == (.Pull, .Added)
+    assert stands_as(codeblood.github.Pull { draft: true, ..listed(4, false, true) }) == (.Draft, .Faint)
+    assert stands_as(codeblood.github.Pull { stand: .Merged, ..listed(4, false, true) }) == (.Merged, .Shifted)
+    assert stands_as(codeblood.github.Pull { stand: .Closed, ..listed(4, false, true) }) == (.Shut, .Gone)
+}
 test "a search leads on to the closed ones that have the words" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r" }

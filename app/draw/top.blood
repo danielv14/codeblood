@@ -28,7 +28,8 @@ fn draw_top(mut v: ui.View<Msg>, look: Signs, s: State) {
                 let open = if s.finder is .Some(f) { f.kind is .Heads } else { false }
                 v.row("branch", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(4.0), align: .Center, pad: ui.Insets { left: s.z(5.0), top: 0.0, right: s.z(2.0), bottom: 0.0 }, style: v.style(ringed(s, ui.Style { radius: s.z(6.0), bg: .Some(if open { s.veil(0.24) } else { clear() }), hover_bg: .Some(s.veil(0.18)) })) }) { v =>
                     v.on_click(.Finder(.Heads))
-                    sign(mut v, look, s, "i", if pull.is_some() { .Pull } else { .Branch }, 14.0, 13.0, if pull.is_some() { ADDED } else { DIM })
+                    let (what, rgb): (Sign, codeblood.look.Hue) = if pull is .Some(p) { stands_as(p) } else { (.Branch, DIM) }
+                    sign(mut v, look, s, "i", what, 14.0, 13.0, rgb)
                     line(mut v, "t", tree, px(std.f32.min(tall, at.name - name_w)), type_of(s, 13.0, MEDIUM, DIM))
                     sign(mut v, look, s, "o", .Down, 16.0, 10.0, FAINT)
                 }

@@ -150,7 +150,7 @@ priv fn tags_of(t: codeblood.github.Topic) -> Vec<(codeblood.paper.Mark, str)> {
     let draft = if t.pull is .Some(p) { p.draft } else { false }
     let out: Vec<(codeblood.paper.Mark, str)> = [match t.stand {
         .Merged => (.Merged, "Merged")
-        .Closed => (if t.pull.is_some() { .Shut } else { .Solved }, "Closed")
+        .Closed => if t.pull.is_some() { (.Shut, "Closed") } else if t.dropped { (.Dropped, "Closed as not planned") } else { (.Solved, "Closed") }
         .Open => if t.pull.is_none() { (.Issue, "Open") } else if draft { (.Draft, "Draft") } else { (.Open, "Open") }
     }]
     if !t.decision.is_empty() { out.push((if t.decision == "Approved" { .Agrees } else { .Asks }, t.decision.clone())) }

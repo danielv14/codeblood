@@ -24,6 +24,22 @@ priv fn lifted(t: Theme, ground: u32, a: f32) -> u32 {
     out
 }
 
+/// Which way round the circle of colours it points, from 0 to 360.
+priv fn turn_of(rgb: u32) -> f32 {
+    let (r, g, b) = ((rgb >> 16 & 255).to_f32(), (rgb >> 8 & 255).to_f32(), (rgb & 255).to_f32())
+    let most = std.f32.max(r, std.f32.max(g, b))
+    let span = most - std.f32.min(r, std.f32.min(g, b))
+    if span == 0.0 { return 0.0 }
+    let at = if most == r { (g - b) / span } else if most == g { (b - r) / span + 2.0 } else { (r - g) / span + 4.0 }
+    if at < 0.0 { at * 60.0 + 360.0 } else { at * 60.0 }
+}
+test "what is merged is purple, and not the blue of what can be pressed" {
+    for t in THEMES {
+        assert turn_of(t.rgb(.Shifted)) >= 260.0 && turn_of(t.rgb(.Shifted)) <= 290.0
+        assert turn_of(t.rgb(.Shifted)) - turn_of(t.rgb(.Accent)) >= 30.0
+    }
+}
+
 test "words can be read in every theme" {
     for t in THEMES {
         for h in [Hue.Text, .Body, .Soft, .Dim, .Faint, .Accent, .Added, .Gone, .Amber, .Shifted, .Keyword, .Written, .Comment, .Constant, .Type, .Function, .Property, .Operator, .Punctuation] {

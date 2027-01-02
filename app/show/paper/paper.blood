@@ -29,7 +29,7 @@ pub enum Kind {
     Deeds { thread: str, done: bool, link: str }
 }
 @derive(Copy, Eq, Show)
-pub enum Mark { Good, Bad, Care, Runs, None, Open, Draft, Merged, Shut, Issue, Solved, Asks, Agrees }
+pub enum Mark { Good, Bad, Care, Runs, None, Open, Draft, Merged, Shut, Issue, Solved, Dropped, Asks, Agrees }
 /// `depth`: how many lists it is in. `quote`: how many quotes.
 @derive(Eq, Show)
 pub struct Part { pub kind: Kind, pub bits: Vec<Bit> = [], pub depth: u64 = 0, pub quote: u64 = 0 }

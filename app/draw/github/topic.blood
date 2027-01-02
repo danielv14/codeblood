@@ -7,7 +7,7 @@ fn draw_topic_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
     let x = s.views[i]
     let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
     if s.topic(n) is .Some(t) {
-        if !t.off.is_empty() { left.push(Tool { key: "n", label: "#$n", what: .Some(.Talk), rank: 9 }) } else if t.pull.is_some() { left = sides(s, n, x.goal, x.w) } else { left.push(Tool { key: "n", label: "Issue #$n", what: .Some(if t.stand is .Open { .Issue } else { .Check }), rank: 9 }) }
+        if !t.off.is_empty() { left.push(Tool { key: "n", label: "#$n", what: .Some(.Talk), rank: 9 }) } else if t.pull.is_some() { left = sides(s, n, x.goal, x.w) } else { left.push(Tool { key: "n", label: "Issue #$n", what: .Some(if t.stand is .Open { .Issue } else if t.dropped { .Shut } else { .Check }), rank: 9 }) }
         if t.off.is_empty() {
             right.push(Tool { key: "web", label: "Open on GitHub", what: .Some(.Out), msg: .Browse(t.url.clone()), how: Look_ { quiet: true }, rank: 4 })
             if t.pull.is_some() && t.stand is .Open && x.goal.base is .Ref { .. } {

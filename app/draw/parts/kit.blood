@@ -33,6 +33,8 @@ const ON_ACCENT: codeblood.look.Hue = .OnAccent
 const ADDED: codeblood.look.Hue = .Added
 const GONE: codeblood.look.Hue = .Gone
 const AMBER: codeblood.look.Hue = .Amber
+/// A merged pull request and a solved issue, as on GitHub.
+const MERGED: codeblood.look.Hue = .Shifted
 
 fn State.ink(s: State, h: codeblood.look.Hue, a: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(s.look.theme.rgb(h), s.look.theme.strength(a)) }
 /// So much of a colour over the ground of the code, as one that nothing shines through.
@@ -132,6 +134,15 @@ struct Look_ { on: bool = false, main: bool = false, quiet: bool = false, rgb: c
 const BUTTON_H: f32 = 30.0
 fn Look_.high(x: Look_) -> f32 { if x.tall { BUTTON_H } else if x.low { 20.0 } else { 24.0 } }
 fn button(mut v: ui.View<Msg>, s: State, key: str, label: str, move msg: Msg, how: Look_ = Look_ {}) { pill(mut v, s, key, label, move msg, how) { _v, _rgb => } }
+/// The sign and the colour of how a pull request stands, the same wherever it is shown.
+fn stands_as(p: codeblood.github.Pull) -> (Sign, codeblood.look.Hue) {
+    match p.stand { .Merged => (.Merged, MERGED), .Closed => (.Shut, GONE), .Open => if p.draft { (.Draft, FAINT) } else { (.Pull, ADDED) } }
+}
+/// The way to the pull request that a line or a commit came with. The sign alone has the colour of how it stands.
+fn sourced(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.github.Source, label: str) {
+    let rgb = if p.merged { MERGED } else { ADDED }
+    pill(mut v, s, "from", label, .Topic { number: p.number }, Look_ {}) { v, _rgb => sign(mut v, look, s, "i", source_sign(p), 14.0, 13.0, rgb) }
+}
 /// The same with a sign before the words, for what is done and not only chosen. `keys`: the quick way, which it tells of itself.
 fn signed(mut v: ui.View<Msg>, look: Signs, s: State, key: str, what: Sign, label: str, move msg: Msg, how: Look_ = Look_ {}, keys: str = "") {
     pill(mut v, s, key, label, move msg, how) { v, rgb => sign(mut v, look, s, "i", what, 14.0, 13.0, rgb) }

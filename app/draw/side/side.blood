@@ -221,7 +221,8 @@ priv fn draw_pull(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
     let on = if s.here() is .Some(h) { s.views[h].goal.is_remote() && s.views[h].number() == .Some(p.number) } else { false }
     v.row_ix(k, ui.Box { h: px(s.side_row()), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
         v.on_click(.SeePull(p.number))
-        sign(mut v, look, s, "i", if p.draft { .Draft } else { .Pull }, 14.0, 13.0, if p.draft { FAINT } else { ADDED })
+        let (what, rgb) = stands_as(p)
+        sign(mut v, look, s, "i", what, 14.0, 13.0, rgb)
         line(mut v, "n", p.title, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if on || p.wanted { TEXT } else { DIM }))
         draw_number(mut v, look, s, p)
     }

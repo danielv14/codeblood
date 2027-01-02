@@ -276,7 +276,7 @@ priv fn draw_about(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
             if wide(mut v, when, faint.font) <= left { word(mut v, "a", when, faint) }
             let id = if x.goal.base is .Commit(id) { id.clone() } else { "" }
             if s.source_of(x.goal.root, id) is .Some(p) {
-                signed(mut v, look, s, "from", source_sign(p), "PR #${p.number}", .Topic { number: p.number })
+                sourced(mut v, look, s, p, "PR #${p.number}")
                 hinted(mut v, s, source_tip(p), "")
             }
         }

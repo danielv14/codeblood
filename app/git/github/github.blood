@@ -52,6 +52,8 @@ pub struct Issue {
     /// The person wrote it.
     pub mine: bool = false
     pub stand: Stand = .Open
+    /// Closed without being solved.
+    pub dropped: bool = false
     pub talks: u64 = 0
     pub age: str = ""
 }
@@ -86,6 +88,8 @@ pub struct Topic {
     pub who: str = ""
     pub url: str = ""
     pub stand: Stand = .Open
+    /// An issue that was closed without being solved.
+    pub dropped: bool = false
     pub age: str = ""
     pub words: str = ""
     /// None for an issue.
@@ -112,7 +116,7 @@ pub fn Topic.count(t: Topic) -> u64 {
 
 /// What is asked about each pull request and each issue, whatever the question is.
 priv const PULL: str = "fragment P on PullRequest { number title isDraft pullState: state url updatedAt headRefName baseRefName headRefOid isCrossRepository additions deletions reviewDecision viewerDidAuthor author { login } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } } comments { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }"
-priv const ISSUE: str = "fragment I on Issue { number title state url updatedAt viewerDidAuthor author { login } assignees(first: 10) { nodes { login } } labels(first: 10) { nodes { name } } comments { totalCount } }"
+priv const ISSUE: str = "fragment I on Issue { number title state stateReason url updatedAt viewerDidAuthor author { login } assignees(first: 10) { nodes { login } } labels(first: 10) { nodes { name } } comments { totalCount } }"
 priv const ASK_PULLS: str = "query($$owner: String!, $$name: String!, $$after: String, $$wanted: String!, $$first: Boolean!) { viewer { login } repository(owner: $$owner, name: $$name) { pullRequests(first: 100, after: $$after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { ...P } } } search(query: $$wanted, type: ISSUE, first: 50) @include(if: $$first) { nodes { ...P } } }"
 priv const ASK_ISSUES: str = "query($$owner: String!, $$name: String!, $$after: String) { viewer { login } repository(owner: $$owner, name: $$name) { issues(first: 100, after: $$after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { ...I } } } }"
 priv const ASK_FIND: str = "query($$open: String!, $$closed: String!) { viewer { login } open: search(query: $$open, type: ISSUE, first: 50) { nodes { __typename ...P ...I } } closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...Q ...I } } }"
@@ -341,7 +345,7 @@ priv fn pull_in(x: Json, me: str, now: u64) -> Pull {
     }
 }
 priv fn issue_in(x: Json, me: str, now: u64) -> Issue {
-    Issue { mine: !me.is_empty() && who_in(x) == me, number: x.n("number"), title: x.text("title"), who: who_in(x), url: x.text("url"), labels: [l.text("name") for l in x.all("labels.nodes")], wanted: x.text("state") == "OPEN" && !me.is_empty() && x.all("assignees.nodes").any({ a => a.text("login") == me }), stand: stand_in(x.text("state")), talks: x.n("comments.totalCount"), age: ago(x.text("updatedAt"), now) }
+    Issue { mine: !me.is_empty() && who_in(x) == me, number: x.n("number"), title: x.text("title"), who: who_in(x), url: x.text("url"), labels: [l.text("name") for l in x.all("labels.nodes")], wanted: x.text("state") == "OPEN" && !me.is_empty() && x.all("assignees.nodes").any({ a => a.text("login") == me }), stand: stand_in(x.text("state")), dropped: x.text("stateReason") == "NOT_PLANNED", talks: x.n("comments.totalCount"), age: ago(x.text("updatedAt"), now) }
 }
 fn pulls_in(j: Json, now: u64) -> Listed<Pull> {
     let me = j.text("data.viewer.login")
@@ -394,7 +398,7 @@ fn topic_in(j: Json, number: u64, now: u64) -> Topic {
     let p = pull_in(x, me, now)
     let i = issue_in(x, me, now)
     Topic {
-        number, title: x.text("title"), who: who_in(x), url: x.text("url"), stand: if is_pull { p.stand } else { i.stand }, age: ago(x.text("createdAt"), now), words: x.text("body"), pull: if is_pull { .Some(p) } else { .None }, labels: i.labels.clone()
+        number, title: x.text("title"), who: who_in(x), url: x.text("url"), stand: if is_pull { p.stand } else { i.stand }, dropped: i.dropped, age: ago(x.text("createdAt"), now), words: x.text("body"), pull: if is_pull { .Some(p) } else { .None }, labels: i.labels.clone()
         says, threads, checks, decision: decision_in(x), conflict: x.text("mergeable") == "CONFLICTING", closes: x.yes("viewerCanUpdate"), more
     }
 }

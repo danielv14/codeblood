@@ -78,7 +78,7 @@ fn draw_who(mut v: ui.View<Msg>, look: Signs, s: State, c: WhoCard) {
                 v.space()
                 // Where the pane is narrow the number is copied over the commit. It comes when GitHub has answered. Nothing that stands here already moves then.
                 if hand is .By { author, .. } { if s.source_of(x.goal.root, author.id) is .Some(p) {
-                    signed(mut v, look, s, "from", source_sign(p), if w < s.z(360.0) { "#${p.number}" } else { "PR #${p.number}" }, .Topic { number: p.number })
+                    sourced(mut v, look, s, p, if w < s.z(360.0) { "#${p.number}" } else { "PR #${p.number}" })
                     hinted(mut v, s, source_tip(p), "")
                 } }
                 if hand is .By { author, .. } { if !author.web.is_empty() { icon(mut v, look, s, "web", OCTOCAT, "Open the commit on GitHub", .Browse(author.web.clone())) } }

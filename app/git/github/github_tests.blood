@@ -80,3 +80,7 @@ test "what is found is both open and closed" {
     let Found { pulls, issues, .. } = found_in(Json { raw: "{\"data\":{\"open\":{\"nodes\":[{\"__typename\":\"Issue\",\"number\":1,\"state\":\"OPEN\"}]},\"closed\":{\"nodes\":[{\"__typename\":\"PullRequest\",\"number\":2,\"pullState\":\"MERGED\"}]}}}" }, 0)
     assert issues.len() == 1 && issues[0].stand is .Open && pulls.len() == 1 && pulls[0].stand is .Merged
 }
+test "an issue that isn't planned is told from one that is solved" {
+    let Found { issues, .. } = found_in(Json { raw: "{\"data\":{\"closed\":{\"nodes\":[{\"__typename\":\"Issue\",\"number\":1,\"state\":\"CLOSED\",\"stateReason\":\"NOT_PLANNED\"},{\"__typename\":\"Issue\",\"number\":2,\"state\":\"CLOSED\",\"stateReason\":\"COMPLETED\"}]}}}" }, 0)
+    assert [x.dropped for x in issues] == [true, false] && issues[0].stand is .Closed
+}

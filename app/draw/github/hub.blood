@@ -93,7 +93,8 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
         }
         .Pull(n) => {
             let p = s.pulls.at(n) ?? return
-            let (what, rgb, stands): (Sign, codeblood.look.Hue, str) = match p.stand { .Merged => (.Merged, ACCENT, "merged"), .Closed => (.Shut, GONE, "closed"), .Open => if p.draft { (.Draft, FAINT, "draft") } else { (.Pull, ADDED, "open") } }
+            let (what, rgb) = stands_as(p)
+            let stands = match p.stand { .Merged => "merged", .Closed => "closed", .Open => if p.draft { "draft" } else { "open" } }
             let open = p.stand is .Open
             let about: Vec<str> = ["#${p.number}", p.who.clone()]
             if !p.age.is_empty() { about.push(ago_in(p.age)) }
@@ -123,9 +124,10 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             if !x.age.is_empty() { about.push(ago_in(x.age)) }
             if open && x.wanted && seeks { about.push("assigned to you") }
             if !x.labels.is_empty() { about.push(std.text.join(x.labels, ", ")) }
-            entry(mut v, look, s, r, k, keyed, s.reads_number(x.number), if open { (Sign.Issue, ADDED) } else { (Sign.Check, ACCENT) }, s.title_rows(r), about, open) { _v => }
-            v.describe_label("Issue ${x.number}, ${x.title}${if open { "" } else { ", closed" }}")
+            entry(mut v, look, s, r, k, keyed, s.reads_number(x.number), if open { (Sign.Issue, ADDED) } else if x.dropped { (Sign.Shut, FAINT) } else { (Sign.Check, MERGED) }, s.title_rows(r), about, open) { _v => }
+            v.describe_label("Issue ${x.number}, ${x.title}${if open { "" } else if x.dropped { ", closed as not planned" } else { ", closed" }}")
             let more: Vec<str> = ["#${x.number} ${x.title}"]
+            if x.dropped { more.push("not planned") }
             if !x.labels.is_empty() { more.push(std.text.join(x.labels, ", ")) }
             if x.talks > 0 { more.push(count(x.talks, "comment")) }
             hinted(mut v, s, std.text.join(more, "  ·  "))

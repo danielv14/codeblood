@@ -11,12 +11,12 @@ def val(k):
 L=lambda u:{'login':u}
 def pr(n,title,who,branch,h,add,gone,st='SUCCESS',draft=False,want=False,dec=None,state='OPEN',talk=0):
     return {'__typename':'PullRequest','number':n,'title':title,'isDraft':draft,'pullState':state,'state':state,'url':f'https://github.com/acme/shop-api/pull/{n}','updatedAt':t(h),'headRefName':branch,'baseRefName':'main','headRefOid':HEAD,'isCrossRepository':False,'additions':add,'deletions':gone,'reviewDecision':dec,'viewerDidAuthor':who=='sam','author':L(who),'reviewRequests':{'nodes':[{'requestedReviewer':L('sam')}] if want else []},'comments':{'totalCount':talk},'commits':{'nodes':[{'commit':{'statusCheckRollup':{'state':st} if st else None}}]}}
-def iss(n,title,who,h,labels,mine=False,state='OPEN',talk=0):
-    return {'__typename':'Issue','number':n,'title':title,'state':state,'url':f'https://github.com/acme/shop-api/issues/{n}','updatedAt':t(h),'viewerDidAuthor':who=='sam','author':L(who),'assignees':{'nodes':[L('sam')] if mine else []},'labels':{'nodes':[{'name':l} for l in labels]},'comments':{'totalCount':talk}}
+def iss(n,title,who,h,labels,mine=False,state='OPEN',talk=0,why=None):
+    return {'__typename':'Issue','number':n,'title':title,'state':state,'stateReason':why,'url':f'https://github.com/acme/shop-api/issues/{n}','updatedAt':t(h),'viewerDidAuthor':who=='sam','author':L(who),'assignees':{'nodes':[L('sam')] if mine else []},'labels':{'nodes':[{'name':l} for l in labels]},'comments':{'totalCount':talk}}
 P=[pr(42,'Split order totals from payments','alex','split-totals',2,32,11,'FAILURE',want=True,dec='CHANGES_REQUESTED',talk=3),pr(41,'Rate limit the login by address and by account so that neither can be tried for ever','robin','rate-limit',5,92,8,'FAILURE',dec='CHANGES_REQUESTED',talk=7),pr(39,'Move receipts to a job','sam','receipts',26,310,122,'PENDING',dec='APPROVED'),pr(37,'Try a new cache','kim','cache',90,40,2,None,draft=True)]
 PC=[pr(36,'Validate addresses','alex','addr',120,22,4,state='MERGED'),pr(30,'Drop the old exporter','kim','exp',900,0,420,state='CLOSED')]
 I=[iss(40,'Receipts are sent twice when a payment is retried','alex',3,['bug','payments'],True,talk=4),iss(38,'Document the webhook signatures','kim',50,['docs']),iss(33,'Products without a price crash the list on the start page for people who are not signed in','robin',200,['bug'],talk=12)]
-IC=[iss(21,'Wrong currency on refunds','kim',700,['bug'],state='CLOSED')]
+IC=[iss(21,'Wrong currency on refunds','kim',700,['bug'],state='CLOSED',why='COMPLETED'),iss(19,'Show prices in points','robin',900,[],state='CLOSED',why='NOT_PLANNED')]
 pg={'hasNextPage':False,'endCursor':None}
 def out(d): print(json.dumps({'data':{'viewer':L('sam'),**d}})); sys.exit()
 closed='CLOSED' in val('query')
