@@ -79,6 +79,20 @@ priv fn Text.swap(mut t: Text, from: Place, old: str, new: str) {
     }
     t.lines = out
 }
+/// From the last to the first, so that each still stands where it did.
+priv fn Text.swap_all(mut t: Text, parts: Vec<Part>) {
+    for k in 0..parts.len() {
+        let p = parts[parts.len() - 1 - k]
+        t.swap(p.from, p.old, p.new)
+    }
+}
+/// How the carets came to be where they were says nothing any more.
+priv fn Text.forget(mut t: Text) {
+    t.grip = .None
+    t.exact = false
+    t.placed = false
+    t.narrow = []
+}
 priv fn end_of(from: Place, text: str) -> Place {
     let rows = text.split("\n")
     let last = rows[rows.len() - 1].len()
@@ -102,8 +116,7 @@ fn Text.run(mut t: Text, deeds: Vec<Deed>, kind: Kind, ties: Ties = Ties {}) -> 
         return false
     }
     for line in t.trimmed(some, before) { some.push((Place { line, at: 0 }, Place { line, at: t.lines[line].len() }, "")) }
-    let order: Vec<u64> = [k for k in 0..some.len()]
-    order.sort_by { a, b => match in_order(some[a].0, some[b].0) { .Equal => match in_order(some[a].1, some[b].1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+    let order = order_of([(x.0, x.1) for x in some])
     let all = [some[k].clone() for k in order]
     let parts = [Part { from: x.0, old: t.between(x.0, x.1), new: x.2.clone() } for x in all]
     // Where the new text of each begins and ends, when all are done.
@@ -123,10 +136,7 @@ fn Text.run(mut t: Text, deeds: Vec<Deed>, kind: Kind, ties: Ties = Ties {}) -> 
         out.push(t.comes_to(deeds[k], if k < before.len() { before[k] } else { before[0] }, if n is .Some(x) { .Some(ends[x]) } else { .None }, all))
         if n is .Some(x) { if deeds[k].airy && some[x].0 == some[x].1 { airy.push((ends[x].0.line, ends[x].1.line, t.lines[some[x].0.line].clone())) } }
     } }
-    for k in 0..parts.len() {
-        let p = parts[parts.len() - 1 - k]
-        t.swap(p.from, p.old, p.new)
-    }
+    t.swap_all(parts)
     t.airy = []
     for (a, z, old) in airy { for line in a..=z { if (line > a || is_blank(old) && t.lines[line] != old) && !t.lines[line].is_empty() && is_blank(t.lines[line]) { t.airy.push(line) } } }
 
@@ -135,10 +145,7 @@ fn Text.run(mut t: Text, deeds: Vec<Deed>, kind: Kind, ties: Ties = Ties {}) -> 
     t.undone = []
     let n = t.done.len()
     if t.going && n > 0 { t.done[n - 1].steps.push(parts) } else { t.done.push(Change { steps: [parts], before, after: [] }) }
-    t.grip = .None
-    t.exact = false
-    t.placed = false
-    t.narrow = []
+    t.forget()
     t.set([Caret { at: t.held(c.at), mark: t.held(c.mark) } for c in out])
     t.keep_after()
     t.last = kind
@@ -171,12 +178,12 @@ priv fn Text.comes_to(t: Text, d: Deed, c: Caret, own: Option<(Place, Place)>, a
         to.at += more
         if d.top > 0 { from = Place { line: from.line + d.top, at: 0 } }
         if d.low > 0 { to = Place { line: to.line + d.low, at: 0 } }
-        return if who.at.before(who.mark) { Caret { at: from, mark: to } } else { Caret { at: to, mark: from } }
+        return if who.at.before(who.mark) { Caret { at: from, mark: to } } else { over_all(from, to) }
     }
     let (from, end) = own ?? (c.at, c.at)
     if d.then is .Within(b, e) {
         let new = d.edits[d.edits.len() - 1].2
-        return Caret { at: end_of(from, new[0..e].clone()), mark: end_of(from, new[0..b].clone()) }
+        return over_all(end_of(from, new[0..b].clone()), end_of(from, new[0..e].clone()))
     }
     only(end)
 }
@@ -218,18 +225,12 @@ fn Text.turn(mut t: Text, back: bool) -> bool {
     let c = last ?? return false
     for n in 0..c.steps.len() {
         let parts = if back { c.steps[c.steps.len() - 1 - n].clone() } else { c.steps[n].clone() }
-        if back { for p in parts { t.swap(p.from, p.new, p.old) } } else { for k in 0..parts.len() {
-            let p = parts[parts.len() - 1 - k]
-            t.swap(p.from, p.old, p.new)
-        } }
+        if back { for p in parts { t.swap(p.from, p.new, p.old) } } else { t.swap_all(parts) }
     }
     t.going = false
     t.last = .Other
     t.airy = []
-    t.grip = .None
-    t.exact = false
-    t.placed = false
-    t.narrow = []
+    t.forget()
     t.set(if back { c.before.clone() } else { c.after.clone() })
     if back { t.undone.push(move c) } else { t.done.push(move c) }
     true

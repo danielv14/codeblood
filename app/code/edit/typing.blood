@@ -11,13 +11,15 @@ fn letters_of(x: str) -> Vec<str> {
     }
     out
 }
+/// Puts it in the place of what is chosen there.
+priv fn instead(c: Caret, x: str) -> Deed { Deed { edits: [(c.span().0, c.span().1, x.clone())] } }
 fn Text.letter(mut t: Text, x: str) -> bool {
     let all = t.carets()
     let c = if x.len() == 1 { x.byte(0) } else { 0 }
     let kind: Kind = if c != ' ' { .Letter } else if t.last is .Space | .Spaces && t.going { .Spaces } else { .Space }
     let first = t.last.ends(kind)
     if c == '\n' { return t.run([t.broken(a.span().0, a.span().1) for a in all], .Letter, Ties { after: true }) }
-    if !t.tongue.code || c == 0 { return t.run([Deed { edits: [(a.span().0, a.span().1, x.clone())] } for a in all], kind, Ties { before: !first, after: true }) }
+    if !t.tongue.code || c == 0 { return t.run([instead(a, x) for a in all], kind, Ties { before: !first, after: true }) }
 
     let close = t.partner(all, c)
     // A bracket that closes goes as far out as what it closes.
@@ -62,7 +64,7 @@ fn Text.letter(mut t: Text, x: str) -> bool {
             return t.run([Deed { edits: [(Place { line: p.line, at: 0 }, p, "${t.plain(lead(t.lines[m.line]))}$x")] }], .Letter, Ties { before: true })
         } } }
     }
-    t.run([Deed { edits: [(a.span().0, a.span().1, x.clone())] } for a in all], kind, Ties { before: !first, after: true })
+    t.run([instead(a, x) for a in all], kind, Ties { before: !first, after: true })
 }
 /// What closes this, and whether it has to be a change of its own. None where nothing is to come by itself.
 fn Text.partner(t: Text, all: Vec<Caret>, c: u8) -> Option<(str, bool)> {
@@ -100,7 +102,7 @@ priv fn Text.close_later(mut t: Text, s: str) {
     t.has_closed(1, s.len())
 }
 priv fn Text.has_closed(mut t: Text, open: u64, close: u64) {
-    let all = [Closed { a: Place { line: c.at.line, at: c.at.at - open }, at: c.at, z: Place { line: c.at.line, at: c.at.at + close } } for c in t.carets()]
+    let all = [Closed { a: place(c.at.line, c.at.at - open), at: c.at, z: place(c.at.line, c.at.at + close) } for c in t.carets()]
     all.sort_by { a, b => in_order(a.a, b.a) }
     t.closed.push(all)
 }
@@ -211,7 +213,7 @@ priv fn Text.is_pair(t: Text, c: Caret) -> bool {
     let (was, next) = (t.lines[p.line].byte(p.at - 1), t.byte(p))
     opens(was) && closes(next) == was || t.tongue.quotes(was) && was == next
 }
-fn around(p: Place) -> (Place, Place) { (Place { line: p.line, at: p.at - 1 }, Place { line: p.line, at: p.at + 1 }) }
+fn around(p: Place) -> (Place, Place) { (place(p.line, p.at - 1), place(p.line, p.at + 1)) }
 /// In the space that a line begins with it goes back a whole step.
 priv fn Text.back_from(t: Text, p: Place) -> Place {
     let l = t.lines[p.line]
@@ -266,7 +268,7 @@ priv fn Text.erase_all(mut t: Text, spans: Vec<(Place, Place)>, own: (Place, Pla
 }
 fn Text.cut(mut t: Text) -> bool {
     let all = t.carets()
-    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+    sort(mut all)
     let deeds: Vec<Deed> = []
     let last: Option<u64> = .None
     for c in all {
@@ -292,18 +294,18 @@ fn Text.put(mut t: Text, x: str) -> bool {
         let rows = (if x.ends_with("\n") { x[0..x.len() - 1].clone() } else { x.clone() }).split("\n")
         if rows.len() == n { return t.put_each(rows) }
     }
-    t.run([Deed { edits: [(c.span().0, c.span().1, x.clone())] } for c in t.carets()], .Other)
+    t.run([instead(c, x) for c in t.carets()], .Other)
 }
 fn Text.put_each(mut t: Text, rows: Vec<str>) -> bool {
     let all = t.carets()
     if rows.len() != all.len() { return t.put(std.text.join(rows, "\n")) }
-    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
-    t.run([Deed { edits: [(all[k].span().0, all[k].span().1, rows[k].clone())], of: .Some(all[k]) } for k in 0..rows.len()], .Other)
+    sort(mut all)
+    t.run([Deed { of: .Some(all[k]), ..instead(all[k], rows[k]) } for k in 0..rows.len()], .Other)
 }
 fn Text.put_rows(mut t: Text, x: str) -> bool {
     let all = t.carets()
     if all.any({ c => c.is_open() }) || !x.ends_with("\n") || x[0..x.len() - 1].contains("\n") { return t.put(x) }
-    t.run([Deed { edits: [(Place { line: c.at.line, at: 0 }, Place { line: c.at.line, at: 0 }, x.clone())], then: .Moves } for c in all], .Other)
+    t.run([Deed { edits: [(place(c.at.line, 0), place(c.at.line, 0), x.clone())], then: .Moves } for c in all], .Other)
 }
 /// Takes what is chosen to another place.
 fn Text.carry(mut t: Text, to: Place, copy: bool) -> bool {

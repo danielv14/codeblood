@@ -1,20 +1,18 @@
 /// What is done with whole lines.
 namespace codeblood.edit
 
-fn place(line: u64, at: u64) -> Place { Place { line, at } }
 /// The lines of a caret. A last line of which nothing is chosen isn't meant; then the caret is given without it, and true.
 priv fn Text.rows_of(t: Text, c: Caret) -> (Caret, bool) {
     let (a, z) = c.span()
     if z.at > 0 || z.line == a.line { return (c, false) }
     let end = place(z.line - 1, t.lines[z.line - 1].len())
-    (if c.at.before(c.mark) { Caret { at: a, mark: end } } else { Caret { at: end, mark: a } }, true)
+    (if c.at.before(c.mark) { Caret { at: a, mark: end } } else { over_all(a, end) }, true)
 }
 /// The carets in the order of the text. What is done with their lines leaves them so, and the first one is the first. With true when
 /// the line that it begins in is done for another already.
 fn Text.in_rows(t: Text) -> Vec<(Caret, bool)> {
     let all = t.carets()
-    let order: Vec<u64> = [k for k in 0..all.len()]
-    order.sort_by { a, b => match in_order(all[a].span().0, all[b].span().0) { .Equal => match in_order(all[a].span().1, all[b].span().1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+    let order = order_of([c.span() for c in all])
     let out = [(all[k], false) for k in order]
     let was: u64 = 0
     for n in 1..order.len() {
@@ -186,18 +184,17 @@ fn Text.move_rows(mut t: Text, down: bool) -> bool {
             let new = l.clone()
             if t.tongue.curly {
                 let space: Option<u64> = if t.by_rule(other, first) is .Some(n) { .Some((wide(l).to_i64() + n).to_u64()) } else {
-                    let like = Text { lines: t.lines.clone(), tongue: t.tongue.clone(), tab: t.tab.clone() }
-                    like.lines[first] = l.clone()
-                    let s = like.fitting(first)
-                    if s is .Some(x) { .Some(codeblood.patch.width(x)) } else { .None }
+                    let like = t.lines.clone()
+                    like[first] = l.clone()
+                    t.fits(move like, first)
                 }
                 if space is .Some(n) { if n != wide(l) { new = "${t.space(n)}${l[spaces_in(l)..]}" } }
                 by = if is_blank(new) { t.by_rule(first, first) } else { t.by_rule(first, other + 1) }
                 if by.is_none() {
-                    let like = Text { lines: t.lines.clone(), tongue: t.tongue.clone(), tab: t.tab.clone() }
-                    like.lines[first] = new.clone()
-                    for i in first..=last { like.lines[i + 1] = t.lines[i].clone() }
-                    if like.fitting(first + 1) is .Some(x) { by = .Some(codeblood.patch.width(x).to_i64() - wide(t.lines[first]).to_i64()) }
+                    let like = t.lines.clone()
+                    like[first] = new.clone()
+                    for i in first..=last { like[i + 1] = t.lines[i].clone() }
+                    if t.fits(move like, first + 1) is .Some(n) { by = .Some(n.to_i64() - wide(t.lines[first]).to_i64()) }
                 }
             }
             edits = [(place(last, t.lines[last].len()), place(other, l.len()), ""), (place(first, 0), place(first, 0), "$new\n")]
@@ -206,9 +203,9 @@ fn Text.move_rows(mut t: Text, down: bool) -> bool {
             if t.tongue.curly {
                 by = t.by_rule(first, other)
                 if by.is_none() {
-                    let like = Text { lines: t.lines.clone(), tongue: t.tongue.clone(), tab: t.tab.clone() }
-                    like.lines[other] = t.lines[first].clone()
-                    if like.fitting(other) is .Some(x) { by = .Some(codeblood.patch.width(x).to_i64() - wide(t.lines[first]).to_i64()) }
+                    let like = t.lines.clone()
+                    like[other] = t.lines[first].clone()
+                    if t.fits(move like, other) is .Some(n) { by = .Some(n.to_i64() - wide(t.lines[first]).to_i64()) }
                 }
             }
         }
@@ -221,6 +218,11 @@ fn Text.move_rows(mut t: Text, down: bool) -> bool {
         deeds.push(Deed { edits, then: .Stays(0), of: .Some(c), low: low_by })
     }
     t.run(deeds, .Other)
+}
+/// How many columns line `n` would stand in, if these were the lines.
+priv fn Text.fits(t: Text, move lines: Vec<str>, n: u64) -> Option<u64> {
+    let like = Text { lines, tongue: t.tongue.clone(), tab: t.tab.clone() }
+    .Some(codeblood.patch.width(like.fitting(n)?))
 }
 /// How many columns a line goes in when the last line with something in it before `end` is the one over it, and that says so.
 priv fn Text.by_rule(t: Text, line: u64, end: u64) -> Option<i64> {
@@ -275,7 +277,7 @@ fn Text.drop_rows(mut t: Text) -> bool {
 fn Text.join(mut t: Text) -> bool {
     let all = t.carets()
     let own = all[0]
-    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+    sort(mut all)
     let out: Vec<Caret> = []
     for c in all {
         let n = out.len()
@@ -289,13 +291,9 @@ fn Text.join(mut t: Text) -> bool {
         if !was.is_open() && a.line == next {
             if own == was { own = c }
             out[n - 1] = c
-        } else if next > z.line + (if was.is_open() { 0 } else { 1 }) { out.push(c) } else { out[n - 1] = Caret { at: c.span().1, mark: a } }
+        } else if next > z.line + (if was.is_open() { 0 } else { 1 }) { out.push(c) } else { out[n - 1] = over_all(a, c.span().1) }
     }
-    if out.find_index({ c => c.at == own.at }) is .Some(k) {
-        let x = out[k]
-        out[k] = out[0]
-        out[0] = x
-    }
+    if out.find_index({ c => c.at == own.at }) is .Some(k) { out.swap(0, k) }
     let deeds: Vec<Deed> = []
     for c in out {
         let (a, z) = c.span()

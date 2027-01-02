@@ -20,6 +20,16 @@ pub struct Caret { pub at: Place, pub mark: Place, over: i64 = 0 }
 pub fn Caret.span(c: Caret) -> (Place, Place) { if c.mark.before(c.at) { (c.mark, c.at) } else { (c.at, c.mark) } }
 fn Caret.is_open(c: Caret) -> bool { c.mark != c.at }
 fn only(p: Place) -> Caret { Caret { at: p, mark: p } }
+/// With what lies between two places chosen, and the caret at the end of it.
+fn over_all(a: Place, z: Place) -> Caret { Caret { at: z, mark: a } }
+fn place(line: u64, at: u64) -> Place { Place { line, at } }
+fn sort(mut all: Vec<Caret>) { all.sort_by { a, b => in_order(a.span().0, b.span().0) } }
+/// The order that these have in the text: by their beginnings, then by their ends, and then as they are.
+fn order_of(all: Vec<(Place, Place)>) -> Vec<u64> {
+    let order: Vec<u64> = [k for k in 0..all.len()]
+    order.sort_by { a, b => match in_order(all[a].0, all[b].0) { .Equal => match in_order(all[a].1, all[b].1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+    order
+}
 
 @derive(Copy, Eq, Show)
 pub enum Way { Left, Right, Up, Down, Home, Edge, End, Top, Bottom, WordLeft, WordRight }
@@ -164,7 +174,7 @@ pub fn Text.span(t: Text) -> (Place, Place) { if t.mark.before(t.caret) { (t.mar
 /// At several carets what each has, in the order of the text.
 pub fn Text.chosen(t: Text) -> str {
     let all = [c for c in t.carets() if c.is_open()]
-    all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+    sort(mut all)
     std.text.join([t.between(c.span().0, c.span().1) for c in all], "\n")
 }
 /// What is copied at each caret, in the order of the text: what is chosen, or the line with its end when nothing is.
@@ -228,8 +238,7 @@ pub fn Text.do(mut t: Text, move s: Step) -> bool {
     if other { t.trail = [] } else if n == t.done.len() {
         // A place to go back to, unless that is what was done.
         if std.mem.replace(mut t.back_now, false) { return false }
-        let now = t.carets()
-        if now.len() != was.len() || [1u64 for k in 0..now.len() if now[k].at != was[k].at || now[k].mark != was[k].mark].len() > 0 {
+        if [(c.at, c.mark) for c in t.carets()] != [(c.at, c.mark) for c in was] {
             t.trail.push(was)
             if t.trail.len() > BEFORE_MOST { t.trail = t.trail.slice(1, t.trail.len()) }
         }
@@ -283,22 +292,22 @@ priv fn Text.take(mut t: Text, move s: Step) -> bool {
         .Pull(place) => t.pull(all, t.held(place), grip)
         .Word(p) => {
             let (a, z) = t.word_of(t.held(p))
-            t.set([Caret { at: z, mark: a }])
+            t.set([over_all(a, z)])
             t.grip = .Some((a, z, false))
         }
         .Line(p) => {
             let (a, z) = t.line_of(t.held(p).line)
-            t.set([Caret { at: z, mark: a }])
+            t.set([over_all(a, z)])
             t.grip = .Some((a, z, true))
         }
         .Last(p, line) => {
             let (a, z) = if line { t.line_of(t.held(p).line) } else { t.word_of(t.held(p)) }
-            all[all.len() - 1] = Caret { at: z, mark: a }
+            all[all.len() - 1] = over_all(a, z)
             t.set(all)
             t.grip = .Some((a, z, line))
         }
-        .All => t.set([Caret { at: t.end(), mark: Place {} }])
-        .Rows => t.set([Caret { at: t.line_of(c.span().1.line).1, mark: Place { line: c.span().0.line, at: 0 } } for c in all])
+        .All => t.set([over_all(Place {}, t.end())])
+        .Rows => t.set([over_all(place(c.span().0.line, 0), t.line_of(c.span().1.line).1) for c in all])
         .Also(place) => {
             let p = t.held(place)
             let there = all.find_index({ c => p.in_(c.span().0, c.span().1) })
@@ -326,7 +335,7 @@ priv fn Text.take(mut t: Text, move s: Step) -> bool {
             for c in all {
                 let (a, z) = c.span()
                 if a == z || out.len() >= CARETS_MOST { continue }
-                for i in a.line..z.line { out.push(only(Place { line: i, at: t.lines[i].len() })) }
+                for i in a.line..z.line { out.push(only(place(i, t.lines[i].len()))) }
                 if z.at > 0 { out.push(only(z)) }
             }
             if !out.is_empty() { t.set(out) }

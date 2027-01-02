@@ -72,7 +72,7 @@ fn Text.pull(mut t: Text, move all: Vec<Caret>, p: Place, grip: Option<(Place, P
     if grip is .Some((a, z, lines)) {
         let unit = if lines { t.line_of(p.line) } else {
             let (b, e) = word_to(t.lines[p.line], p.at)
-            (Place { line: p.line, at: b }, Place { line: p.line, at: e })
+            (place(p.line, b), place(p.line, e))
         }
         let (mark, at) = if lines { if p.line < a.line { (z, unit.0) } else { (a, if p.line > a.line { unit.1 } else { z }) } } else { stretch((a, z), unit, p) }
         all[k] = Caret { at, mark }
@@ -89,8 +89,7 @@ fn Text.keep_grip(mut t: Text, grip: Option<(Place, Place, bool)>) {
 /// These are the carets now. Those that came to lie on each other are one, which keeps the place of the one that came first.
 fn Text.set(mut t: Text, move all: Vec<Caret>) {
     if all.len() > 1 {
-        let order: Vec<u64> = [k for k in 0..all.len()]
-        order.sort_by { a, b => match in_order(all[a].span().0, all[b].span().0) { .Equal => match in_order(all[a].span().1, all[b].span().1) { .Equal => std.Ord.cmp(a, b), o => o }, o => o } }
+        let order = order_of([c.span() for c in all])
         let gone: std.Set<u64> = std.Set.new()
         let now = order[0]
         let newest = all.len() - 1
@@ -105,7 +104,7 @@ fn Text.set(mut t: Text, move all: Vec<Caret>) {
             if all[stays].at != all[goes].at || all[stays].mark != all[goes].mark {
                 let end = if z.before(e) { e } else { z }
                 let like = if goes == newest { all[goes] } else { all[stays] }
-                all[stays] = if like.at.before(like.mark) { Caret { at: a, mark: end } } else { Caret { at: end, mark: a } }
+                all[stays] = if like.at.before(like.mark) { Caret { at: a, mark: end } } else { over_all(a, end) }
                 if goes == newest { newest = stays }
             }
             let _ = gone.insert(goes)
@@ -119,7 +118,7 @@ fn Text.set(mut t: Text, move all: Vec<Caret>) {
     t.more = [all[k] for k in 1..all.len()]
     // One that closed by itself is forgotten when the carets leave it.
     if !t.closed.is_empty() {
-        all.sort_by { a, b => in_order(a.span().0, b.span().0) }
+        sort(mut all)
         t.closed.retain { x => x.len() >= all.len() && x.all({ c => c.a.line == c.z.line }) && [1u64 for k in 0..all.len() if !x[k].a.before(all[k].span().0) || !all[k].span().1.before(x[k].z)].is_empty() }
     }
 }
@@ -131,7 +130,7 @@ fn Text.block(mut t: Text, from: (u64, u64), to: (u64, u64)) {
         let wide = codeblood.patch.width(t.lines[i])
         // A line that doesn't reach into it has no part in it, unless nothing is chosen.
         if out.len() >= CARETS_MOST || from.1 != to.1 && wide < std.num.min(from.1, to.1) { continue }
-        out.push(Caret { at: Place { line: i, at: near(t.lines[i], to.1) }, mark: Place { line: i, at: near(t.lines[i], from.1) } })
+        out.push(over_all(place(i, near(t.lines[i], from.1)), place(i, near(t.lines[i], to.1))))
     }
     if out.is_empty() { out = [only(Place { line: last, at: t.lines[last].len() })] }
     t.set(out)
@@ -141,14 +140,14 @@ fn Text.next(mut t: Text, move all: Vec<Caret>, exact: bool) {
     let (a, z) = all[0].span()
     if all.len() == 1 && a == z {
         let (b, e) = name_in(t.lines[a.line], a.at) ?? return
-        t.set([Caret { at: Place { line: a.line, at: e }, mark: Place { line: a.line, at: b } }])
+        t.set([over_all(place(a.line, b), place(a.line, e))])
         t.exact = true
         return
     }
     let what = Sought { text: t.between(a, z), cased: exact || t.how.cased, whole: exact || t.how.words }
     if !t.are_like(all, what) {
         // First each has its own word.
-        for c in mut all { if !c.is_open() { if name_in(t.lines[c.at.line], c.at.at) is .Some((b, e)) { c = Caret { at: Place { line: c.at.line, at: e }, mark: Place { line: c.at.line, at: b } } } } }
+        for c in mut all { if !c.is_open() { if name_in(t.lines[c.at.line], c.at.at) is .Some((b, e)) { c = over_all(place(c.at.line, b), place(c.at.line, e)) } } }
         t.set(all)
         return
     }
@@ -157,7 +156,7 @@ fn Text.next(mut t: Text, move all: Vec<Caret>, exact: bool) {
     if found.is_empty() || all.len() >= CARETS_MOST { return }
     let from = all[all.len() - 1].span().1
     let (b, e) = found[found.find_index({ p => !p.0.before(from) }) ?? 0]
-    all.push(Caret { at: e, mark: b })
+    all.push(over_all(b, e))
     t.set(all)
 }
 fn Text.every(mut t: Text, all: Vec<Caret>, exact: bool) {
@@ -171,15 +170,11 @@ fn Text.every(mut t: Text, all: Vec<Caret>, exact: bool) {
     let just = exact || word && all.len() == 1
     let found = t.spots(Sought { text: t.between(a, z), cased: just || t.how.cased, whole: just || t.how.words })
     if found.is_empty() { return }
-    let out = [Caret { at: p.1, mark: p.0 } for p in found]
+    let out = [over_all(p.0, p.1) for p in found]
     // The one where it was asked for stays the first.
     let own = all[0].span()
-    if found.find_index({ p => !p.1.before(own.0) && !own.1.before(p.0) }) is .Some(k) {
-        let c = out[k]
-        out[k] = out[0]
-        out[0] = c
-    }
-    if out.len() > CARETS_MOST { out = [out[k] for k in 0..CARETS_MOST] }
+    if found.find_index({ p => !p.1.before(own.0) && !own.1.before(p.0) }) is .Some(k) { out.swap(0, k) }
+    out.truncate(CARETS_MOST)
     t.set(out)
     t.exact = just
 }
@@ -191,7 +186,7 @@ fn Text.held(t: Text, p: Place) -> Place {
 fn Text.end(t: Text) -> Place { Place { line: t.lines.len() - 1, at: t.lines[t.lines.len() - 1].len() } }
 fn Text.word_of(t: Text, p: Place) -> (Place, Place) {
     let (a, z) = word_in(t.lines[p.line], p.at)
-    (Place { line: p.line, at: a }, Place { line: p.line, at: z })
+    (place(p.line, a), place(p.line, z))
 }
 /// A line with its end.
 fn Text.line_of(t: Text, line: u64) -> (Place, Place) { (Place { line, at: 0 }, if line + 1 < t.lines.len() { Place { line: line + 1, at: 0 } } else { t.end() }) }
@@ -275,30 +270,31 @@ fn Text.wider(t: Text, c: Caret) -> Caret {
     let l = t.lines[a.line]
     if a.line == z.line { if name_in(l, a.at) is .Some((b, e)) {
         let (s, n) = part_of(l, a.at, b, e)
-        all.push((Place { line: a.line, at: s }, Place { line: a.line, at: n }))
-        all.push((Place { line: a.line, at: b }, Place { line: a.line, at: e }))
+        all.push((place(a.line, s), place(a.line, n)))
+        all.push((place(a.line, b), place(a.line, e)))
     } }
     let what = stuff_of(t.tongue, l)
     if a.line == z.line && t.tongue.code && a.at < l.len() && a.at > 0 && what[a.at - 1] == 1 {
         let (b, e) = (a.at - 1, a.at - 1)
         while b > 0 && what[b - 1] == 1 { b -= 1 }
         while e + 1 < l.len() && what[e + 1] == 1 { e += 1 }
-        all.push((Place { line: a.line, at: b + 1 }, Place { line: a.line, at: e }))
-        all.push((Place { line: a.line, at: b }, Place { line: a.line, at: e + 1 }))
+        all.push((place(a.line, b + 1), place(a.line, e)))
+        all.push((place(a.line, b), place(a.line, e + 1)))
     }
     if t.tongue.code { for x in t.pairs().0 { if x.close is .Some(e) {
         if z.before(x.open) || e.before(a) { continue }
-        let (inner, outer) = (Place { line: x.open.line, at: x.open.at + 1 }, Place { line: e.line, at: e.at + 1 })
+        let (inner, outer) = (place(x.open.line, x.open.at + 1), place(e.line, e.at + 1))
         all.push((inner, e))
         all.push((x.open, outer))
         // What begins the line of a block belongs to it.
-        if x.open.line != e.line { all.push((Place { line: x.open.line, at: spaces_in(t.lines[x.open.line]) }, outer)) }
+        if x.open.line != e.line { all.push((place(x.open.line, spaces_in(t.lines[x.open.line])), outer)) }
     } } }
-    all.push((Place { line: a.line, at: spaces_in(l) }, Place { line: z.line, at: t.lines[z.line].len() }))
-    all.push((Place { line: a.line, at: 0 }, Place { line: z.line, at: t.lines[z.line].len() }))
+    let end = place(z.line, t.lines[z.line].len())
+    all.push((place(a.line, spaces_in(l)), end))
+    all.push((place(a.line, 0), end))
     let best = (Place {}, t.end())
     for (b, e) in all { if a.in_(b, e) && z.in_(b, e) && (a, z) != (b, e) && b.in_(best.0, best.1) && e.in_(best.0, best.1) { best = (b, e) } }
-    Caret { at: best.1, mark: best.0 }
+    over_all(best.0, best.1)
 }
 priv fn is_big(c: u8) -> bool { c >= 'A' && c <= 'Z' }
 /// The part of a name that a byte is in, as `bar` in `fooBar` and in `foo_bar`.
