@@ -101,9 +101,10 @@ priv fn draw_wrong(mut v: ui.View<Msg>, look: Signs, s: State, bad: Vec<codebloo
     }
     if !some && !bad.is_empty() { word(mut v, "form", "Not formatted", type_of(s, 12.0, REGULAR, FAINT)) }
 }
-/// The two ways to see a file that can be drawn, beside each other, so that one sees which it is.
+/// The two ways to see a file that can be drawn, beside each other, so that one sees which it is. With the air that
+/// the buttons in the bar of a review have.
 fn sides_of(mut v: ui.View<Msg>, s: State, shown: bool) {
-    v.row("sides", ui.Box { w: .Hug, h: px(s.z(26.0)), align: .Center, style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.veil(0.12)) }) }) { v =>
+    v.row("sides", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(8.0), align: .Center }) { v =>
         button(mut v, s, "text", "Edit", if shown { .Preview } else { .Nothing }, Look_ { on: !shown, quiet: shown })
         button(mut v, s, "show", "Preview", if shown { .Nothing } else { .Preview }, Look_ { on: shown, quiet: !shown })
     }
