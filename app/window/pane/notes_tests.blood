@@ -117,7 +117,7 @@ test "the buttons of a note are there as soon as their row comes in sight" {
         r.tell(.Type(.Put("end")))
         r.tell(.NoteDone)
         let (v, row) = (r.s.views[0].clone(), r.s.row())
-        let n = [k for k in 0..v.page.rows.len() if v.page.rows[k].kind is .Note].len() + 6 - 2
+        let n = [k for k in 0..v.page.rows.len() if v.page.rows[k].kind is .Note].len() + 6 - codeblood.page.NOTE_END
         // Of both the first row and the last only a part is seen.
         let part = (v.h / row - std.f32.floor(v.h / row)) * 0.5
         assert part > 0.01

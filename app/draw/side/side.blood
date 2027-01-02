@@ -392,13 +392,18 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 let known = s.problems(x.goal, f.path)
                 let wrong = known.any({ p => p.grave is .Wrong })
                 let careful = known.any({ p => p.grave is .Careful })
-                draw_what(mut v, look, s, f, read)
                 let st = changed_type(s, f, on, reading)
                 // The name is worth more than the way to it, which gets what is left.
                 let turns = if s.works_here() { s.turns_of(f.path) } else { Turns {} }
                 // The numbers stand under each other at the edge, and so do the buttons before them. A file without buttons has their place for its folder.
                 let end = if turns.any() { tally } else { tally_of(mut v, s, i, f) }
                 let most = s.side_w() - s.z(EDGE * 2.0 + 8.0 + 40.0 + 6.0) - deep(s, depth).left - end - s.z(6.0 + (if turns.undoes() { 50.0 } else if turns.any() { 28.0 } else { 0.0 }) + (if turns.staged { 20.0 } else { 0.0 }) + (if wrong || careful { 20.0 } else { 0.0 }) + (if reading is .ChangedSince { 16.0 } else { 0.0 }))
+                // And more than the sign of its kind, which its end tells as well.
+                if wide(mut v, name, st.font) > most {
+                    let (what, rgb, _) = status_sign(f)
+                    sign(mut v, look, s, "what", what, 14.0, 13.0, if read { FAINT } else { rgb })
+                    most += s.z(14.0) + gap_
+                } else { draw_what(mut v, look, s, f, read) }
                 let shown = short_of(mut v, name, st.font, most)
                 line(mut v, "n", shown, px(wide(mut v, shown, st.font)), st)
                 let far = type_of(s, 12.0, REGULAR, FAINT)

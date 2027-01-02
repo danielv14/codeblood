@@ -406,7 +406,7 @@ priv fn draw_note(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
     let lines = notes[r.a].words.split("\n")
     let all = codeblood.page.broken(lines, std.num.max(k.cols, 10))
     let span = s.talk_span(x, r.b == 1)
-    talk_ground(mut v, s, y, span, true, if r.part == 0 { talk_air(s) } else { 0.0 })
+    talk_ground(mut v, s, y, span, true, if r.part == 0 { talk_air(s) } else { 0.0 }, if r.part + 1 == all.len() + codeblood.page.NOTE_TOP + codeblood.page.NOTE_END { talk_air(s) } else { 0.0 })
     if r.part == 1 {
         let font = font_of(s, 13.0, HALF)
         let _ = v.paint_text("Your note", ui.PaintText { at: ui.Rect { x: span.0, y: y + std.f32.round((s.row() - font.size_pt * 1.4) * 0.5), w: span.1 - span.0, h: std.f32.ceil(font.size_pt * 1.4) }, color: s.ink(ACCENT), font })

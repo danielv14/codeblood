@@ -14,7 +14,7 @@ fn draw_topic_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
                 if tree_tool(s, t.pull) is .Some(x) { right.push(x) }
             }
             right.push(Tool { key: "copy", label: "Copy for Claude", what: .Some(.Copy), msg: .CopyTopic, how: Look_ { quiet: true }, rank: 3, tip: "Copies all of it, to paste into Claude" })
-            if t.stand is .Open { if t.pull is .Some(p) { right.push(Tool { key: "end", label: if p.mine { "Comment" } else { "Finish review" }, what: .Some(if p.mine { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, rank: 9 }) } }
+            if t.stand is .Open { if t.pull is .Some(p) { right.push(Tool { key: "end", label: if p.mine { "Comment" } else if x.w < s.z(380.0) { "Review" } else { "Finish review" }, what: .Some(if p.mine { .Talk } else { .Check }), msg: .Verdicts, whole: true, how: Look_ { main: true }, rank: CHOICE }) } }
         }
     } else if s.pulls.numbered(n).is_some() { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "#$n", what: .Some(s.tab_sign(x.id)), rank: 9 }) }
     draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
@@ -39,7 +39,7 @@ fn talk_tools(s: State, n: u64, way: bool) -> Vec<Tool> {
     let t = s.topic(n) ?? return out
     if !t.off.is_empty() { return out }
     let (words, went) = t.tests()
-    if !words.is_empty() && !(went is .Well) { out.push(Tool { key: "tests", label: words, what: .Some(if went is .Badly { .Alert } else { .Clock }), msg: .Topic { number: n }, tip: "Show the checks", how: Look_ { rgb: if went is .Badly { GONE } else { AMBER } }, rank: 5 }) }
+    if !words.is_empty() && !(went is .Well) { out.push(Tool { key: "tests", label: words, what: .Some(if went is .Badly { .Alert } else { .Clock }), msg: .Topic { number: n }, tip: "Show the checks", how: Look_ { rgb: if went is .Badly { GONE } else { AMBER } }, whole: went is .Badly, rank: 7 }) }
     if way { out.push(way_tool(s, n, false)) }
     out
 }
@@ -67,7 +67,10 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
             v.stack("page", ui.Box { h: .Fill }) { v =>
                 draw_sheet(mut v, look, s, x)
                 // And under the bar.
-                v.rect("over it", ui.Box { h: px(s.z(18.0)), style: v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(BACK), to: s.ink(BACK, 0.0), vertical: true }) }) })
+                v.col("over it", ui.Box { style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+                    v.rect("air", ui.Box { h: px(s.z(6.0)), style: v.style(ui.Style { bg: .Some(s.ink(BACK)) }) })
+                    v.rect("g", ui.Box { h: px(s.z(24.0)), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: s.ink(BACK), to: s.ink(BACK, 0.0), vertical: true }) }) })
+                }
                 // The words fade out over the box, or the last line would be cut in half.
                 v.col("fade", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
                     v.rect("g", ui.Box { h: px(s.z(36.0)), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: s.ink(BACK, 0.0), to: s.ink(BACK), vertical: true }) }) })
@@ -81,7 +84,6 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
                     if to is .Some(x) { v.row("to", ui.Box { h: px(s.z(20.0)), gap: s.z(6.0), align: .Center }) { v =>
                         sign(mut v, look, s, "i", .Talk, 14.0, 13.0, ACCENT)
                         line(mut v, "t", "Reply to ${x.says[x.says.len() - 1].who} on ${codeblood.patch.name_of(x.path)}${if x.line > 0 { ":${x.line}" } else { "" }}", .Fill, type_of(s, 13.0, MEDIUM, TEXT))
-                        icon(mut v, look, s, "x", .Close, "Write a comment of its own instead", .Answers { view: id, thread: "" }, 10.0, 20.0)
                     } }
                     let bare = text.text().trim().is_empty()
                     draw_pad(mut v, s, text, if to.is_some() { "Write a reply" } else { "Write a comment" }, w, id, held, 1, 12)
@@ -90,8 +92,12 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
                     v.row("do", ui.Box { h: px(s.z(26.0)), gap: s.z(6.0), align: .Center }) { v =>
                         let what = if t.pull.is_some() { "pull request" } else { "issue" }
                         if to.is_none() && t.closes && !(t.stand is .Merged) { signed(mut v, look, s, "end", if !(t.stand is .Open) { .Undo } else if t.pull.is_some() { .Shut } else { .Check }, if t.stand is .Open { "Close the $what" } else { "Open it again" }, .Reopen(!(t.stand is .Open))) }
-                        v.space()
+                        if to.is_none() { v.space() }
                         if s.posting || w >= s.z(360.0) { word(mut v, "h", if s.posting { "Sending…" } else { "${key("Enter")} sends it" }, type_of(s, 12.0, REGULAR, FAINT)) }
+                        if to.is_some() {
+                            v.space()
+                            button(mut v, s, "cancel", "Cancel", .Answers { view: id, thread: "" }, Look_ { quiet: true })
+                        }
                         button(mut v, s, "say", if to.is_some() { "Reply" } else { "Comment" }, .Say, Look_ { main: true, off: bare || s.posting })
                     }
                 }
@@ -127,9 +133,9 @@ fn draw_draft(mut v: ui.View<Msg>, look: Signs, s: State, d: Draft) {
                 draw_pad(mut v, s, d.text, if !note { "Write a reply" } else if pull { "What should change here?" } else { "Write a note, to copy to Claude with the others" }, inner, x.id, true, 3, 10)
                 v.space()
                 v.row("do", ui.Box { h: px(s.z(24.0)), gap: s.z(6.0), align: .Center }) { v =>
-                    button(mut v, s, "cancel", "Cancel", .NoteCancel, Look_ { quiet: true })
-                    v.space()
                     if d.busy { word(mut v, "h", "Sending…", type_of(s, 12.0, REGULAR, FAINT)) } else if w > s.z(if note && pull { 480.0 } else { 380.0 }) { word(mut v, "h", if note { "Shift+Enter for a new line" } else { "${key("Enter")} sends it" }, type_of(s, 12.0, REGULAR, FAINT)) }
+                    v.space()
+                    button(mut v, s, "cancel", "Cancel", .NoteCancel, Look_ { quiet: true })
                     let empty = d.text.text().trim().is_empty()
                     if !note { button(mut v, s, "now", "Reply", .NoteNow, Look_ { main: true, off: empty || d.busy }) } else {
                         if pull && w > s.z(320.0) { button(mut v, s, "now", "Comment now", .NoteNow, Look_ { off: empty || d.busy }) }
@@ -240,9 +246,9 @@ priv fn talk_keys(e: ui.InputEvent, id: u64, far: f32) -> ui.Reply<Msg> {
 
 /// What parts it from the line that it is about.
 fn talk_air(s: State) -> f32 { std.f32.round(s.row() * 0.4) }
-/// The ground that what was said about a line stands on. `air`: how much of the row is left free over it.
-fn talk_ground(mut v: ui.View<Msg>, s: State, y0: f32, span: (f32, f32), mine: bool, air: f32) {
-    let (y, high) = (y0 + air, s.row() - air)
+/// The ground that what was said about a line stands on. `over`, `under`: how much of the row is left free there.
+fn talk_ground(mut v: ui.View<Msg>, s: State, y0: f32, span: (f32, f32), mine: bool, over: f32, under: f32) {
+    let (y, high) = (y0 + over, s.row() - over - under)
     let left = span.0 - s.z(10.0)
     box(mut v, left, y, span.1 - left, high, if mine { s.ink(ACCENT, 0.02) } else { s.veil(0.14) })
     box(mut v, left, y, 2.0, high, if mine { s.ink(ACCENT) } else { s.veil(0.5) })
@@ -277,8 +283,8 @@ fn draw_said(mut v: ui.View<Msg>, s: State, i: u64, n: u64, y: f32) {
     let d = x.page.said[x.page.rows[n].a]
     let span = s.talk_span(x, x.page.rows[n].b == 1)
     let (from, room) = (span.0, span.1 - span.0 - s.z(6.0))
-    // What is said begins with a row without words. Half of it parts it from the code.
-    talk_ground(mut v, s, y, span, false, if n == 0 || !(x.page.rows[n - 1].kind is .Said) { talk_air(s) } else { 0.0 })
+    // What is said begins and ends with a row without words. A part of it parts it from the code, and from what else is said there.
+    talk_ground(mut v, s, y, span, false, if n == 0 || !x.page.says_on(n - 1, d.thread) { talk_air(s) } else { 0.0 }, if d.part is .Air && !x.page.says_on(n + 1, d.thread) { talk_air(s) } else { 0.0 })
     match d.part {
         .Who => {
             let cut = d.words.split("  ")
@@ -306,9 +312,8 @@ fn draw_talk_deeds(mut v: ui.View<Msg>, look: Signs, s: State, x: View, cover: f
         let from = s.talk_span(x, r.b == 1).0
         if r.kind is .Note {
             if r.part == 0 || r.a >= notes.len() || n + 1 >= x.page.rows.len() { continue }
-            // Its last two rows are for these.
-            let next = x.page.rows[n + 1]
-            if !(next.kind is .Note) || next.a != r.a || n + 2 < x.page.rows.len() && x.page.rows[n + 2].kind is .Note && x.page.rows[n + 2].a == r.a { continue }
+            // Its last rows are for these.
+            if !x.page.notes_on(n + codeblood.page.NOTE_END - 1, r.a) || x.page.notes_on(n + codeblood.page.NOTE_END, r.a) { continue }
             deed_row(mut v, s, n, from, y) { v =>
                 signed(mut v, look, s, "edit", .Pen, "Edit", .NoteEdit { view: x.id, note: r.a })
                 signed(mut v, look, s, "drop", .Bin, "Delete", .NoteDrop { view: x.id, note: r.a })
@@ -349,8 +354,8 @@ fn draw_talk_deeds(mut v: ui.View<Msg>, look: Signs, s: State, x: View, cover: f
         }
     }
 }
-/// Two rows high, so that its buttons have air around them.
+/// All that the ground has after the words, so that its buttons have as much air over them as under.
 priv fn deed_row(mut v: ui.View<Msg>, s: State, n: u64, x: f32, y: f32, body: (mut ui.View<Msg>) -> ()) {
-    let h = s.row() * 2.0
+    let h = s.row() * codeblood.page.NOTE_END.to_f32() - talk_air(s)
     v.col_at("deeds", n, ui.Box { w: px(x + s.z(300.0)), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.row("in", ui.Box { h: px(h), gap: s.z(6.0), align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { v => body(mut v) } }
 }

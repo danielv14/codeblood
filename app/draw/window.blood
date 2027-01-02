@@ -368,7 +368,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     if s.theirs(x) { right.push(Tool { key: "ask", label: "Review with Claude", what: .Some(.Terminal), msg: .AskReview, how: Look_ { quiet: true }, rank: 3 }) }
     if x.pull.is_some() && (if x.review is .Some(r) { r.problem.is_empty() || !r.files.is_empty() } else { false }) {
         let own = if x.pull is .Some(p) { p.mine } else { false }
-        right.push(Tool { key: "end", label: if own { "Comment" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, keys: key("Enter"), rank: CHOICE })
+        right.push(Tool { key: "end", label: if own { "Comment" } else if x.w < s.z(380.0) { "Review" } else { "Finish review" }, what: .Some(if own { .Talk } else { .Check }), msg: .Verdicts, whole: true, how: Look_ { main: true }, keys: key("Enter"), rank: CHOICE })
     }
     draw_tools(mut v, look, s, x.x - x.tree, x.y - x.over, x.w + x.tree, left, right)
 }

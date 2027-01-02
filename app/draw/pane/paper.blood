@@ -133,7 +133,7 @@ priv fn draw_part(mut v: ui.View<Msg>, look: Signs, s: State, x: View, p: codebl
         }
         .Deeds { thread, done, link } => v.row_ix(k, ui.Box { h: px(s.z(36.0)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left, top: s.z(2.0), right: 0.0, bottom: s.z(8.0) } }) { v =>
             let number = x.number() ?? return
-            signed(mut v, look, s, "reply", .Talk, "Reply", .Answers { view: x.id, thread: thread.clone() }, Look_ { on: x.answers == thread })
+            if x.answers != thread { signed(mut v, look, s, "reply", .Talk, "Reply", .Answers { view: x.id, thread: thread.clone() }) }
             signed(mut v, look, s, "settle", if done { .Undo } else { .Check }, if done { "Open again" } else { "Resolve" }, .Settle { number, thread: thread.clone(), done: !done }, Look_ { off: s.posting })
             if !link.is_empty() { if room > s.z(380.0) { signed(mut v, look, s, "code", .After, "Show in the code", .Follow(link.clone()), Look_ { quiet: true }) } else { icon(mut v, look, s, "code", .After, "Show in the code", .Follow(link.clone())) } }
             if done { button(mut v, s, "hide", "Hide", .Unfold { view: x.id, thread: thread.clone() }, Look_ { quiet: true }) }

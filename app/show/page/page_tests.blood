@@ -33,7 +33,7 @@ test "one below the other" {
     assert told(p) == "HH~lllllll~lll_HHW" && p.heads == [0, 15]
     // A line that is too long for the pane stays one row, and the page knows how far it goes. A note breaks.
     let q = build(fs, [false, false], [note(8, false, "one two three")], Shape { split: false, cols: 10 })
-    assert told(q) == "HH~llllllNNNNNNl~lll_HHW" && q.wide == [17, 0]
+    assert told(q) == "HH~llllllNNNNNNNl~lll_HHW" && q.wide == [17, 0]
     assert told(build(fs, [true, true], [], Shape { split: false, cols: 80 })) == "HH_HH"
     let q = build(fs, [false, false], [], Shape { split: false, cols: 80 }, [], [], [0, 3])
     assert told(q) == "HH~lllllll~lll_HHIII" && q.next_change(fs, 12, true) == .Some(17)
@@ -42,7 +42,7 @@ test "one below the other" {
 test "beside each other" {
     let fs = codeblood.patch.parse(DIFF)
     let p = build(fs, [false, false], [note(6, true, "why")], Shape { split: true, cols: 80 })
-    assert told(p) == "HH~bbNNNNNbrb~bb_HHW"
+    assert told(p) == "HH~bbNNNNNNbrb~bb_HHW"
 }
 
 test "from change to change" {

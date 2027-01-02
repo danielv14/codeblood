@@ -158,8 +158,14 @@ pub fn broken(lines: Vec<str>, room: u64) -> Vec<(u64, u64, u64)> {
     out
 }
 
+/// Whether row `n` is one of a thread's, and of a note's.
+pub fn Page.says_on(p: Page, n: u64, thread: u64) -> bool { n < p.rows.len() && p.rows[n].kind is .Said && p.said[p.rows[n].a].thread == thread }
+pub fn Page.notes_on(p: Page, n: u64, note: u64) -> bool { n < p.rows.len() && p.rows[n].kind is .Note && p.rows[n].a == note }
+
 /// The rows of a note before its words.
 pub const NOTE_TOP: u64 = 2
+/// And after them, for its buttons and the air under them.
+pub const NOTE_END: u64 = 3
 priv fn Page.lay_notes(mut p: Page, f: codeblood.patch.FileDiff, file: u64, l: u64, cols: u64, under: Under, own: Vec<u64>, split: bool) {
     let (old, line) = place_of(f.lines[l])
     if !old { for w in under.wrong { if w.line == line {
@@ -171,7 +177,7 @@ priv fn Page.lay_notes(mut p: Page, f: codeblood.patch.FileDiff, file: u64, l: u
     for n in own {
         // One that is being written in has its box there.
         if notes[n].old == old && notes[n].line == line && !notes[n].words.is_empty() {
-            let high = broken(notes[n].words.split("\n"), cols).len() + NOTE_TOP + 2
+            let high = broken(notes[n].words.split("\n"), cols).len() + NOTE_TOP + NOTE_END
             for part in 0..high { p.rows.push(Row { kind: .Note, file, a: n, b: if split && !old { 1 } else { codeblood.patch.NONE }, part }) }
         }
     }
@@ -184,7 +190,7 @@ priv fn Page.lay_said(mut p: Page, file: u64, n: u64, t: codeblood.github.Thread
             all.push(Said { thread: n, part: .Who, words: "${s.who}  ${s.age}" })
             for x in rows_told(codeblood.paper.read(codeblood.paper.plain(s.words)), cols) { all.push(Said { thread: n, part: .Words, told: x.clone() }) }
         }
-        for part in [Part.Deeds, .Air] { all.push(Said { thread: n, part }) }
+        for part in [Part.Deeds, .Air, .Air] { all.push(Said { thread: n, part }) }
     }
     for x in all {
         p.rows.push(Row { kind: .Said, file, a: p.said.len(), b: if right { 1 } else { codeblood.patch.NONE } })

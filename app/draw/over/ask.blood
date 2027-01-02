@@ -107,8 +107,8 @@ fn draw_verdicts(mut v: ui.View<Msg>, look: Signs, s: State) {
                 v.row("do", ui.Box { h: px(s.z(BUTTON_H)), gap: s.z(8.0), align: .Center }) { v =>
                     // Where not all of it has room the cross cancels, and the number stands at the top.
                     let slim = inner < s.z(490.0)
-                    if !slim { button(mut v, s, "cancel", "Cancel", .Verdicts, Look_ { quiet: true, tall: true }) }
                     v.space()
+                    if !slim { button(mut v, s, "cancel", "Cancel", .Verdicts, Look_ { quiet: true, tall: true }) }
                     signed(mut v, look, s, "say", .Talk, "Comment", .Submit(.Comment), Look_ { tall: true, main: mine, off: !read || !says })
                     // GitHub takes neither of one's own work.
                     if mine { return }
