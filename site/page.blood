@@ -6,23 +6,34 @@ pub fn home() -> html.Html fails { html.Error } {
     let blood = stream()
     let tube = vial()?
     let shown = [part(p)? for p in parts()]
-    let more = [html"<div><dt>${a.title}</dt><dd>${a.words}</dd></div>" for a in also()]
+    let beats = pulse()?
+    let claims = [html"<span>$c</span> " for c in claim()]
+    let reasons = short(why())
+    let more = short(also())
     frame(NAME, html.strict"""
 <section class="hero">
-<div class="say"><h1><span>Agents bleed code.</span> <span>Someone has to read it.</span></h1>
+<div class="say"><h1><span>Agents write the code.</span> <span>Sometimes you check its pulse.</span></h1>
 <p class="lead">$LEAD</p>
 <pre class="install"><code>$INSTALL</code></pre>
 <p class="needs">$NEEDS</p></div>
 $blood
 </section>
 <div class="window">$picture</div>
+<section class="claim">
+$beats
+<p>$claims</p>
+</section>
+<section class="why">
+<h2>All the vitals, none of the bloat</h2>
+<dl>$reasons</dl>
+</section>
 <section class="review" aria-label="What it does">
 $tube
 $shown
 </section>
 <section class="agent">
 <div><h2>Hook your agent up to it</h2>
-<p>The app has a command, and it opens in the window you already have. Put this in your <code>~/.claude/CLAUDE.md</code>, and Claude can show you the line it means.</p></div>
+<p>Then it can show you the line that you should look at, in the window you already have. Put this in your <code>~/.claude/CLAUDE.md</code>.</p></div>
 <pre><code>To show me code, run `$COMMAND &lt;path of the worktree&gt;`
 or `$COMMAND &lt;path&gt;:&lt;line&gt;`. It opens in my editor.</code></pre>
 </section>
@@ -30,6 +41,11 @@ or `$COMMAND &lt;path&gt;:&lt;line&gt;`. It opens in my editor.</code></pre>
 <h2>Also in its veins</h2>
 <dl>$more</dl>
 </section>
+<section class="kit"><div>
+<h2>Keep it in the first-aid kit</h2>
+<p>$KIT</p>
+<pre class="install"><code>$INSTALL</code></pre>
+</div></section>
 """?)?
 }
 
@@ -39,6 +55,8 @@ pub fn missing() -> html.Html fails { html.Error } {
 <section class="hero lost"><div class="say"><h1>No pulse</h1><p class="lead">There is no page here. <a href="/">Go back to the start</a></p></div>$blood</section>
 """?)?
 }
+
+fn short(all: Vec<Also>) -> Vec<html.Html> { [html"<div><dt>${a.title}</dt><dd>${a.words}</dd></div>" for a in all] }
 
 fn part(p: Part) -> html.Html fails { html.Error } {
     let words = [html"<p>$w</p>" for w in p.words]

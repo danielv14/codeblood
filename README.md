@@ -1,6 +1,6 @@
 # Codeblood
 
-A quiet Mac app to read large code changes in: those that agents write, and those of other people. It looks and works like VS Code where that helps, and leaves out the rest. It is written in [Blood](https://github.com/anomalyco/blood).
+A fast, lightweight Mac app for the times when you need to look at the code that your agents write. It looks and works like VS Code where that helps, and leaves out the rest. It is written in [Blood](https://github.com/anomalyco/blood).
 
 ## Install
 
