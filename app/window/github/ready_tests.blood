@@ -1,0 +1,98 @@
+namespace codeblood
+
+priv fn code_at(s: State, tip: str) -> codeblood.repo.Review {
+    let f = codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -2,1 +2,1 @@\n-x\n+y\n")
+    codeblood.repo.Review { root: "/r", base: s.base_of(12), against: "main", order: codeblood.order.reading(f), files: f, tip: tip.clone() }
+}
+priv fn early(s: State) -> u64 { [1u64 for j in s.jobs if (if j is .Read { early: e, pull, .. } { e && pull == 12 } else { false })].len() }
+priv fn reads(s: State) -> u64 { [1u64 for j in s.jobs if (if j is .Read { pull, .. } { pull == 12 } else { false })].len() }
+priv fn talk_in_front() -> State {
+    let s = State { project: "/r", side: .Files }
+    hear(mut s, .Topic { number: 12 })
+    hear(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }))
+    s
+}
+priv fn to_code(mut s: State) { hear(mut s, .Visit { goal: Goal { root: "/r", base: s.base_of(12) }, keep: false }) }
+
+test "the code of a pull request is there at once after its conversation was read" {
+    let s = talk_in_front()
+    assert early(s) == 1
+    s.jobs = []
+    hear(mut s, .Heard(.Read(code_at(s, "h"))))
+    // Nobody is shown anything of it yet.
+    assert s.views.len() == 1 && s.talks() && s.ready.len() == 1
+    to_code(mut s)
+    assert !s.talks() && !s.views[0].loading && s.views[0].list.len() == 1 && s.pull_here().is_some()
+    assert reads(s) == 0 && s.ready.is_empty()
+    // It stays known when one goes back.
+    hear(mut s, .Topic { number: 12 })
+    assert early(s) == 0
+}
+
+test "code that was fetched early isn't shown when there are newer commits" {
+    let s = talk_in_front()
+    hear(mut s, .Heard(.Read(code_at(s, "h"))))
+    s.jobs = []
+    let more = topic(12, "1", false)
+    more.pull = .Some(codeblood.github.Pull { head: "h2", ..more.pull ?? listed(12, false, false) })
+    hear(mut s, .Heard(.Topic { root: "/r", topic: more }))
+    assert early(s) == 1
+    to_code(mut s)
+    assert s.views[0].loading && reads(s) == 2
+    hear(mut s, .Heard(.Read(code_at(s, "h2"))))
+    assert !s.views[0].loading && s.views[0].list.len() == 1
+}
+
+test "what couldn't be fetched early is asked for again, and nobody is told before that" {
+    let s = talk_in_front()
+    hear(mut s, .Heard(.Read(codeblood.repo.Review { problem: "no net", fetched: false, ..code_at(s, "h") })))
+    assert s.ready.is_empty() && s.toast.is_empty()
+    s.jobs = []
+    to_code(mut s)
+    assert s.views[0].loading && reads(s) == 1 && early(s) == 0
+}
+
+test "an issue has no code to fetch, and a pull request in the list is fetched before its conversation is there" {
+    let s = State { project: "/r", side: .Files }
+    hear(mut s, .Topic { number: 12 })
+    hear(mut s, .Heard(.Topic { root: "/r", topic: codeblood.github.Topic { number: 12, title: "I" } }))
+    assert reads(s) == 0
+    s.pulls = .Some(codeblood.github.Pulls { all: [listed(12, false, false)] })
+    s.topics = []
+    hear(mut s, .Topic { number: 12 })
+    assert early(s) == 1
+    // The same head comes with the conversation, so it isn't asked for twice.
+    hear(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }))
+    assert early(s) == 1
+}
+
+test "what is fetched early gives way to what one waits for" {
+    let base = codeblood.repo.Base.Ref { name: codeblood.repo.pull_ref(12), onto: "origin/main" }
+    let soon = Job.Read { root: "/r", base: base.clone(), known: 0, pull: 12, early: true }
+    let now = Job.Read { root: "/r", base: base.clone(), known: 0, pull: 12 }
+    assert soon.outdone(now) && !now.outdone(soon) && !now.outdone(now)
+    assert !soon.outdone(.Read { root: "/r", base: .Branch, known: 0, pull: 0 })
+}
+
+test "a press on Changes shows the code that was fetched while the conversation was read, without the server" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh(top, "git clone -q --bare main server.git && git -C server.git update-ref refs/pull/12/head refs/heads/fix && git -C main remote add origin ../server.git && git -C main fetch -q origin && git -C server.git rev-parse refs/heads/fix | tr -d '\\n' > head")
+        let r = rig("$top/own")
+        r.open("$top/main", [])
+        let said = topic(12, "1", false)
+        said.pull = .Some(codeblood.github.Pull { head: on_disk(top, "head"), ..said.pull ?? listed(12, false, false) })
+        r.tell(.Topic { number: 12 })
+        r.s.jobs = []
+        r.tell(.Heard(.Topic { root: "$top/main", topic: said }))
+        r.settle()
+        assert r.s.talks() && r.s.ready.len() == 1 && r.s.ready[0].tip == on_disk(top, "head") && r.s.ready[0].tip.len() == 40
+        sh(top, "mv server.git away.git")
+        r.press(r.w.rect_of(ui.key("window").child("stage").index(r.front().id).child("bar").child("code")) ?? ui.Rect.zero())
+        assert !r.s.talks() && r.names() == ["src/a.ts", "src/b.ts"] && r.s.ready.is_empty()
+        assert r.s.toast.is_empty() && (if r.front().review is .Some(x) { x.fetched } else { false })
+        t.close()?
+    }
+}

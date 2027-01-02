@@ -41,6 +41,13 @@ fn State.load(mut s: State, i: u64) {
     }
     if g.base is .Branch { s.ask_link(g.root) }
     let pull = if g.base is .Ref { name, .. } { codeblood.repo.pull_number(name) ?? 0 } else { 0 }
+    if s.take_ready(g) is .Some(r) {
+        s.show_read(i, r)
+        if !r.problem.is_empty() { s.say(r.problem) }
+        return
+    }
+    // One that was on its way may give way to this.
+    if pull > 0 { s.getting = .None }
     s.jobs.push(.Read { root: g.root, base: g.base, known: 0, pull })
 }
 fn State.ask_text(mut s: State, g: Goal) {
@@ -64,6 +71,10 @@ fn State.heard(mut s: State, move n: News) {
     if !s.wants(n) { return }
     match move n {
         .Read(r) => {
+            if s.keep_ready(r) {
+                s.ask_shifts(r.root)
+                return
+            }
             if r.base is .Branch && r.root == s.project {
                 s.changed = r.files.len()
                 s.changed_sign = r.sign
@@ -71,11 +82,7 @@ fn State.heard(mut s: State, move n: News) {
             }
             let known = s.views.any({ v => v.goal.root == r.root && v.goal.base == r.base && (if v.review is .Some(old) { old.problem == r.problem } else { false }) })
             for i in 0..s.views.len() { if s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root && s.views[i].goal.base == r.base {
-                s.views[i].loading = false
-                s.take(i, r.clone())
-                s.look_for(i, true)
-                s.show_fresh(i)
-                s.ask_since(i)
+                s.show_read(i, r)
             } }
             // Files by themselves are others now as well, as far as they are in sight.
             for i in 0..s.views.len() { if !s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root { s.refresh(i) } }
@@ -268,6 +275,14 @@ priv fn View.written(mut v: View, print: u64, done: bool, asked: u64) {
         t.is_saved(print_of(t.text()) == print)
         v.text = .Some(move t)
     }
+}
+/// Shows what was read, and asks for what goes with it.
+fn State.show_read(mut s: State, i: u64, r: codeblood.repo.Review) {
+    s.views[i].loading = false
+    s.take(i, r.clone())
+    s.look_for(i, true)
+    s.show_fresh(i)
+    s.ask_since(i)
 }
 /// A newer reading takes the place of the one on the page. The reader stays at the same line.
 fn State.take(mut s: State, i: u64, move r: codeblood.repo.Review) {

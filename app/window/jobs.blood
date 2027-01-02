@@ -3,8 +3,8 @@ namespace codeblood
 
 /// Work for the threads beside the window.
 pub enum Job {
-    /// `pull`: fetch this one first.
-    Read { root: str, base: codeblood.repo.Base, known: u64, pull: u64 }
+    /// `pull`: fetch this one first. `early`: nobody waits for it yet.
+    Read { root: str, base: codeblood.repo.Base, known: u64, pull: u64, early: bool = false }
     /// `main`: the main worktree, which can still be asked when `root` is gone.
     Trees { root: str, main: str }
     /// Which files use which, unless nothing changed since the sign `known`.

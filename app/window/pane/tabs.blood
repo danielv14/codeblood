@@ -38,7 +38,6 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     v.goal.col = goal.col
     v.laid = .None
     let id = v.id
-    let fresh = v.list.is_empty()
     let pane = s.layout.focused()
     let taken: Option<u64> = .None
     for t in pane.tabs { if s.view_at(t) is .Some(i) { if s.gives_way(s.views[i], goal) && !s.views[i].is_dirty() && !s.replies_in(t) { taken = .Some(t) } } }
@@ -50,9 +49,14 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     if taken is .Some(t) { s.close_view(t) }
     s.arrange()
     let i = s.view_at(id) ?? return
-    if goal.topic() is .Some(n) { s.see_topic(n) }
+    if goal.topic() is .Some(n) {
+        s.see_topic(n)
+        s.get_ready(n)
+    }
     let old = s.catch_up(i)
-    if fresh || old { s.load(i) } else {
+    // It may have been woken already, when the tab that it takes was closed.
+    if s.views[i].loading { return }
+    if old || s.views[i].list.is_empty() && s.views[i].review.is_none() { s.load(i) } else {
         s.go_in(i, goal)
         s.refresh(i)
     }
@@ -93,7 +97,10 @@ fn State.front(mut s: State, id: u64) {
     s.settle(was)
     s.arrange()
     if !s.term_seen() { s.term_held = false }
-    if s.view_at(id) is .Some(i) { if s.views[i].goal.topic() is .Some(n) { s.see_topic(n) } }
+    if s.view_at(id) is .Some(i) { if s.views[i].goal.topic() is .Some(n) {
+        s.see_topic(n)
+        s.get_ready(n)
+    } }
     // Of a worktree that was come back to only the tabs in sight are read at first.
     if s.view_at(id) is .Some(i) { if s.views[i].list.is_empty() && s.views[i].review.is_none() && !s.views[i].loading { s.load(i) } }
     if was != s.layout.focus && !(s.side is .Graph | .Hub) { s.side_top = std.f32.min(s.side_top, s.side_most()) }

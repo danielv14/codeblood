@@ -32,6 +32,7 @@ pub fn Job.lane(j: Job) -> Lane {
 /// Whether `next`, which came later, makes `j` needless.
 pub fn Job.outdone(j: Job, next: Job) -> bool {
     match j {
+        .Read { early, .. } => early && (if next is .Read { pull, .. } { pull != 0 } else { false })
         .Grep { .. } => next is .Grep { .. }
         .About { .. } => next is .About { .. }
         .Trees { root, .. } => if next is .Trees { root: r, .. } { r == root } else { false }
@@ -54,9 +55,10 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
 /// `home`: a folder of our own. `servers`: those of the thread that asks about names.
 pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<News> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     match j {
-        .Read { root, base, known, pull } => {
+        .Read { root, base, known, pull, .. } => {
             let wrong = if pull == 0 { "" } else { codeblood.repo.fetch_pull(root, pull, if base is .Ref { onto, .. } { onto.clone() } else { "" }) }
             let r = codeblood.repo.read(root, base, known) ?? return .Some(.Same { root: root.clone(), base: base.clone() })
+            r.fetched = wrong.is_empty()
             // What was fetched before is better than nothing, as long as it is said.
             if !wrong.is_empty() { r.problem = if r.files.is_empty() { wrong } else { "Not fetched, so there may be more. ${wrong.split("\n")[0]}" } }
             r.order = codeblood.order.reading(r.files)

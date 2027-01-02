@@ -237,6 +237,10 @@ pub struct State {
     pub hunt: Hunt = Hunt {}
     /// The pull requests and issues that were looked into.
     pub topics: Vec<Known> = []
+    /// The code of pull requests whose conversation was looked at, until one wants to see it. And the one that is on its way, with its
+    /// latest commit.
+    pub ready: Vec<codeblood.repo.Review> = []
+    pub getting: Option<(Goal, str)> = .None
     pub branches: Vec<codeblood.repo.Branch> = []
     /// Those that have the words of the hub in them.
     pub branches_in: Vec<u64> = []

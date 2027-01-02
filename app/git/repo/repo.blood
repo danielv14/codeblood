@@ -32,6 +32,8 @@ pub struct Review {
     pub files: Vec<codeblood.patch.FileDiff>
     /// Why there is nothing to show, or not all; "" when all went well.
     pub problem: str = ""
+    /// False when the server couldn't be asked first, so that there may be more there.
+    pub fetched: bool = true
     /// The commit that was read, of something that isn't checked out.
     pub tip: str = ""
     /// The commits, or the index, that the two sides are read from. `to` is "" for the disk.

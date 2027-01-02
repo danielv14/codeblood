@@ -1,0 +1,48 @@
+/// The code of a pull request, fetched while one still reads what is said about it, so that it is there at once.
+namespace codeblood
+
+/// So many are kept. Each can be large.
+const READY_MOST: u64 = 4
+
+/// Fetches the code of this pull request in the background, unless it is here already or on its way.
+fn State.get_ready(mut s: State, number: u64) {
+    let root = s.root()
+    let base = s.base_of(number)
+    // An issue has none, or it isn't known yet what it is.
+    if !(base is .Ref { .. }) { return }
+    let goal = Goal { root: root.clone(), base: base.clone() }
+    let head = s.head_of(number)
+    for v in s.views { if v.goal.same(goal) && (v.loading || has_head(v.review, head)) { return } }
+    if s.shelf.any({ v => v.goal.same(goal) && has_head(v.review, head) }) || s.ready.any({ r => r.root == root && r.base == base && is_at(r, head) }) { return }
+    if s.getting is .Some((g, h)) { if g.same(goal) && h == head { return } }
+    s.getting = .Some((goal, head))
+    s.jobs.push(.Read { root, base, known: 0, pull: number, early: true })
+}
+/// Takes what was fetched early for this goal, if it still is the latest.
+fn State.take_ready(mut s: State, g: Goal) -> Option<codeblood.repo.Review> {
+    let k = s.ready.find_index({ r => r.root == g.root && r.base == g.base }) ?? return .None
+    let r = (try s.ready.remove(k)).ok() ?? return .None
+    let number = if g.base is .Ref { name, .. } { codeblood.repo.pull_number(name) ?? 0 } else { 0 }
+    if is_at(r, s.head_of(number)) { .Some(move r) } else { .None }
+}
+/// Keeps the code of a pull request that no tab waits for. Whether it was that.
+fn State.keep_ready(mut s: State, r: codeblood.repo.Review) -> bool {
+    let .Ref { name, .. } = r.base else { return false }
+    if codeblood.repo.pull_number(name).is_none() { return false }
+    let goal = Goal { root: r.root.clone(), base: r.base.clone() }
+    if (if s.getting is .Some((g, _)) { g.same(goal) } else { false }) { s.getting = .None }
+    if s.views.any({ v => v.goal.same(goal) }) { return false }
+    s.ready = [x.clone() for x in s.ready if x.root != r.root || x.base != r.base]
+    // What went wrong is tried again, and told, when somebody wants to see it.
+    if r.fetched && !r.tip.is_empty() && (r.problem.is_empty() || !r.files.is_empty()) { s.ready.push(r.clone()) }
+    if s.ready.len() > READY_MOST { let _ = (try s.ready.remove(0)).ok() }
+    true
+}
+/// The latest commit of a pull request as far as GitHub has told, or "".
+priv fn State.head_of(s: State, number: u64) -> str {
+    if s.topic(number) is .Some(t) { if t.pull is .Some(p) { return p.head.clone() } }
+    for k in 0..s.pull_count() { if s.pull_ix(k) is .Some(p) { if p.number == number { return p.head.clone() } } }
+    ""
+}
+priv fn is_at(r: codeblood.repo.Review, head: str) -> bool { head.is_empty() || r.tip == head }
+priv fn has_head(r: Option<codeblood.repo.Review>, head: str) -> bool { if r is .Some(x) { is_at(x, head) } else { false } }

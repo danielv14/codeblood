@@ -87,6 +87,7 @@ fn State.take_topic(mut s: State, new: codeblood.github.Topic) {
         if (newer && !s.views[i].loading) || other { s.load(i) } else { s.lay(i) }
     }
     if s.linked(s.project) == .Some(t.number) { s.ask_shifts(s.project.clone()) }
+    if s.views.any({ v => v.goal.topic() == .Some(t.number) && s.layout.panes().any({ p => p.shown() == .Some(v.id) }) }) { s.get_ready(t.number) }
 }
 pub fn codeblood.github.Topic.latest(t: codeblood.github.Topic) -> Option<codeblood.github.Say> {
     let out: Option<codeblood.github.Say> = .None
