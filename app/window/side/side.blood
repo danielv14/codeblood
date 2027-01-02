@@ -120,7 +120,7 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
                 if i == 0 || r.problems[i - 1].path != p.path { out.push(.Bad { name: codeblood.patch.name_of(p.path), dir: codeblood.patch.dir_of(p.path), count: [1u64 for x in r.problems if x.path == p.path].len() }) }
                 out.push(.Problem(i))
             }
-            if r.problems.any({ p => p.grave is .Form }) { out.push(.Deed { label: "Fix with Prettier and ESLint", msg: .Fix }) }
+            if r.problems.any({ p => p.grave is .Form }) { out.push(.Deed { label: "Fix formatting and lint errors", msg: .Fix }) }
         }
     }
     out

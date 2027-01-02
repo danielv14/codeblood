@@ -1,7 +1,7 @@
 namespace codeblood.checks
 
 test "what Prettier answers is read, and what it can't do is told with the line first" {
-    assert read_form("{\"text\":\"a\\n\"}") == .Done("a\n") && read_form("{\"idle\":true}") == .Left
+    assert read_form("{\"text\":\"a\\n\"}") == .Done("a\n") && read_form("{\"idle\":true}") == .Left(.Prettier)
     assert read_form("{\"why\":\"'}' expected. (2:1)\\n  1 | const a = {\",\"line\":2}") == .Failed("Line 2: '}' expected.")
     assert read_form("{\"why\":\"Cannot find package 'x' imported from /a/noop.js\",\"line\":0}") == .Failed("Cannot find package 'x'")
     assert read_form("{\"text\":\"\"}") is .Failed(_) && read_form("") is .Failed(_)
@@ -23,14 +23,84 @@ test "a file is formatted by the Prettier nearest to it, and only where the proj
         sh(root, "echo '{}' > web/.prettierrc && echo b.ts > web/.prettierignore && echo c.ts > .prettierignore")
         // What its settings print isn't a part of it.
         assert form(root, "web/src/a.ts", "x") == .Done("$root/web/src/a.ts x")
-        assert form(root, "web/src/b.ts", "x") == .Left && form(root, "web/src/c.ts", "x") == .Left && form(root, "web/a.hbs", "x") == .Left
+        assert form(root, "web/src/b.ts", "x") == .Left(.Prettier) && form(root, "web/src/c.ts", "x") == .Left(.Prettier) && form(root, "web/a.hbs", "x") == .Left(.Prettier)
         assert form(root, "web/src/a.ts", "throw") == .Failed("No plugin")
-        assert form(root, "a.ts", "x") == .Idle && form(root, "web/a.py", "x") == .Idle && form(root, "web/a.ts", " \n") == .Left
+        assert form(root, "a.ts", "x") == .Idle && form(root, "web/a.py", "x") == .Idle && form(root, "web/a.ts", " \n") == .Left(.Prettier)
         // A package of the project may have the program and not what it stands for, and its plugins are looked for from there.
         sh(root, "mkdir -p web/node_modules/.bin && touch web/node_modules/.bin/prettier")
         assert form(root, "web/src/a.ts", "where") == .Done("src")
         sh(root, "mv node_modules elsewhere")
-        assert form(root, "web/a.ts", "x") == .Missing
+        assert form(root, "web/a.ts", "x") == .Missing(.Prettier)
+        t.close()?
+    }
+}
+
+test "the settings nearest to a file say which program formats it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        let wants: [(str, str, Option<Former>)] = [
+            ("mkdir -p web/src", "web/src", .None)
+            // One that is only installed counts where nothing is set.
+            ("echo '{\"devDependencies\":{\"oxfmt\":\"1\"}}' > package.json", "web/src", .Some(.Oxfmt))
+            ("echo '{}' > .prettierrc", "web/src", .Some(.Prettier))
+            ("echo '{}' > web/.oxfmtrc.json", "web/src", .Some(.Oxfmt))
+            ("echo '{}' > web/.oxfmtrc.json", "", .Some(.Prettier))
+            // Somebody is on the way from the one to the other.
+            ("echo '{}' > .oxfmtrc.jsonc", "", .Some(.Oxfmt))
+            ("echo '{\"prettier\":\"@acme/style\"}' > web/src/package.json", "web/src", .Some(.Prettier))
+            ("echo '{\"devDependencies\":{\"prettier\":\"3\"}}' > web/src/package.json", "web/src", .Some(.Oxfmt))
+        ]
+        for (line, dir, f) in wants {
+            sh(root, line)
+            assert former(root, dir) == f
+        }
+        t.close()?
+    }
+}
+
+/// An oxfmt that puts the name of the file before the text, and prints something of its own.
+const FAKE_OXFMT: str = r"import fs from 'node:fs'
+const of = (k) => process.argv.filter((x) => x.startsWith(k)).map((x) => x.slice(k.length))
+process.stdout.write('hello')
+const text = fs.readFileSync(0, 'utf8')
+if (text === 'throw') { process.stderr.write('\n  x Unexpected token\n   ,-[a.ts:7:1]\n'); process.exit(2) }
+fs.writeSync(1, of('--stdin-filepath=') + ' ' + of('--ignore-path=').length + ' ' + text)
+"
+test "a file is formatted by oxfmt where the project has settings for that" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "mkdir -p web/src node_modules/oxfmt/dist && echo '{}' > web/.oxfmtrc.json && touch .prettierignore web/.prettierignore")
+        assert form(root, "web/src/a.ts", "x") == .Missing(.Oxfmt)
+        sh(root, "echo '{\"type\":\"module\"}' > node_modules/oxfmt/package.json")
+        assert (try std.sys.write_text("$root/node_modules/oxfmt/dist/cli.js", FAKE_OXFMT)).ok().is_some()
+        assert form(root, "web/src/a.ts", "x") == .Done("$root/web/src/a.ts 2 x")
+        assert form(root, "web/src/a.ts", "throw") == .Failed("Line 7: Unexpected token")
+        assert form(root, "a.ts", "x") == .Idle
+        t.close()?
+    }
+}
+test "what oxfmt can't do is told in a line" {
+    assert read_oxfmt("hi\n\n  × Syntax error: unexpected EOF\n   ╭─[a:b/x y.toml:12:2]\n 1 │ a") == .Failed("Line 12: unexpected EOF")
+    assert read_oxfmt("Failed to load configuration file.\n/r/oxfmt.config.ts\nboom\nEnsure it") == .Failed("Its settings can't be read: boom")
+    assert read_oxfmt("Failed to load configuration file.\nFailed to load config in /r/web: /r/web/oxfmt.config.ts\nboom") == .Failed("Its settings can't be read: boom")
+    assert why_of("oxfmt", "\n  x Expected `}`\n   ,-[web/bad.ts:1:6]\n 1 | let {") == "bad.ts: Line 1: Expected `}`" && why_of("Prettier", "no\nmore") == "no"
+    assert read_oxfmt("Failed to parse configuration.\ninvalid type") == .Failed("Its settings can't be read: invalid type")
+    assert read_oxfmt("Unsupported file type for stdin-filepath") == .Left(.Oxfmt) && read_oxfmt("") is .Failed(_)
+    assert read_oxfmt("Error: `--stdin-filepath` is not expected in this context") is .Failed(_)
+}
+
+test "the lists of a folder hold for its files only, and Prettier is told of them where it can take them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "mkdir -p old node_modules/.bin node_modules/prettier && touch node_modules/.bin/prettier .gitignore && echo '{}' > .prettierrc && echo sub/ > old/.prettierignore && echo '{\"version\":\"3.1.0\"}' > node_modules/prettier/package.json")
+        let all = listers(root, ["a.ts", "old/sub/b.ts"])
+        assert all.len() == 2 && !all[0].args.any({ x => x.starts_with("--ignore-path") }) && all[1].paths == ["old/sub/b.ts"]
+        assert all[1].args.contains("--ignore-path=$root/old/.prettierignore") && all[1].args.contains("--ignore-path=$root/.gitignore")
+        sh(root, "echo '{\"version\":\"2.8.8\"}' > node_modules/prettier/package.json")
+        assert listers(root, ["a.ts", "old/sub/b.ts"]).len() == 1
         t.close()?
     }
 }

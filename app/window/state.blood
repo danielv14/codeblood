@@ -389,7 +389,7 @@ pub struct State {
     /// What has to be answered first, and what goes on when the files are written that it asked about.
     pub ask: Option<Ask> = .None
     pub saves: Option<Asks> = .None
-    /// It was said that there is no Prettier to format with.
+    /// It was said that there is nothing to format with.
     pub told_missing: bool = false
     /// Something was on its way to the disk at the last beat.
     pub saving_told: bool = false

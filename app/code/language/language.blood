@@ -13,7 +13,7 @@ pub struct Language {
     pub id: str = ""
     /// How its imports are read for the graph.
     pub links: Option<codeblood.graph.Tongue> = .None
-    /// Prettier knows it.
+    /// Prettier or oxfmt knows it.
     pub formed: bool = false
 }
 
@@ -43,7 +43,7 @@ const ALL: [Language; 28] = [
     Language { ends: " .json .jsonc .json5 ", colours: "json", hand: CURLY, formed: true }
     Language { ends: " .graphql .gql ", hand: codeblood.edit.Tongue { code: true, sign: "#", curly: true }, formed: true }
     Language { ends: " .yml .yaml ", colours: "yaml", hand: STEPS, formed: true }
-    Language { ends: " .toml ", colours: "toml", hand: HASH }
+    Language { ends: " .toml ", colours: "toml", hand: HASH, formed: true }
     Language { ends: " .sh .bash .zsh .ksh .env Dockerfile .Dockerfile Makefile ", colours: "sh", hand: HASH }
     Language { ends: " .rb .conf .ini ", hand: HASH }
     Language { ends: " .gitignore .dockerignore ", colours: "", hand: HASH }

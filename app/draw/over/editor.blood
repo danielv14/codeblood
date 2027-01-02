@@ -26,7 +26,7 @@ priv fn type_switches(s: State) -> Vec<(str, str, bool, Msg)> {
     [
         ("Autocomplete", "Suggests names as you type, and adds the import", l.ideas, .SetLook(codeblood.look.Look { ideas: !l.ideas, ..l.clone() }))
         ("Parameter hints", "Shows which arguments a function takes as you call it", l.calls, .SetLook(codeblood.look.Look { calls: !l.calls, ..l.clone() }))
-        ("Format on save", "Runs Prettier when you save, if the project uses it", l.form, .SetLook(codeblood.look.Look { form: !l.form, ..l.clone() }))
+        ("Format on save", "Runs Prettier or oxfmt when you save, if the project uses it", l.form, .SetLook(codeblood.look.Look { form: !l.form, ..l.clone() }))
     ]
 }
 /// The pictures of those, in the same order.

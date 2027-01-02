@@ -1,4 +1,4 @@
-/// What the project's own tools find wrong with the changed files: TypeScript, ESLint, oxlint and Prettier, in the versions and
+/// What the project's own tools find wrong with the changed files: TypeScript, ESLint, oxlint, Prettier and oxfmt, in the versions and
 /// with the settings that the project has. Nothing is installed, and a worktree without its packages is left alone.
 namespace codeblood.checks
 
@@ -43,8 +43,6 @@ pub struct Report {
 
 const ESLINT_MARKS: [str; 12] = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", ".eslintrc.json", ".eslintrc.yaml", ".eslintrc.yml", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc"]
 
-const PRETTIER_MARKS: [str; 18] = [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"]
-
 /// How long a tool may take by itself, and when somebody asked for it.
 const SECONDS: u64 = 180
 const SECONDS_ASKED: u64 = 900
@@ -55,7 +53,6 @@ pub fn look(root: str, paths: Vec<str>, cache: str, rest: Vec<str>, asked: bool)
     let there = [p.clone() for p in paths if has("$root/$p")]
     let r = Report { slow: rest.clone(), asked, idle: there.is_empty() }
     let mine = [p.clone() for p in there if is_script(p)]
-    let form = [p.clone() for p in there if is_formed(p)]
     if !mine.is_empty() && bin(root, "", "").is_none() {
         r.lacks = "Type errors show when packages are installed"
         r.cure = "npm install"
@@ -85,9 +82,7 @@ pub fn look(root: str, paths: Vec<str>, cache: str, rest: Vec<str>, asked: bool)
         args.append_cloned(mine)
         r.run("oxlint", root, "", oxlint, args) { out, _ => oxlint_in(out) }
     } }
-    if prettier_for(root, form) is .Some((prettier, args)) {
-        r.run("Prettier", root, "", prettier, args) { out, _ => prettier_in(out) }
-    }
+    for l in listers(root, [p.clone() for p in there if is_formed(p)]) { r.run(l.former.name(), root, "", l.program, l.args) { out, _ => l.read(out) } }
     r.in_order()
     r
 }
@@ -113,7 +108,7 @@ priv fn infos(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.s
     [x.clone() for x in (said.text() ?? "").split("\n") if !x.is_empty()]
 }
 
-/// Has ESLint and Prettier put right what they can, in that order. Answers what went wrong, or "". The tools only say how a file should be. It is
+/// Has ESLint, and Prettier or oxfmt, put right what they can, in that order. Answers what went wrong, or "". The tools only say how a file should be. It is
 /// written here, and only over the text that they were given: an agent may have written there meanwhile.
 pub fn fix(root: str, paths: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let there = [p.clone() for p in paths if has("$root/$p")]
@@ -129,25 +124,24 @@ pub fn fix(root: str, paths: Vec<str>) -> str needs { std.sys.Process, std.sys.E
         done = true
         for (path, now) in eslint_fixes(x.out, root) { for k in 0..own.len() { if own[k] == path && !codeblood.repo.swap(root, path, was[k], now) { let _ = missed.insert(path.clone()) } } }
     }
-    let form = [p.clone() for p in there if is_formed(p)]
-    if prettier_for(root, form) is .Some((prettier, args)) {
-        let .Some(x) = codeblood.tools.report(prettier, root, args, how) else { return "Prettier took too long." }
+    for l in listers(root, [p.clone() for p in there if is_formed(p)]) {
+        let .Some(x) = codeblood.tools.report(l.program, root, l.args, how) else { return "${l.former.name()} took too long." }
         done = true
         let wrong = ""
-        for p in prettier_in(x.out) {
+        for p in l.read(x.out) {
             let was = codeblood.repo.text(root, p.path) ?? continue
-            match codeblood.tools.run(prettier, root, ["--stdin-filepath", p.path.clone()], codeblood.tools.How { input: was.clone(), seconds: 60 }) {
-                .Done(raw) => if !codeblood.repo.swap(root, p.path, was, std.text.from_utf8_lossy(raw.view_of())) { let _ = missed.insert(p.path.clone()) }
-                .Failed(why) => wrong = first_line(why)
-                .Missing => {}
+            match form(root, p.path, was) {
+                .Done(now) => if !codeblood.repo.swap(root, p.path, was, now) { let _ = missed.insert(p.path.clone()) }
+                .Failed(why) => wrong = why
+                .Missing(_) | .Idle | .Left(_) => {}
             }
         }
         // It ends badly also when it only found something to do.
-        if wrong.is_empty() && !x.ok && !x.err.trim().is_empty() { wrong = first_line(x.err) }
+        if wrong.is_empty() && !x.ok && !x.err.trim().is_empty() { wrong = why_of(l.former.name(), x.err) }
         if !wrong.is_empty() { return wrong }
     }
     if missed.len() > 0 { return "${codeblood.count(missed.len(), "file")} changed meanwhile and ${if missed.len() == 1 { "was" } else { "were" }} left alone. Fix again when nobody writes there" }
-    if done { "" } else { "This worktree has neither Prettier nor ESLint ready to use." }
+    if done { "" } else { "This worktree has no Prettier, oxfmt or ESLint ready to use." }
 }
 
 priv fn Report.run(mut r: Report, name: str, root: str, dir: str, program: str, args: Vec<str>, read: (str, str) -> Vec<Problem>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
@@ -162,11 +156,21 @@ priv fn Report.run(mut r: Report, name: str, root: str, dir: str, program: str, 
     }
     let found = read(x.out, dir)
     if found.is_empty() && !x.ok {
-        r.lacks = "$name: ${first_line(if x.err.trim().is_empty() { x.out } else { x.err })}"
+        r.lacks = "$name: ${why_of(name, if x.err.trim().is_empty() { x.out } else { x.err })}"
         return
     }
     if !r.tools.contains(name) { r.tools.push(name.clone()) }
     for p in found { if !r.problems.contains(p) { r.problems.push(p.clone()) } }
+}
+/// oxfmt draws a picture of the place, where the file stands.
+fn why_of(name: str, err: str) -> str {
+    if name != "oxfmt" { return first_line(err) }
+    let .Failed(why) = read_oxfmt(err) else { return first_line(err) }
+    for sign in [",-[", "╭─["] { if (try err.find(sign)).ok() is .Some(i) {
+        let file = err[i + sign.len()..].clone().split(":")
+        return "${codeblood.patch.name_of(file[0])}: $why"
+    } }
+    why
 }
 priv fn first_line(s: str) -> str { s.trim().split("\n")[0].trim() }
 
@@ -210,19 +214,6 @@ priv fn eslint_args(root: str, paths: Vec<str>) -> Vec<str> {
     let out: Vec<str> = ["--format", "json", "--no-error-on-unmatched-pattern", "--"]
     for p in paths { out.push("$root/$p") }
     out
-}
-/// Whether the project says that it wants Prettier for a file in `dir`: without settings it would find fault with everything. In a project
-/// with several packages each can have its own.
-fn wants_prettier(root: str, dir: str) -> bool needs { std.sys.Fs } {
-    for at in codeblood.patch.above(dir) { if has_one(root, at, PRETTIER_MARKS) || (std.sys.Fs.read_text(under(root, at, "package.json")) ?? "").contains("\"prettier\":") { return true } }
-    false
-}
-/// Prettier, and what it is asked to find those with that aren't as it wants.
-priv fn prettier_for(root: str, paths: Vec<str>) -> Option<(str, Vec<str>)> needs { std.sys.Fs } {
-    if paths.is_empty() || !wants_prettier(root, "") { return .None }
-    let args: Vec<str> = ["--list-different", "--ignore-unknown", "--"]
-    args.append_cloned(paths)
-    .Some((bin(root, "", "prettier")?, args))
 }
 
 // What each of them prints
@@ -286,5 +277,3 @@ fn oxlint_in(out: str) -> Vec<Problem> {
     }
     all
 }
-
-fn prettier_in(out: str) -> Vec<Problem> { [Problem { path: p.trim(), line: 1, col: 1, grave: .Form, words: "Not formatted as Prettier would", by: "Prettier" } for p in out.split("\n") if !p.trim().is_empty()] }

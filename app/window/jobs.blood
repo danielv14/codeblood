@@ -91,7 +91,7 @@ pub enum Job {
     Keep { place: str, root: str, base: codeblood.repo.Base, path: str, was: str, print: u64 }
     /// What came to these files after they were read.
     Since { place: str, root: str, at: str, paths: Vec<str> }
-    /// Puts a text on the disk, but only over the one that it was made from. `form`: as Prettier would have it, if it can.
+    /// Puts a text on the disk, but only over the one that it was made from. `form`: as Prettier or oxfmt would have it, if it can.
     Write { view: u64, root: str, path: str, text: str, over: u64, form: bool = false }
     /// `rest`: the tools that are left out. `asked`: by somebody, and not only because something changed.
     Check { root: str, paths: Vec<str>, sign: u64, rest: Vec<str>, asked: bool }

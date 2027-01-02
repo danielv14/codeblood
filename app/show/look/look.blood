@@ -54,7 +54,7 @@ pub struct Look {
     pub marks: bool = true
     /// Who changed the line of a file that one is at, behind it.
     pub blame: bool = true
-    /// What is saved is formatted first, where the project has Prettier.
+    /// What is saved is formatted first, where the project has Prettier or oxfmt.
     pub form: bool = true
     /// A file is also shown small, at the right of itself.
     pub map: bool = true

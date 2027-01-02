@@ -1,4 +1,4 @@
-/// One text as Prettier would have it, before it is saved.
+/// One text as Prettier or oxfmt would have it, before it is saved.
 namespace codeblood.checks
 
 @derive(Eq, Show)
@@ -6,12 +6,12 @@ pub enum Form {
     Done(str)
     /// It couldn't: why, in words of its own.
     Failed(str)
-    /// The project wants it, but its packages aren't there.
-    Missing
-    /// The project has no settings for it.
+    /// The project wants this one, but its packages aren't there.
+    Missing(Former)
+    /// The project has no settings for either.
     Idle
-    /// It isn't for this file.
-    Left
+    /// This one isn't for the file.
+    Left(Former)
 }
 
 /// Somebody waits for it.
@@ -41,25 +41,61 @@ run().then(say, (e) => say(told(e)))
 @derive(std.Json)
 priv struct Said { priv text: Option<str> = .None, priv idle: bool = false, priv why: str = "", priv line: u64 = 0 }
 
+/// The same of oxfmt, which has all of that in its command line. What its settings print goes among the errors here too.
+const ASK_OXFMT: str = r"
+const [, home, ...args] = process.argv
+process.stdout.write = process.stderr.write.bind(process.stderr)
+process.argv = [process.execPath, 'oxfmt', ...args]
+import(require('url').pathToFileURL(home + '/dist/cli.js').href).catch((e) => { console.error(String((e && e.message) || e)); process.exitCode = 1 })
+"
+
 /// The version and the settings are those nearest to the file.
 pub fn form(root: str, path: str, text: str) -> Form needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let dir = codeblood.patch.dir_of(path)
-    if !is_formed(path) || !wants_prettier(root, dir) { return .Idle }
-    if text.trim().is_empty() { return .Left }
-    // The package and not its program: that one can stand in a package of the project while the other is shared by all.
-    let home = (for at in codeblood.patch.above(dir) { if has(under(root, at, "node_modules/prettier/package.json")) { break Option.Some(under(root, at, "node_modules/prettier")) } } else { Option.None }) ?? return .Missing
-    let args: Vec<str> = ["--input-type=commonjs", "-e", ASK, "--", home, "$root/$path"]
-    for at in codeblood.patch.above(dir) { if has(under(root, at, ".prettierignore")) { args.push(under(root, at, ".prettierignore")) } }
-    // From the folder of the file, since plugins are looked for from there.
-    match codeblood.tools.run("node", codeblood.patch.dir_of("$root/$path"), args, codeblood.tools.How { input: text.clone(), seconds: SECONDS_FORM }) {
-        .Done(raw) => read_form(std.text.from_utf8_lossy(raw.view_of()))
-        .Failed(why) => .Failed(if why.starts_with("It could not") { "Prettier took too long" } else { first_line(why) })
+    if !is_formed(path) { return .Idle }
+    let f = former(root, dir) ?? return .Idle
+    if text.trim().is_empty() { return .Left(f) }
+    let home = home_of(root, dir, f) ?? return .Missing(f)
+    let how = codeblood.tools.How { input: text.clone(), seconds: SECONDS_FORM }
+    let args: Vec<str> = if f is .Oxfmt { ["-e", ASK_OXFMT, "--", home, "--stdin-filepath=$root/$path"] } else { ["--input-type=commonjs", "-e", ASK, "--", home, "$root/$path"] }
+    for x in ignores(root, dir) { args.push(if f is .Oxfmt { "--ignore-path=$x" } else { x.clone() }) }
+    // Prettier looks for plugins from the folder of the file, and oxfmt for an .editorconfig from where the project runs it.
+    match codeblood.tools.run("node", if f is .Oxfmt { root } else { codeblood.patch.dir_of("$root/$path") }, args, how) {
+        .Done(raw) => {
+            let out = std.text.from_utf8_lossy(raw.view_of())
+            if f is .Prettier { read_form(out) } else if out.trim().is_empty() { .Failed("oxfmt gave nothing back") } else { .Done(out) }
+        }
+        .Failed(why) => if why.starts_with("It could not") { .Failed("${f.name()} took too long") } else if f is .Oxfmt { read_oxfmt(why) } else { .Failed(first_line(why)) }
         .Missing => .Failed("Node isn't found")
     }
 }
+/// Why oxfmt couldn't: `x Unexpected token`, with a picture of the place under it, or what is wrong with its settings.
+fn read_oxfmt(err: str) -> Form {
+    if err.contains("Unsupported file type") { return .Left(.Oxfmt) }
+    // It is so old that it takes no text.
+    if err.contains("`--stdin-filepath` is not expected") { return .Failed("This oxfmt is too old for that. Update it") }
+    let rows = [x.trim() for x in err.split("\n") if !x.trim().is_empty()]
+    for k in 0..rows.len() {
+        let why = rows[k].clone()
+        for sign in ["x ", "× "] { if why.starts_with(sign) {
+            why = why[sign.len()..].clone()
+            for head in ["Syntax error: ", "Error: "] { if why.starts_with(head) { why = why[head.len()..].clone() } }
+            // ,-[src/a.ts:1:7]
+            let line = if k + 1 < rows.len() && rows[k + 1].ends_with("]") { rows[k + 1].split(":") } else { [] }
+            return .Failed(if line.len() > 2 { "Line ${line[line.len() - 2]}: $why" } else { why })
+        } }
+        if why.starts_with("Failed to ") && why.contains("configuration") && k + 1 < rows.len() {
+            // The file may stand first, by its whole path, and in a package the folder before it.
+            if rows[k + 1].starts_with("Failed to load config in ") { if (try rows[k + 1].find(": ")).ok() is .Some(i) { rows[k + 1] = rows[k + 1][i + 2..].clone() } }
+            let what = if rows[k + 1].starts_with("/") && k + 2 < rows.len() { rows[k + 2].clone() } else { rows[k + 1].clone() }
+            return .Failed("Its settings can't be read: $what")
+        }
+    }
+    .Failed(if rows.is_empty() { "oxfmt gave no answer" } else { rows[rows.len() - 1].clone() })
+}
 fn read_form(out: str) -> Form {
     let said = (try std.json.decode<Said>(out)).ok() ?? return .Failed("Prettier gave no answer")
-    if said.idle { return .Left }
+    if said.idle { return .Left(.Prettier) }
     // Nothing for something would empty the file.
     if said.text is .Some(x) { return if x.trim().is_empty() { .Failed("Prettier gave nothing back") } else { .Done(x) } }
     let why = first_line(said.why)

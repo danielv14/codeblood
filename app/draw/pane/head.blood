@@ -71,7 +71,7 @@ priv fn draw_place_in(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
         if n > 0 { all.push(Tool { key: k.clone(), label: count(n, name), what: .Some(what), msg: .NextFault(true), how: Look_ { rgb, quiet: true }, tip: "Go to the next one", keys: "F8", rank: 7 }) }
     }
     if x.torn { all.push(Tool { key: "torn", label: "Changed on the disk too", how: Look_ { rgb: AMBER }, rank: 2 }) }
-    if !x.is_dirty() && x.text.is_some() && s.can_form(x.goal) && s.problems(x.goal, path).any({ p => p.grave is .Form }) { all.push(Tool { key: "form", label: "Format", what: .Some(.Letters), msg: .WriteFormatted, how: Look_ { quiet: true }, tip: "Not formatted as Prettier would. Formats it and saves", rank: 7 }) }
+    if !x.is_dirty() && x.text.is_some() && s.can_form(x.goal) && s.problems(x.goal, path).any({ p => p.grave is .Form }) { all.push(Tool { key: "form", label: "Format", what: .Some(.Letters), msg: .WriteFormatted, how: Look_ { quiet: true }, tip: "Not formatted as the project wants it. Formats it and saves", rank: 7 }) }
     if x.is_dirty() { all.push(Tool { key: "save", label: "Save", msg: .Write, how: Look_ { main: true }, rank: 9 }) }
     let changed = s.changed_here(x)
     let tally = changed.is_some() && x.w > s.z(420.0)

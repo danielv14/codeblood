@@ -214,7 +214,7 @@ test "a tab that is closed while its file is saved waits for that and asks nothi
 }
 
 test "who asks for a file to be formatted is told when it isn't" {
-    for (form, words) in [(codeblood.checks.Form.Idle, "no settings"), (codeblood.checks.Form.Left, "leaves this file alone"), (codeblood.checks.Form.Missing, "isn't installed")] {
+    for (form, words) in [(codeblood.checks.Form.Idle, "no settings"), (codeblood.checks.Form.Left(.Oxfmt), "oxfmt leaves this file alone"), (codeblood.checks.Form.Missing(.Oxfmt), "oxfmt isn't installed")] {
         for named in [true, false] {
             let s = two_tabs()
             s.told_missing = true

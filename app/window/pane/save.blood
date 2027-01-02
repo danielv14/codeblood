@@ -1,4 +1,4 @@
-/// Files on their way to the disk, and what Prettier made of them there.
+/// Files on their way to the disk, and what Prettier or oxfmt made of them there.
 namespace codeblood
 
 /// How a file is saved. `Anyway`: also when nothing was written in it, so that what an agent wrote can be formatted. `Asked`: and somebody
@@ -82,10 +82,10 @@ fn State.is_written(mut s: State, view: u64, was: u64, print: u64, move problem:
         s.desks[d].views[i].shuts = false
     } } } }
     s.done(SAVING)
-    if !well { if !problem.is_empty() { s.fault(problem) } } else if form is .Failed(why) { s.say("Saved, but not formatted. $why") } else if named && form is .Idle { s.say("Not formatted. This project has no settings for Prettier") } else if named && form is .Left { s.say("Not formatted. Prettier leaves this file alone") } else if form is .Missing && (named || !s.told_missing) {
+    if !well { if !problem.is_empty() { s.fault(problem) } } else if form is .Failed(why) { s.say("Saved, but not formatted. $why") } else if named && form is .Idle { s.say("Not formatted. This project has no settings for Prettier or oxfmt") } else if named && form is .Left(f) { s.say("Not formatted. ${f.name()} leaves this file alone") } else if form is .Missing(f) && (named || !s.told_missing) {
         // Once is enough for who only saves: it is the same for every file.
         s.told_missing = true
-        s.say("Saved, but not formatted. Prettier isn't installed in this worktree")
+        s.say("Saved, but not formatted. ${f.name()} isn't installed in this worktree")
     }
     s.saved(well)
     if shut { s.shut([view]) }

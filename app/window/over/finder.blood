@@ -272,7 +272,7 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, "Split right", key("\\"), .Split(.Right))
         act(mut out, "Split down", key("⇧\\"), .Split(.Down))
         act(mut out, "Close tab", key("W"), .CloseTab(v.id))
-        act(mut out, "Fix with Prettier and ESLint", "", .Fix)
+        act(mut out, "Fix formatting and lint errors", "", .Fix)
         act(mut out, "Copy path and line", v.letter("Y"), .CopyPlace)
         act(mut out, "Open in VS Code", v.letter("V"), .Elsewhere)
     }

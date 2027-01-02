@@ -41,8 +41,8 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Search:** in a file or in the whole project, for words or a regular expression, and only in the folders you choose. Replace one place, a file or all of it. You see what would change first, and can put it back afterwards.
 - **Who and when:** behind the line you are at stands who changed it last, when, and in which commit. Rest the pointer there for the whole message and the way to the commit. "History" over a file lists all commits that changed it, also under the names it had before, and follows you to the next file. "Compare with your copy" shows what has become of the file since one of them. The sign on another row compares it with the one in front. The settings turn the words behind the line off.
 - **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along. In a call, what it takes is shown over the line. You can turn off either of them in the settings, and also the error messages and the marks for changed lines. There you also set how strong the colors of errors and of Git changes are.
-- **Saving:** a file is formatted with the project's own Prettier when you save it, unless you turn that off in the settings.
-- **Problems:** type errors under the code as you write, and the project's own type check, ESLint and Prettier, run on what changed.
+- **Saving:** a file is formatted with the project's own Prettier or [oxfmt](https://oxc.rs/docs/guide/usage/formatter), whichever it has settings for, when you save it, unless you turn that off in the settings.
+- **Problems:** type errors under the code as you write, and the project's own type check, ESLint, oxlint, Prettier and oxfmt, run on what changed.
 - **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal. Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.
 
@@ -65,7 +65,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⇧⌘O` / `⌃G` | Go to a name in the file / to a line |
 | `⌘E` | Switch worktree |
 | `⌘J` | Terminal: open it, go to it, hide it |
-| `⌘S` | Save, and format with Prettier in projects that have it |
+| `⌘S` | Save, and format with Prettier or oxfmt in projects that have it |
 | `⌘W` | Close the tab. It never closes the window; on a Mac `⇧⌘W` does |
 | `⇧⌘T` | Open the tab that was closed last again, where it stood. Once more for the one before it |
 | `⌘1` to `⌘6` | Files, changes, branches, pull requests and issues, commits, problems |

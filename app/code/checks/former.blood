@@ -1,0 +1,82 @@
+/// Which program says how a file should be written: Prettier or oxfmt, as the project's own settings have it.
+namespace codeblood.checks
+
+@derive(Copy, Eq, Show)
+pub enum Former { Prettier, Oxfmt }
+pub fn Former.name(f: Former) -> str { if f is .Oxfmt { "oxfmt" } else { "Prettier" } }
+/// The folder of its package.
+priv fn Former.package(f: Former) -> str { if f is .Oxfmt { "node_modules/oxfmt" } else { "node_modules/prettier" } }
+
+const PRETTIER_MARKS: [str; 18] = [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"]
+const OXFMT_MARKS: [str; 4] = [".oxfmtrc.json", ".oxfmtrc.jsonc", "oxfmt.config.ts", "oxfmt.config.mts"]
+
+/// The one that the project wants for a file in `dir`: without a word about it every file would be found fault with. The settings nearest to
+/// the file count, since each package of a project can have its own. Where both have some, somebody is on the way from Prettier to oxfmt.
+/// Without any it is the one that a package.json asks for.
+pub fn former(root: str, dir: str) -> Option<Former> needs { std.sys.Fs } {
+    let all = codeblood.patch.above(dir)
+    let packs = [std.sys.Fs.read_text(under(root, at, "package.json")) ?? "" for at in all]
+    for k in 0..all.len() {
+        if has_one(root, all[k], OXFMT_MARKS) { return .Some(.Oxfmt) }
+        if has_one(root, all[k], PRETTIER_MARKS) || has_key(packs[k], "prettier") { return .Some(.Prettier) }
+    }
+    for x in packs {
+        if x.contains("\"prettier\":") { return .Some(.Prettier) }
+        if x.contains("\"oxfmt\":") { return .Some(.Oxfmt) }
+    }
+    .None
+}
+/// At the top of it, and not among what is to be installed.
+fn has_key(json: str, key: str) -> bool { (std.json.Cursor.new(std.bytes.of_str(json).view_of()).get_field(key) ?? .None).is_some() }
+
+/// Where its package is, as seen from a file in `dir`. Not its program: that one can stand in a package of the project while the other is
+/// shared by all.
+fn home_of(root: str, dir: str, f: Former) -> Option<str> needs { std.sys.Fs } {
+    for at in codeblood.patch.above(dir) { if has(under(root, at, "${f.package()}/package.json")) { return .Some(under(root, at, f.package())) } }
+    .None
+}
+/// The lists of files to leave alone that hold for a file in `dir`. Both programs have the same.
+fn ignores(root: str, dir: str) -> Vec<str> needs { std.sys.Fs } { [under(root, at, ".prettierignore") for at in codeblood.patch.above(dir) if has(under(root, at, ".prettierignore"))] }
+
+/// A program that lists those of some files that it would write otherwise.
+struct Lister { former: Former, program: str, args: Vec<str>, paths: Vec<str> }
+/// What they are for these files.
+fn listers(root: str, paths: Vec<str>) -> Vec<Lister> needs { std.sys.Fs } {
+    let out: Vec<Lister> = []
+    let known: Map<str, Option<Former>> = Map.new()
+    for p in paths {
+        let dir = codeblood.patch.dir_of(p)
+        let f = known.lookup(dir) ?? former(root, dir)
+        known.insert(dir.clone(), f)
+        let .Some(f) = f else { continue }
+        // Prettier looks for its plugins from where it runs, which is the top.
+        if f is .Prettier && !(former(root, "") is .Some(.Prettier)) { continue }
+        let program = bin(root, if f is .Prettier { "" } else { dir }, if f is .Prettier { "prettier" } else { "oxfmt" }) ?? continue
+        let args: Vec<str> = if f is .Prettier { ["--list-different", "--ignore-unknown"] } else { ["--list-different", "--no-error-on-unmatched-pattern"] }
+        let lists = ignores(root, dir)
+        // By itself Prettier knows only the lists at the top, and no more than one can be named before its third version.
+        if f is .Oxfmt || lists.any({ x => x != "$root/.prettierignore" }) && takes_lists(root) {
+            if f is .Prettier && has("$root/.gitignore") { lists.push("$root/.gitignore") }
+            for x in lists { args.push("--ignore-path=$x") }
+        }
+        let k = out.find_index({ x => x.program == program && x.args == args }) ?? {
+            out.push(Lister { former: f, program, args, paths: [] })
+            out.len() - 1
+        }
+        out[k].paths.push(p.clone())
+    }
+    for k in 0..out.len() {
+        out[k].args.push("--")
+        out[k].args.append_cloned(out[k].paths)
+    }
+    out
+}
+priv fn takes_lists(root: str) -> bool needs { std.sys.Fs } {
+    let v = (std.json.Cursor.new(std.bytes.of_str(std.sys.Fs.read_text("$root/node_modules/prettier/package.json") ?? "").view_of()).opt_str("version") ?? .None) ?? ""
+    !(v.starts_with("1.") || v.starts_with("2."))
+}
+/// What it listed. What a settings file prints stands there too.
+fn Lister.read(l: Lister, out: str) -> Vec<Problem> {
+    let name = l.former.name()
+    [Problem { path: p.trim(), line: 1, col: 1, grave: .Form, words: "Not formatted as $name would", by: name.clone() } for p in out.split("\n") if l.paths.contains(p.trim())]
+}
