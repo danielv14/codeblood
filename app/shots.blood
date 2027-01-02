@@ -202,6 +202,8 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "solve" => .Solve { view, path: with, line: 2, keep: .Current }
         "undo" => .Undo(with)
         "undo-change" => .UndoBlock { view, file: x.to_u64(), line: y.to_u64() }
+        // `claude=works`, `waits` or `done`: as if Claude Code told that from the terminal.
+        "claude" => .Agent(codeblood.agent.Heard { term: s.root(), at: s.root(), does: .Some(match with { "waits" => .Waits, "done" => .Done, _ => .Works }) })
         // As if it was pulled: `pull-in` without the answer, and `pull-in=done` a moment after it.
         "pull-in" => if with == "done" { .PullIn } else {
             s.begin("Pulling", s.root())

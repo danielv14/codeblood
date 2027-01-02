@@ -52,6 +52,20 @@ test "what is new on the server is told beside the branch, and a press brings it
         r.s.clock = r.s.synced_due
         r.tell(.Synced)
         assert !r.s.synced
+        // Its sign turns for as long as it pulls, and no picture is asked for after that.
+        r.show()
+        assert !r.w.slab.v.decl.drifting()
+        r.s.begin("Pulling", "$top/main")
+        r.show()
+        assert r.w.slab.v.decl.drifting()
+        // Nor while nobody can see it.
+        r.s.unseen = true
+        r.show()
+        assert !r.w.slab.v.decl.drifting()
+        r.s.unseen = false
+        r.s.done("Pulling", "$top/main")
+        r.show()
+        assert !r.w.slab.v.decl.drifting()
 
         // With nothing new it looks at the server first.
         sh("$top/other", "echo 3 > new.txt && git commit -qam three && git push -q origin main")
@@ -230,6 +244,10 @@ test "what Claude does is on its worktree, and one that is done leads to what is
         // The answer is typed into its terminal.
         r.tell(.TermKeys(.Key(vt.KeyEvent { key: .Enter })))
         assert r.s.claude_in("$top/fix") == .Some(.Works)
+        // That can take hours, so nothing turns for it.
+        r.tell(.Side(.Branches))
+        r.show()
+        assert r.s.shows_trees() && !r.w.slab.v.decl.drifting()
         r.tell(.Agent(codeblood.agent.Heard { term: "$top/main", at: "$top/fix", does: .Some(.Done) }))
         r.tell(.Project("$top/fix"))
         r.settle()

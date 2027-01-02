@@ -20,7 +20,7 @@ fn draw_new_name(mut v: ui.View<Msg>, look: Signs, s: State, c: NewName) {
                     v.on_key(.Enter, ui.Mods {}, .NewNameDone)
                     v.on_key(.Escape, ui.Mods {}, .NewNameEnd)
                 }
-                if c.busy { turning(mut v, look, s, "busy") } else {
+                if c.busy { turning(mut v, s, "busy") } else {
                     button(mut v, s, "no", "Cancel", .NewNameEnd, Look_ {})
                     button(mut v, s, "yes", "Rename", .NewNameDone, Look_ { main: true, off: c.is_stuck() })
                 }

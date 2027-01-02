@@ -11,9 +11,9 @@ priv fn listed_for(mut s: State, text: str) -> Vec<str> {
 test "a function is found by its name, by pieces of it and by what it is in" {
     let s = two_tabs()
     hear(mut s, .Finder(.Symbols))
-    assert s.jobs.any({ j => j is .Symbols { .. } }) && s.waits() && s.finder_told(s.finder ?? return) == "Reading the project…"
+    assert s.jobs.any({ j => j is .Symbols { .. } }) && s.finder_told(s.finder ?? return) == "Reading the project…"
     hear(mut s, .Heard(.Symbols { root: "/r", at: "", all: [symbol("subtotals", "src/a.ts"), symbol("sumTotal", "src/b.ts"), symbol("totalOf", "src/c.ts"), symbol("total", "test/c.test.ts"), symbol("total", "src/d.ts"), symbol("tootally", "src/e.ts", "", .Constant), symbol("add", "src/shop.ts", "Shop", .Method), symbol("add", "src/cart.ts", "Cart", .Method), symbol("add", "src/cart.ts", "Basket", .Method)] }))
-    assert !s.waits() && s.finder_told(s.finder ?? return) == "Type the name of a function, a class or a type"
+    assert s.finder_told(s.finder ?? return) == "Type the name of a function, a class or a type"
     assert listed_for(mut s, "total") == ["total", "total", "totalOf", "sumTotal", "subtotals"]
     assert (s.finder ?? return).all[0].detail == "src/d.ts"
     for text in ["add cart", "Cart.add", "cart::add", "cart add"] { assert listed_for(mut s, text) == ["Cart.add", "Basket.add"] }

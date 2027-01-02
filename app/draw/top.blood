@@ -58,9 +58,7 @@ fn draw_top(mut v: ui.View<Msg>, look: Signs, s: State) {
 priv fn draw_lag(mut v: ui.View<Msg>, look: Signs, s: State) {
     let .Some(n) = s.lag_here() else { return }
     if s.pulls_in() {
-        // All of them are asked for at once, or the first turn would blink.
-        for k in 0..SPINS { let _ = look.get(Want { sign: .Sync(k.to_u8()), rgb: s.look.theme.rgb(AMBER), side: (s.z(13.0) * 2.0).to_u64().to_u32() }) }
-        v.row("pulls", ui.Box { w: px(s.pull_w()), h: px(s.z(24.0)), align: .Center, pad: insets(s.z(5.0)) }) { v => sign(mut v, look, s, "i", .Sync((s.spin % SPINS).to_u8()), 14.0, 13.0, AMBER) }
+        v.row("pulls", ui.Box { w: px(s.pull_w()), h: px(s.z(24.0)), align: .Center, pad: insets(s.z(5.0)) }) { v => syncing(mut v, s, "i", 14.0, 13.0, AMBER) }
         v.describe_label("Pulling")
         return
     }
@@ -69,7 +67,7 @@ priv fn draw_lag(mut v: ui.View<Msg>, look: Signs, s: State) {
     let rgb = if some { AMBER } else if s.synced { ADDED } else { DIM }
     v.row("pull", ui.Box { w: px(s.pull_w()), h: px(s.z(24.0)), gap: s.z(4.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), hover_bg: .Some(s.veil(0.18)) })) }) { v =>
         v.on_click(.PullIn)
-        sign(mut v, look, s, "i", .Sync(0), 14.0, 13.0, rgb)
+        sign(mut v, look, s, "i", .Sync, 14.0, 13.0, rgb)
         if some { line(mut v, "t", n.told(), .Fill, type_of(s, 12.0, MEDIUM, rgb)) }
     }
     v.describe_label(words)

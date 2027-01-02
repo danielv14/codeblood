@@ -31,7 +31,7 @@ Package {
     ]
     // The toolkit's own call for waking a window, bound again in `main.blood` so the worker can use it, and what is in `system/mac`.
     ffi: Ffi {
-        symbols: ["blood_ui_post_event", "codeblood_movable", "codeblood_compact", "codeblood_side", "codeblood_room", "codeblood_dark", "codeblood_wear"]
+        symbols: ["blood_ui_post_event", "codeblood_movable", "codeblood_compact", "codeblood_side", "codeblood_room", "codeblood_dark", "codeblood_wear", "codeblood_seen"]
         macos: Link { c_sources: ["system/mac/window.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"], libs: ["objc"] }
         linux: Link { c_sources: ["system/mac/window.c"], c_flags: ["-std=c11", "-Wall", "-Wextra"] }
     }

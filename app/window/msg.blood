@@ -62,7 +62,6 @@ pub enum Msg {
     ToggleOrder
     ToggleSince
     Agent(codeblood.agent.Heard)
-    Spin(u64)
     Folder(str)
     CloseFolders
     /// Asks for the name of a file, or of a folder, to make in the folder `dir`: in the list of files, where it will stand.

@@ -26,7 +26,7 @@ test "what runs comes first, and those that failed can be had alone" {
     // Nobody is asked about them before one looks there.
     assert !s.jobs.any({ j => j is .Runs { .. } })
     on(mut s, .HubTurn(.Runs), mut c)
-    assert s.jobs.any({ j => j is .Runs { page: 1, .. } }) && s.hub_waits()
+    assert s.jobs.any({ j => j is .Runs { page: 1, .. } }) && s.hub_asks()
     on(mut s, .Heard(.Runs { root: "/r", page: 1, all: codeblood.github.Runs { all: [ran(9, .Well), ran(8, .Running), ran(7, .Badly)], next: 2 } }), mut c)
     assert heads_in(s) == ["Running", "Finished"]
     on(mut s, .HubFailed(true), mut c)

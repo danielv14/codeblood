@@ -119,7 +119,7 @@ test "the hub shows those that are open or those that are closed" {
     s.jobs = []
     on(mut s, .HubClosed(true), mut c)
     // Nothing of the open ones is taken for an answer about the closed.
-    assert s.hub_waits() && s.hub_count(.Pulls) == "" && s.jobs.any({ j => if j is .Pulls { closed, .. } { closed } else { false } }) && s.jobs.any({ j => if j is .Issues { closed, .. } { closed } else { false } })
+    assert s.hub_asks() && s.hub_count(.Pulls) == "" && s.jobs.any({ j => if j is .Pulls { closed, .. } { closed } else { false } }) && s.jobs.any({ j => if j is .Issues { closed, .. } { closed } else { false } })
     let done = [codeblood.github.Pull { stand: .Merged, ..listed(4, false, true) }, codeblood.github.Pull { stand: .Closed, ..listed(3, false, false) }]
     on(mut s, .Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Listed { all: done.to_vec(), total: 70, next: "N" }, closed: true }), mut c)
     assert numbers(s) == [4, 3] && s.hub_count(.Pulls) == "70" && !s.hub_rows().any({ r => r is .Head(_) })
@@ -249,7 +249,7 @@ test "a search that GitHub didn't answer says so, and can be asked again" {
         if here == 0 { assert s.hub_nothing().name == "GitHub didn't answer" && s.hub_nothing().deeds[0].msg is .Fetch } else { assert rows.any({ r => if r is .Word(x) { x == codeblood.github.Off.NoAnswer.words() } else { false } }) && rows.any({ r => if r is .Deed { msg, .. } { msg is .Fetch } else { false } }) }
         s.jobs = []
         on(mut s, .Fetch, mut c)
-        assert s.hub_waits() && s.jobs.any({ j => if j is .Hunt { words: x, .. } { x == words } else { false } })
+        assert s.hunt.busy.is_some() && s.jobs.any({ j => if j is .Hunt { words: x, .. } { x == words } else { false } })
         on(mut s, .Heard(.Hunt { root: "/r", words: words.clone(), found: codeblood.github.Found {} }), mut c)
         assert !s.hub_rows().any({ r => r is .Deed { .. } })
     }

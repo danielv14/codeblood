@@ -48,17 +48,6 @@ pub fn State.here(s: State) -> Option<u64> {
     for o in s.layout.panes() { if s.view_at(o.shown() ?? continue) is .Some(i) { return .Some(i) } }
     .None
 }
-/// Whether something is waited for in sight, so that the spinner has to turn.
-pub fn State.waits(s: State) -> bool {
-    if s.pulls_in() { return true }
-    if s.tip is .Some(t) { if t.late { return true } }
-    if s.finder is .Some(f) { if f.asked.is_some() && f.all.is_empty() || f.kind is .Heads && s.heads.is_empty() || (f.kind is .Symbols || f.kind is .All && f.text.starts_with("#") && f.all.is_empty()) && !s.has_symbols() { return true } }
-    if s.hub_here() && s.hub_waits() { return true }
-    for p in s.layout.panes() { if p.shown() is .Some(id) { if s.view_at(id) is .Some(i) {
-        if s.views[i].goal.is_chart() { if s.chart_of(s.views[i].goal).is_none() { return true } } else if s.views[i].loading && s.views[i].review.is_none() && s.views[i].list.is_empty() && s.views[i].paper.is_empty() { return true }
-    } } }
-    false
-}
 /// Whether a tab is the one in front of its pane.
 pub fn State.in_sight(s: State, id: u64) -> bool { s.layout.panes().any({ p => p.shown() == .Some(id) }) }
 pub fn State.view_at(s: State, id: u64) -> Option<u64> { s.views.find_index({ v => v.id == id }) }

@@ -37,7 +37,6 @@ pub fn State.claude_in(s: State, root: str) -> Option<codeblood.agent.Does> {
     for x in s.claudes { if x.root == root { out = .Some(if out is .Some(o) { std.num.max(o, x.does) } else { x.does }) } }
     out
 }
-pub fn State.claude_works(s: State) -> bool { s.claudes.any({ x => x.does is .Works }) }
 fn State.seen_claude(mut s: State, root: str) { s.claudes = [x.clone() for x in s.claudes if x.root != root || !(x.does is .Done)] }
 
 /// Nothing is told when a question is answered, and older ones don't tell that they were interrupted. The keys do.

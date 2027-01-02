@@ -9,6 +9,7 @@ shareable extern service Bell {
 /// `side`: the next press on a button at the side of the mouse, as `State.side_button` takes it, or 0.
 /// `dark`: whether the Mac itself is dark. `wear`: makes all that the Mac draws for this program light or dark, whatever it is itself.
 /// `room`: how large a window can be on the main screen, the width above the lower 32 bits, or 0 when that isn't known.
+/// `seen`: whether any of a window is in sight, and not only behind others, in the Dock or on another desktop.
 extern service Top {
     fn movable(on: u64) -> u64 = "codeblood_movable"
     fn compact() -> u64 = "codeblood_compact"
@@ -16,6 +17,7 @@ extern service Top {
     fn dark() -> u64 = "codeblood_dark"
     fn wear(dark: u64) -> u64 = "codeblood_wear"
     fn room() -> u64 = "codeblood_room"
+    fn seen() -> u64 = "codeblood_seen"
 }
 
 /// How it is started. `codeblood [PATH[:LINE] | WORKTREE | pr NUMBER]` opens that, in the window that is there already if there is one.
@@ -217,6 +219,11 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
         if real {
             let dark = Top.dark() == 1
             if dark != s.mac_dark { tell(mut r, mut s, .MacDark(dark)) }
+            let unseen = Top.seen() == 0
+            if unseen != s.unseen {
+                s.unseen = unseen
+                r.invalidate(ui.app.MAIN)
+            }
             let wears = !s.look.theme.is_light()
             if worn != .Some(wears) {
                 worn = .Some(wears)
@@ -275,15 +282,12 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                 tell(mut r, mut s, .Agent(h.clone()))
             }
         }
-        // The spinner is still in pictures.
-        let spins = real && (s.shows_trees() && s.claude_works() || s.waits())
-        if spins && s.clock / SPIN_NS != s.spin { tell(mut r, mut s, .Spin(s.clock / SPIN_NS)) }
         if moved {
             quiet = 0
             r.invalidate(ui.app.MAIN)
         }
         if real {
-            let most: u64 = if spins { SPIN_NS / 1_000_000 } else if terms.is_empty() { 0 } else { LISTEN_NS / 1_000_000 }
+            let most: u64 = if terms.is_empty() { 0 } else { LISTEN_NS / 1_000_000 }
             if soon is .Some(ms) { r.set_idle_wait_ms(if most > 0 { std.num.min(ms, most) } else { ms }) } else if most > 0 && quiet > 3 { r.set_idle_wait_ms(most) }
         }
         let all = terms.eyes()
@@ -475,9 +479,8 @@ priv fn shell_env(home: str, root: str) -> Vec<(str, str)> needs { std.sys.Env }
 priv const PLACE: f32 = 16.0
 priv fn tell(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, move m: Msg) needs { ui.WindowHost } { let _ = r.send(mut s, ui.app.MAIN, move m) { mut s, move m, mut c => on(mut s, move m, mut c) } }
 
-/// How often the window looks what Claude Code told in the terminals, and turns the spinner.
+/// How often the window looks what Claude Code told in the terminals.
 priv const LISTEN_NS: u64 = 250_000_000
-priv const SPIN_NS: u64 = 125_000_000
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, Bell, Top, pty.PtySys, std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {

@@ -155,7 +155,7 @@ priv fn draw_tip_sheet(mut v: ui.View<Msg>, look: Signs, s: State, sheet: TipShe
                 .Words { laid: words, size, face, rgb, .. } => at_place(mut v, "w$k", x, y, std.f32.max(w - x, 1.0), p.h) { v => write_laid(mut v, s, "t", words, size, face, rgb) }
                 .Fixes => at_place(mut v, "w$k", x, y, p.w, p.h) { v => signed(mut v, look, s, "fix", .Bulb, FIX, .TipFixes, Look_ {}, key(".")) }
                 .Waits => at_place(mut v, "w$k", x, y, p.w, p.h) { v => v.row("r", ui.Box { h: px(p.h), gap: s.z(8.0), align: .Center }) { v =>
-                    turning(mut v, look, s, "i")
+                    turning(mut v, s, "i")
                     line(mut v, "t", WAITS, .Fill, type_of(s, TIP_SIZE, REGULAR, DIM))
                 } }
                 _ => {}

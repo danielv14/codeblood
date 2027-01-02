@@ -116,9 +116,9 @@ test "a box without an answer says that it waits, and why there are no types" {
     s.tip = .Some(Tip { view: s.views[1].id, word: w.clone(), x: 0.0, y: 0.0, due: .Some(5) })
     assert !(if s.tip is .Some(t) { t.is_seen() } else { true })
     hear(mut s, .TipLate)
-    assert s.waits() && (if s.tip is .Some(t) { t.is_seen() } else { false })
+    assert (if s.tip is .Some(t) { t.late && t.is_seen() } else { false })
     hear(mut s, .Heard(.About { word: w.clone(), about: [], lacks: "the packages of this worktree are missing" }))
-    assert !s.waits() && (if s.tip is .Some(t) { t.lacks.starts_with("the packages") } else { false })
+    assert (if s.tip is .Some(t) { !t.late && t.lacks.starts_with("the packages") } else { false })
     hear(mut s, .Heard(.About { word: w.clone(), about: [], lacks: "" }))
     assert s.tip.is_none()
 }

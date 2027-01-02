@@ -196,6 +196,8 @@ pub struct State {
     pub look: codeblood.look.Look = codeblood.look.Look {}
     /// Whether the Mac itself is dark now.
     pub mac_dark: bool = true
+    /// Nothing of the window is in sight, so nothing has to move in it.
+    pub unseen: bool = false
     /// The window has to load the fonts of `look`.
     pub dress: bool = true
     /// The page of the settings that is open.
@@ -414,7 +416,7 @@ pub struct State {
     pub lookup: Lookup = .Never
     pub offer: Option<Offer> = .None
     pub jobs: Vec<Job> = []
-    /// What Claude Code does in the terminals. The spinner is at `spin`, and `fresh` is the worktree whose news one asked to see.
+    /// What Claude Code does in the terminals. `fresh` is the worktree whose news one asked to see.
     pub claudes: Vec<Claude> = []
     /// Worktrees that others made while the window was open, until one has been in them.
     pub came: Vec<str> = []
@@ -428,7 +430,6 @@ pub struct State {
     pub writes_in: str = ""
     pub writes_at: u64 = 0
     pub command: str = ""
-    pub spin: u64 = 0
     pub fresh: str = ""
     /// The places of a name are on their way, and still wanted.
     pub looking: bool = false

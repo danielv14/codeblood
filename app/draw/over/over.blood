@@ -171,7 +171,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                 }
             }
             if !told.is_empty() { v.row("told", ui.Box { h: px(s.z(38.0)), align: .Center, gap: s.z(8.0), pad: insets(s.z(18.0)) }) { v =>
-                if busy { turning(mut v, look, s, "i") }
+                if busy { turning(mut v, s, "i") }
                 line(mut v, "t", told, .Fill, type_of(s, 13.0, REGULAR, DIM))
             } }
             if shown > 0 {

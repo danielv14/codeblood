@@ -99,7 +99,6 @@ pub fn State.pull_of(s: State, branch: str) -> u64 {
 }
 
 /// Whether GitHub was asked and hasn't answered yet.
-pub fn State.hub_waits(s: State) -> bool { s.hub_asks() || s.hub.kind is .Runs && s.hub.reads || !(s.hub.kind is .Branches | .Runs) && s.hunt.busy.is_some() }
 fn State.hub_asks(s: State) -> bool { !(s.hub.kind is .Branches) && s.hub_page(s.hub.kind).is_none() }
 /// Why there is no list.
 fn State.hub_off(s: State) -> codeblood.github.Off { if s.hub_page(s.hub.kind) is .Some(p) { p.off.clone() } else { .Nothing } }

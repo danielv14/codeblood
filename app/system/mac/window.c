@@ -78,7 +78,19 @@ uint64_t codeblood_wear(uint64_t dark) {
     ((void (*)(id, SEL, id))objc_msgSend)(app, sel_registerName("setAppearance:"), how);
     return 1;
 }
+// NSWindowOcclusionStateVisible. The toolkit goes on with what moves at 60 times a second behind other windows too.
+uint64_t codeblood_seen(void) {
+    id app = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+    id all = ((id (*)(id, SEL))objc_msgSend)(app, sel_registerName("windows"));
+    unsigned long n = ask(all, "count");
+    for (unsigned long i = 0; i < n; i++) {
+        id window = ((id (*)(id, SEL, unsigned long))objc_msgSend)(all, sel_registerName("objectAtIndex:"), i);
+        if (ask(window, "occlusionState") & 2) return 1;
+    }
+    return 0;
+}
 #else
+uint64_t codeblood_seen(void) { return 1; }
 uint64_t codeblood_dark(void) { return 1; }
 uint64_t codeblood_wear(uint64_t dark) { return dark & 0; }
 uint64_t codeblood_movable(uint64_t on) { return on; }

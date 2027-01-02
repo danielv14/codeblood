@@ -218,12 +218,6 @@ fn float(mut v: ui.View<Msg>, s: State, key: str, x: f32, y: f32, w: f32, h: f32
         v.stack("panel", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { overlay: true, radius: s.z(10.0), bg: .Some(s.ink(RAISED)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 36.0, shadow_dy: 12.0, shadow_alpha: s.look.theme.shade(0.55), clip_children: true, blocks_input: true }) }) { v => body(mut v) }
     }
 }
-/// Something is on its way.
-fn turning(mut v: ui.View<Msg>, look: Signs, s: State, key: str, box_: f32 = 14.0, size: f32 = 13.0) {
-    // All of them are asked for at once, or the first turn would blink.
-    for k in 0..SPINS { let _ = look.get(Want { sign: .Spin(k.to_u8()), rgb: s.look.theme.rgb(ACCENT), side: (s.z(size) * 2.0).to_u64().to_u32() }) }
-    sign(mut v, look, s, key, .Spin((s.spin % SPINS).to_u8()), box_, size, ACCENT)
-}
 /// Behind anything that waits for an answer: a press there takes it away.
 fn behind(mut v: ui.View<Msg>, s: State, dark: f32, keys: Vec<(u32, Msg)> = []) { v.col("behind", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0, s.look.theme.shade(dark))) }) }) { v =>
     unseen(mut v, s, "b", "Close", .Close)

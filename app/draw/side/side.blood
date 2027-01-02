@@ -181,7 +181,8 @@ priv fn draw_tree(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
         let does = s.claude_in(t.root)
         let new = s.came.contains(t.root)
         match does {
-            .Some(.Works) => turning(mut v, look, s, "i")
+            // It can go on for hours, and all of the window is drawn for each step of a sign that turns. So this one stands still.
+            .Some(.Works) => sign(mut v, look, s, "i", .Clock, 14.0, 13.0, ACCENT)
             .Some(.Waits) => sign(mut v, look, s, "i", .Dot, 14.0, 13.0, AMBER)
             .Some(.Done) => sign(mut v, look, s, "i", .Check, 14.0, 12.0, ADDED)
             .None => if new { sign(mut v, look, s, "i", .Dot, 14.0, 13.0, ACCENT) } else { sign(mut v, look, s, "i", .Branch, 14.0, 13.0, FAINT) }

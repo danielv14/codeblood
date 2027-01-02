@@ -434,7 +434,7 @@ priv fn draw_offer(mut v: ui.View<Msg>, look: Signs, s: State, o: Offer) {
     let (y, h) = (at.y + at.h, s.offer_h())
     v.col("offer", ui.Box { w: px(at.x + at.w), h: px(y + h), pad: corner(at.x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.row("in", ui.Box { w: px(at.w), h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(EDGE)), style: v.style(ui.Style { bg: .Some(s.ink(OVER)), clip_children: true }) }) { v =>
-            if busy { turning(mut v, look, s, "i") } else { sign(mut v, look, s, "i", if bad { .Alert } else if ready { .Check } else { .Fetch }, 16.0, 14.0, if bad { GONE } else if ready { ADDED } else { ACCENT }) }
+            if busy { turning(mut v, s, "i") } else { sign(mut v, look, s, "i", if bad { .Alert } else if ready { .Check } else { .Fetch }, 16.0, 14.0, if bad { GONE } else if ready { ADDED } else { ACCENT }) }
             let st = type_of(s, 13.0, MEDIUM, TEXT)
             // In a narrow window only what is needed has room. What is new stands in the settings too.
             let small = at.w < s.z(520.0)

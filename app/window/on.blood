@@ -132,7 +132,6 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .TermKeys(k) => s.term_keys(move k, mut c)
         .Agent(h) => s.agent_heard(h)
-        .Spin(n) => s.spin = n
         .TermWheel { dy, col, row, x, y, mods } => s.term_wheel(dy, col, row, x, y, mods)
         .TermWish(w) => s.term_wish(move w, mut c)
         .PullEdge { edge, x, y } => {

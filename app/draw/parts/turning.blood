@@ -1,0 +1,49 @@
+/// The signs that turn while something is waited for. They are strokes and no pictures: the window turns those by itself at each
+/// refresh of the screen, without describing anything anew, for as long as one is in sight.
+/// Each of those steps draws all of the window, so they are for what is over in a moment. The angle comes from the clock, so a
+/// picture that is described in the middle of a turn goes on where it was.
+namespace codeblood
+
+/// One turn in a second.
+priv const TURN: f32 = 6.2831855
+/// How large the square is that signs are drawn in, as in `signs.blood`.
+priv const GRID: f32 = 16.0
+
+/// Something is on its way.
+fn turning(mut v: ui.View<Msg>, s: State, key: str, box_: f32 = 14.0, size: f32 = 13.0) {
+    let n = s.z(size)
+    let st = stroke(s, n, 1.6, s.ink(ACCENT))
+    spun(mut v, s, key, box_, n) { mut c => c.arc(middle(n), 5.4 * n / GRID, TURN * 0.75, TURN, st) }
+}
+/// `Sign.Sync` while it works.
+fn syncing(mut v: ui.View<Msg>, s: State, key: str, box_: f32, size: f32, rgb: codeblood.look.Hue) {
+    let n = s.z(size)
+    let st = stroke(s, n, 1.3, s.ink(rgb))
+    spun(mut v, s, key, box_, n) { mut c =>
+        for half in [0.0f32, TURN * 0.5] {
+            c.arc(middle(n), 5.3 * n / GRID, half - 2.99, half - 0.61, st)
+            // Only arcs turn, so the head of the arrow is a row of dots: arcs too short to be seen as such.
+            for k in 0..HEAD * 2 + 1 {
+                let (x, y) = head(k)
+                let at = std.f32.atan2(y, x) + half
+                c.arc(middle(n), std.f32.hypot(x, y) * n / GRID, at - 0.01, at + 0.01, st)
+            }
+        }
+    }
+}
+
+/// How many dots each side of the head of an arrow has, after the one in its corner.
+priv const HEAD: u64 = 8
+/// Dot `k` of it, from the middle of the sign: down to the corner, and then to the left.
+priv fn head(k: u64) -> (f32, f32) {
+    let step = 3.0 / HEAD.to_f32()
+    if k <= HEAD { (4.7, step * k.to_f32() - 5.8) } else { (4.7 - step * (k - HEAD).to_f32(), -2.8) }
+}
+priv fn middle(n: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(n * 0.5, n * 0.5) }
+priv fn stroke(s: State, n: f32, wide: f32, ink: ui.Color) -> ui.canvas.StrokeStyle { ui.canvas.StrokeStyle { width: wide * n / GRID, ink, caps: ui.CAP_ROUND, drift: if s.unseen { .Still } else { .Spin { rad_per_s: TURN } } } }
+priv fn spun(mut v: ui.View<Msg>, s: State, key: str, box_: f32, n: f32, paint: (mut ui.canvas.Ctx) -> ()) {
+    v.col(key, ui.Box { w: px(s.z(box_)), h: px(s.z(box_)), align: .Center, justify: .Center }) { v =>
+        v.decorative()
+        v.canvas("i", ui.Size { w: n, h: n }) { mut c, _ => paint(mut c) }
+    }
+}

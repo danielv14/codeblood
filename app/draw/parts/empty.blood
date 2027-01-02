@@ -58,7 +58,7 @@ fn lines_in(mut v: ui.View<Msg>, words: str, font: ui.Font, w: f32) -> Vec<str> 
 /// It is on its way. `what`: what it is, when that is known already.
 fn draw_wait(mut v: ui.View<Msg>, look: Signs, s: State, words: str, what: str, w: f32) {
     v.col("wait", ui.Box { h: .Fill, gap: s.z(8.0), align: .Center, justify: .Center }) { v =>
-        turning(mut v, look, s, "i", 32.0, 24.0)
+        turning(mut v, s, "i", 32.0, 24.0)
         let st = type_of(s, 16.0, MEDIUM, TEXT)
         if !what.is_empty() { line(mut v, "n", what, px(std.f32.min(wide(mut v, what, st.font), w - s.z(48.0))), st) }
         word(mut v, "t", words, type_of(s, 13.0, REGULAR, DIM))
