@@ -34,17 +34,17 @@ fn draw_problems(mut v: ui.View<Msg>, s: State, x: View, ln: codeblood.patch.Lin
             if !p.unused { for k in 0..3 { box(mut v, from + k.to_f32() * 4.0, y + s.row() - 3.0, 2.0, 2.0, s.ink(FAINT), 1.0) } }
             continue
         }
-        wave(mut v, from, y + s.row() - 4.0, wide_, s.ink(colour_of(p.grave)))
+        wave(mut v, from, y + s.row() - 4.0, wide_, s.part_ink(colour_of(p.grave), s.look.inline_part))
     } }
     if !s.look.inline || z != ln.text.len() { return }
     let k = told_at(known, ln.new) ?? return
     let words = words_of(known[k])
     if x.text.is_none() && !codeblood.page.stand_behind(ln.cols, codeblood.patch.width(words), s.columns(x).cols) { return }
     let from = at + (cols_in(ln, a, z) + 3).to_f32() * s.cell
-    if edge - from > s.z(90.0) { paint(mut v, s, words, from, y, edge - from - RULER - 6.0, colour_of(known[k].grave), 12.0) }
+    if edge - from > s.z(90.0) { paint(mut v, s, words, from, y, edge - from - RULER - 6.0, colour_of(known[k].grave), 12.0, s.look.inline_part) }
 }
 /// Up and down in steps of a point, each step a little over the next so that no gap is seen.
-priv fn wave(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, fill: ui.Color) {
+fn wave(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, fill: ui.Color) {
     let up: [f32; 6] = [2.0, 1.0, 0.0, 0.0, 1.0, 2.0]
     for k in 0..std.num.max(w.to_u64(), 1) { box(mut v, x + k.to_f32(), y + up[k % 6], 1.0, 1.4, fill) }
 }
@@ -62,11 +62,11 @@ priv fn wrong_rows(s: State, x: View) -> Vec<(u64, codeblood.checks.Grave)> {
 fn mark_map(mut v: ui.View<Msg>, s: State, x: View, m: Mini) {
     for (row, grave) in wrong_rows(s, x) {
         let y = row.to_f32() * m.row - m.roll
-        if y >= 0.0 && y + m.row <= m.h { box(mut v, m.left, y - 0.5, m.w, m.row, s.faded(colour_of(grave), 0.4)) }
+        if y >= 0.0 && y + m.row <= m.h { box(mut v, m.left, y - 0.5, m.w, m.row, s.faded(colour_of(grave), 0.4 * s.look.inline_part.to_f32() / 100.0)) }
     }
 }
 /// A warning is never over an error.
 fn mark_strip(mut v: ui.View<Msg>, s: State, x: View, left: f32) {
     let all = wrong_rows(s, x)
-    for worst in [false, true] { for (row, grave) in all { if (grave is .Wrong) == worst { box(mut v, left + RULER * 0.5, std.f32.floor(s.strip_y(x, row)), RULER * 0.5, 3.0, s.ink(colour_of(grave))) } } }
+    for worst in [false, true] { for (row, grave) in all { if (grave is .Wrong) == worst { box(mut v, left + RULER * 0.5, std.f32.floor(s.strip_y(x, row)), RULER * 0.5, 3.0, s.part_ink(colour_of(grave), s.look.inline_part)) } } }
 }

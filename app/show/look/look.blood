@@ -43,6 +43,15 @@ pub struct Look {
     pub smart: bool = true
     /// Errors behind their lines.
     pub inline: bool = true
+    /// How strong the colours of errors are, and of what is changed: parts of a hundred.
+    pub inline_part: u64 = 100
+    pub marks_part: u64 = 100
+    /// What could be written at the caret is offered without being asked for.
+    pub ideas: bool = true
+    /// And what a call takes.
+    pub calls: bool = true
+    /// Marks beside the lines of a file that aren't what they were.
+    pub marks: bool = true
     /// Who changed the line of a file that one is at, behind it.
     pub blame: bool = true
     /// What is saved is formatted first, where the project has Prettier.
@@ -74,6 +83,9 @@ pub const SIDE: u64 = 304
 pub const SIDE_LEAST: u64 = 240
 pub const SIDE_MOST: u64 = 640
 
+/// A colour that is fainter than this isn't seen as one.
+pub const PART_LEAST: u64 = 20
+
 pub const SIZE_LEAST: u64 = 9
 pub const SIZE_MOST: u64 = 24
 
@@ -84,6 +96,8 @@ pub fn from_text(s: str) -> Look {
     if l.theme != l.light && l.theme != l.dark || !(l.mode is .Mac) && l.theme.is_light() != (l.mode is .Light) { l = l.wear(l.theme, !l.theme.is_light()) }
     l.app_size = std.num.clamp(l.app_size, SIZE_LEAST, SIZE_MOST)
     l.code_size = std.num.clamp(l.code_size, SIZE_LEAST, SIZE_MOST)
+    l.inline_part = std.num.clamp(l.inline_part, PART_LEAST, 100)
+    l.marks_part = std.num.clamp(l.marks_part, PART_LEAST, 100)
     l.side = std.num.clamp(l.side, SIDE_LEAST, SIDE_MOST)
     l
 }

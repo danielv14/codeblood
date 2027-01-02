@@ -37,6 +37,8 @@ const AMBER: codeblood.look.Hue = .Amber
 fn State.ink(s: State, h: codeblood.look.Hue, a: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(s.look.theme.rgb(h), s.look.theme.strength(a)) }
 /// So much of a colour over the ground of the code, as one that nothing shines through.
 fn State.faded(s: State, h: codeblood.look.Hue, part: f32) -> ui.Color { ui.Color.from_rgb(s.look.theme.faded(h, part), 1.0) }
+/// `ink` where only so many parts of a hundred are left of the colour.
+fn State.part_ink(s: State, h: codeblood.look.Hue, part: u64, a: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(s.look.theme.faded(h, part.to_f32() / 100.0), s.look.theme.strength(a)) }
 /// What lifts a thing from its ground, on a dark one and a light one: as strong as it looks.
 fn State.veil(s: State, a: f32) -> ui.Color {
     let (rgb, part) = s.look.theme.veil(a)

@@ -150,7 +150,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         }
         "drop" => .Drop
         "preview" => .Preview
-        "settings" => .SettingsPage(match with { "updates" => .Updates, "fonts" => .Fonts, "theme" => .Theme, _ => .General })
+        "settings" => .SettingsPage(match with { "updates" => .Updates, "editor" => .Editor, "fonts" => .Fonts, "theme" => .Theme, _ => .General })
         "theme" => .SetLook(s.look.wear(match with { "latte" => .Latte, "frappe" => .Frappe, "macchiato" => .Macchiato, "mocha" => .Mocha, _ => .Own }, s.mac_dark))
         "mode" => .SetLook(s.look.turn(match with { "light" => .Light, "mac" => .Mac, _ => .Dark }, s.mac_dark))
         "mac" => .MacDark(with != "light")
@@ -161,6 +161,10 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "order" => .ToggleOrder
         "lines" => .SetLook(codeblood.look.Look { lines: with != "no", ..s.look.clone() })
         "tinted" => .SetLook(codeblood.look.Look { tinted: with != "no", ..s.look.clone() })
+        "inline" => .SetLook(codeblood.look.Look { inline: with != "no", ..s.look.clone() })
+        // `strength=40,70`: of the colours of errors, and of changes.
+        "strength" => .SetLook(codeblood.look.Look { inline_part: x.to_u64(), marks_part: y.to_u64(), ..s.look.clone() })
+        "marks" => .SetLook(codeblood.look.Look { marks: with != "no", ..s.look.clone() })
         "map" => .SetLook(codeblood.look.Look { map: with != "no", ..s.look.clone() })
         "pull" => .Visit { goal: Goal { root: s.root(), base: s.base_of(x.to_u64()) }, keep: false }
         "commit" => .Visit { goal: Goal { root: s.root(), base: .Commit(if x.to_u64() < s.commits.all.len() { s.commits.all[x.to_u64()].id.clone() } else { "HEAD" }) }, keep: true }

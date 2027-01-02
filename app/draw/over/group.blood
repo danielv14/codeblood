@@ -1,0 +1,58 @@
+/// What the pages of the settings are made of: groups of what belongs together, each with its name over it, and what is on or off in them.
+namespace codeblood
+
+const SWITCH_H: f32 = 48.0
+/// Between two groups, over the name of the next one.
+const GROUP_GAP: f32 = 22.0
+priv const NAME_H: f32 = 26.0
+/// The air around what stands in a group.
+priv const GROUP_PAD: f32 = 4.0
+
+/// So wide is what stands in a group.
+fn in_group(s: State, w: f32) -> f32 { w - s.z(GROUP_PAD) * 2.0 }
+fn group_style(mut v: ui.View<Msg>, s: State) -> ui.StyleId { v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.veil(0.07)), border_w: 1.0, border: .Some(s.veil(0.16)) }) }
+/// How high a group is without what stands in it.
+fn group_h(mut v: ui.View<Msg>, s: State, about: str, w: f32) -> f32 { s.z(NAME_H + GROUP_PAD * 2.0) + (if about.is_empty() { 0.0 } else { s.z(24.0) + more_h(mut v, s, about, w - s.z(8.0)) }) }
+fn group(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, rows: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box {}) { v =>
+        v.row("name", ui.Box { h: px(s.z(NAME_H)), pad: insets(s.z(4.0)) }) { v => line(mut v, "t", name, .Fill, type_of(s, 13.0, HALF, TEXT)) }
+        if !about.is_empty() { v.col("about", ui.Box { pad: ui.Insets { left: s.z(4.0), top: 0.0, right: s.z(4.0), bottom: s.z(6.0) } }) { v => v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM))) } }
+        v.col("in", ui.Box { pad: insets(s.z(GROUP_PAD), s.z(GROUP_PAD)), style: group_style(mut v, s) }) { v => rows(mut v) }
+    }
+}
+/// Between two things in a group.
+fn parted(mut v: ui.View<Msg>, s: State, key: str) { v.col(key, ui.Box { pad: insets(s.z(8.0)) }) { v => v.rect("l", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(0.16)) }) }) } }
+
+/// What a text takes more than its first line, where there is less room.
+fn more_h(mut v: ui.View<Msg>, s: State, words: str, w: f32) -> f32 { (std.f32.ceil(v.measure_text(words, font_of(s, 12.0)) / std.f32.max(w, 60.0) + 0.1) - 1.0) * s.z(18.0) }
+fn switches_h(mut v: ui.View<Msg>, s: State, all: Vec<(str, str, bool, Msg)>, w: f32) -> f32 {
+    // The lines between them are one high.
+    let out = std.num.max(all.len(), 1).to_f32() - 1.0
+    for x in all { out += s.z(SWITCH_H) + more_h(mut v, s, x.1, w - s.z(46.0)) }
+    out
+}
+fn draw_switches(mut v: ui.View<Msg>, look: Signs, s: State, all: Vec<(str, str, bool, Msg)>) {
+    for k in 0..all.len() {
+        if k > 0 { parted(mut v, s, "line $k") }
+        draw_switch(mut v, look, s, all[k])
+    }
+}
+/// `picture` stands beside the words, or under them.
+fn draw_switch(mut v: ui.View<Msg>, look: Signs, s: State, x: (str, str, bool, Msg), picture: Option<Help> = .None, under: bool = false) {
+    let (name, about, on, msg) = x
+    v.row(name, ui.Box { gap: s.z(12.0), align: .Center, pad: insets(s.z(8.0), s.z(5.0)), style: row_style(mut v, s, false) }) { v =>
+        v.on_click(msg.clone())
+        sign(mut v, look, s, "c", if on { .Boxed } else { .Box }, 18.0, 16.0, if on { ACCENT } else { DIM })
+        v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
+            line(mut v, "t", name, .Fill, type_of(s, 13.0, MEDIUM, TEXT))
+            v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM)))
+            if under { if picture is .Some(p) {
+                gap(mut v, "air", s.z(4.0))
+                draw_help(mut v, s, p, on)
+            } }
+        }
+        if !under { if picture is .Some(p) { draw_help(mut v, s, p, on) } }
+    }
+    v.describe_label(name)
+    if on { v.describe(ui.SELECTED, "") }
+}

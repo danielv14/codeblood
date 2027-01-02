@@ -81,7 +81,7 @@ fn State.offer(mut s: State, i: u64, did: Did) {
     }
     s.offer_ideas(i, p, did)
     let sign = if did is .Wrote(x) { x.clone() } else { "" }
-    let begins = codeblood.talk.opens_call(s.views[i].goal.path, sign) && !(s.tone_before(i, p) is .Comment | .StringLit)
+    let begins = (s.look.calls || s.calling.is_some()) && codeblood.talk.opens_call(s.views[i].goal.path, sign) && !(s.tone_before(i, p) is .Comment | .StringLit)
     // A letter more of an argument changes nothing of the call.
     if begins || s.calling.is_some() && !(!sign.is_empty() && is_name(sign)) { s.ask_call(i, p, if begins { sign } else { "" }, false) }
 }
@@ -98,6 +98,7 @@ priv fn State.offer_ideas(mut s: State, i: u64, p: codeblood.edit.Place, did: Di
                 return
             }
             s.suggest = .None
+            if !s.look.ideas { return }
             if letter {
                 let digit = word.byte(0) >= '0' && word.byte(0) <= '9'
                 if !digit && !(tone is .Comment | .StringLit) { s.ask_ideas(i, p, "", false) }

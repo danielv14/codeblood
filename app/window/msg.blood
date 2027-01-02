@@ -384,6 +384,8 @@ pub enum Msg {
     /// Which of the usual fonts are on this computer.
     Fonts { app: Vec<str>, code: Vec<str> }
     SetLook(codeblood.look.Look)
+    /// The same from something that is pulled or moved with the keys, which keeps the keyboard.
+    Strength(codeblood.look.Look)
     /// The Mac turned dark, or light.
     MacDark(bool)
     Close

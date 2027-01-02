@@ -11,7 +11,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     v.stack("code", ui.Box { w: if x.tree > 0.0 { px(x.w) } else { .Fill }, h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         let row = s.row()
         let (first, end) = s.rows_seen(x)
-        let marks = x.marked_rows()
+        let marks = if s.look.marks { x.marked_rows() } else { [] }
         // In a part of its own: the toolkit goes through what is over the keys again whenever the pointer moves.
         v.stack("ink", ui.Box { w: px(x.w), h: px(x.h) }) { v =>
             let k = s.columns(x)
@@ -50,7 +50,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                         if first_told(known, ln.new) is .Some(p) {
                             let words = words_of(p)
                             let rows = codeblood.page.broken([words.clone()], k.cols)
-                            if r.part < rows.len() { paint(mut v, s, words[rows[r.part].1..rows[r.part].2].clone(), from + k.code, y, to - from - k.code - 4.0, colour_of(p.grave), 12.0) }
+                            if r.part < rows.len() { paint(mut v, s, words[rows[r.part].1..rows[r.part].2].clone(), from + k.code, y, to - from - k.code - 4.0, colour_of(p.grave), 12.0, s.look.inline_part) }
                         }
                     }
                     .Gap | .Head | .Room | .Picture => {}
@@ -198,10 +198,10 @@ priv fn draw_block_turns(mut v: ui.View<Msg>, look: Signs, s: State, x: View, fi
 enum Written { Plain, Clear, Pale }
 
 /// Words of the program between the lines of code.
-fn paint(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, size: f32) {
+fn paint(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, size: f32, part: u64 = 100) {
     let pt = size * s.look.scale()
     let h = std.f32.ceil(pt * 1.4)
-    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w: std.f32.max(w, 1.0), h }, color: s.ink(rgb), font: ui.Font.sized(pt, REGULAR) })
+    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w: std.f32.max(w, 1.0), h }, color: s.part_ink(rgb, part), font: ui.Font.sized(pt, REGULAR) })
 }
 priv fn code_font(s: State) -> ui.Font { ui.Font.sized(s.look.code_size.to_f32(), MONO) }
 /// Letters of the code, so that they stand in the middle of a row.
@@ -231,8 +231,8 @@ priv fn draw_ground(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row
     } else if !(ln.kind is .Same) {
         let gone = ln.kind is .Gone
         // Where all of a file is new, a colour on every line would say nothing.
-        if !(x.list[r.file].status is .Added) { box(mut v, x0, y, w, row, s.ink(if gone { .BandGone } else { .BandAdded })) }
-        box(mut v, x0, y, 3.0, row, s.ink(if gone { GONE } else { ADDED }, 0.8))
+        if !(x.list[r.file].status is .Added) { box(mut v, x0, y, w, row, s.part_ink(if gone { .BandGone } else { .BandAdded }, s.look.marks_part)) }
+        box(mut v, x0, y, 3.0, row, s.part_ink(if gone { GONE } else { ADDED }, s.look.marks_part, 0.8))
     }
     if own { if x.text is .Some(t) { if t.caret.line + 1 == ln.new && t.mark == t.caret { box(mut v, x0, y, w, row, s.veil(0.11)) } } }
     if own { if s.seek is .Some(q) { if q.only && q.view == x.id { if q.lines is .Some((a, below)) { if l >= a && l + below < (if x.text is .Some(t) { t.lines.len() } else { 0 }) { box(mut v, x0 + k.code - 12.0, y, 2.0, row, s.ink(ACCENT, 0.8)) } } } } }
@@ -290,7 +290,7 @@ priv fn draw_line(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
     let at = LEAD - left + cols_in(ln, 0, a).to_f32() * s.cell
     if ln.to > ln.from && ln.to > a && ln.from < z {
         let (p, q) = (cols_in(ln, a, std.num.max(ln.from, a)), cols_in(ln, a, std.num.min(ln.to, z)))
-        box(mut v, at + p.to_f32() * s.cell, y + 1.0, (q - p).to_f32() * s.cell, row - 2.0, s.ink(if ln.kind is .Gone { .WordGone } else { .WordAdded }), 3.0)
+        box(mut v, at + p.to_f32() * s.cell, y + 1.0, (q - p).to_f32() * s.cell, row - 2.0, s.part_ink(if ln.kind is .Gone { .WordGone } else { .WordAdded }, s.look.marks_part), 3.0)
     }
     // Where else the same stands, under what is chosen.
     for h in codeblood.edit.all_of(ln.text, same) { if h < z && h + same.text.len() > a { box(mut v, LEAD - left + cols_in(ln, 0, h).to_f32() * s.cell - 1.0, y + 1.0, cols_in(ln, h, h + same.text.len()).to_f32() * s.cell + 2.0, row - 2.0, s.veil(0.27), 3.0) } }
@@ -476,7 +476,7 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>, marks
     let told = if s.map_of(x) is .Some(m) { m.has_all(x) } else { false }
     if !told { for m in marks {
         let y = std.f32.floor(s.strip_y(x, m.from))
-        box(mut v, left, y, 3.0, std.f32.max(s.strip_y(x, m.to) - y, 3.0), s.ink(hue_of(x.changes[m.at].how)))
+        box(mut v, left, y, 3.0, std.f32.max(s.strip_y(x, m.to) - y, 3.0), s.part_ink(hue_of(x.changes[m.at].how), s.look.marks_part))
     } }
     let last: f32 = -9.0
     mark_strip(mut v, s, x, left)

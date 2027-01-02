@@ -24,7 +24,7 @@ fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>, marks: Vec<
         // Beside the lines, as in the code.
         for k in marks {
             let (a, z) = (std.f32.max(k.from.to_f32() * m.row - m.roll, 0.0), std.f32.min(k.to.to_f32() * m.row - m.roll, m.h))
-            if z >= 0.0 && a < m.h { box(mut v, m.left + 1.0, a, 2.0, std.f32.max(z - a, 2.0), s.ink(hue_of(x.changes[k.at].how))) }
+            if z >= 0.0 && a < m.h { box(mut v, m.left + 1.0, a, 2.0, std.f32.max(z - a, 2.0), s.part_ink(hue_of(x.changes[k.at].how), s.look.marks_part)) }
         }
         for p in same {
             let y = p.row.to_f32() * m.row - m.roll

@@ -43,6 +43,23 @@ test "a press on a mark shows what stood there, and it can be put back" {
     }
 }
 
+test "the marks can be turned off, and the way from change to change stays" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        assert mark_button(r, 0).is_some()
+        r.tell(.SetLook(codeblood.look.Look { marks: false, ..r.s.look.clone() }))
+        r.show()
+        assert mark_button(r, 0).is_none()
+        r.hit(.F { n: 3 }, ui.Mods { opt: true })
+        assert at_mark(r) == 2 && in_peek(r, "x").is_some()
+        t.close()?
+    }
+}
+
 test "the keys go from one change of a file to the next, and round" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

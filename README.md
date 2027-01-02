@@ -40,7 +40,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Code:** definitions and references, and editing with many carets. Rest the pointer on a name to see its type, where it is imported from and what is written about it. Beside the numbers you see which lines are new (green), changed (striped yellow) or removed (red) since the branch left main, also before you save. Press a mark to see what was there, and to undo that change.
 - **Search:** in a file or in the whole project, for words or a regular expression, and only in the folders you choose. Replace one place, a file or all of it. You see what would change first, and can put it back afterwards.
 - **Who and when:** behind the line you are at stands who changed it last, when, and in which commit. Rest the pointer there for the whole message and the way to the commit. "History" over a file lists all commits that changed it, also under the names it had before, and follows you to the next file. "Compare with your copy" shows what has become of the file since one of them. The sign on another row compares it with the one in front. The settings turn the words behind the line off.
-- **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along. In a call, what it takes is shown over the line.
+- **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along. In a call, what it takes is shown over the line. You can turn off either of them in the settings, and also the error messages and the marks for changed lines. There you also set how strong the colors of errors and of Git changes are.
 - **Saving:** a file is formatted with the project's own Prettier when you save it, unless you turn that off in the settings.
 - **Problems:** type errors under the code as you write, and the project's own type check, ESLint and Prettier, run on what changed.
 - **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal. Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
@@ -93,7 +93,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⌃A`, `⌃E`, `⌃K`, `⌃J` and so on | What a Mac knows everywhere: the edges of the line, delete to its end, join with the next |
 | `⌘[` / `⌘]` | Back and forward, as the arrows at the top of the window and the buttons at the side of the mouse |
 | `⌘\` / `⇧⌘\` | Split right / down |
-| `⌘,` | Settings: what is shown, which tabs stay open, the theme, fonts, sizes, weight and line height, and updates of the app |
+| `⌘,` | Settings: what is shown, which tabs stay open, what helps in the editor, the theme, fonts, sizes, weight and line height, and updates of the app |
 
 </details>
 

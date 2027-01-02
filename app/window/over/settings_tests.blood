@@ -70,6 +70,57 @@ test "the settings say which kinds of tabs give their place to the next one" {
     assert s.views.len() == 5
 }
 
+test "each help in the editor is turned off and on with a press in the settings" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = rig("${t.path()}/own")
+        r.tell(.SettingsPage(.Editor))
+        r.show()
+        let all = ui.key("window").child("settings").child("panel").child("in").child("page").child("all")
+        let was = r.s.look.clone()
+        let off: Vec<(str, str, codeblood.look.Look)> = [
+            ("typing", "Autocomplete", codeblood.look.Look { ideas: false, ..was.clone() })
+            ("typing", "Parameter hints", codeblood.look.Look { calls: false, ..was.clone() })
+            ("errors", "Error messages", codeblood.look.Look { inline: false, ..was.clone() })
+            ("git", "Mark changed lines", codeblood.look.Look { marks: false, ..was.clone() })
+            ("git", "Git blame", codeblood.look.Look { blame: false, ..was.clone() })
+        ]
+        // Some of them are further down than there is room for.
+        let within = r.w.rect_of(all) ?? ui.Rect.zero()
+        for (group, name, want) in off {
+            r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: if group == "typing" { 2000.0 } else { -2000.0 } })
+            for look in [want.clone(), was.clone()] {
+                r.press(r.w.rect_of(all.child(group).child("in").child(name)) ?? ui.Rect.zero())
+                assert r.s.look == look
+                assert codeblood.look.from_text(look.text()) == look
+            }
+        }
+        // Each of the two has colours of its own strength, pulled from where it is to beyond its end, or set with a press or a key.
+        r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: -2000.0 })
+        let slide = r.w.rect_of(all.child("errors").child("in").child("errors strength").child("slide")) ?? ui.Rect.zero()
+        let y = slide.y + slide.h * 0.5
+        r.turn(.Down { x: slide.x + slide.w * 0.5, y })
+        assert r.s.look.inline_part == 60 && r.s.look.marks_part == 100
+        r.turn(.Move { x: slide.x + slide.w * 0.75, y })
+        assert r.s.look.inline_part > 60 && r.s.look.inline_part < 100
+        r.turn(.Move { x: slide.x - 90.0, y: y + 40.0 })
+        assert r.s.look.inline_part == codeblood.look.PART_LEAST
+        r.turn(.Up { x: slide.x - 90.0, y: y + 40.0 })
+        r.turn(.Move { x: slide.x + slide.w, y })
+        assert r.s.look.inline_part == codeblood.look.PART_LEAST
+        for _ in 0..3 { r.hit(.Right) }
+        r.hit(.Down)
+        r.hit(.Left)
+        assert r.s.look.inline_part == codeblood.look.PART_LEAST + 5 && r.s.settings == .Some(.Editor)
+        r.press(r.w.rect_of(all.child("git").child("in").child("marks strength").child("slide")) ?? ui.Rect.zero())
+        assert r.s.look.marks_part == 60 && r.s.look.inline_part == codeblood.look.PART_LEAST + 5
+        assert codeblood.look.from_text(r.s.look.text()) == r.s.look && codeblood.look.from_text("{\"marks_part\":0}").marks_part == codeblood.look.PART_LEAST
+        r.hit(.Escape)
+        assert r.s.settings.is_none()
+        t.close()?
+    }
+}
+
 test "the letters of the code get thicker with a press in the settings" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
@@ -113,12 +164,9 @@ test "a theme is chosen with a press in the settings, and the window and what is
         let r = rig("${t.path()}/own")
         r.tell(.SettingsPage(.Theme))
         r.show()
-        // The rows begin at the same height whichever theme is on.
-        let (x, y) = (r.s.w * 0.5, std.f32.clamp(r.s.h * 0.12, 16.0, 110.0) + 56.0 + 62.0)
-        for (k, want) in [(1u64, codeblood.look.Theme.Latte), (4, .Mocha), (0, .Own)] {
-            let at = y + (k.to_f32() + 0.5) * 84.0
-            r.turn(.Down { x, y: at })
-            r.turn(.Up { x, y: at })
+        let all = ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("themes").child("in")
+        for want in [codeblood.look.Theme.Latte, .Frappe, .Own] {
+            r.press(r.w.rect_of(all.child(want.label())) ?? ui.Rect.zero())
             assert r.s.look.theme == want && r.s.settings == .Some(.Theme)
         }
         t.close()?
@@ -131,7 +179,7 @@ test "light, dark or as the Mac is chosen with a press, and only the last one fo
         let r = rig("${t.path()}/own")
         r.tell(.SettingsPage(.Theme))
         r.show()
-        let at = ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("mode").child("which")
+        let at = ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("mode").child("in").child("all")
         for (m, want, then) in [(codeblood.look.Mode.Light, codeblood.look.Theme.Latte, codeblood.look.Theme.Latte), (.Dark, .Own, .Own), (.Mac, .Own, .Latte)] {
             r.tell(.MacDark(true))
             let b = r.w.rect_of(at.child(m.label())) ?? ui.Rect.zero()

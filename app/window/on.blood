@@ -144,7 +144,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .ToggleSplit => s.set_look(codeblood.look.Look { split: !s.look.split, ..s.look.clone() })
         .ToggleOrder => s.set_look(codeblood.look.Look { smart: !s.look.smart, ..s.look.clone() })
         .ToggleTree => s.set_look(codeblood.look.Look { tree: !s.look.tree, ..s.look.clone() })
-        .SetLook(l) => s.set_look(l)
+        .SetLook(l) | .Strength(l) => s.set_look(l)
         .MacDark(dark) => {
             s.mac_dark = dark
             if s.look.mode is .Mac { s.set_look(s.look.turn(.Mac, dark)) }

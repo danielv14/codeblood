@@ -1,0 +1,160 @@
+/// The page of the settings about what helps in the editor: what is wrong, what Git knows as changed, and the rest. Each can be turned
+/// off, and the first two have colours that can be made fainter, each for itself.
+namespace codeblood
+
+/// The air under the code that shows how strong the colours are.
+priv const SHOWN_H: f32 = 6.0
+priv const SLIDE_W: f32 = 130.0
+priv const PART_W: f32 = 44.0
+priv const ERRORS_ABOUT: str = "For the underlines and the messages"
+priv const MARKS_ABOUT: str = "For the marks, and for the lines in Changes"
+
+priv fn error_switch(s: State) -> (str, str, bool, Msg) {
+    let l = s.look
+    ("Error messages", "Shows what is wrong at the end of the line. Errors stay underlined when this is off", l.inline, .SetLook(codeblood.look.Look { inline: !l.inline, ..l.clone() }))
+}
+priv fn marks_switch(s: State) -> (str, str, bool, Msg) {
+    let l = s.look
+    ("Mark changed lines", "Green is added, yellow is changed and red is removed. Click a mark to see the old code", l.marks, .SetLook(codeblood.look.Look { marks: !l.marks, ..l.clone() }))
+}
+priv fn blame_switch(s: State) -> (str, str, bool, Msg) {
+    let l = s.look
+    ("Git blame", "Shows who last changed the line you are on, and when", l.blame, .SetLook(codeblood.look.Look { blame: !l.blame, ..l.clone() }))
+}
+priv fn type_switches(s: State) -> Vec<(str, str, bool, Msg)> {
+    let l = s.look
+    [
+        ("Autocomplete", "Suggests names as you type, and adds the import", l.ideas, .SetLook(codeblood.look.Look { ideas: !l.ideas, ..l.clone() }))
+        ("Parameter hints", "Shows which arguments a function takes as you call it", l.calls, .SetLook(codeblood.look.Look { calls: !l.calls, ..l.clone() }))
+        ("Format on save", "Runs Prettier when you save, if the project uses it", l.form, .SetLook(codeblood.look.Look { form: !l.form, ..l.clone() }))
+    ]
+}
+/// The pictures of those, in the same order.
+priv const TYPE_HELPS: [Help; 3] = [.Names, .Params, .Form]
+priv fn map_switch(s: State) -> (str, str, bool, Msg) {
+    let l = s.look
+    ("Minimap", "Shows the whole file in miniature. Click in it to go there", l.map, .SetLook(codeblood.look.Look { map: !l.map, ..l.clone() }))
+}
+
+fn editor_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 {
+    let (w, under) = (in_group(s, room), slides_under(s, room))
+    let out = group_h(mut v, s, "", room) * 4.0 + s.z(GROUP_GAP) * 3.0 + switches_h(mut v, s, [error_switch(s)], w) + switches_h(mut v, s, [marks_switch(s)], w)
+    // The lines between them.
+    out += 3.0
+    for x in [blame_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
+    for x in type_switches(s) { out += pictured_h(mut v, s, x.1, w, under) }
+    for about in [ERRORS_ABOUT, MARKS_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
+    out + s.row() * 5.0 + s.z(SHOWN_H) * 2.0
+}
+/// A switch with its picture beside it, or under it.
+priv fn pictured_h(mut v: ui.View<Msg>, s: State, about: str, w: f32, under: bool) -> f32 {
+    if under { s.z(SWITCH_H + PIC_H + 8.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { std.f32.max(s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(58.0 + PIC_W)), s.z(PIC_H + 10.0)) }
+}
+/// Whether there is too little room for what one pulls, or for a picture, beside its words.
+priv fn slides_under(s: State, w: f32) -> bool { w < s.z(440.0) }
+fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f32) {
+    let l = s.look
+    let under = slides_under(s, room)
+    v.scroll("all", ui.Box { h: .Fill, gap: s.z(GROUP_GAP) }) { v =>
+        group(mut v, s, "errors", "Errors from TypeScript and ESLint", "") { v =>
+            draw_switch(mut v, look, s, error_switch(s))
+            sample(mut v, s, 2) { v =>
+                show_error(mut v, s, 0, "sum(lines)", 0, 3, "Cannot find name 'sum'", .Wrong)
+                show_error(mut v, s, 1, "let n = 0", 4, 1, "'n' is never used", .Careful)
+            }
+            draw_strength(mut v, s, "errors strength", "Color strength", ERRORS_ABOUT, under, l.inline_part, { n => .Strength(codeblood.look.Look { inline_part: n, ..l.clone() }) })
+        }
+        group(mut v, s, "git", "Git", "") { v =>
+            draw_switch(mut v, look, s, marks_switch(s))
+            sample(mut v, s, 3) { v =>
+                show_change(mut v, s, 0, "const more = 1", .Added)
+                show_change(mut v, s, 1, "const other = 3", .Changed)
+                show_change(mut v, s, 2, "const less = 2", .Gone)
+            }
+            draw_strength(mut v, s, "marks strength", "Color strength", MARKS_ABOUT, under, l.marks_part, { n => .Strength(codeblood.look.Look { marks_part: n, ..l.clone() }) })
+            parted(mut v, s, "line")
+            draw_switch(mut v, look, s, blame_switch(s), .Some(.Author), under)
+        }
+        group(mut v, s, "typing", "While you type", "") { v =>
+            let all = type_switches(s)
+            for k in 0..all.len() {
+                if k > 0 { parted(mut v, s, "line $k") }
+                draw_switch(mut v, look, s, all[k], .Some(TYPE_HELPS[k]), under)
+            }
+        }
+        group(mut v, s, "around", "Beside the code", "") { v => draw_switch(mut v, look, s, map_switch(s), .Some(.Map), under) }
+        if rolls { gap(mut v, "end", s.z(20.0)) }
+    }
+}
+
+/// What is to be faint or strong, with something to pull. `set`: what a part of a hundred does.
+priv fn draw_strength(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, under: bool, part: u64, set: (u64) -> Msg) {
+    v.row(key, ui.Box { gap: s.z(12.0), align: .Center, pad: insets(s.z(8.0), s.z(5.0)) }) { v =>
+        // As wide as the box of a switch, so that the words stand under each other.
+        v.spacer("in", px(s.z(18.0)), px(1.0))
+        v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
+            line(mut v, "t", name, .Fill, type_of(s, 13.0, MEDIUM, TEXT))
+            v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM)))
+            if under { v.row("pull", ui.Box { h: px(s.z(26.0)), gap: s.z(12.0), align: .Center }) { v => slide_row(mut v, s, name, part, set) } }
+        }
+        if !under { slide_row(mut v, s, name, part, set) }
+    }
+}
+priv fn slide_row(mut v: ui.View<Msg>, s: State, name: str, part: u64, set: (u64) -> Msg) {
+    draw_slide(mut v, s, name, part, set)
+    v.text_box("n", "$part %", px(s.z(PART_W)), px(s.z(19.0)), v.style(ui.Style { color: .Some(s.ink(TEXT)), font: ui.Font.aligned(13.0 * s.look.scale(), MEDIUM, .Right) }))
+}
+/// The toolkit's own has other colours and doesn't grow with the letters. What it counts with is the same.
+priv fn draw_slide(mut v: ui.View<Msg>, s: State, name: str, part: u64, set: (u64) -> Msg) {
+    let spec = ui.kit.SliderSpec { min: codeblood.look.PART_LEAST.to_f32(), max: 100.0, step: 5.0 }
+    let (now, w, h, knob) = (part.to_f32(), s.z(SLIDE_W), s.z(24.0), s.z(14.0))
+    let at = (w - knob) * ui.kit.slider_ratio(now, spec)
+    v.stack("slide", ui.Box { w: px(w), h: px(h) }) { v =>
+        unseen(mut v, s, "b", name, set(ui.kit.slider_step_by(now, 1, spec).to_u64()), s.z(6.0), 0.1)
+        v.describe_u64(0, part)
+        v.on_drag { ev =>
+            if ev.kind is .Cancel { return .None }
+            let to = ui.kit.slider_from_ratio((ev.x - ev.rect.x - knob * 0.5) / (ev.rect.w - knob), spec).to_u64()
+            if to == part { .None } else { .Some(set(to)) }
+        }
+        for (key, by) in [(ui.KeyIn.Left, -1i64), (.Down, -1), (.Right, 1), (.Up, 1)] { v.on_key(key, ui.Mods {}, set(ui.kit.slider_step_by(now, by, spec).to_u64())) }
+        // It has the keyboard as long as it is set, and not the box.
+        v.on_key(.Escape, ui.Mods {}, .Close)
+        v.on_key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings)
+        v.stack("seen", ui.Box { w: px(w), h: px(h) }) { v =>
+            v.decorative()
+            let y = std.f32.round(h * 0.5)
+            box(mut v, 0.0, y - 2.0, w, 4.0, s.veil(0.4), 2.0)
+            box(mut v, 0.0, y - 2.0, at + knob * 0.5, 4.0, s.ink(ACCENT), 2.0)
+            box(mut v, at, y - knob * 0.5, knob, knob, s.ink(TEXT), knob * 0.5)
+        }
+    }
+}
+
+// Code that shows it at once, since the box lies over the real one
+
+priv fn sample(mut v: ui.View<Msg>, s: State, rows: u64, code: (mut ui.View<Msg>) -> ()) {
+    v.col("shown", ui.Box { pad: ui.Insets { left: s.z(8.0), top: 0.0, right: s.z(8.0), bottom: s.z(SHOWN_H) } }) { v =>
+        v.stack("code", ui.Box { h: px(rows.to_f32() * s.row()), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), radius: s.z(4.0), clip_children: true }) }) { v =>
+            v.decorative()
+            code(mut v)
+        }
+    }
+}
+/// `bad`: so many letters are wrong, after the first `from`.
+priv fn show_error(mut v: ui.View<Msg>, s: State, k: u64, code: str, from: u64, bad: u64, words: str, grave: codeblood.checks.Grave) {
+    let (x, y) = (s.z(38.0), k.to_f32() * s.row())
+    letters(mut v, s, std.bytes.of_str(code), x, y, 400.0, TEXT)
+    wave(mut v, x + from.to_f32() * s.cell, y + s.row() - 4.0, bad.to_f32() * s.cell, s.part_ink(colour_of(grave), s.look.inline_part))
+    if s.look.inline { paint(mut v, s, words, x + (code.len() + 3).to_f32() * s.cell, y, 400.0, colour_of(grave), 12.0, s.look.inline_part) }
+}
+priv fn show_change(mut v: ui.View<Msg>, s: State, k: u64, code: str, how: codeblood.patch.Change) {
+    let (x, y, part) = (s.z(38.0), k.to_f32() * s.row(), s.look.marks_part)
+    match how {
+        .Added => box(mut v, 0.0, y, 2000.0, s.row(), s.part_ink(.BandAdded, part))
+        .Gone => box(mut v, 0.0, y, 2000.0, s.row(), s.part_ink(.BandGone, part))
+        .Changed => {}
+    }
+    if s.look.marks { draw_mark(mut v, s, how, x - s.z(14.0), if how is .Gone { y + s.row() * 0.5 - 2.0 } else { y }, y + s.row(), 0.0) }
+    letters(mut v, s, std.bytes.of_str(code), x, y, 400.0, TEXT)
+}

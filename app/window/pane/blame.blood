@@ -168,7 +168,7 @@ fn State.show_card(mut s: State, at: u64) {
     let i = s.here() ?? return
     let line = if at == 0 { s.past_line(s.views[i]) } else { at }
     if s.hand_of(s.views[i], line).is_none() {
-        s.say(if s.look.blame { "Git doesn't know who changed this line" } else { "Who changed a line is turned off in the settings" })
+        s.say(if s.look.blame { "Git doesn't know who changed this line" } else { "Git blame is turned off in the settings" })
         return
     }
     let (row, _) = s.caret_spot(i, codeblood.edit.Place { line: line - 1, at: 0 }) ?? return

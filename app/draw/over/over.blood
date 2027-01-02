@@ -42,6 +42,7 @@ priv fn sign_for(m: Msg) -> Sign {
         .Settings => .Gear
         .SettingsPage(.Fonts) => .Letters
         .SettingsPage(.Theme) => .Paint
+        .SettingsPage(.Editor) => .Pen
         .ToggleOrder => .Letters
         .ToggleSplit => .Beside
         .ToggleTree => .Tree

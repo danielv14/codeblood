@@ -264,3 +264,30 @@ test "names are offered at several carets, after `import` and for private ones" 
     hear(mut p, .SuggestTake { at: .None, breaks: false })
     assert whole_text(p).starts_with("other-file") && !whole_text(p).contains("-old")
 }
+
+test "with the help turned off nothing is offered by itself, and one can still ask for it" {
+    let s = begun_with("")
+    let on = s.look.clone()
+    hear(mut s, .SetLook(codeblood.look.Look { ideas: false, ..on.clone() }))
+    write_on(mut s, "h")
+    assert !asks_ideas(s) && s.suggest.is_none()
+    hear(mut s, .Suggest)
+    offer_all(mut s, [idea_of("helper"), idea_of("here")])
+    assert s.suggests_in(s.here_id())
+    write_on(mut s, "el")
+    assert (if s.suggest is .Some(g) { g.rows.len() == 1 } else { false })
+    // What a call takes has a switch of its own.
+    write_on(mut s, "(")
+    assert call_turn(s) > 0
+    let c = begun_with("")
+    hear(mut c, .SetLook(codeblood.look.Look { calls: false, ..on }))
+    write_on(mut c, "f")
+    assert asks_ideas(c)
+    write_on(mut c, "(")
+    assert call_turn(c) == 0 && c.calling.is_none()
+    hear(mut c, .Params)
+    hear(mut c, .Heard(.Call { turn: call_turn(c), got: two_forms() }))
+    assert c.has_forms(c.here_id())
+    write_on(mut c, "g(")
+    assert call_turn(c) > 0
+}

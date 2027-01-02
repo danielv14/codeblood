@@ -11,18 +11,22 @@ fn draw_bars(mut v: ui.View<Msg>, s: State, x: View, marks: Vec<Lies>) {
     let at = s.bar_x(x)
     for m in marks {
         let (a, z) = (std.f32.max(m.from.to_f32() * s.row() - x.top, 0.0), std.f32.min(m.to.to_f32() * s.row() - x.top, x.h))
-        let (how, rgb) = (x.changes[m.at].how, hue_of(x.changes[m.at].how))
-        match how {
-            .Gone => box(mut v, at, m.to.to_f32() * s.row() - x.top - 2.0, 9.0, 4.0, s.ink(rgb), 2.0)
-            .Added => box(mut v, at, a, 3.0, z - a, s.ink(rgb, 0.9))
-            .Changed => {
-                box(mut v, at, a, 3.0, z - a, s.ink(rgb, 0.45))
-                // They go along with the lines when these are rolled.
-                let y = a + STRIPE - (a + x.top) % (STRIPE * 2.0)
-                while y < z {
-                    if y + STRIPE > a { box(mut v, at, std.f32.max(y, a), 3.0, std.f32.min(y + STRIPE, z) - std.f32.max(y, a), s.ink(rgb)) }
-                    y += STRIPE * 2.0
-                }
+        if x.changes[m.at].how is .Gone { draw_mark(mut v, s, .Gone, at, m.to.to_f32() * s.row() - x.top - 2.0, 0.0, 0.0) } else { draw_mark(mut v, s, x.changes[m.at].how, at, a, z, x.top) }
+    }
+}
+/// One of them, from `a` to `z`. Of what is gone it is a short one at `a`. `top`: how far the page is rolled.
+fn draw_mark(mut v: ui.View<Msg>, s: State, how: codeblood.patch.Change, at: f32, a: f32, z: f32, top: f32) {
+    let (rgb, part) = (hue_of(how), s.look.marks_part)
+    match how {
+        .Gone => box(mut v, at, a, 9.0, 4.0, s.part_ink(rgb, part), 2.0)
+        .Added => box(mut v, at, a, 3.0, z - a, s.part_ink(rgb, part, 0.9))
+        .Changed => {
+            box(mut v, at, a, 3.0, z - a, s.part_ink(rgb, part, 0.45))
+            // They go along with the lines when these are rolled.
+            let y = a + STRIPE - (a + top) % (STRIPE * 2.0)
+            while y < z {
+                if y + STRIPE > a { box(mut v, at, std.f32.max(y, a), 3.0, std.f32.min(y + STRIPE, z) - std.f32.max(y, a), s.part_ink(rgb, part)) }
+                y += STRIPE * 2.0
             }
         }
     }
@@ -81,7 +85,7 @@ fn draw_was(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
                     let at = from + i.to_f32() * s.row() - p.top
                     if at + s.row() <= from || at >= from + body { continue }
                     let ln = p.was[i]
-                    box(mut v, 0.0, at, w, s.row(), s.ink(.BandGone))
+                    box(mut v, 0.0, at, w, s.row(), s.part_ink(.BandGone, s.look.marks_part))
                     number(mut v, s, ln.old, 0.0, at, k.number, FAINT)
                 }
                 v.col("code", ui.Box { w: px(w), h: px(head + body - up), pad: corner(k.code, 0.0) }) { v => v.stack("in", ui.Box { w: px(w - k.code), h: px(head + body - up), style: v.style(ui.Style { clip_children: true }) }) { v =>
@@ -91,7 +95,7 @@ fn draw_was(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
                         if at + s.row() <= from || at >= from + body { continue }
                         let ln = p.was[i]
                         let (a, z) = (codeblood.patch.byte_at(ln.text, (left / s.cell).to_u64()), codeblood.patch.byte_at(ln.text, ((left + w) / s.cell).to_u64() + 1))
-                        if ln.to > ln.from { box(mut v, codeblood.patch.between_cols(ln.text, 0, ln.from).to_f32() * s.cell - left, at + 1.0, codeblood.patch.between_cols(ln.text, ln.from, ln.to).to_f32() * s.cell, s.row() - 2.0, s.ink(.WordGone), 3.0) }
+                        if ln.to > ln.from { box(mut v, codeblood.patch.between_cols(ln.text, 0, ln.from).to_f32() * s.cell - left, at + 1.0, codeblood.patch.between_cols(ln.text, ln.from, ln.to).to_f32() * s.cell, s.row() - 2.0, s.part_ink(.WordGone, s.look.marks_part), 3.0) }
                         write_runs(mut v, s, ln, a, z, codeblood.patch.between_cols(ln.text, 0, a).to_f32() * s.cell - left, at)
                     }
                 } }
