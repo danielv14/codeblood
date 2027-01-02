@@ -204,6 +204,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "tinted" => .SetLook(codeblood.look.Look { tinted: with != "no", ..s.look.clone() })
         "inline" => .SetLook(codeblood.look.Look { inline: with != "no", ..s.look.clone() })
         "blame-strength" => .SetLook(codeblood.look.Look { blame_part: x.to_u64(), ..s.look.clone() })
+        "comment-strength" => .SetLook(codeblood.look.Look { comment_part: x.to_u64(), ..s.look.clone() })
         // `strength=40,70`: of the colours of errors, and of changes.
         "strength" => .SetLook(codeblood.look.Look { inline_part: x.to_u64(), marks_part: y.to_u64(), ..s.look.clone() })
         "marks" => .SetLook(codeblood.look.Look { marks: with != "no", ..s.look.clone() })

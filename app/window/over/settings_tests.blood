@@ -125,6 +125,16 @@ test "each help in the editor is turned off and on with a press in the settings"
             r.turn(.Up { x: at, y: blame.y + blame.h * 0.5 })
             assert r.s.look.blame_part == want && r.s.look.marks_part == 60
         }
+        // Comments stand in a group of their own, further down.
+        r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: 200.0 })
+        let said = r.w.rect_of(all.child("comments").child("in").child("comments strength").child("slide")) ?? ui.Rect.zero()
+        assert r.s.look.comment_part == 100
+        for (at, want) in [(said.x + 1.0, codeblood.look.PART_LEAST), (said.x + said.w * 0.5, 60)] {
+            r.turn(.Down { x: at, y: said.y + said.h * 0.5 })
+            r.turn(.Up { x: at, y: said.y + said.h * 0.5 })
+            assert r.s.look.comment_part == want && r.s.look.blame_part == 10
+        }
+        assert r.s.tone_part(.Comment) == 0.6 && r.s.tone_part(.Keyword) == 1.0
         for t in codeblood.look.THEMES { assert t.aside(codeblood.look.BLAME_PART) == t.rgb(.Faint) && t.aside(100) == t.rgb(.Text) }
         assert codeblood.look.from_text(r.s.look.text()) == r.s.look && codeblood.look.from_text("{\"marks_part\":0}").marks_part == codeblood.look.PART_LEAST
         assert codeblood.look.from_text("{\"blame_part\":0}").blame_part == codeblood.look.BLAME_LEAST

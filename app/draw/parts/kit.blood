@@ -43,6 +43,8 @@ fn State.faded(s: State, h: codeblood.look.Hue, part: f32) -> ui.Color { ui.Colo
 fn State.part_ink(s: State, h: codeblood.look.Hue, part: u64, a: f32 = 1.0) -> ui.Color { ui.Color.from_rgb(s.look.theme.faded(h, part.to_f32() / 100.0), s.look.theme.strength(a)) }
 /// Of who changed the line.
 fn State.blame_ink(s: State) -> ui.Color { ui.Color.from_rgb(s.look.theme.aside(s.look.blame_part), 1.0) }
+/// So much of what has colour `h` in the code is left: all, but for comments.
+fn State.tone_part(s: State, h: codeblood.look.Hue) -> f32 { if h is .Comment { s.look.comment_part.to_f32() / 100.0 } else { 1.0 } }
 /// What lifts a thing from its ground, on a dark one and a light one: as strong as it looks.
 fn State.veil(s: State, a: f32) -> ui.Color {
     let (rgb, part) = s.look.theme.veil(a)

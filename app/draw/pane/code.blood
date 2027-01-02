@@ -208,7 +208,9 @@ priv fn code_font(s: State) -> ui.Font { ui.Font.sized(s.look.code_size.to_f32()
 /// Letters of the code, so that they stand in the middle of a row.
 fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, how: Written = .Plain) {
     let h = std.f32.ceil(s.look.code_size.to_f32() * 1.4)
-    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: match how { .Plain => s.ink(rgb), .Clear => ui.Color.from_rgb(s.look.theme.clear(rgb), 1.0), .Pale => s.faded(rgb, s.unused_part()) }, font: code_font(s) })
+    // The ground shines through, since it is another one in a line that is changed. Blended as light, a half has to be a quarter to look like one.
+    let part = s.tone_part(rgb) * s.tone_part(rgb)
+    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: match how { .Plain => s.ink(rgb, part), .Clear => ui.Color.from_rgb(s.look.theme.clear(rgb), s.look.theme.strength(part)), .Pale => ui.Color.from_rgb(s.look.theme.faded(rgb, s.unused_part()), s.look.theme.strength(part)) }, font: code_font(s) })
 }
 
 /// How many letters there are between two bytes of a line.

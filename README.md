@@ -85,7 +85,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along.
   In a call, what it takes is shown over the line.
   You can turn off either of them in the settings, and also the error messages and the marks for changed lines.
-  There you also set how strong the colors of errors and of Git changes are.
+  There you also set how strong the colors of errors, of Git changes and of comments are.
 - **Saving:** a file is formatted with the project's own Prettier or [oxfmt](https://oxc.rs/docs/guide/usage/formatter), whichever it has settings for, when you save it, unless you turn that off in the settings.
   There you can also have a file saved by itself when you go from it to another tab, the terminal or another app.
   What somebody else has written in the file meanwhile is never replaced that way.

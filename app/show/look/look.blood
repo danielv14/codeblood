@@ -50,6 +50,8 @@ pub struct Look {
     pub marks_part: u64 = 100
     /// The same of who changed the line, where `BLAME_PART` is as faint as other small words, and more is closer to the code.
     pub blame_part: u64 = BLAME_PART
+    /// How much of their colour is left of the comments in the code.
+    pub comment_part: u64 = 100
     /// What could be written at the caret is offered without being asked for.
     pub ideas: bool = true
     /// And what a call takes.
@@ -112,6 +114,7 @@ pub fn from_text(s: str) -> Look {
     l.code_size = std.num.clamp(l.code_size, SIZE_LEAST, SIZE_MOST)
     l.inline_part = std.num.clamp(l.inline_part, PART_LEAST, 100)
     l.marks_part = std.num.clamp(l.marks_part, PART_LEAST, 100)
+    l.comment_part = std.num.clamp(l.comment_part, PART_LEAST, 100)
     l.blame_part = std.num.clamp(l.blame_part, BLAME_LEAST, 100)
     l.side = std.num.clamp(l.side, SIDE_LEAST, SIDE_MOST)
     l.whole_rail()

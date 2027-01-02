@@ -56,7 +56,7 @@ priv fn draw_strokes(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, le
         }
         let at = from.to_f32() * m.letter
         if at >= all { return }
-        if !(r.tone is .Space) { box(mut v, left + at, y, std.f32.min((col - from).to_f32() * m.letter, all - at), m.row * 0.5, s.faded(tone(r.tone), STROKE)) }
+        if !(r.tone is .Space) { box(mut v, left + at, y, std.f32.min((col - from).to_f32() * m.letter, all - at), m.row * 0.5, s.faded(tone(r.tone), STROKE * s.tone_part(tone(r.tone)))) }
     }
 }
 /// What the pointer does on something that a page is rolled with, which begins `left` in the pane, at its top.

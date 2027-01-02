@@ -9,6 +9,7 @@ priv const PART_W: f32 = 44.0
 priv const ERRORS_ABOUT: str = "For the underlines and the messages"
 priv const MARKS_ABOUT: str = "For the marks, and for the lines in Changes"
 priv const BLAME_ABOUT: str = "For the name and the date after the line"
+priv const COMMENTS_ABOUT: str = "Lower it to let the code stand out"
 
 priv fn error_switch(s: State) -> (str, str, bool, Msg) {
     let l = s.look
@@ -44,13 +45,13 @@ priv fn guide_switch(s: State) -> (str, str, bool, Msg) {
 
 fn editor_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 {
     let (w, under) = (in_group(s, room), slides_under(s, room))
-    let out = group_h(mut v, s, "", room) * 5.0 + s.z(GROUP_GAP) * 4.0 + switches_h(mut v, s, [error_switch(s)], w) + switches_h(mut v, s, [marks_switch(s)], w)
+    let out = group_h(mut v, s, "", room) * 6.0 + s.z(GROUP_GAP) * 5.0 + switches_h(mut v, s, [error_switch(s)], w) + switches_h(mut v, s, [marks_switch(s)], w)
     // The lines between them.
     out += 3.0
     for x in [blame_switch(s), guide_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
     for x in type_switches(s) { out += pictured_h(mut v, s, x.1, w, under) }
-    for about in [ERRORS_ABOUT, MARKS_ABOUT, BLAME_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
-    out + s.row() * 5.0 + s.z(SHOWN_H) * 8.0 + s.z(6.0)
+    for about in [ERRORS_ABOUT, MARKS_ABOUT, BLAME_ABOUT, COMMENTS_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
+    out + s.row() * 7.0 + s.z(SHOWN_H) * 12.0 + s.z(6.0)
 }
 /// A switch with its picture beside it, or under it.
 fn pictured_h(mut v: ui.View<Msg>, s: State, about: str, w: f32, under: bool) -> f32 {
@@ -84,6 +85,10 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
             parted(mut v, s, "line")
             draw_switch(mut v, look, s, blame_switch(s), .Some(.Author), under)
             draw_strength(mut v, s, "blame strength", "Color strength", BLAME_ABOUT, long, l.blame_part, codeblood.look.BLAME_LEAST, { n => .Strength(codeblood.look.Look { blame_part: n, ..l.clone() }) })
+        }
+        group(mut v, s, "comments", "Comments", "") { v =>
+            sample(mut v, s, 2) { v => for (k, code, hue) in [(0u64, "// Each line counts once", codeblood.look.Hue.Comment), (1, "sum += line.price", TEXT)] { letters(mut v, s, std.bytes.of_str(code), s.z(38.0), k.to_f32() * s.row(), 400.0, hue) } }
+            draw_strength(mut v, s, "comments strength", "Color strength", COMMENTS_ABOUT, long, l.comment_part, codeblood.look.PART_LEAST, { n => .Strength(codeblood.look.Look { comment_part: n, ..l.clone() }) })
         }
         // Two that help while one writes, and two about when it is saved.
         let all = type_switches(s)
