@@ -240,35 +240,36 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
             hung = false
         }
         let font = font_of(s, if b.how.code { size * 0.9 } else { size }, if b.how.code { MONO } else if b.how.strong && face == REGULAR { HALF } else { face })
-        // A word and the space after it stay together.
-        let words: Vec<str> = if b.how.code && v.measure_text(b.text, font) < w { [b.text.clone()] } else { b.text.split(" ") }
+        // The ground under code reaches a little beyond its letters.
+        let rim: f32 = if b.how.code { 3.0 } else { 0.0 }
+        // The words on a line are written as one, so that what is between them is right also where only their length is guessed.
+        let run = Put { x: x + rim, y, w: 0.0, text: "", how: b.how, link: b.link.clone() }
+        let words: Vec<str> = if b.how.code && guessed(s, b.text, font) < w { [b.text.clone()] } else { b.text.split(" ") }
         for k in 0..words.len() {
-            if words[k] == "\n" {
+            let forced = words[k] == "\n"
+            let part = if forced { "" } else if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
+            if part.is_empty() && !forced { continue }
+            if forced || x > 0.0 && x + guessed(s, words[k], font) + rim * 2.0 > w {
+                put_run(mut v, s, mut all, run, font)
                 x = 0.0
                 y += high
-                continue
-            }
-            let part = if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
-            if part.is_empty() { continue }
-            // The ground under code reaches a little beyond its letters.
-            let rim: f32 = if b.how.code { 3.0 } else { 0.0 }
-            let bare = v.measure_text(words[k], font) + rim * 2.0
-            if x > 0.0 && x + bare > w {
-                x = 0.0
-                y += high
+                run = Put { x: rim, y, text: "", ..run.clone() }
+                if forced { continue }
             }
             // An address can be longer than a line. It goes on in the next one.
-            while x == 0.0 && v.measure_text(part, font) + rim * 2.0 > w && part.len() > 1 {
-                let n = fitting(mut v, part, font, w - rim * 2.0)
+            while x == 0.0 && guessed(s, part, font) + rim * 2.0 > w && part.len() > 1 {
+                let n = fitting(s, part, font, w - rim * 2.0)
                 if n >= part.len() { break }
-                all.push(Put { x: rim, y, w: v.measure_text(part[..n].clone(), font), text: part[..n].clone(), how: b.how, link: b.link.clone() })
+                put_run(mut v, s, mut all, Put { text: part[..n].clone(), ..run.clone() }, font)
                 part = part[n..].clone()
                 y += high
+                run = Put { y, ..run.clone() }
             }
-            let long = v.measure_text(part, font)
-            all.push(Put { x: x + rim, y, w: long, text: part, how: b.how, link: b.link.clone() })
-            x += long + rim * 2.0
+            run.text.push(part)
+            x += guessed(s, part, font)
         }
+        // What comes after it begins where it really ends.
+        if !run.text.is_empty() { x = run.x + put_run(mut v, s, mut all, run, font) + rim }
     }
     v.stack(key, ui.Box { w: px(w), h: px(y + tall) }) { v =>
         for p in all {
@@ -281,7 +282,7 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
             let font = font_of(s, if p.how.code { size * 0.9 } else { size }, if p.how.code { MONO } else if p.how.strong && face == REGULAR { HALF } else { face })
             let h = std.f32.ceil(font.size_pt * 1.4)
             let color = if !p.link.is_empty() { ACCENT } else if p.how.gone { FAINT } else if p.how.slant || p.how.strong { TEXT } else { rgb }
-            let _ = v.paint_text(p.text, ui.PaintText { at: ui.Rect { x: p.x, y: p.y + std.f32.round((high - h) * 0.5), w: p.w + 4.0, h }, color: s.ink(color), font })
+            let _ = v.paint_text(p.text, ui.PaintText { at: ui.Rect { x: p.x, y: p.y + std.f32.round((high - h) * 0.5), w: p.w * 1.05 + 4.0, h }, color: s.ink(color), font })
         }
         // Behind the words: the toolkit paints nothing in a stack after the parts in it.
         for k in 0..all.len() { if all[k].picture is .Some(x) { draw_hung(mut v, s, "picture", k, x, all[k].text, all[k].x, all[k].y, Size { w: all[k].w, h: all[k].h }, false) } }
@@ -302,13 +303,34 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
 /// Whether it goes on with the link before it, on the same line.
 priv fn is_next(all: Vec<Put>, k: u64) -> bool { k > 0 && all[k].picture.is_none() && all[k - 1].picture.is_none() && all[k - 1].link == all[k].link && all[k - 1].y == all[k].y }
 
+/// How wide the letters are next to those of medium weight.
+priv const THIN: f32 = 0.98
+priv const THICK: f32 = 1.02
+/// How wide words are, near enough to break lines by. The toolkit keeps the widths of about a thousand texts and no more, and a long
+/// page has more words than that.
+priv fn guessed(s: State, words: str, font: ui.Font) -> f32 {
+    if font.face == MONO { return std.text.char_count(words).to_f32() * s.cell * font.size_pt / s.look.code_size.to_f32() }
+    // Those of medium weight are the ones that are measured.
+    s.long(words, font.size_pt / s.look.scale()) * (if font.face == REGULAR { THIN } else if font.face == HALF { THICK } else { 1.0 })
+}
+/// Keeps what stands together on a line, and answers how wide it is.
+priv fn put_run(mut v: ui.View<Msg>, s: State, mut all: Vec<Put>, run: Put, font: ui.Font) -> f32 {
+    if run.text.is_empty() { return 0.0 }
+    // Letters of code are all as wide, and needn't be measured.
+    let long = if font.face == MONO && std.bytes.is_ascii(std.bytes.of_str(run.text)) { guessed(s, run.text, font) } else { v.measure_text(run.text, font) }
+    // What the toolkit has no room to keep is as wide to it as in a font for code. The guess is better.
+    if font.face != MONO && (long - std.text.char_count(run.text).to_f32() * font.size_pt * 0.6).abs() < 0.05 { long = guessed(s, run.text, font) }
+    all.push(Put { w: long, ..run.clone() })
+    long
+}
+
 /// How many bytes of a word go in a line that is `w` wide: at least one letter.
-priv fn fitting(mut v: ui.View<Msg>, words: str, font: ui.Font, w: f32) -> u64 {
+priv fn fitting(s: State, words: str, font: ui.Font, w: f32) -> u64 {
     // Halving is quick, also for an address of thousands of letters.
     let (low_, high) = (0u64, words.len())
     while low_ + 1 < high {
         let mid = (low_ + high) / 2
-        if v.measure_text(words[..words.floor_char_boundary(mid)].clone(), font) <= w { low_ = mid } else { high = mid }
+        if guessed(s, words[..words.floor_char_boundary(mid)].clone(), font) <= w { low_ = mid } else { high = mid }
     }
     let n = words.floor_char_boundary(low_)
     if n > 0 { return n }

@@ -22,6 +22,19 @@ test "what is said about a pull request stands in the worktree that it is checke
     assert s.number_of(s.views[0]).is_none() && s.threads_in(s.views[0]).is_empty()
 }
 
+test "the words on a line are written as one, or a page with many of them has holes" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = rig("")
+        r.tell(.Visit { goal: Goal { root: "/r" }, keep: true })
+        r.tell(.Topic { number: 12 })
+        r.tell(.Heard(.Topic { root: "/r", topic: codeblood.github.Topic { conflict: true, ..topic(12, "1", false) } }))
+        r.show()
+        let words = "It has conflicts with main. They have to be solved before it can be merged."
+        assert r.s.views[r.s.here() ?? 0].paper.any({ p => if p.kind is .Stand(rows) { rows[0].1[0].text == words } else { false } })
+        assert r.w.slab.v.decl.paint_texts.any({ p => p.byte_len.to_u64() == words.len() })
+    }
+}
+
 priv fn State.ways_out(s: State) -> Vec<str> {
     let out: Vec<str> = []
     for r in s.hub_rows() { if r is .Deed { label, .. } { out.push(label.clone()) } }
