@@ -52,7 +52,7 @@ pub fn State.here(s: State) -> Option<u64> {
 pub fn State.waits(s: State) -> bool {
     if s.pulls_in() { return true }
     if s.tip is .Some(t) { if t.late { return true } }
-    if s.finder is .Some(f) { if f.asked.is_some() && f.all.is_empty() || f.kind is .Heads && s.heads.is_empty() { return true } }
+    if s.finder is .Some(f) { if f.asked.is_some() && f.all.is_empty() || f.kind is .Heads && s.heads.is_empty() || (f.kind is .Symbols || f.kind is .All && f.text.starts_with("#") && f.all.is_empty()) && !s.has_symbols() { return true } }
     if s.hub_here() && s.hub_waits() { return true }
     for p in s.layout.panes() { if p.shown() is .Some(id) { if s.view_at(id) is .Some(i) {
         if s.views[i].goal.is_chart() { if s.chart_of(s.views[i].goal).is_none() { return true } } else if s.views[i].loading && s.views[i].review.is_none() && s.views[i].list.is_empty() && s.views[i].paper.is_empty() { return true }

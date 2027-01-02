@@ -60,6 +60,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⌘F`, `⌘G` / `⇧⌘G` | Search on the page, next and previous hit |
 | `⌥⌘F` | Replace in this file (`Ctrl H` on Linux) |
 | `⇧⌘F` | Search the project |
+| `⌘T` | Go to a function, a class or a type in the whole project. `#` and a name in `⌘P` does the same |
 | `⇧⌘O` / `⌃G` | Go to a name in the file / to a line |
 | `⌘E` | Switch worktree |
 | `⌘J` | Terminal: open it, go to it, hide it |

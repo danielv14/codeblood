@@ -1,0 +1,156 @@
+/// The functions, classes and types of the project in the palette: what one goes to when one knows its name and not its file.
+namespace codeblood
+
+/// What was found in the project at `root`, in the commit `at` or on the disk. `low`: the names in small letters.
+pub struct Symbols { pub root: str = "", pub at: str = "", pub all: Vec<codeblood.find.Symbol> = [], pub low: Vec<str> = [] }
+/// More than this nobody reads.
+priv const SYMBOLS_MOST: u64 = 200
+
+/// Where the code is that they are asked for: that of a pull request when one is in front.
+fn State.symbols_at(s: State) -> (str, str) { if s.here() is .Some(i) { (s.views[i].goal.root.clone(), s.views[i].goal.at()) } else { (s.root(), "") } }
+/// Whether they have been read.
+pub fn State.has_symbols(s: State) -> bool {
+    let (root, at) = s.symbols_at()
+    s.symbols.root == root && s.symbols.at == at
+}
+/// Reads them anew. Those that are known stay meanwhile.
+fn State.ask_symbols(mut s: State) {
+    let (root, at) = s.symbols_at()
+    if !root.is_empty() { s.jobs.push(.Symbols { root, at }) }
+}
+fn State.take_symbols(mut s: State, root: str, at: str, move all: Vec<codeblood.find.Symbol>) {
+    let (now, then) = s.symbols_at()
+    if root != now || at != then { return }
+    s.symbols = Symbols { root: root.clone(), at: at.clone(), low: [std.text.ascii_lower_str(x.name) for x in all], all }
+    if s.finder is .Some(f) { if f.kind is .Symbols || f.kind is .All && f.text.starts_with("#") { s.reopen_finder(f.text.clone()) } }
+}
+/// Puts what stands in files that aren't saved in the place of what was read from the disk.
+fn State.mind_unsaved(mut s: State) {
+    if !s.symbols.at.is_empty() || !s.has_symbols() { return }
+    let dirty: Vec<u64> = [i for i in 0..s.views.len() if s.views[i].is_dirty() && s.views[i].goal.file_path().is_some() && s.views[i].goal.at().is_empty()]
+    if dirty.is_empty() { return }
+    let all = [x.clone() for x in s.symbols.all if !dirty.any({ i => s.views[i].goal.path == x.path })]
+    for i in dirty { if s.views[i].text is .Some(t) { all.append_move(codeblood.find.symbols_in(s.views[i].goal.path, t.text().split("\n"))) } }
+    s.symbols.low = [std.text.ascii_lower_str(x.name) for x in all]
+    s.symbols.all = all
+}
+
+/// What is asked for: a name, and words for what it stands in or the file it is in. `add cart`, `Cart.add` and `Cart::add` are the same.
+/// `words`: all of it in small letters.
+struct Asked { name: str, more: Vec<str>, words: Vec<str> = [] }
+fn asked_of(text: str) -> Asked {
+    let words = [w.clone() for w in text.trim().replace("::", ".").replace("()", "").split(" ") if !w.is_empty()]
+    if words.is_empty() { return Asked { name: "", more: [] } }
+    let parts = [p.clone() for p in words[0].split(".") if !p.is_empty()]
+    if parts.is_empty() { return Asked { name: "", more: [] } }
+    let more = [std.text.ascii_lower_str(p) for p in parts[0..parts.len() - 1]]
+    for w in words[1..] { more.push(std.text.ascii_lower_str(w)) }
+    Asked { name: parts[parts.len() - 1].clone(), more, words: [std.text.ascii_lower_str(w) for w in words] }
+}
+/// The same for several words that are all in the name.
+fn whole_rank(name: str, low: str, words: Vec<str>) -> Option<u64> {
+    if !words.all({ w => low.contains(w) }) { return .None }
+    let all = std.text.join(words, "")
+    let at = low.find(all) ?? std.u64.MAX
+    let long = std.num.min(low.len(), 200)
+    .Some(if low.len() == all.len() { 0 } else if at == 0 { 100 + long } else if at != std.u64.MAX && begins_word(name, at) { 400 + long } else { 700 + long })
+}
+/// From here on only the letters are there, and not one after another.
+priv const WEAK: u64 = 5_000
+/// How far from `text` the name `low` is, from 0 for the same, or None when it isn't meant at all. `name` is the same as it was written.
+fn symbol_rank(name: str, low: str, text: str, mut m: fuzzy.Matcher) -> Option<u64> {
+    if low.len() < text.len() { return .None }
+    if low.starts_with(text) { return .Some(if low.len() == text.len() { 0 } else { 1_000 + std.num.min(low.len(), 900) }) }
+    let at = low.find(text) ?? std.u64.MAX
+    if at != std.u64.MAX {
+        // `Total` in `sumTotal` is a word, and in `subtotals` a piece of one.
+        while !(begins_word(name, at)) { at = low.find_from(text, at + 1) ?? return .Some(3_000 + std.num.min(low.len(), 900)) }
+        return .Some(2_000 + std.num.min(low.len(), 900))
+    }
+    if !fuzzy.is_subseq(std.bytes.of_str(text), std.bytes.of_str(low), .Fold) { return .None }
+    let score = m.score_only(std.bytes.of_str(text), std.bytes.of_str(name)) ?? return .None
+    .Some(9_000 - std.num.clamp(score, 0, 4_000).to_u64())
+}
+priv fn begins_word(name: str, at: u64) -> bool {
+    if at == 0 { return true }
+    let (a, b) = (name.byte(at - 1), name.byte(at))
+    a == '_' || a == '$' || (b >= 'A' && b <= 'Z') && !(a >= 'A' && a <= 'Z') || (b >= '0' && b <= '9') != (a >= '0' && a <= '9')
+}
+/// A file that only tries the code, or tells its types once more.
+priv fn is_aside(path: str) -> bool { path.contains("test") || path.contains("spec.") || path.contains("__") || path.ends_with(".d.ts") || path.contains("mock") }
+
+/// Those with these letters in their name, the nearest first. Without any letters those of the files that changed.
+/// `turned`: with the last word first.
+fn State.symbol_items(s: State, text: str, turned: bool = false) -> Vec<Item> {
+    if !s.has_symbols() { return [] }
+    let changed: std.Set<str> = std.Set.new()
+    if s.review_here() is .Some(i) { s.through_changed(i) { f =>
+        let _ = changed.insert(f.path.clone())
+        true
+    } }
+    let all = s.symbols.all
+    let q = asked_of(text)
+    if q.name.is_empty() { return [symbol_item(all[k], "In the changed files") for k in first_few(all, changed)] }
+    let low = std.text.ascii_lower_str(q.name)
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let (found, sure): (Vec<(u64, u64)>, u64) = ([], 0)
+    for k in 0..all.len() {
+        // `cart service` is `CartService` before it is `cart` in something called so.
+        let whole = if q.more.is_empty() { Option<u64>.None } else { whole_rank(all[k].name, s.symbols.low[k], q.words) }
+        let rank = whole ?? symbol_rank(all[k].name, s.symbols.low[k], low, mut m) ?? continue
+        if !q.more.is_empty() && whole.is_none() {
+            let (within, path) = (std.text.ascii_lower_str(all[k].within), std.text.ascii_lower_str(all[k].path))
+            if !q.more.all({ w => within.contains(w) || path.contains(w) }) { continue }
+            // `user` is no whole word in `useRegister`.
+            if all[k].name.len() > low.len() && s.symbols.low[k].starts_with(low) && !begins_word(all[k].name, low.len()) { rank += 900 }
+            // `cart add` is rather in a class `Cart` than in a file of that name.
+            if !q.more.any({ w => within == w || within.ends_with(".$w") || within.starts_with("$w.") }) { rank += if q.more.all({ w => within.contains(w) }) { 5 } else { 1_000 } }
+        }
+        if rank < WEAK { sure += 1 }
+        let near = if changed.contains(all[k].path) { 0u64 } else if is_aside(all[k].path) { 2 } else { 1 }
+        let small = if all[k].kind is .Constant | .Variable { 1u64 } else { 0 }
+        found.push((((rank * 10 + near) * 10 + small) * 10_000_000 + k, k))
+    }
+    // `cart add`, when nothing is called `cart`.
+    if sure == 0 && q.words.len() > 1 && !turned {
+        let front = q.words[0..q.words.len() - 1].to_vec()
+        let other = s.symbol_items("${q.words[q.words.len() - 1]} ${std.text.join(front, " ")}", true)
+        if !other.is_empty() { return other }
+    }
+    // Letters here and there are only looked for when the name isn't there as it was written.
+    if sure > 2 { found.retain({ x => x.0 < WEAK * 1_000_000_000 }) }
+    found.sort_by { a, b => std.Ord.cmp(a.0, b.0) }
+    [symbol_item(all[found[n].1], "") for n in 0..std.num.min(found.len(), SYMBOLS_MOST)]
+}
+priv fn first_few(all: Vec<codeblood.find.Symbol>, changed: std.Set<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0..all.len() { if changed.contains(all[k].path) {
+        out.push(k)
+        if out.len() >= SYMBOLS_MOST { break }
+    } }
+    out
+}
+priv fn symbol_item(x: codeblood.find.Symbol, group: str) -> Item {
+    Item { label: x.name.clone(), detail: if x.within.is_empty() { x.path.clone() } else { "${x.within} · ${x.path}" }, group: group.clone(), sign: .Some(symbol_sign(x.kind)), msg: .Open { path: x.path.clone(), line: x.line, col: x.col } }
+}
+/// The same signs as in VS Code.
+fn symbol_sign(k: codeblood.find.SymbolKind) -> Sign {
+    .Glyph(match k { .Function | .Method => 0xea8c, .Class => 0xeb5b, .Struct => 0xea91, .Interface => 0xeb61, .Type => 0xea92, .Enum => 0xea95, .Constant => 0xeb5d, .Variable => 0xea88, .Namespace => 0xea8b })
+}
+/// Which letters of a name were meant, as where each stretch of them begins and ends.
+fn letters_meant(name: str, text: str) -> Vec<(u64, u64)> {
+    let q = asked_of(text)
+    let low = std.text.ascii_lower_str(q.name)
+    if low.is_empty() { return [] }
+    let small = std.text.ascii_lower_str(name)
+    if q.words.len() > 1 && q.words.all({ w => small.contains(w) }) { return [(small.find(w) ?? 0, (small.find(w) ?? 0) + w.len()) for w in q.words] }
+    let at = std.text.ascii_lower_str(name).find(low) ?? std.u64.MAX
+    if at != std.u64.MAX { return [(at, at + low.len())] }
+    // `Cart add`, found as `add` in a cart.
+    for w in q.words { if small.contains(w) { return [(small.find(w) ?? 0, (small.find(w) ?? 0) + w.len())] } }
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let hit = m.match_indices(std.bytes.of_str(low), std.bytes.of_str(name)) ?? return []
+    let out: Vec<(u64, u64)> = []
+    for p in hit.positions { if !out.is_empty() && out[out.len() - 1].1 == p { out[out.len() - 1] = (out[out.len() - 1].0, p + 1) } else { out.push((p, p + 1)) } }
+    out
+}

@@ -5,7 +5,7 @@ namespace codeblood
 @derive(Copy, Eq, Show)
 pub enum Tab { Branches, Changes, Files, Commits, Problems, Hub }
 @derive(Copy, Eq, Show)
-pub enum FinderKind { All, Actions, Changes, Project, Trees, Repos, Heads, Make, Starts }
+pub enum FinderKind { All, Symbols, Actions, Changes, Project, Trees, Repos, Heads, Make, Starts }
 
 /// A name in the code: all places in sight where it stands are lit. `col` from 1, in UTF-16 units; 0 when no server can be asked. A line
 /// that is gone has only the number `old`.
@@ -337,6 +337,7 @@ pub struct State {
     pub match_: codeblood.seek.How = codeblood.seek.How {}
 
     pub finder: Option<Finder> = .None
+    pub symbols: Symbols = Symbols {}
     /// Where the pointer was last seen over it. Rows that come or roll under one that rests are not chosen.
     pub finder_at: Option<(f32, f32)> = .None
     /// The field whose words are chosen as soon as it has the keyboard, so that the first letter takes their place.

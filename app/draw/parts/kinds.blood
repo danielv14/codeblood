@@ -36,6 +36,10 @@ fn kind_rgb(what: Sign) -> Option<codeblood.look.Hue> {
         0xe275 | 0xe739 | 0xe738 | 0xe67d | 0xe659 => .Some(.Gone)
         // Kotlin, PHP, Elixir, Terraform, Vite and ESLint.
         0xe634 | 0xe608 | 0xe62d | 0xe69a | 0xe8d6 | 0xe655 => .Some(.Keyword)
+        // What is made in code: functions, then classes and such, then types, and what has a value.
+        0xea8c => .Some(.Keyword)
+        0xeb5b | 0xea91 | 0xea95 => .Some(.Amber)
+        0xeb61 | 0xea92 | 0xea88 | 0xeb5d => .Some(.Function)
         // Sass, GraphQL, YAML, film and sound.
         0xe603 | 0xe662 | 0xe8eb | 0xe69f | 0xe638 => .Some(.Shifted)
         _ => .None

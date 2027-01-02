@@ -57,6 +57,8 @@ pub enum Job {
     /// What the call there takes. `again`: it was told of the one before.
     Call { at: Whence, sign: str, again: bool }
     Grep { root: str, at: str, text: str, how: codeblood.seek.How }
+    /// The functions, classes and types of the project.
+    Symbols { root: str, at: str }
     /// What could be committed, pushed and pulled.
     Standing { root: str, turns: u64 }
     Stage { root: str, paths: Vec<str>, on: bool }
@@ -142,6 +144,7 @@ pub enum News {
     Bring { view: u64, name: str, was: Vec<str>, edits: Option<Vec<codeblood.talk.Edit>> }
     Call { turn: u64, got: codeblood.talk.Call }
     Grep { root: str, text: str, all: Vec<codeblood.find.Place> }
+    Symbols { root: str, at: str, all: Vec<codeblood.find.Symbol> }
     /// `home`: the repository it was asked for in. Another one may be in front by now.
     Since { place: str, all: Vec<codeblood.patch.FileDiff> }
     Standing { root: str, turns: u64, now: codeblood.repo.Standing }
@@ -181,7 +184,7 @@ pub enum Whose {
 /// Every answer says it here, so that a new one can't forget to.
 pub fn News.whose(n: News) -> Whose {
     match n {
-        .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Lag { root, .. } | .Grep { root, .. } => .Tree(root.clone())
+        .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Lag { root, .. } | .Grep { root, .. } | .Symbols { root, .. } => .Tree(root.clone())
         .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } => .Any

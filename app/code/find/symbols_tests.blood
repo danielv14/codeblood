@@ -1,0 +1,174 @@
+namespace codeblood.find
+
+priv fn told(path: str, code: str) -> Vec<str> { ["${if x.within.is_empty() { "" } else { "${x.within} > " }}${x.name} ${std.text.show(x.kind).replace("SymbolKind.", "")}" for x in symbols_in(path, code.split("\n"))] }
+
+test "what TypeScript makes, and what it stands in" {
+    let code = """
+import { type Line, total } from "./lines"
+export const RATE = 0.25
+export const { useUser, useTeam: useCrew } = api
+export async function charge<T>(lines: Line[]): Promise<number> {
+  const sum = total(lines)
+  const each = (x: Line) => x.sum
+  if (sum) {
+    later(() => {
+    })
+  }
+  return sum
+}
+export default class Cart extends Base {
+  private items: Line[] = []
+  constructor(private api: Api) {
+    super(api)
+  }
+  async add(line: Line): Promise<void> {
+    this.items.push(line)
+  }
+  remove = (line: Line) => {
+  }
+  static of(
+    lines: Line[],
+  ) {
+  }
+  get #size() {
+  }
+}
+export interface Shop<T> {
+  open(at: Date): void;
+}
+export type Sum = { of: number }
+export const enum Way { In, Out }
+describe("a", () => {
+  it("does", () => {
+  })
+})
+export default {
+  setup() {
+  }
+}
+const Row: FC<Props> = ({ a }) => null
+function over(a: string): string;
+function over(a: number): number;
+function over(a: any) {
+}
+exports.start = function () {
+Cart.prototype.stop = function () {
+"""
+    assert told("a.tsx", code) == ["RATE Constant", "useUser Constant", "useCrew Constant", "charge Function", "charge > each Function", "Cart Class", "Cart > constructor Method", "Cart > add Method", "Cart > remove Method", "Cart > of Method", "Cart > size Method", "Shop Interface", "Shop > open Method", "Sum Type", "Way Enum", "setup Method", "Row Function", "over Function", "start Function", "Cart > stop Method"]
+}
+test "how React is written, with what it takes on lines of its own" {
+    let code = """
+export const {
+  useGetUserQuery,
+  useAddUserMutation: useAddUser,
+} = api
+export const Card = ({
+  title,
+}: CardProps) => {
+  const close = useCallback(() => {
+  }, [])
+  const open = ({
+    at,
+  }: Place) => at
+  const other = { shut: () => 1 }
+}
+export const Row = memo(({ a }: Props) => {
+})
+export function List({
+  rows,
+}: {
+  rows: Row[]
+  onPick: (row: Row) => void
+}) {
+  const pick = async (
+    row: Row,
+  ) => {
+  }
+}
+export const api = {
+  getUser: async (id: string) => fetch(id),
+  nested: {
+    remove: (
+      id: string,
+    ) => {
+    },
+  },
+  add(state, action) {
+  },
+}
+type Shop = {
+  open: (at: Date) => void
+}
+class Files {
+  static store = new Store({
+    async getFiles(ids) {
+      return ids
+    },
+  })
+  saveFiles = async ({
+    added,
+  }: Added) => {
+    save(added)
+  }
+  static create(db) { return new Files(db) }
+  private pick({
+    x,
+  }: Place) {
+    go(
+      x,
+    )
+  }
+}
+const label = (
+  <b>
+  </b>
+)
+export const wide = (
+  a: number,
+): a is
+  | number => {
+}
+class App {
+  label = new Label({
+  })
+  seen: Seen = ((
+    a: number,
+  ) => {
+    later(() => {
+    })
+  })
+  sync = batched((a) => {
+    const all = 1
+    run(
+      all,
+    )
+  })
+}
+describe("a", () => {
+  const make = (a: number) => {
+  }
+  const api = {
+    emit: () => 1,
+  }
+})
+interface Keys {
+  onClick?(): void
+}
+"""
+    assert told("a.tsx", code) == ["useGetUserQuery Constant", "useAddUser Constant", "Card Function", "Card > close Function", "Card > open Function", "Row Function", "List Function", "List > pick Function", "api Constant", "api > getUser Method", "api.nested > remove Method", "api > add Method", "Shop Type", "Files Class", "store > getFiles Method", "Files > saveFiles Method", "Files > create Method", "Files > pick Method", "label Constant", "wide Function", "App Class", "App > seen Method", "App > sync Method", "make Function", "Keys Interface", "Keys > onClick Method"]
+}
+test "what other languages make" {
+    assert told("a.py", "LIMIT = 3\nx: int = 2\nif a == b:\nclass Cart(Base):\n    size = 1\n    async def add(self, x):\n        y = 2\ndef run():\n") == ["LIMIT Constant", "x Variable", "Cart Class", "Cart > add Method", "run Function"]
+    assert told("a.go", "type Cart struct {\nfunc (c *Cart) Add(x int) error {\nfunc New() *Cart {\nconst Most = 3\n") == ["Cart Struct", "Cart > Add Method", "New Function", "Most Constant"]
+    assert told("a.rs", "pub struct Cart {\n}\nimpl<T> Shape for Cart<T> {\n    pub fn add(&self) {\n        let x = 1;\n    }\n}\npub(crate) const fn one() -> u8 {\nmod tests {\n") == ["Cart Struct", "Cart > add Method", "one Function", "tests Namespace"]
+    assert told("a.blood", "pub fn State.open(mut s: State) {\n    let x = 1\n}\npriv const MOST: u64 = 3\npub enum Way { In }\n") == ["State > open Method", "MOST Constant", "Way Enum"]
+    assert told("A.java", "public class Cart {\n    private int size;\n    public Cart(int x) {\n    }\n    public List<Line> add(Line x) {\n        if (x == null) {\n        } else if (y) {\n        }\n        run(x);\n    }\n}\n") == ["Cart Class", "Cart > Cart Method", "Cart > add Method"]
+    assert told("a.c", "static int open_it(struct file *f)\n{\n    return go(f);\n}\nstruct point {\n};\nint Cart::add(int x) {\n") == ["open_it Function", "point Struct", "Cart > add Method"]
+    assert told("a.sh", "stop() { echo; }\nrun() {\n") == ["stop Function", "run Function"]
+    assert told("a.rb", "class Cart\n  def add(x)\n  end\n  def self.of\n  end\nend\n") == ["Cart Class", "Cart > add Method", "self > of Method"]
+    assert told("a.md", "class of its own {\n").is_empty()
+}
+test "where a name stands in its line" {
+    let all = symbols_in("a.py", ["def a(x):", "  async def b(x):", "å𝄞 = 1", "ö = 2; c = 3"])
+    assert [(x.name.clone(), x.line, x.col) for x in all] == [("a", 1, 5), ("b", 2, 13), ("å𝄞", 3, 1), ("ö", 4, 1)]
+}

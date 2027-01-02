@@ -24,7 +24,7 @@ fn in_room(all: Vec<Item>, at: u64, grouped: bool, row: f32, head: f32, room: f3
 priv fn sign_for(m: Msg) -> Sign {
     match m {
         .SeekSwap(_) => .Swap
-        .Seek | .Finder(.Project) | .FinderFor(_) | .Finder(.Changes) | .ToName => .Search
+        .Seek | .Finder(.Project) | .FinderFor(_) | .Finder(.Changes) | .ToName | .Finder(.Symbols) => .Search
         .Side(.Hub) => OCTOCAT
         .Verdicts => .Pull
         .Finder(.Trees) | .Finder(.Heads) | .Finder(.Make) => .Branch
@@ -73,6 +73,10 @@ fn State.finder_told(s: State, f: Finder) -> str {
         .Project => if f.text.len() < 2 { "Type at least two letters to search all files" } else if !none { "" } else if f.asked.is_some() { "Searching…" } else { "Nothing in this project contains “${f.text}”" }
         .All if f.all.len() == 1 && f.all[0].msg is .FinderFor(_) => "No files or actions match “${f.text}”"
         _ if !none => ""
+        .All if f.text.starts_with("#") => if !s.has_symbols() { "Reading the project…" } else { "No function or type is called “${f.text[1..].trim()}”" }
+        .Symbols if !s.has_symbols() => "Reading the project…"
+        .Symbols if f.text.trim().is_empty() => "Type the name of a function, a class or a type"
+        .Symbols => "No function or type is called “${f.text.trim()}”"
         .Make => if f.text.trim().is_empty() { "Type its name. It begins where you are" } else { "There is a branch with that name already" }
         .Heads | .Repos if s.heads.is_empty() => "Reading…"
         .Changes if f.text.is_empty() => "Type to search the lines that are added or removed"
@@ -100,13 +104,13 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
     let fits = std.num.clamp(((s.h - y - ask - turns - s.z(60.0)) / row).to_u64(), 3, ROWS_MOST)
     // Files and actions have the name of their group over them, and lines of code that of their file.
     let code = f.kind is .Project | .Changes
-    let grouped = code || f.kind is .All | .Heads | .Starts
+    let grouped = code || f.kind is .All | .Symbols | .Heads | .Starts
     let head = s.z(if code { 30.0 } else if low { 34.0 } else { 26.0 })
     let row = if code { s.z(24.0) } else { row }
     let (first, end) = in_room(f.all, f.at, grouped, row, head, fits.to_f32() * s.z(32.0), f.from, if f.held { 0 } else { 3 })
     let shown = end - first
     let heads = if grouped { [1u64 for k in first..end if headed(f.all, k, first)].len() } else { 0 }
-    let busy = f.kind is .Project && f.asked.is_some() && f.all.is_empty() && f.text.len() >= 2 || f.kind is .Heads && s.heads.is_empty()
+    let busy = f.kind is .Project && f.asked.is_some() && f.all.is_empty() && f.text.len() >= 2 || f.kind is .Heads && s.heads.is_empty() || (f.kind is .Symbols || f.kind is .All && f.text.starts_with("#") && f.all.is_empty()) && !s.has_symbols()
     let told = s.finder_told(f)
     let list = shown.to_f32() * row + heads.to_f32() * head + (if shown > 0 { s.z(12.0) } else { 0.0 })
     let h = ask + turns + list + (if told.is_empty() { 0.0 } else { s.z(38.0) })
@@ -133,7 +137,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                 v.on_key(.Enter, ui.Mods {}, .FinderTake(.None))
                 v.on_key(.Escape, ui.Mods {}, .Close)
                 // The keys of the window don't come past what lies behind.
-                let ways: Vec<(u32, bool, FinderKind)> = [('p', false, .All), ('k', false, .All), ('e', false, .Trees), ('o', false, .Repos), ('p', true, .Actions), ('f', true, .Project)]
+                let ways: Vec<(u32, bool, FinderKind)> = [('p', false, .All), ('k', false, .All), ('e', false, .Trees), ('o', false, .Repos), ('t', false, .Symbols), ('p', true, .Actions), ('f', true, .Project)]
                 for (ch, shift, k) in ways { v.on_key(.Char { ch }, ui.Mods { cmd: true, shift }, .Finder(k)) }
                 if !f.text.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear the search", .FinderText(""), 12.0, 24.0) }
             }
@@ -197,7 +201,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                                 let long = wide(mut v, name, st.font)
                                 v.stack("l", ui.Box { w: px(long), h: px(row), style: v.style(ui.Style { blocks_input: false }) }) { v =>
                                     v.row("t", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "t", name, .Fill, st) }
-                                    if x.group != "Search" { mark_found(mut v, s, name, has, st.font, row) }
+                                    if f.kind is .Symbols || f.kind is .All && f.text.starts_with("#") { if name == x.label { mark_places(mut v, s, name, letters_meant(name, if f.kind is .All { f.text[1..].clone() } else { f.text.clone() }), st.font, row) } } else if x.group != "Search" { mark_found(mut v, s, name, has, st.font, row) }
                                 }
                                 v.stack("d", ui.Box { h: px(row), style: v.style(ui.Style { clip_children: true, blocks_input: false }) }) { v =>
                                     let far = type_of(s, 12.0, REGULAR, FAINT)

@@ -96,9 +96,11 @@ fn gap(mut v: ui.View<Msg>, key: str, h: f32) { v.spacer(key, .Fill, px(h)) }
 fn box(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, fill: ui.Color, radius: f32 = 0.0) { if w > 0.0 && h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y, w, h }, fill, radius }) } }
 
 /// Lights the places in `words` that are looked for, over the letters, which are written again: on so strong a ground fainter ones can't be read.
-fn mark_found(mut v: ui.View<Msg>, s: State, words: str, q: codeblood.seek.Sought, font: ui.Font, row: f32) {
+fn mark_found(mut v: ui.View<Msg>, s: State, words: str, q: codeblood.seek.Sought, font: ui.Font, row: f32) { mark_places(mut v, s, words, seek_in(words, q), font, row) }
+/// The same for places that are known, as where each begins and ends.
+fn mark_places(mut v: ui.View<Msg>, s: State, words: str, all: Vec<(u64, u64)>, font: ui.Font, row: f32) {
     let high = std.f32.ceil(font.size_pt * 1.42)
-    for (at, end) in seek_in(words, q) {
+    for (at, end) in all {
         if at == end { continue }
         let (from, to) = (v.measure_text(words[..at], font), v.measure_text(words[..end], font))
         v.stack_ix(at, ui.Box { h: px(row), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>

@@ -234,6 +234,7 @@ fn State.heard(mut s: State, move n: News) {
             s.finder = .Some(Finder { asked: .None, found: all, found_for: text, ..f })
             s.open_finder((if s.finder is .Some(g) { g.kind } else { FinderKind.All }), now)
         }
+        .Symbols { root, at, all } => s.take_symbols(root, at, all)
         .Heads { root, all, loose } => s.take_heads(root, all, loose)
         .Dropped { root, problem } => s.dropped(root, problem)
         .Switched { root, name, from, how } => s.switched(root, name, from, how)

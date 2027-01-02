@@ -12,7 +12,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Read { pull, .. } => if pull == 0 { .Front } else { .Pull }
         // The browser is only told, and one waits for it.
         .Browse(_) => .Front
-        .Text { .. } | .Fill { .. } | .Names { .. } | .Grep { .. } | .Enter { .. } | .Standing { .. } => .Front
+        .Text { .. } | .Fill { .. } | .Names { .. } | .Grep { .. } | .Symbols { .. } | .Enter { .. } | .Standing { .. } => .Front
         // Git lets only one at a time change the index.
         .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Switch { .. } | .DropTree { .. } => .Disk
         .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
@@ -40,6 +40,7 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
     match j {
         .Read { early, .. } => early && (if next is .Read { pull, .. } { pull != 0 } else { false })
         .Grep { .. } => next is .Grep { .. }
+        .Symbols { .. } => next is .Symbols { .. }
         .About { .. } => next is .About { .. }
         .Ideas { .. } => next is .Ideas { .. }
         .More { .. } => next is .Ideas { .. } | .More { .. }

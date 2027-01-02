@@ -1,0 +1,433 @@
+/// The functions, classes, types and constants of a whole project, by the lines that make them. Like the rest here it reads words and
+/// not meaning, so that it works at once, in every language, also in a pull request that isn't checked out.
+namespace codeblood.find
+
+@derive(Copy, Eq, Show)
+pub enum SymbolKind { Function, Method, Class, Struct, Interface, Type, Enum, Constant, Variable, Namespace }
+/// `within`: the class or the function that it stands in, or "". `col` from 1, in UTF-16 units.
+@derive(Eq, Show)
+pub struct Symbol { pub name: str, pub kind: SymbolKind, pub path: str, pub line: u64, pub col: u64, pub within: str = "" }
+
+/// Where such things are made. What sets something up has names too, but nobody goes to them.
+const CODE: str = " ts mts cts tsx js mjs cjs jsx vue svelte py pyi blood rs go kt kts swift java cs php dart c h cc cpp cxx hh hpp hxx m mm rb sh bash zsh lua scala "
+const SCRIPTS: str = " ts mts cts tsx js mjs cjs jsx vue svelte "
+pub fn has_symbols(path: str) -> bool {
+    let n = std.text.rfind(path, ".") ?? return false
+    CODE.contains(" ${path[n + 1..]} ")
+}
+
+/// What can stand before the word that makes something.
+const LEADS: [str; 32] = ["export", "default", "declare", "async", "abstract", "public", "private", "protected", "internal", "static", "readonly", "override", "virtual", "final", "sealed", "partial", "open", "data", "suspend", "inline", "pub", "pub(crate)", "pub(super)", "priv", "unsafe", "extern", "linear", "shareable", "local", "mutating", "const", "get"]
+/// Words that are followed by a bracket and make nothing.
+const HELD: [str; 22] = ["if", "for", "while", "switch", "return", "await", "catch", "else", "with", "do", "try", "throw", "new", "super", "function", "when", "match", "foreach", "using", "lock", "elif", "sizeof"]
+
+/// The lines that may make something, as `git grep -E` is asked for them.
+fn lines() -> str {
+    let (gap, words, name) = ("[[:space:]]*", "([a-z]+(\\([a-z]+\\))?[[:space:]]+)*", "[#[:alpha:]_$$][[:alnum:]_$$]*")
+    std.text.join([
+        "^$gap$words(function|class|interface|type|enum|const|let|var|val|def|fn|fun|func|struct|trait|impl|extension|mod|module|namespace|service|layer|object|protocol|union|record|macro|static)[[:space:]*]+[[:alpha:]_$$({\\[<]"
+        "^${gap}impl<"
+        // A method: on one line, up to its brace, or with what it takes on the next lines. And one that is only told of.
+        "^[[:space:]]+$words$name\\??(<[^(]*>)?\\((.*[{});]|.*\\):.*|[{[]?)$gap$$"
+        "^[[:space:]]+$words$name<$gap$$"
+        // What has a function as its value, in a class or an object. And what opens something, so that it is known what the rest is in.
+        "^[[:space:]]+$words$name[?!]?(:[^=]+)?$gap=$gap(.*=>|(async$gap)?[(<]|.*[{([]$gap$$)"
+        "^[[:space:]]+$name:$gap((async$gap)?(\\(|function|<|[[:alnum:]_$$]+$gap=>)|.*[{([]$gap$$)"
+        // At the edge: names in Python and JavaScript, functions of C, and the end of what was begun.
+        "^[[:alpha:]_$$][[:alnum:]_$$.]*(:[^=]+)?$gap=[^=]"
+        "^[[:alpha:]_][^=.(]*\\(.*[){]$gap$$"
+        "^[[:space:]]+[[:alpha:]_][^=.(]*[[:space:]*&][[:alpha:]_][[:alnum:]_]*\\(.*[){]$gap$$"
+        "^[})]"
+        "^[[:space:]]+[})](:|.*=>)"
+        // What is given to a call, as in a test: what is made there belongs to no one else.
+        "^$gap[[:alpha:]_$$][[:alnum:]_$$.]*\\(.*(=>|function.*)$gap[{]$gap$$"
+        // The hooks that are taken out of an api, one on each line.
+        "^[[:space:]]+use[[:alnum:]_$$]+(: *[[:alnum:]_$$]+)?,?$gap$$"
+    ], "|")
+}
+
+/// All of them in the worktree, in the index or in the commit `at`, file by file.
+pub fn symbols(root: str, at: str) -> Vec<Symbol> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let out: Vec<Symbol> = []
+    let (path, over, skip): (str, Vec<Over>, bool) = ("", [], false)
+    for h in codeblood.repo.grep(root, at, lines(), ["-E"], ["*.$x" for x in CODE.trim().split(" ")]) {
+        if h.path != path {
+            path = h.path.clone()
+            leave(mut out, mut over, 0)
+            skip = codeblood.patch.is_generated(path)
+        }
+        if !skip { take(mut out, mut over, path, h.line, h.code) }
+    }
+    settled(out)
+}
+/// Those of one file.
+pub fn symbols_in(path: str, rows: Vec<str>) -> Vec<Symbol> {
+    let out: Vec<Symbol> = []
+    let over: Vec<Over> = []
+    if has_symbols(path) { for i in 0..rows.len() { take(mut out, mut over, path, i + 1, rows[i]) } }
+    leave(mut out, mut over, 0)
+    settled(out)
+}
+
+/// What a line may stand in: how far in that begins, and what it is.
+/// `list`: only names that are taken out of something. `maybe`: the place of it in the list while only `(` is known of it.
+struct Over { lead: u64, name: str, kind: SymbolKind, list: bool = false, maybe: Option<u64> = .None }
+/// All that stands as far in as `lead` or further has ended.
+priv fn leave(mut out: Vec<Symbol>, mut over: Vec<Over>, lead: u64) {
+    while !over.is_empty() && over[over.len() - 1].lead >= lead {
+        let x = over.pop() ?? return
+        // `const label = (` was no function, but what stands on the lines after it.
+        if x.maybe is .Some(k) { if x.lead == 0 { out[k].kind = .Constant } else { out[k].name = "" } }
+    }
+}
+priv fn settled(all: Vec<Symbol>) -> Vec<Symbol> { [x.clone() for x in all if !x.name.is_empty()] }
+
+fn take(mut out: Vec<Symbol>, mut over: Vec<Over>, path: str, line: u64, code: str) {
+    // Nobody wrote a line like that.
+    if code.len() > 1000 { return }
+    let (lead, i): (u64, u64) = (0, 0)
+    while i < code.len() && (code.byte(i) == ' ' || code.byte(i) == '\t') {
+        lead += if code.byte(i) == '\t' { 4 } else { 1 }
+        i += 1
+    }
+    if i >= code.len() { return }
+    let c = code.byte(i)
+    if c == '}' || c == ')' {
+        // `}: Props) => {` is still the beginning of what it stands in.
+        let end = std.text.trim_end(code)
+        if end.contains("=>") || end.starts_with("):") { for x in mut over { if x.lead == lead { x.maybe = .None } } }
+        if lead == 0 && !(end.ends_with("{") || end.ends_with("(") || end.ends_with("=>")) { leave(mut out, mut over, 0) }
+        return
+    }
+    if c == '>' || c == '|' || c == '&' || c == '/' || c == '*' || c == '"' || c == '\'' || c == '`' || c == '#' && !(i + 1 < code.len() && is_part(code.byte(i + 1)) && lead > 0) { return }
+    // What stands no further in than something has left it.
+    leave(mut out, mut over, lead)
+    if !over.is_empty() && over[over.len() - 1].list {
+        // `useSaveMutation: useSave,` has the name that it gets last.
+        let colon = code.find(":") ?? std.u64.MAX
+        if name_at(code, if colon == std.u64.MAX { i } else { past_space(code, colon + 1) }) is .Some((a, z)) { if lead > 0 { out.push(Symbol { name: code[a..z].clone(), kind: .Constant, path: path.clone(), line, col: units(code, a) + 1 }) } }
+        return
+    }
+    let (found, holds) = made_by(path, code, i, lead, over)
+    if found.is_empty() && holds.is_empty() { return }
+    let within = if over.is_empty() { "" } else { over[over.len() - 1].name.clone() }
+    for f in found {
+        let name = code[f.from..f.to].clone()
+        let inside = if f.owner.is_empty() { within.clone() } else { f.owner.clone() }
+        let new = Symbol { name, kind: f.kind, path: path.clone(), line, col: units(code, f.from) + 1, within: inside }
+        // Of one that is told of several times, as for other types, the last has the code. Two in two objects are two.
+        let n = out.len()
+        let after = past_space(code, f.to)
+        let again = after < code.len() && (code.byte(after) == '(' || code.byte(after) == '<') && (f.kind is .Function || !over.is_empty() && over[over.len() - 1].kind is .Class | .Interface)
+        if again && n > 0 && out[n - 1].name == new.name && out[n - 1].within == new.within && out[n - 1].path == new.path { out[n - 1] = new } else { out.push(new) }
+    }
+    if holds == "(" { over.push(Over { lead, name: within, kind: .Function }) } else if holds.starts_with(":") {
+        // An object in an object: `paths.auth.login`.
+        over.push(Over { lead, name: if within.is_empty() { holds[1..].clone() } else { "$within.${holds[1..]}" }, kind: .Constant })
+    } else if holds == "{" { over.push(Over { lead, name: "", kind: .Constant, list: true }) } else if !holds.is_empty() { over.push(Over { lead, name: holds, kind: .Class }) } else if found.len() == 1 {
+        let whole = std.text.trim_end(code)
+        let open = (whole.ends_with("= (") || whole.ends_with(": (")) && !(!over.is_empty() && over[over.len() - 1].kind is .Class) && found[0].kind is .Function | .Method
+        over.push(Over { lead, name: code[found[0].from..found[0].to].clone(), kind: found[0].kind, maybe: if open { .Some(out.len() - 1) } else { .None } })
+    }
+}
+/// UTF-16 units before a byte.
+priv fn units(code: str, at: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..at {
+        let b = code.byte(i)
+        if b < 128 || b >= 192 { n += if b >= 240 { 2 } else { 1 } }
+    }
+    n
+}
+
+/// A name in a line. `owner`: what it is a part of, when the line says it.
+struct Found { from: u64, to: u64, kind: SymbolKind, owner: str = "" }
+priv fn past_space(code: str, at: u64) -> u64 {
+    let i = at
+    while i < code.len() && is_space(code.byte(i)) { i += 1 }
+    i
+}
+/// The end of what stands in brackets from `at`, or `at` when none begin there. None when they don't end on this line.
+priv fn past(code: str, at: u64, open: u8, close: u8) -> Option<u64> {
+    if at >= code.len() || code.byte(at) != open { return .Some(at) }
+    let (i, deep): (u64, u64) = (at, 0)
+    while i < code.len() {
+        if code.byte(i) == open { deep += 1 } else if code.byte(i) == close && !(close == '>' && code.byte(i - 1) == '=') {
+            deep -= 1
+            if deep == 0 { return .Some(i + 1) }
+        }
+        i += 1
+    }
+    .None
+}
+priv fn ends(path: str, all: str) -> bool { 
+    let n = std.text.rfind(path, ".") ?? return false
+    all.contains(" ${path[n + 1..]} ")
+}
+
+/// The names that a line makes, and what it only opens for others, as `impl` does. `at`: where its words begin.
+priv fn made_by(path: str, code: str, at: u64, lead: u64, over: Vec<Over>) -> (Vec<Found>, str) {
+    let i = at
+    let end = code.len()
+    while end > i && is_space(code.byte(end - 1)) || end > i && code.byte(end - 1) == '\r' { end -= 1 }
+    let first = true
+    // Past the words before it, up to the one that makes something.
+    loop {
+        let z = i
+        while z < end && (is_part(code.byte(z)) || code.byte(z) == '(' && code[i..z] == "pub") { z = if code.byte(z) == '(' { (code.find_from(")", z) ?? z) + 1 } else { z + 1 } }
+        if z == i { break }
+        let word = code[i..z]
+        if word == "impl" || word == "extension" { return ([], opened(code, past_space(code, z), end)) }
+        if z >= end || !is_space(code.byte(z)) && code.byte(z) != '*' { break }
+        let n = past_space(code, z)
+        if word == "static" && ends(path, " rs ") { return named(path, code, n, end, "const", .Constant, lead, over) }
+        if kind_of(word) is .Some(kind) {
+            // `const enum` and `const fn`.
+            if word == "const" && n < end { if name_at(code, n) is .Some((_, e)) { if ["enum", "fn", "unsafe", "val"].any({ x => x == code[n..e] }) {
+                i = n
+                continue
+            } } }
+            return named(path, code, n, end, word, kind, lead, over)
+        }
+        if !LEADS.any({ x => x == word }) || n >= end || !(is_part(code.byte(n)) || code.byte(n) == '#' || code.byte(n) == '*') { break }
+        i = if code.byte(n) == '*' { past_space(code, n + 1) } else { n }
+        first = false
+    }
+    let found = without_word(path, code, i, end, lead, over, first)
+    // `static files = new Store({` in a class: what follows is in that.
+    let opens = found.is_empty() && !over.is_empty() && over[over.len() - 1].kind is .Class && end > i && (code.byte(end - 1) == '{' || code.byte(end - 1) == '(' || code.byte(end - 1) == '[')
+    if opens { if name_at(code, i) is .Some((a, z)) { if code[z..end].contains(" = ") {
+        // `seen: Seen = ((` is a function in brackets.
+        if code[z..end].ends_with("= ((") { return ([Found { from: a, to: z, kind: .Method }], "") }
+        return ([], code[a..z].clone())
+    } } }
+    if opens_object(code, i, end) && found.is_empty() && ends(path, SCRIPTS) { if name_at(code, i) is .Some((a, z)) { return ([], ":${code[a..z]}") } }
+    if found.is_empty() && last_is(code, end, '{') && ends(path, SCRIPTS) && code.contains("(") && (code.contains("=>") || code.contains("function")) { return ([], "(") }
+    (found, "")
+}
+/// `auth: {`, or `auth: make({`.
+priv fn opens_object(code: str, at: u64, end: u64) -> bool {
+    let (_, z) = name_at(code, at) ?? return false
+    z + 1 < end && code.byte(z) == ':' && (code.byte(end - 1) == '{' || code.byte(end - 1) == '(' || code.byte(end - 1) == '[')
+}
+priv fn last_is(code: str, end: u64, c: u8) -> bool { end > 0 && code.byte(end - 1) == c }
+priv fn kind_of(word: str) -> Option<SymbolKind> {
+    .Some(match word {
+        "function" | "def" | "fn" | "fun" | "func" | "macro" => .Function
+        "class" | "object" => .Class
+        "struct" | "record" | "union" => .Struct
+        "interface" | "trait" | "protocol" | "service" => .Interface
+        "type" => .Type
+        "enum" => .Enum
+        "const" | "val" | "layer" => .Constant
+        "let" | "var" => .Variable
+        "module" | "namespace" | "mod" => .Namespace
+        _ => return .None
+    })
+}
+/// What `impl<T> Shape for Circle {` is about.
+priv fn opened(code: str, at: u64, end: u64) -> str {
+    let i = past(code, at, '<', '>') ?? return ""
+    let rest = code[i..end].clone()
+    let whose = rest.find(" for ") ?? std.u64.MAX
+    if whose != std.u64.MAX { rest = rest[whose + 5..].clone() }
+    let k = past_space(rest, 0)
+    if name_at(rest, k) is .Some((a, z)) { rest[a..z].clone() } else { "" }
+}
+
+/// What stands at `at`, after a word that makes something.
+priv fn named(path: str, code: str, at: u64, end: u64, word: str, kind: SymbolKind, lead: u64, over: Vec<Over>) -> (Vec<Found>, str) {
+    let i = at
+    let none: (Vec<Found>, str) = ([], "")
+    while i < end && (code.byte(i) == '*' || is_space(code.byte(i))) { i += 1 }
+    if i >= end { return none }
+    let binds = word == "const" || word == "let" || word == "var" || word == "val"
+    let inner = lead > 0 && !over.is_empty() && over[over.len() - 1].kind is .Function | .Method | .Constant | .Variable
+    if binds && code.byte(i) == '{' {
+        // `export const { useUser, useTeam } = api`
+        if lead > 0 { return none }
+        let close = past(code, i, '{', '}') ?? return if i + 1 == end { ([], "{") } else { none }
+        let out: Vec<Found> = []
+        let k = i + 1
+        while k < close {
+            let (a, z) = name_at(code, k) ?? {
+                k += 1
+                continue
+            }
+            let n = past_space(code, z)
+            // The name that it gets here stands after the colon.
+            if n < close && code.byte(n) == ':' { k = n } else {
+                out.push(Found { from: a, to: z, kind })
+                while k < close && code.byte(k) != ',' { k += 1 }
+            }
+        }
+        return (out, "")
+    }
+    let owner: str = ""
+    // `func (s *Server) Close() {`
+    if word == "func" && code.byte(i) == '(' {
+        let close = past(code, i, '(', ')') ?? return none
+        let names = names_in(code[i..close])
+        if !names.is_empty() { owner = names[if names.len() > 1 { 1 } else { 0 }].clone() }
+        i = past_space(code, close)
+    }
+    // `fun <T> first(`
+    if word == "fun" && i < end && code.byte(i) == '<' { i = past_space(code, past(code, i, '<', '>') ?? return none) }
+    let (a, z) = name_at(code, i) ?? return none
+    if a != i { return none }
+    // `fn State.open(` and `def self.open`
+    while z + 1 < end && (code.byte(z) == '.' || code.byte(z) == ':') && is_part(code.byte(z + 1)) && !binds {
+        let (b, y) = name_at(code, z + 1) ?? break
+        owner = code[a..z].clone()
+        a = b
+        z = y
+    }
+    let n = past_space(code, z)
+    let c: u8 = if n < end { code.byte(n) } else { 0 }
+    let part = !owner.is_empty() || lead > 0 && !over.is_empty() && over[over.len() - 1].kind is .Class | .Interface | .Struct | .Enum | .Namespace && (word == "def" || word == "fn" || word == "fun" || word == "func" || word == "function")
+    match kind {
+        .Function => {
+            if !(c == '(' || c == '<' || c == '[' || c == '{' || c == '!' || n >= end && ends(path, " rb sh bash zsh ") || word == "def") { return none }
+            return ([Found { from: a, to: z, kind: if part { .Method } else { .Function }, owner }], "")
+        }
+        .Constant | .Variable => {
+            if word == "layer" { return ([Found { from: a, to: z, kind }], "") }
+            if !(c == '=' || c == ':' || c == ';' || c == ',' || c == 0 || ends(path, " go rs swift kt ")) { return none }
+            let does = is_arrow(code, n, end)
+            // What only one function knows is no place to go to, but for the functions in it.
+            if !does && (inner || lead > 0 && over.is_empty()) { return none }
+            return ([Found { from: a, to: z, kind: if does { .Function } else { kind } }], "")
+        }
+        .Type if c != 0 && is_part(c) && ends(path, " go ") => {
+            let what = code[n..end]
+            return ([Found { from: a, to: z, kind: if what.starts_with("struct") { .Struct } else if what.starts_with("interface") { .Interface } else { .Type } }], "")
+        }
+        .Type => if !(c == '=' || c == '<' || c == '[' || c == '{' || c == '(') { return none }
+        _ => {
+            let next = if c != 0 && is_part(c) { if name_at(code, n) is .Some((x, y)) { code[x..y].clone() } else { "" } } else { "" }
+            if !(c == '{' || c == '(' || c == '<' || c == ':' || c == ';' || c == '[' || c == 0 || next == "extends" || next == "implements" || next == "where" || next == "with" || next == "is" || next == "permits") { return none }
+            // `struct point *p;`, and a class that is only told of.
+            if c == ';' && ends(path, " c h cc cpp cxx hh hpp hxx m mm ") { return none }
+        }
+    }
+    ([Found { from: a, to: z, kind, owner }], "")
+}
+const WRAPS: [str; 10] = ["useCallback", "useEvent", "useEffectEvent", "useEventCallback", "debounce", "throttle", "memo", "forwardRef", "observer", "cache"]
+/// Whether what comes after the name, from its type on, is a function.
+priv fn is_arrow(code: str, at: u64, end: u64) -> bool {
+    let rest = code[at..end].clone()
+    // The sign may also stand in the type: `const f: (a: A) => B = make`.
+    let i: u64 = 0
+    let eq = std.u64.MAX
+    while i < rest.len() {
+        if rest.byte(i) == '=' && !(i + 1 < rest.len() && (rest.byte(i + 1) == '>' || rest.byte(i + 1) == '=')) {
+            eq = i
+            break
+        }
+        i += 1
+    }
+    if eq == std.u64.MAX { return false }
+    let what = std.text.trim(rest[eq + 1..])
+    if what.starts_with("async ") || what.starts_with("async(") { what = what[5..].trim() }
+    if what.starts_with("function") && !(what.len() > 8 && is_part(what.byte(8))) || what == "(" || what == "({" || what == "([" || what == "<" { return true }
+    if what.starts_with("React.") { what = what[6..].clone() }
+    // What is made of a function is called as one too.
+    if WRAPS.any({ w => what.starts_with("$w(") || what.starts_with("$w<") }) { return true }
+    // What it takes goes on on the next lines.
+    if what.starts_with("(") && past(what, 0, '(', ')').is_none() { return what.ends_with("{") && !what.starts_with("(<") || what.ends_with(",") && what.contains(": ") }
+    if what.starts_with("(") || what.starts_with("<") { return what.contains("=>") || what.ends_with("(") || what.ends_with("{") && what.contains(")") }
+    if name_at(what, 0) is .Some((_, z)) { what[z..].trim().starts_with("=>") } else { what.starts_with("|") }
+}
+
+/// A line that makes something by its form: a method, a function of C, and a name at the edge in Python.
+priv fn without_word(path: str, code: str, at: u64, end: u64, lead: u64, over: Vec<Over>, bare: bool) -> Vec<Found> {
+    let i = if code.byte(at) == '#' { at + 1 } else { at }
+    let (a, z) = name_at(code, i) ?? return []
+    if a != i { return [] }
+    let n = past_space(code, z)
+    if n >= end { return [] }
+    let c = code.byte(n)
+    if c != '=' && c != ':' && HELD.any({ x => x == code[a..z] }) { return [] }
+    let script = ends(path, SCRIPTS)
+    if script && lead == 0 {
+        // `exports.open = function (…)` and `Page.prototype.open = …`
+        let (b, y) = (a, z)
+        while y + 1 < end && code.byte(y) == '.' { if name_at(code, y + 1) is .Some((b2, y2)) {
+            b = b2
+            y = y2
+        } else { break } }
+        let m = past_space(code, y)
+        if b == a || m >= end || code.byte(m) != '=' { return [] }
+        let mine = code[a..b - 1].clone()
+        if mine == "module" { return [] }
+        let free = mine == "exports" || mine == "module.exports"
+        return if free || is_arrow(code, m, end) { [Found { from: b, to: y, kind: if is_arrow(code, m, end) { if free { .Function } else { .Method } } else { .Constant }, owner: if free { "" } else { mine.replace(".prototype", "") } }] } else { [] }
+    }
+    if ends(path, " py pyi ") {
+        let is = lead == 0 && (c == '=' && !(n + 1 < end && code.byte(n + 1) == '=') || c == ':' && code[n..end].contains("="))
+        return if is { [Found { from: a, to: z, kind: if is_loud(code[a..z]) { .Constant } else { .Variable } }] } else { [] }
+    }
+    let last = code.byte(end - 1)
+    if ends(path, " sh bash zsh ") { return if c == '(' && n + 1 < end && code.byte(n + 1) == ')' { [Found { from: a, to: z, kind: .Function }] } else { [] } }
+    let top: Option<SymbolKind> = if over.is_empty() { .None } else { .Some(over[over.len() - 1].kind) }
+    if script {
+        let held = if top is .Some(k) { k is .Class | .Interface } else { false }
+        let method: Vec<Found> = [Found { from: a, to: z, kind: .Method }]
+        // `edit<` and what it is for on the next lines.
+        if c == '<' && n + 1 == end { return if held { method } else { [] } }
+        if (c == '?' || c == '!') && n + 1 < end { n += 1 }
+        let k = past(code, n, '<', '>') ?? return []
+        let m: u8 = if k < end { code.byte(k) } else { 0 }
+        // `open: (…) => {` in an object that isn't made anew in some function. In a type it only says what is wanted.
+        if m == ':' && !held {
+            if last == ';' || over.any({ o => o.kind is .Function | .Method | .Type | .Interface | .Enum }) { return [] }
+            return if is_arrow("=${code[k + 1..end]}", 0, end - k) { method } else { [] }
+        }
+        // `open = (…) => {` in a class.
+        if m == '=' || m == ':' { 
+            let rest = code[k..end]
+            // Also what is made of one: `sync = batched((…) => {`.
+            return if held && (is_arrow(code, k, end) || m == '=' && !rest.contains("= new ") && (rest.contains("=>") || last == '(')) { method } else { [] }
+        }
+        if m != '(' { return [] }
+        let rest = code[k..end]
+        if rest == "(" || rest == "({" || rest == "([" { return if held { method } else { [] } }
+        let next = past_space(code, k + 1)
+        if code.byte(next) == '"' || code.byte(next) == '\'' || code.byte(next) == '`' { return [] }
+        let close = past(code, k, '(', ')') ?? return if held { method } else { [] }
+        let after = past_space(code, close)
+        let then: u8 = if after < end { code.byte(after) } else { 0 }
+        if last != '{' { return if held && (then == ':' || then == '{') { method } else { [] } }
+        if code[a..k].contains("function") { return [] }
+        return if then == '{' || then == ':' { method } else { [] }
+    }
+    if !ends(path, " java cs c h cc cpp cxx hh hpp hxx m mm dart scala ") { return [] }
+    // `static int open(struct file *f) {`, whose name is the last one before the bracket.
+    let open = code.find_from("(", a) ?? return []
+    if open >= end || last != '{' && !(last == ')' && (lead == 0 || ends(path, " cs ") && (if top is .Some(k) { k is .Class | .Struct | .Interface } else { false }))) { return [] }
+    let before = code[a..open].clone()
+    if before.contains("=") || before.contains("\"") || before.contains("->") { return [] }
+    let e = open
+    while e > a && is_space(code.byte(e - 1)) { e -= 1 }
+    if e == a { return [] }
+    let (b, y) = name_at(code, e - 1) ?? return []
+    if y != e || HELD.any({ x => x == code[b..y] }) || names_in(before).any({ x => HELD.any({ h => h == x }) }) { return [] }
+    let owner = if b > a + 2 && code.byte(b - 1) == ':' && code.byte(b - 2) == ':' { if name_at(code, b - 3) is .Some((p, q)) { code[p..q].clone() } else { "" } } else { "" }
+    // Without a type before it only a constructor is made, and everything else is a call.
+    if b == a && bare && !(if top is .Some(k) { k is .Class | .Struct } else { false }) { return [] }
+    if b > a && code.byte(b - 1) == '.' { return [] }
+    [Found { from: b, to: y, kind: if !owner.is_empty() || top.is_some() { .Method } else { .Function }, owner }]
+}
+priv fn is_loud(name: str) -> bool {
+    for i in 0..name.len() { if name.byte(i) >= 'a' && name.byte(i) <= 'z' { return false } }
+    true
+}
+/// Every name in a piece of a line.
+priv fn names_in(code: str) -> Vec<str> {
+    let (out, i): (Vec<str>, u64) = ([], 0)
+    while i < code.len() { if name_at(code, i) is .Some((a, z)) {
+        out.push(code[a..z].clone())
+        i = z
+    } else { i += 1 } }
+    out
+}

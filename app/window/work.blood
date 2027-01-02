@@ -77,6 +77,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             .Some(.About { word: word.clone(), about: tip_parts(words), lacks })
         }
         .Faults { root, path, lint, print, changed, drafts } => .Some(.Faults { root: root.clone(), path: path.clone(), lint, print, all: if lint { servers.lint(root, path, changed, drafts) } else { servers.faults(root, path, changed, drafts).ok() } })
+        .Symbols { root, at } => .Some(.Symbols { root: root.clone(), at: at.clone(), all: codeblood.find.symbols(root, at) })
         .Ideas { at, before, word, sign } => .Some(.Ideas { turn: at.turn, got: servers.ideas(at.root, at.path, at.line, at.col, before, word, sign, at.changed, at.drafts) })
         .More { at, raw } => .Some(.More { raw: raw.clone(), got: servers.more(at.root, at.path, at.line, at.col, raw, at.changed, at.drafts) })
         .Bring { at, raw, name, was } => {
