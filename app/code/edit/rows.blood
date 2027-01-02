@@ -300,10 +300,12 @@ fn Text.join(mut t: Text) -> bool {
     for c in out {
         let (a, z) = c.span()
         let last = if a.line == z.line { std.num.min(a.line + 1, t.lines.len() - 1) } else { z.line }
-        let (x, back) = (t.lines[a.line].clone(), 0u64)
+        // `kept`: how much of the last line came along, and `back`: with the space before it.
+        let (x, back, kept) = (t.lines[a.line].clone(), 0u64, 0u64)
         for i in a.line + 1..=last {
             let l = t.lines[i][spaces_in(t.lines[i])..].clone()
             back = 0
+            kept = l.len()
             if l.is_empty() { continue }
             let gap = !x.is_empty()
             if gap && kind_of(x.byte(x.len() - 1)) == 0 {
@@ -313,7 +315,9 @@ fn Text.join(mut t: Text) -> bool {
             back = l.len() + (if gap { 1 } else { 0 })
             x.push("${if gap { " " } else { "" }}$l")
         }
-        let (b, e) = if a == z { (x.len() - back, x.len() - back) } else if a.line == z.line { (a.at, z.at) } else { (a.at, x.len() - (t.lines[z.line].len() - z.at)) }
+        let (b, e) = if a == z { (x.len() - back, x.len() - back) } else if a.line == z.line { (a.at, z.at) } else { (a.at, x.len() - std.num.min(t.lines[z.line].len() - z.at, kept)) }
+        // The space that was chosen from may be gone.
+        b = std.num.min(b, e)
         let end = place(last, t.lines[last].len())
         deeds.push(Deed { edits: if a.line == last { [] } else { [(place(a.line, 0), end, x)] }, then: .Within(b, e), of: .Some(c) })
     }

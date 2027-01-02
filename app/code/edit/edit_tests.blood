@@ -285,6 +285,15 @@ test "lines are doubled, dropped and joined" {
     let _ = t.do(.To { place: at(0, 0), keep: false })
     assert t.do(.Join) && t.text() == "a bb\nc" && t.caret == at(0, 1)
 }
+test "lines are joined also when what is chosen begins or ends in space that goes" {
+    for (text, from, to, out, end) in [("a\n    ", at(0, 0), at(1, 1), "a", 1u64), ("a\n    bb", at(0, 0), at(1, 2), "a bb", 2), ("a    \nb", at(0, 5), at(1, 1), "a b", 3)] {
+        let t = Text.new(text)
+        let _ = t.do(.To { place: from, keep: false })
+        let _ = t.do(.To { place: to, keep: true })
+        let _ = t.do(.Join)
+        assert t.text() == out && t.caret == at(0, end)
+    }
+}
 test "the lines that are chosen are counted as they are taken" {
     let t = Text.new("a\nb\nc\nd")
     assert t.count_rows() == 1
