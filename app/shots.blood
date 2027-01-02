@@ -185,6 +185,9 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
             .LiftTo { x: px, y: py, to: .Some(codeblood.look.Seat { foot: p[3] == "foot", at: std.num.parse_u64(p[4]) ?? 0 }) }
         }
         "lift-end" => .LiftEnd
+        // `pick=+src`, `pick=src/a.ts`: one more is chosen in the list of the files. `look=x`: that is looked through.
+        "pick" => .Pick(.One(with.clone()))
+        "look" => .Pick(.Letter(with.clone()))
         "preview" => .Preview
         "settings" => .SettingsPage(match with { "updates" => .Updates, "editor" => .Editor, "bar" => .Bar, "fonts" => .Fonts, "theme" => .Theme, _ => .General })
         "theme" => .SetLook(s.look.wear(match with { "latte" => .Latte, "frappe" => .Frappe, "macchiato" => .Macchiato, "mocha" => .Mocha, _ => .Own }, s.mac_dark))

@@ -1,0 +1,115 @@
+namespace codeblood
+
+/// Knows what imports what, as far as the paths say it, and nothing else.
+const MOVER: str = """
+const fs = require('fs'), path = require('path')
+const texts = {}
+const all = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(f => f.name === 'node_modules' || f.name[0] === '.' ? [] : f.isDirectory() ? all(d + '/' + f.name) : f.name.endsWith('.ts') ? [d + '/' + f.name] : [])
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l), a = q.arguments
+  let body
+  if (q.command === 'open') texts[a.file] = a.fileContent
+  if (q.command === 'getEditsForFileRename') {
+    const to = f => f === a.oldFilePath ? a.newFilePath : f.startsWith(a.oldFilePath + '/') ? a.newFilePath + f.slice(a.oldFilePath.length) : f
+    body = all(process.cwd()).map(fileName => ({ fileName, textChanges: (texts[fileName] ?? fs.readFileSync(fileName, 'utf8')).split('\\n').flatMap((t, i) => {
+      const m = /from "(\\.[^"]*)"/.exec(t)
+      if (!m) return []
+      const of = path.join(path.dirname(fileName), m[1]) + '.ts'
+      const now = path.relative(path.dirname(to(fileName)), to(of)).replace(/\\.ts$$/, '').replace(/^(?!\\.)/, './')
+      const from = m.index + 7
+      return now === m[1] ? [] : [{ start: { line: i + 1, offset: from }, end: { line: i + 1, offset: from + m[1].length }, newText: now }]
+    }) })).filter(f => f.textChanges.length)
+  }
+  if (/^(open|close|change|configure)$$/.test(q.command)) return
+  const out = Buffer.from(JSON.stringify({ type: 'response', request_seq: q.seq, success: true, body }))
+  process.stdout.write('Content-Length: ' + out.length + '\\r\\n\\r\\n')
+  process.stdout.write(out)
+})
+"""
+priv fn moving(top: str) -> Rig needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    project(top)
+    sh("$top/main", "mkdir -p lib node_modules/typescript/lib && echo node_modules > .gitignore && echo 'import { lane } from \"../src/a\";' > lib/x.ts && git add . && git commit -qm lib")
+    assert (try std.sys.write_text("$top/main/node_modules/typescript/lib/tsserver.js", MOVER)).is_ok()
+    let r = rig("$top/own")
+    r.open("$top/main", [])
+    r.tell(.Side(.Files))
+    r.settle()
+    r
+}
+priv fn change(path: str, line: u64, text: str) -> codeblood.talk.Change { codeblood.talk.Change { path: path.clone(), edits: [codeblood.talk.Edit { line, col: 7, to_line: line, to_col: 10, text: text.clone() }] } }
+
+test "what imports a file goes along when that is moved, and back with it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = moving(t.path())
+        let dir = "${t.path()}/main"
+        r.tell(.OpenNow { path: "src/b.ts", line: 0, col: 0 })
+        r.settle()
+        r.turn(.Focus { id: code_id(r.front().id) })
+        let (b, x) = (on_disk(dir, "src/b.ts"), on_disk(dir, "lib/x.ts"))
+        r.s.move_to(["src/a.ts"], "lib")
+        r.settle()
+        assert r.s.toast == "Moved a.ts to lib, and updated the imports in 2 files" && r.s.back_told() == "Undo" && !r.s.at_work()
+        assert on_disk(dir, "src/b.ts").starts_with("import { lane } from \"../lib/a\";") && on_disk(dir, "lib/x.ts") == "import { lane } from \"./a\";\n"
+        // The one that is open has it too, as saved.
+        assert (if r.front().text is .Some(w) { w.text() == on_disk(dir, "src/b.ts") } else { false }) && !r.front().is_dirty()
+        r.cmd('z')
+        assert on_disk(dir, "src/b.ts") == b && on_disk(dir, "lib/x.ts") == x && !on_disk(dir, "src/a.ts").is_empty() && on_disk(dir, "lib/a.ts").is_empty()
+        r.cmd('z', true)
+        assert on_disk(dir, "src/b.ts").contains("../lib/a") && !on_disk(dir, "lib/a.ts").is_empty()
+        // Somebody writes in one of them. The move isn't taken back without them unless it is asked for twice.
+        sh(dir, "echo more >> lib/x.ts")
+        r.cmd('z')
+        assert r.s.toast_bad && !on_disk(dir, "lib/a.ts").is_empty() && on_disk(dir, "src/b.ts").contains("../lib/a")
+        r.cmd('z')
+        assert !on_disk(dir, "src/a.ts").is_empty() && on_disk(dir, "lib/x.ts").ends_with("more\n")
+    }
+}
+test "files that aren't committed are asked about before their imports change, and another name is a move too" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = moving(t.path())
+        let dir = "${t.path()}/main"
+        sh(dir, "echo '// theirs' >> src/b.ts")
+        r.tell(.Rename("src/a.ts"))
+        r.tell(.Naming("z.ts"))
+        r.tell(.NamingDone)
+        r.settle()
+        assert r.s.naming.is_none() && !on_disk(dir, "src/z.ts").is_empty() && on_disk(dir, "src/b.ts").contains("\"./a\"")
+        assert (if r.s.ask is .Some(a) { a.name == "Update the imports in 2 files?" && a.more.contains("b.ts isn't committed") } else { false })
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert on_disk(dir, "src/b.ts").contains("\"./z\"") && on_disk(dir, "src/b.ts").ends_with("// theirs\n") && on_disk(dir, "lib/x.ts").contains("../src/z")
+        assert r.s.toast == "a.ts is called z.ts now, and updated the imports in 2 files"
+        r.tell(.Haul(.Back))
+        r.settle()
+        assert on_disk(dir, "src/b.ts").contains("\"./a\"") && !on_disk(dir, "src/a.ts").is_empty()
+    }
+}
+test "two that import each other go along together" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let r = moving(t.path())
+        let dir = "${t.path()}/main"
+        sh(dir, "mkdir -p lib/deep")
+        let b = on_disk(dir, "src/b.ts")
+        r.s.move_to(["src/a.ts", "src/b.ts"], "lib/deep")
+        r.settle()
+        assert on_disk(dir, "lib/deep/b.ts") == b && on_disk(dir, "lib/x.ts").contains("\"./deep/a\"") && r.s.toast == "Moved 2 items to lib/deep, and updated the imports in 1 file"
+        r.cmd('z')
+        assert on_disk(dir, "src/b.ts") == b && on_disk(dir, "lib/x.ts").contains("../src/a")
+    }
+}
+test "an import between two that are moved has one answer" {
+    let moves = [("src/a.ts", "lib/a.ts"), ("src/in", "lib/in")]
+    // `a` imports something in the folder, and `b`, which stays, imports `a`.
+    let got = joined([(moves[0].clone(), [change("src/a.ts", 1, "../src/in/y"), change("src/b.ts", 1, "../lib/a")]), (moves[1].clone(), [change("src/a.ts", 1, "../lib/in/y")])])
+    assert got == [change("src/a.ts", 1, "./in/y"), change("src/b.ts", 1, "../lib/a")]
+    // The same with the two asked about the other way around, and with an ending.
+    let other = joined([(moves[1].clone(), [change("src/a.ts", 1, "../lib/in/y.js")]), (moves[0].clone(), [change("src/a.ts", 1, "../src/in/y.js")])])
+    assert other == [change("src/a.ts", 1, "./in/y.js")]
+    assert joined([(("src/a.ts", "lib/a.ts"), [change("src/b.ts", 1, "../lib/a.js")]), (("src/b.ts", "lib/b.ts"), [change("src/b.ts", 1, "../src/a.js")])]) == [change("src/b.ts", 1, "./a.js")]
+}

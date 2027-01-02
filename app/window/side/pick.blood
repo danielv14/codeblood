@@ -1,0 +1,260 @@
+/// The list of the files from the keyboard: the row that it is at, what is chosen in it, what was copied or cut there, and the words that it is
+/// looked through for. A folder goes by its path with "+" before it, as in the rows.
+namespace codeblood
+
+/// `at`: where the keyboard is, and `from`: where what is chosen with ⇧ begins. `clip`: paths, and with `cut` they are to be moved. `looks`: the
+/// field is there, with `text` in it. `shut`: the folders that are closed while it has words. `keys`: the list has the keyboard.
+pub struct Picks { pub root: str = "", pub at: str = "", pub from: str = "", pub chosen: Vec<str> = [], pub clip: Vec<str> = [], pub cut: bool = false, pub looks: bool = false, pub text: str = "", pub shut: std.Set<str> = std.Set.new(), pub keys: bool = false }
+/// `Twice`: another of each beside it.
+@derive(Copy, Eq)
+pub enum Picked_ { Cut, Copy, Twice, Bin }
+pub enum Picking {
+    /// Takes one more or leaves it out, and takes all from the last one to this.
+    One(str)
+    Reach(str)
+    /// To another row, with all between them when `more`.
+    Step { by: i64, more: bool }
+    /// Into a folder, or out of it.
+    In
+    Out
+    /// Opens it. With `stays` one goes on in the list.
+    Take { stays: bool }
+    All
+    Name
+    /// Something with what is chosen, or with the row if it isn't among that.
+    Of(str, Picked_)
+    /// Into the folder, or that of the row it is at.
+    Paste(Option<str>)
+    Escape
+    /// Opens the field, or closes it.
+    Look
+    Look_(str)
+    /// Written in the list, where it begins the words or goes on with them.
+    Letter(str)
+    Shut
+    /// From the field to the first one that was found, and into the list.
+    First
+    Down
+}
+
+pub fn tree_id() -> ui.Id { ui.key("window").child("side").child("head").child("files").child("keys") }
+fn look_id() -> ui.Id { ui.key("window").child("side").child("look").child("in").child("f") }
+fn bare(row: str) -> str { if row.starts_with("+") { row[1..].clone() } else { row.clone() } }
+fn row_key(r: SideRow) -> str { match r { .Folder { path, .. } | .File { path, .. } => path.clone(), _ => "" } }
+
+/// Those with all the words in their path.
+fn found_in(names: Vec<str>, text: str) -> Vec<str> {
+    let words = [w.clone() for w in low(text).split(" ") if !w.is_empty()]
+    [p.clone() for p in names if words.all({ w => low(p).contains(w) })]
+}
+pub fn State.looks_through(s: State) -> bool { s.side is .Files && !s.picks.text.trim().is_empty() }
+/// What the menus and the keys do something with: all that is chosen, when this is one of it. What lies in a folder that is chosen goes along with it.
+pub fn State.picked(s: State, row: str) -> Vec<str> {
+    if !s.picks.chosen.contains(row) { return if row.is_empty() { [] } else { [bare(row)] } }
+    let all = [bare(r) for r in s.picks.chosen]
+    [p.clone() for p in all if !all.any({ q => q != p && is_in(p, q) })]
+}
+priv fn State.tree_keys(s: State) -> Vec<str> { [row_key(r) for r in s.side_list() if !row_key(r).is_empty()] }
+/// The list changed: what isn't there any more isn't chosen.
+fn State.suit_picks(mut s: State) {
+    if s.picks.root != s.project { s.picks = Picks { root: s.project.clone() } }
+    if s.picks.chosen.is_empty() && s.picks.at.is_empty() { return }
+    let there: std.Set<str> = std.Set.new()
+    for r in s.name_rows { let _ = there.insert(if r.file.is_some() { r.path.clone() } else { "+${r.path}" }) }
+    s.picks.chosen = [p.clone() for p in s.picks.chosen if there.contains(p)]
+}
+/// A press without any key on a row.
+fn State.pick_only(mut s: State, row: str) {
+    s.picks.chosen = []
+    s.picks.at = row.clone()
+    s.picks.from = row.clone()
+}
+/// It was cut, and goes when it is put somewhere.
+pub fn State.is_cut(s: State, path: str) -> bool { s.picks.cut && s.picks.clip.any({ p => is_in(path, p) }) }
+/// The folder that something is put in from there.
+priv fn State.dir_at(s: State) -> str { if s.picks.at.starts_with("+") { bare(s.picks.at) } else { codeblood.patch.dir_of(s.picks.at) } }
+fn State.turn_folder(mut s: State, path: str) {
+    if path.starts_with("+") && s.looks_through() { turn(mut s.picks.shut, path) } else { turn(mut s.folders, path) }
+    s.lay_names()
+}
+
+/// The keyboard goes to the list, at the file in front if it is there.
+fn State.to_tree(mut s: State, mut c: ui.Cmds<Msg>) {
+    let all = s.tree_keys()
+    if !all.contains(s.picks.at) {
+        let here = if s.here() is .Some(i) { s.views[i].goal.path.clone() } else { "" }
+        s.pick_only(if all.contains(here) { here } else if all.is_empty() { "" } else { all[0].clone() })
+    }
+    s.picks.keys = true
+    s.type_into(mut c)
+}
+/// Before each message: who has the keyboard, as the window says, and whether the message leaves it there.
+fn State.keep_tree(mut s: State, m: Msg, after: After) {
+    if s.keyed == tree_id() && !s.is_covered() { s.picks.keys = true } else if !s.is_covered() && s.naming.is_none() && s.menu.is_none() && !s.keyed.is_none() && s.keyed != menu_id() && s.keyed != ask_id() && s.keyed != naming_id() { s.picks.keys = false }
+    if !(after is .Quiet | .Stays) && !(m is .Pick(_) | .Trash(_) | .Rename(_) | .NewFile { .. } | .NamingEnd | .Haul(.Back) | .Haul(.Again) | .Folder(_)) { s.picks.keys = false }
+}
+/// Whether the keyboard comes back to the list after what lay over it.
+fn State.in_tree(s: State) -> bool { s.picks.keys && s.side is .Files && s.side_w() > 0.0 && !s.name_rows.is_empty() }
+
+priv fn State.reach(mut s: State, to: str) {
+    let all = s.tree_keys()
+    let b = all.find_index({ p => p == to }) ?? return
+    let a = all.find_index({ p => p == s.picks.from }) ?? b
+    s.picks.chosen = [all[k].clone() for k in std.num.min(a, b)..std.num.max(a, b) + 1]
+    s.picks.at = to.clone()
+}
+priv fn State.show_at(mut s: State) { if s.side_list().find_index({ r => row_key(r) == s.picks.at }) is .Some(k) { s.roll_to_row(k) } }
+
+fn State.pick(mut s: State, x: Picking, mut c: ui.Cmds<Msg>) {
+    let at = s.picks.at.clone()
+    match x {
+        .One(row) => {
+            // The one that one was at is the first of them.
+            if s.picks.chosen.is_empty() && !at.is_empty() && at != row { s.picks.chosen.push(at) }
+            if s.picks.chosen.contains(row) { s.picks.chosen = [p.clone() for p in s.picks.chosen if p != row] } else { s.picks.chosen.push(row.clone()) }
+            s.picks.at = row.clone()
+            s.picks.from = row.clone()
+            s.picks.keys = true
+        }
+        .Reach(row) => {
+            if s.picks.from.is_empty() { s.picks.from = row.clone() }
+            s.reach(row)
+            s.picks.keys = true
+        }
+        .Step { by, more } => {
+            let all = s.tree_keys()
+            if all.is_empty() { return }
+            let last = all.len().to_i64() - 1
+            let to = if all.find_index({ p => p == at }) is .Some(k) { all[std.num.clamp(k.to_i64() + by, 0, last).to_u64()].clone() } else { all[0].clone() }
+            if more { s.reach(to) } else { s.pick_only(to) }
+            s.show_at()
+        }
+        .In | .Out => {
+            let open = s.side_list().any({ r => if r is .Folder { path, open, .. } { path == at && open } else { false } })
+            if at.starts_with("+") && open != (x is .In) { s.turn_folder(at) } else if x is .In { if open { s.pick(.Step { by: 1, more: false }, mut c) } } else {
+                // To the folder that it lies in. One that shares its row with others goes by the last of them.
+                let dir = codeblood.patch.dir_of(bare(at))
+                let all = s.tree_keys()
+                while !dir.is_empty() {
+                    if all.contains("+$dir") {
+                        s.pick_only("+$dir")
+                        break
+                    }
+                    dir = codeblood.patch.dir_of(dir)
+                }
+            }
+            s.show_at()
+        }
+        .Take { stays } => {
+            if at.is_empty() { return }
+            if at.starts_with("+") {
+                s.turn_folder(at)
+                return
+            }
+            s.picks.keys = stays
+            s.open_now(at, 0, 0, mut c)
+        }
+        .All => s.picks.chosen = s.tree_keys()
+        .Name => if !at.is_empty() { s.begin_rename(bare(at)) }
+        .Of(row, how) => s.do_picked(s.picked(if row.is_empty() { at } else { row }), how)
+        .Paste(to) => {
+            let dir = if to is .Some(d) { d.clone() } else { s.dir_at() }
+            if s.picks.clip.is_empty() { s.say("Copy a file or a folder in the list first") } else if s.picks.cut {
+                s.move_to(s.picks.clip.clone(), dir)
+                s.picks.clip = []
+            } else { s.copy_to(s.picks.clip.clone(), dir) }
+        }
+        .Escape => if s.picks.chosen.len() > 0 { s.picks.chosen = [] } else if s.picks.looks { s.shut_look() } else { s.picks.keys = false }
+        .Look => {
+            if s.picks.looks && (s.keyed == look_id() || s.picks.text.is_empty()) {
+                s.shut_look()
+            } else {
+                s.picks.looks = true
+                s.picks.keys = false
+                c.focus(look_id())
+                return
+            }
+        }
+        .Look_(text) => {
+            s.look_for_file(text)
+            return
+        }
+        .Letter(text) => {
+            s.picks.looks = true
+            s.look_for_file("${s.picks.text}$text")
+            s.picks.keys = false
+            c.focus(look_id())
+            return
+        }
+        .Shut => s.shut_look()
+        .First => {
+            // The first file, and not the folder that it lies in.
+            let to = s.tree_keys().find({ p => !p.starts_with("+") }) ?? return
+            s.pick_only(to)
+            s.picks.keys = false
+            s.open_now(to, 0, 0, mut c)
+            return
+        }
+        .Down => {
+            let all = s.tree_keys()
+            if all.is_empty() { return }
+            s.pick_only(all[0].clone())
+            s.picks.keys = true
+        }
+    }
+    s.type_into(mut c)
+}
+priv fn State.do_picked(mut s: State, all: Vec<str>, how: Picked_) {
+    if all.is_empty() { return }
+    let one = all.len() == 1
+    match how {
+        .Bin => s.ask_trash(all)
+        .Twice => s.copy_beside(all)
+        .Cut | .Copy => {
+            s.picks.clip = all.clone()
+            s.picks.cut = how is .Cut
+            s.say("${if s.picks.cut { "Cut" } else { "Copied" }} ${if one { codeblood.patch.name_of(all[0]) } else { count(all.len(), "item") }}. Paste ${if one { "it" } else { "them" }} in a folder of the list")
+        }
+    }
+}
+priv fn State.look_for_file(mut s: State, text: str) {
+    s.picks.text = text.clone()
+    s.picks.shut = std.Set.new()
+    s.side_top = 0.0
+    s.lay_names()
+}
+fn State.shut_look(mut s: State) {
+    s.picks.looks = false
+    s.look_for_file("")
+}
+
+/// A name that nothing has in that folder: "a copy.ts", and "a copy 2.ts" after it.
+fn free_name(names: Vec<str>, path: str) -> str {
+    if !names.any({ p => is_in(p, path) }) { return path.clone() }
+    let (dir, name) = (codeblood.patch.dir_of(path), codeblood.patch.name_of(path))
+    // All that stands behind the first point is its ending, as in "a.test.ts". One that begins with it has that in its name.
+    let k = if name.len() > 1 { name.find_from(".", 1) ?? name.len() } else { name.len() }
+    let n: u64 = 1
+    loop {
+        let to = in_dir(dir, "${name[..k]} copy${if n > 1 { " $n" } else { "" }}${name[k..]}")
+        if !names.any({ p => is_in(p, to) }) { return to }
+        n += 1
+    }
+}
+fn State.copy_to(mut s: State, paths: Vec<str>, dir: str) { s.copy_all([(p.clone(), dir.clone()) for p in paths]) }
+fn State.copy_beside(mut s: State, paths: Vec<str>) { s.copy_all([(p.clone(), codeblood.patch.dir_of(p)) for p in paths]) }
+/// Each in its folder, under a name that is free there.
+priv fn State.copy_all(mut s: State, each: Vec<(str, str)>) {
+    let (all, names): (Vec<(str, str)>, Vec<str>) = ([], s.names.clone())
+    for (p, dir) in each {
+        if is_in(dir, p) {
+            s.fault("A folder can't be put in itself")
+            return
+        }
+        let to = free_name(names, in_dir(dir, codeblood.patch.name_of(p)))
+        names.push(to.clone())
+        all.push((p.clone(), to))
+    }
+    if s.project.is_empty() || all.is_empty() { return }
+    s.move_now(Moving { root: s.project.clone(), all, copy: true })
+}

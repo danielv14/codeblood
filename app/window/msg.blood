@@ -46,6 +46,8 @@ pub enum Msg {
     PullEdge { edge: u64, x: f32, y: f32 }
     /// A file or a folder that is pulled from the list of the files.
     Haul(Hauling)
+    /// What the keyboard and the keys held with a press do in the list of the files.
+    Pick(Picking)
 
     Side(Tab)
     Search(Seeking)

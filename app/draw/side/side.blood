@@ -8,12 +8,13 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
             line(mut v, "t", s.side_name(), px(wide(mut v, s.side_name(), st.font)), st)
             // Beside a pull request one could take the files of the worktree for its own.
             let away = if s.here() is .Some(i) { s.views[i].goal.is_remote() && (s.side is .Files | .Search | .Commits | .Problems) } else { false }
-            v.spacer("apart", px(s.z(6.0)), px(1.0))
+            if s.side is .Files { draw_tree_keys(mut v, s) } else { v.spacer("apart", px(s.z(6.0)), px(1.0)) }
             line(mut v, "of", if away { "in ${s.branch(s.project)}" } else if s.side is .Changes { s.changes_of() } else { "" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
             if s.side is .Files && !s.project.is_empty() {
                 icon(mut v, look, s, "file", .FilePlus, "New file", .NewFile { dir: s.dir_here(), folder: false })
                 icon(mut v, look, s, "folder", .FolderPlus, "New folder", .NewFile { dir: s.dir_here(), folder: true })
             }
+            if s.side is .Files && !s.project.is_empty() { icon(mut v, look, s, "look", .Search, "Find a file in the list", .Pick(.Look)) }
             if s.side is .Files && s.has_open_folders() { icon(mut v, look, s, "fold", .FoldAll, "Close all folders", .CloseFolders) }
             if s.side is .Search && !s.search.text.is_empty() {
                 icon(mut v, look, s, "again", .Again, "Search again", .Search(.Again))
@@ -25,6 +26,7 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
         draw_work(mut v, look, s)
         if s.writes() { if s.sending is .Some(x) { draw_sending(mut v, look, s, x) } }
         if s.side is .Search && s.search_fits() { draw_search(mut v, look, s, s.z(EDGE)) }
+        if s.side is .Files && s.picks.looks { draw_look(mut v, look, s) }
         if s.sifts() {
             if s.history() is .Some(path) { draw_history_of(mut v, look, s, path) }
             v.col("sift", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
@@ -303,6 +305,64 @@ fn draw_lines(mut v: ui.View<Msg>, s: State, depth: u64, h: f32) {
     for d in 0..depth { box(mut v, std.f32.round(deep(s, d).left + s.z(7.0)), 0.0, 1.0, h, s.veil(0.34)) }
 }
 
+/// Where the keyboard is in the list of the files.
+priv fn draw_at(mut v: ui.View<Msg>, s: State, row: str, from: f32) { if s.picks.at == row && s.keyed == tree_id() { box(mut v, from, s.z(4.0), 2.0, s.side_row() - s.z(8.0), s.ink(ACCENT), 1.0) } }
+/// The list can be gone through with the keyboard. The letters that are written there look through it.
+/// It stands between two words, since a part without any size can't have the keyboard.
+priv fn draw_tree_keys(mut v: ui.View<Msg>, s: State) {
+    v.stack("files", ui.Box { w: px(s.z(6.0)), h: px(s.z(6.0)) }) { v =>
+        unseen(mut v, s, "keys", "Files", .Nothing)
+        v.on_input { move e => match e.kind {
+            .Key { key, .. } => if tree_key(s, key, e.mods) is .Some(m) { .Send(m) } else { .Pass }
+            .Text { text } => .Send(.Pick(.Letter(text.clone())))
+            _ => .Pass
+        } }
+    }
+}
+priv fn tree_key(s: State, key: ui.KeyIn, m: ui.Mods) -> Option<Msg> {
+    let page = std.num.max((s.side_room() / s.side_row()).to_i64() - 1, 1)
+    let cmd = m.cmd || !std.os.macos() && m.ctrl
+    if cmd { return match key {
+        .Char { ch: 'a' } => .Some(.Pick(.All))
+        .Char { ch: 'c' } => .Some(.Pick(.Of("", .Copy)))
+        .Char { ch: 'x' } => .Some(.Pick(.Of("", .Cut)))
+        .Char { ch: 'v' } => .Some(.Pick(.Paste(.None)))
+        .Char { ch: 'f' } if !m.shift => .Some(.Pick(.Look))
+        .Char { ch: 'z' } => .Some(.Haul(if m.shift { .Again } else { .Back }))
+        .Backspace | .Delete => .Some(.Pick(.Of("", .Bin)))
+        _ => .None
+    } }
+    match key {
+        .Up => .Some(.Pick(.Step { by: -1, more: m.shift }))
+        .Down => .Some(.Pick(.Step { by: 1, more: m.shift }))
+        .PageUp => .Some(.Pick(.Step { by: -page, more: m.shift }))
+        .PageDown => .Some(.Pick(.Step { by: page, more: m.shift }))
+        .Home => .Some(.Pick(.Step { by: -1_000_000_000, more: m.shift }))
+        .End => .Some(.Pick(.Step { by: 1_000_000_000, more: m.shift }))
+        .Left => .Some(.Pick(.Out))
+        .Right => .Some(.Pick(.In))
+        .Enter => .Some(.Pick(.Take { stays: false }))
+        .Space => .Some(.Pick(.Take { stays: true }))
+        .F { n: 2 } => .Some(.Pick(.Name))
+        .Delete => .Some(.Pick(.Of("", .Bin)))
+        .Escape => .Some(.Pick(.Escape))
+        _ => .None
+    }
+}
+priv fn draw_look(mut v: ui.View<Msg>, look: Signs, s: State) {
+    v.col("look", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
+        let high = s.z(30.0)
+        v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
+            sign(mut v, look, s, "i", .Search, 16.0, 13.0, FAINT)
+            v.field("f", "Find a file by its name", s.picks.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, s.picks.text.is_empty()) }) { move t => .Pick(.Look_(t)) }
+            v.on_key(.Enter, ui.Mods {}, .Pick(.First))
+            v.on_key(.Down, ui.Mods {}, .Pick(.Down))
+            v.on_key(.Escape, ui.Mods {}, .Pick(.Shut))
+            icon(mut v, look, s, "clear", .Close, "Show all files", .Pick(.Shut), 10.0, 20.0)
+        }
+    }
+}
+
 /// What a name in the tree has room in.
 priv fn name_room(s: State, depth: u64) -> f32 { s.side_w() - s.z(EDGE * 2.0 + 8.0 + 36.0) - deep(s, depth).left }
 /// What a row of the tree tells under the pointer: its name, when there is no room for all of it. One that can be read needs no box over its neighbours.
@@ -337,30 +397,30 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
         .Folder { depth, name, path, open } => {
             // Among the changes all of them have some.
             let inside: Uncommitted = if path.starts_with("+") { s.pending_in(path[1..], true) } else { .Nothing }
-            tree_row(mut v, s, k, s.side_w() - s.z(EDGE * 2.0), depth, lit_from(s, depth), s.z(4.0), false, s.folder_in_side(path, open)) { v =>
+            tree_row(mut v, s, k, s.side_w() - s.z(EDGE * 2.0), depth, lit_from(s, depth), s.z(4.0), s.picks.chosen.contains(path), s.folder_in_side(path, open)) { v =>
+                draw_at(mut v, s, path, lit_from(s, depth))
                 v.on_click(.Folder(path.clone()))
                 sign(mut v, look, s, "o", if open { .Down } else { .Right }, 14.0, 10.0, FAINT)
                 sign(mut v, look, s, "i", .Filled, 14.0, 13.0, FAINT)
-                line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, pending_rgb(inside, DIM)))
+                line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, if s.is_cut(bare(path)) { FAINT } else { pending_rgb(inside, DIM) }))
             }
             if !(inside is .Nothing) { v.describe_label("$name${pending_told(inside)}") }
-            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(s.folder_in_side(path, open)))
-            if path.starts_with("+") { haulable(mut v, path[1..].clone(), true, k) }
+            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(s.folder_in_side(path, open)), .None, if path.starts_with("+") { .Some((path.clone(), k)) } else { .None })
         }
         .File { depth, name, path } => {
             let on = if here is .Some(i) { s.views[i].goal.path == path } else { false }
             let to: Msg = .OpenNow { path: path.clone(), line: 0, col: 0 }
             let open = s.pending_in(path)
             // Past the place of the arrow that only folders have.
-            tree_row(mut v, s, k, s.side_w() - s.z(EDGE * 2.0), depth, deep(s, depth).left + s.z(13.0), s.z(4.0), on, .File(path.clone())) { v =>
+            tree_row(mut v, s, k, s.side_w() - s.z(EDGE * 2.0), depth, deep(s, depth).left + s.z(13.0), s.z(4.0), if s.picks.chosen.is_empty() { on } else { s.picks.chosen.contains(path) }, .File(path.clone())) { v =>
+                draw_at(mut v, s, path, deep(s, depth).left + s.z(13.0))
                 v.on_click(to.clone())
                 v.spacer("o", px(s.z(14.0)), px(1.0))
                 file_icon(mut v, look, s, "i", path)
-                line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, pending_rgb(open, if on { TEXT } else { DIM })))
+                line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, if s.is_cut(path) { FAINT } else { pending_rgb(open, if on { TEXT } else { DIM }) }))
             }
             v.describe_label("$name${pending_told(open)}")
-            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(.File(path.clone())), .Some(.Keep(to)))
-            haulable(mut v, path, false, k)
+            hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(.File(path.clone())), .Some(.Keep(to)), .Some((path.clone(), k)))
         }
         .Naming { depth, folder } => if s.naming is .Some(n) {
             let high = s.z(24.0)

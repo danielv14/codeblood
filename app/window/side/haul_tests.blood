@@ -1,13 +1,13 @@
 namespace codeblood
 
 /// The middle of the row of a file, or of a folder with "+" before it.
-priv fn Rig.spot(r: Rig, path: str) -> (f32, f32) {
+fn Rig.spot(r: Rig, path: str) -> (f32, f32) {
     let k = r.s.side_list().find_index({ x => match x { .Folder { path: p, .. } | .File { path: p, .. } => p == path, _ => false } }) ?? 999
     let b = r.w.rect_of(ui.key("window").child("side").child("list").index(k)) ?? return (0.0, 0.0)
     (b.x + 40.0, b.y + b.h * 0.5)
 }
 /// Takes hold of a row and goes there with it, without letting go.
-priv fn Rig.pull_to(mut r: Rig, path: str, x: f32, y: f32) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+fn Rig.pull_to(mut r: Rig, path: str, x: f32, y: f32) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
     let (a, b) = r.spot(path)
     assert b > 0.0
     r.turn(.Down { x: a, y: b })
@@ -20,7 +20,7 @@ priv fn Rig.pull_onto(mut r: Rig, path: str, onto: str) needs { std.sys.Process,
     r.pull_to(path, x, y)
     r.turn(.Up { x, y })
 }
-priv fn files_of(top: str, more: str = "true") -> Rig needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+fn files_of(top: str, more: str = "true") -> Rig needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
     project(top)
     sh("$top/main", "mkdir -p lib/in && echo lib > lib/x.ts && echo in > lib/in/y.ts && $more && git add . && git commit -qm lib")
     let r = rig("$top/own")
@@ -30,7 +30,7 @@ priv fn files_of(top: str, more: str = "true") -> Rig needs { std.sys.Process, s
     r.settle()
     r
 }
-priv fn Rig.open_in_panes(r: Rig) -> Vec<str> {
+fn Rig.open_in_panes(r: Rig) -> Vec<str> {
     let out: Vec<str> = []
     for (p, _) in r.s.layout.areas(r.s.stage()) { if p.shown() is .Some(t) { if r.s.goal_of(t) is .Some(g) { out.push(g.path.clone()) } } }
     out
@@ -45,7 +45,7 @@ test "a file is pulled from the list to the right of the one that is open" {
         let at = r.s.stage()
         r.pull_to("src/b.ts", at.x + at.w - 20.0, at.y + at.h * 0.5)
         // `main.blood` lets go of what the window has let go of.
-        assert r.w.is_dragging() && r.s.haul.is_some() && r.w.rect_of(ui.key("window").child("berth")).is_some()
+        assert r.w.has_pointer_capture() && r.s.haul.is_some() && r.w.rect_of(ui.key("window").child("berth")).is_some()
         r.turn(.Up { x: at.x + at.w - 20.0, y: at.y + at.h * 0.5 })
         assert r.s.haul.is_none() && r.s.layout.panes().len() == 2
         assert r.open_in_panes() == ["src/a.ts", "src/b.ts"] && r.front().goal.path == "src/b.ts" && r.front().pinned
@@ -106,7 +106,7 @@ test "a file is pulled to another folder, and comes back" {
         r.pull_onto("src/a.ts", "+lib")
         assert on_disk(dir, "lib/a.ts") == was && on_disk(dir, "src/a.ts").is_empty()
         assert r.front().id == id && r.front().goal.path == "lib/a.ts"
-        assert r.s.toast == "Moved a.ts to lib" && r.s.back_told() == "Undo"
+        assert r.s.toast.starts_with("Moved a.ts to lib") && r.s.back_told() == "Undo"
         r.cmd('z')
         assert on_disk(dir, "src/a.ts") == was && on_disk(dir, "lib/a.ts").is_empty() && r.front().goal.path == "src/a.ts"
         r.cmd('z', true)
@@ -140,7 +140,7 @@ test "a folder is pulled with all that is in it, and not into itself" {
         let (x, _) = r.spot("+src")
         r.pull_to("+src/lib", x, r.s.h - 10.0)
         r.turn(.Up { x, y: r.s.h - 10.0 })
-        assert on_disk(dir, "lib/in/y.ts") == "in\n" && r.s.toast == "Moved lib to the project folder"
+        assert on_disk(dir, "lib/in/y.ts") == "in\n" && r.s.toast.starts_with("Moved lib to the project folder")
         t.close()?
     }
 }
@@ -214,11 +214,11 @@ test "the list goes on at its edge, and the row that left is still held" {
             r.show()
         }
         assert r.s.side_top == r.s.side_most() && r.s.side_top > 0.0
-        assert r.w.is_dragging()
+        assert r.w.has_pointer_capture()
         let (_, y) = r.spot("README.md")
         r.turn(.Move { x, y })
         r.turn(.Up { x, y })
-        assert r.s.haul.is_none() && !on_disk(dir, "a.ts").is_empty() && r.s.toast == "Moved a.ts to the project folder"
+        assert r.s.haul.is_none() && !on_disk(dir, "a.ts").is_empty() && r.s.toast.starts_with("Moved a.ts to the project folder")
         t.close()?
     }
 }

@@ -1,0 +1,109 @@
+/// The imports of what is moved, in it and in all that uses it. They are asked for before the move and written after it, as one step with it
+/// for who takes it back.
+namespace codeblood
+
+/// One of the files that a server can be asked about, if there is any.
+priv fn State.imported(s: State, path: str) -> str {
+    if codeblood.talk.imports(path) { return path.clone() }
+    s.names.find({ p => p.starts_with("$path/") && codeblood.talk.imports(p) }) ?? ""
+}
+/// What is to be asked about: each, with a file that the server knows.
+priv fn State.to_ask(s: State, x: Moving) -> Vec<(str, str, str)> { if x.copy || !(x.way is .There) || !s.runs_tools(x.root) || x.root != s.project { [] } else { [(f.clone(), t.clone(), s.imported(f)) for (f, t) in x.all if !s.imported(f).is_empty()] } }
+/// Asks first what imports it, if somebody knows that, and moves it then.
+fn State.plan_move(mut s: State, x: Moving) {
+    let asks = s.to_ask(x)
+    if asks.is_empty() {
+        s.jobs.push(.Move(x.clone()))
+        return
+    }
+    s.begin("Moving ${x.name()}", x.root)
+    s.jobs.push(.Imports { what: x.clone(), asks, changed: s.changed_in(x.root), drafts: s.drafts_in(x.root) })
+}
+/// The disk may have another `over` than what was read, when that isn't saved.
+pub fn plan_imports(x: Moving, asks: Vec<(str, str, str)>, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft>, mut servers: codeblood.talk.Servers) -> Moving needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let per: Vec<((str, str), Vec<codeblood.talk.Change>)> = []
+    for (from, to, near) in asks { match servers.moving(x.root, (from.clone(), to.clone()), near, changed, drafts) {
+        .Ok(all) => per.push(((from.clone(), to.clone()), all.clone()))
+        .Err(why) => return Moving { deaf: why.clone(), ..x.clone() }
+    } }
+    match recast(x.root, joined(per), drafts) {
+        .Ok(all) => {
+            let loose = codeblood.repo.uncommitted(x.root, [r.path.clone() for r in all])
+            Moving { plan: [Recast { path: x.new_place(r.path), ..r.clone() } for r in all], loose: [x.new_place(p) for p in loose], ..x.clone() }
+        }
+        .Err(why) => Moving { deaf: why.clone(), ..x.clone() }
+    }
+}
+pub fn Moving.new_place(x: Moving, path: str) -> str {
+    for (f, t) in x.all { if is_in(path, f) { return moved_to(path, f, t) } }
+    path.clone()
+}
+
+/// The server was asked about one at a time, as if the others stayed. An import from one that is moved to another that is too has two answers
+/// then, and neither is right.
+fn joined(per: Vec<((str, str), Vec<codeblood.talk.Change>)>) -> Vec<codeblood.talk.Change> {
+    let out: Vec<codeblood.talk.Change> = []
+    let moves = [p.0.clone() for p in per]
+    for (of, all) in per { for c in all {
+        let own = is_in(c.path, of.0)
+        let k = out.find_index({ o => o.path == c.path }) ?? {
+            out.push(codeblood.talk.Change { path: c.path.clone(), edits: [] })
+            out.len() - 1
+        }
+        for e in c.edits {
+            // From where the file will lie, and with what it imports where that will be.
+            let text = if own && e.text.starts_with(".") { aimed(codeblood.patch.dir_of(moved_to(c.path, of.0, of.1)), e.text, moves) } else { e.text.clone() }
+            if out[k].edits.find_index({ o => o.line == e.line && o.col == e.col }) is .Some(n) { if own { out[k].edits[n] = codeblood.talk.Edit { text, ..e.clone() } } } else { out[k].edits.push(codeblood.talk.Edit { text, ..e.clone() }) }
+        }
+    } }
+    out
+}
+/// `text`, as it is written in a file in `dir`, when what it stands for has moved too.
+priv fn aimed(dir: str, text: str, moves: Vec<(str, str)>) -> str {
+    let full = resolved(dir, text)
+    for (f, t) in moves {
+        if is_in(full, f) { return from_dir(dir, moved_to(full, f, t)) }
+        let (a, b) = (bare_name(f), bare_name(t))
+        if full == a { return from_dir(dir, b) }
+        if full == "$a.js" || full == "$a.jsx" || full == "$a.mjs" || full == "$a.cjs" { return from_dir(dir, "$b${full[a.len()..]}") }
+    }
+    text.clone()
+}
+priv fn bare_name(path: str) -> str {
+    for end in [".d.ts", ".tsx", ".ts", ".mts", ".cts", ".jsx", ".js", ".mjs", ".cjs"] { if path.ends_with(end) { return path[..path.len() - end.len()].clone() } }
+    path.clone()
+}
+priv fn resolved(dir: str, text: str) -> str {
+    let out = [p.clone() for p in dir.split("/") if !p.is_empty()]
+    for p in text.split("/") { if p == ".." { let _ = (try out.pop()).ok() } else if p != "." && !p.is_empty() { out.push(p.clone()) } }
+    std.text.join(out, "/")
+}
+priv fn from_dir(dir: str, path: str) -> str {
+    let (a, b) = ([p.clone() for p in dir.split("/") if !p.is_empty()], path.split("/"))
+    let k: u64 = 0
+    while k < a.len() && k + 1 < b.len() && a[k] == b[k] { k += 1 }
+    let out: Vec<str> = if k == a.len() { ["."] } else { [".." for _ in k..a.len()] }
+    for i in k..b.len() { out.push(b[i].clone()) }
+    std.text.join(out, "/")
+}
+
+/// It lies where it is to be. Files that aren't committed may be somebody else's work, so those aren't written in without a question.
+fn State.mend_imports(mut s: State, x: Moving) {
+    if x.plan.is_empty() { return }
+    if x.loose.is_empty() {
+        s.write_imports(x)
+        return
+    }
+    let names = [codeblood.patch.name_of(p) for p in x.loose]
+    let told = if names.len() > 3 { "${names.len()} of them aren't" } else if names.len() == 1 { "${names[0]} isn't" } else { "${std.text.join([names[i].clone() for i in 0..names.len() - 1], ", ")} and ${names[names.len() - 1]} aren't" }
+    s.put(Ask { name: "Update the imports in ${count(x.plan.len(), "file")}?", more: "${x.name()} has moved. $told committed, so somebody may be at work there.", yes: "Update", bad: false, what: .Imports(x.clone()) })
+}
+fn State.write_imports(mut s: State, x: Moving) { s.cast(x.root, Why { words: "${x.words}, and updated the imports in ${count(x.plan.len(), "file")}", what: "the move", of: x.all.clone() }, x.plan, "") }
+/// What was written goes back with the move from now on.
+fn State.imports_done(mut s: State, all: Vec<(str, str)>, id: u64) {
+    for m in mut s.moves { if m.all == all {
+        m.cast = id
+        m.words = s.toast.clone()
+    } }
+    s.fresh_move = true
+}

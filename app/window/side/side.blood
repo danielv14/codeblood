@@ -37,7 +37,11 @@ pub enum SideRow {
     Deed { label: str, msg: Msg }
 }
 
-fn State.lay_names(mut s: State) { s.name_rows = codeblood.tree.rows(s.names, { p => s.folders.contains("+$p") }) }
+fn State.lay_names(mut s: State) {
+    if s.picks.root != s.project { s.suit_picks() }
+    s.name_rows = if s.picks.text.trim().is_empty() { codeblood.tree.rows(s.names, { p => s.folders.contains("+$p") }) } else { codeblood.tree.rows(found_in(s.names, s.picks.text), { p => !s.picks.shut.contains("+$p") }) }
+    s.suit_picks()
+}
 
 /// Opens the folders down to the file in front, and rolls to it, when another file comes there.
 fn State.unfold_here(mut s: State) {
@@ -176,6 +180,7 @@ pub fn State.sifts(s: State) -> bool { s.side is .Commits }
 pub fn State.sift_h(s: State) -> f32 {
     match s.side {
         .Commits => s.z(40.0) + (if s.history().is_some() { s.z(FILE_H) } else { 0.0 })
+        .Files => if s.picks.looks { s.z(40.0) } else { 0.0 }
         .Hub => s.hub_head()
         .Search => if s.search_fits() { s.search_fields() } else { 0.0 }
         _ => 0.0
@@ -415,12 +420,13 @@ fn State.show_side(mut s: State, t: Tab, mut c: ui.Cmds<Msg>) {
     }
     if !(t is .Hub) { s.side_top = 0.0 }
     s.unfold_here()
-    if s.sifts() { c.focus(sift_id()) } else if t is .Search { c.focus(s.search_id()) } else if t is .Hub { c.focus(hub_id()) } else { s.type_into(mut c) }
+    if s.sifts() { c.focus(sift_id()) } else if t is .Search { c.focus(s.search_id()) } else if t is .Hub { c.focus(hub_id()) } else if !(t is .Files) { s.type_into(mut c) }
     if !s.side_shown {
         s.side_shown = true
         s.arrange()
     }
     s.fill_side()
+    if t is .Files { s.to_tree(mut c) }
 }
 fn State.see_pull(mut s: State, n: u64, mut c: ui.Cmds<Msg>) {
     let p = s.pulls.numbered(n) ?? return

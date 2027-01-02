@@ -1,0 +1,201 @@
+namespace codeblood
+
+/// What a press on a row says. The window of the tests knows of no keys that are held with the pointer.
+priv fn row_says(s: State, row: str, move kind: ui.InputKind, mods: ui.Mods) -> Msg { pull_row(s, ui.InputEvent { kind: move kind, x: 1.0, y: 1.0, rect: ui.Rect { x: 0.0, y: 0.0, w: 9.0, h: 9.0 }, mods, time_ns: 0 }, row, 0) ?? .Nothing }
+/// A press on a row, with a key held.
+priv fn Rig.press_file(mut r: Rig, path: str, mods: ui.Mods = ui.Mods {}) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let (x, y) = r.spot(path)
+    assert y > 0.0
+    if !mods.cmd && !mods.shift {
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+    } else {
+        r.tell(row_says(r.s, path, .Down { button: .Left, clicks: 1 }, mods))
+        r.show()
+        r.turn(.Focus { id: tree_id() })
+    }
+}
+priv fn there(top: str, path: str) -> bool needs { std.sys.Fs } { !on_disk("$top/main", path).is_empty() }
+priv fn Rig.down_to(mut r: Rig, row: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    for _ in 0..12 { if r.s.picks.at != row { r.hit(.Down) } }
+    assert r.s.picks.at == row
+}
+const WITH_CMD: ui.Mods = ui.Mods { cmd: true }
+const WITH_SHIFT: ui.Mods = ui.Mods { shift: true }
+
+test "several are chosen with the pointer and pulled together, and one at their side alone" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let r = files_of(top)
+        r.tell(.Folder("+lib"))
+        r.settle()
+        r.press_file("src/a.ts", WITH_CMD)
+        r.press_file("src/c.ts", WITH_CMD)
+        assert r.s.picks.chosen == ["src/a.ts", "src/c.ts"] && r.s.keyed == tree_id()
+        // A third is pulled alone.
+        let (x, y) = r.spot("+lib")
+        r.pull_to("src/b.ts", x, y)
+        assert if r.s.haul is .Some(h) { h.all == ["src/b.ts"] } else { false }
+        r.turn(.Cancel)
+        r.pull_to("src/a.ts", x, y)
+        assert if r.s.haul is .Some(h) { h.all.len() == 2 } else { false }
+        r.turn(.Up { x, y })
+        assert there(top, "lib/a.ts") && there(top, "lib/c.ts") && there(top, "src/b.ts") && !there(top, "src/a.ts")
+        r.tell(.Haul(.Back))
+        r.settle()
+        assert there(top, "src/a.ts") && there(top, "src/c.ts") && !there(top, "lib/a.ts")
+        // All between two, and one of them left out.
+        r.press_file("src/a.ts", WITH_CMD)
+        r.press_file("src/c.ts", WITH_SHIFT)
+        assert r.s.picks.chosen == ["src/a.ts", "src/b.ts", "src/c.ts"]
+        r.press_file("src/b.ts", WITH_CMD)
+        assert r.s.picks.chosen == ["src/a.ts", "src/c.ts"]
+        // A press without a key is as it was.
+        r.press_file("README.md")
+        assert r.s.picks.chosen.is_empty() && r.front().goal.path == "README.md"
+        t.close()?
+    }
+}
+test "several that are let go over the code are all opened" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        r.tell(.OpenNow { path: "README.md", line: 0, col: 0 })
+        r.settle()
+        r.press_file("src/a.ts", WITH_CMD)
+        r.press_file("src/b.ts", WITH_CMD)
+        let at = r.s.stage()
+        r.pull_to("src/b.ts", at.x + at.w - 20.0, at.y + at.h * 0.5)
+        r.turn(.Up { x: at.x + at.w - 20.0, y: at.y + at.h * 0.5 })
+        assert r.s.layout.panes().len() == 2 && r.s.layout.focused().tabs.len() == 2
+        t.close()?
+    }
+}
+test "several are moved to the trash with one question" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        r.press_file("src/a.ts", WITH_CMD)
+        r.press_file("+lib", WITH_CMD)
+        // What lies in a folder that is chosen goes along with that.
+        r.tell(.Folder("+lib"))
+        r.show()
+        r.press_file("lib/x.ts", WITH_CMD)
+        r.tell(.MenuOn { x: 9.0, y: 9.0, on: .File("src/a.ts") })
+        assert in_menu(r.s) == ["Cut 2 items", "Copy 2 items", "Duplicate", "Move 2 items to Trash", "Copy paths"]
+        r.tell(.MenuTake(3))
+        assert asks(r.s).starts_with("Move 2 items to the Trash? a.ts, lib. 2 files in the folders go along.")
+        r.tell(.Answer(.Yes))
+        assert r.s.jobs.len() == 1 && (if r.s.jobs[0] is .Trash { all, .. } { all == ["src/a.ts", "lib"] } else { false })
+        t.close()?
+    }
+}
+test "a copy is pulled out with a key held, and gets a free name" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let r = files_of(top)
+        let held = if std.os.macos() { ui.Mods { opt: true } } else { ui.Mods { ctrl: true } }
+        let (x, y) = r.spot("+lib")
+        r.pull_to("src/a.ts", x, y)
+        // The window of the tests knows of no keys that are held with the pointer, so only the last step is told.
+        assert row_says(r.s, "src/a.ts", .Move, held) is .Haul(.To { copy: true, .. }) && row_says(r.s, "src/a.ts", .Move, ui.Mods {}) is .Haul(.To { copy: false, .. })
+        r.tell(.Haul(.To { x, y, copy: true }))
+        assert if r.s.haul is .Some(h) { h.copy } else { false }
+        r.turn(.Up { x, y })
+        assert there(top, "src/a.ts") && there(top, "lib/a.ts")
+        // Beside the first it is a copy of it.
+        r.press_file("src/c.ts", WITH_CMD)
+        r.cmd('c')
+        r.cmd('v')
+        assert there(top, "src/c copy.ts") && r.s.toast.contains("c copy.ts")
+        t.close()?
+    }
+    assert free_name(["a.test.ts"], "a.test.ts") == "a copy.test.ts"
+    assert free_name(["s/a.ts", "s/a copy.ts"], "s/a.ts") == "s/a copy 2.ts"
+    assert free_name([".env"], ".env") == ".env copy" && free_name(["lib/x.ts"], "lib") == "lib copy" && free_name([], "b.ts") == "b.ts"
+}
+test "the list is gone through with the keyboard" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        let r = files_of(top)
+        r.turn(.Focus { id: tree_id() })
+        r.hit(.Home)
+        assert r.s.picks.at == "+lib" && r.s.keyed == tree_id()
+        r.hit(.Right)
+        assert r.files().contains("lib/x.ts")
+        r.hit(.Right)
+        assert r.s.picks.at == "+lib/in"
+        r.hit(.Down)
+        assert r.s.picks.at == "lib/x.ts"
+        r.hit(.Left)
+        assert r.s.picks.at == "+lib"
+        r.hit(.Left)
+        assert !r.files().contains("lib/x.ts")
+        // One looks at a file and goes on, and takes it with the other key.
+        r.hit(.End)
+        r.hit(.Space)
+        assert r.front().goal.path == "README.md" && r.s.picks.at == "README.md" && r.s.keyed == tree_id()
+        // Copied and put in a folder.
+        r.cmd('c')
+        r.hit(.Home)
+        r.cmd('v')
+        assert there(top, "lib/README.md") && there(top, "README.md")
+        // Cut, and put in another. The folder was opened to show what came there.
+        r.down_to("lib/x.ts")
+        r.cmd('x')
+        assert r.s.is_cut("lib/x.ts")
+        r.down_to("+src")
+        r.cmd('v')
+        assert there(top, "src/x.ts") && !there(top, "lib/x.ts") && r.s.picks.clip.is_empty()
+        r.cmd('z')
+        assert there(top, "lib/x.ts") && !there(top, "src/x.ts")
+        // Several with ⇧, and none of them again.
+        r.hit(.Home)
+        r.hit(.Down, WITH_SHIFT)
+        r.hit(.Down, WITH_SHIFT)
+        assert r.s.picks.chosen.len() == 3
+        r.hit(.Delete)
+        assert r.s.ask.is_some()
+        r.tell(.Answer(.No))
+        r.show()
+        r.turn(.Focus { id: tree_id() })
+        r.hit(.Escape)
+        assert r.s.picks.chosen.is_empty()
+        r.hit(.End)
+        r.hit(.F { n: 2 })
+        assert if r.s.naming is .Some(n) { n.text == "README.md" } else { false }
+        r.tell(.NamingEnd)
+        r.turn(.Focus { id: tree_id() })
+        r.hit(.Enter)
+        assert r.front().goal.path == "README.md" && !r.s.picks.keys
+        t.close()?
+    }
+}
+test "the list shows only what is written, in closed folders too" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        r.turn(.Focus { id: tree_id() })
+        r.type_("l")
+        assert r.s.picks.looks && r.s.picks.text == "l"
+        r.tell(.Pick(.Look_("LIB y")))
+        r.show()
+        assert r.files() == ["lib/in/y.ts"]
+        // A folder that is closed meanwhile isn't closed after.
+        r.tell(.Folder("+lib/in"))
+        assert r.files().is_empty()
+        r.tell(.Pick(.Look_("y.ts")))
+        r.tell(.Pick(.First))
+        r.settle()
+        assert r.front().goal.path == "lib/in/y.ts"
+        r.tell(.Pick(.Look_("zebra")))
+        r.show()
+        assert r.files().is_empty()
+        r.tell(.Pick(.Shut))
+        assert r.files().contains("README.md") && r.s.sift_h() == 0.0
+        t.close()?
+    }
+}

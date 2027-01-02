@@ -1,0 +1,27 @@
+/// What imports a file or a folder that is to be moved, asked while it is still where it was: the newer TypeScript knows nothing of it
+/// afterwards.
+namespace codeblood.talk
+
+/// Whether a server knows what imports files like this.
+pub fn imports(path: str) -> bool { kind_of(path) == "typescript" }
+/// What has to change when the first of `place` is the second, in the files as they lie now. `near`: one that is moved, or else why it can't be told.
+pub fn Servers.moving(mut s: Servers, root: str, place: (str, str), near: str, changed: Vec<str>, drafts: Vec<Draft>) -> Result<Vec<Change>, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = s.reach(root, near)?
+    s.all[i].refresh(near, changed, drafts)
+    let out = s.all[i].moving_now("$root/${place.0}", "$root/${place.1}", "$root/$near")
+    s.heed(i, out.is_some())
+    let raw = out ?? return .Err("the language server didn't answer")
+    let all = (if s.all[i].way is .Tsserver { try moving_in_old(raw, root) } else { try moving_in(raw, root) }).ok() ?? .None
+    .Ok(s.all[i].marked(all ?? return .Err("something outside this worktree uses it")))
+}
+priv fn Server.moving_now(mut x: Server, from: str, to: str, near: str) -> Option<str> needs { std.sys.Clock } {
+    if x.way is .Tsserver { x.request("getEditsForFileRename", "{\"file\":${quoted(near)},\"oldFilePath\":${quoted(from)},\"newFilePath\":${quoted(to)}}") } else { x.request("workspace/willRenameFiles", "{\"files\":[{\"oldUri\":${quoted(uri_of(from))},\"newUri\":${quoted(uri_of(to))}}]}") }
+}
+priv fn moving_in_old(body: str, root: str) -> Option<Vec<Change>> fails { std.json.Bad } {
+    let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return .Some([])
+    files_in_old(mut all, root)?
+}
+priv fn moving_in(body: str, root: str) -> Option<Vec<Change>> fails { std.json.Bad } {
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return .Some([])
+    if r.kind()? is .Object { files_in(r, root)? } else { .Some([]) }
+}

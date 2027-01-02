@@ -74,24 +74,55 @@ pub fn rename(root: str, from: str, to: str) -> str needs { std.sys.Fs } {
     if (try std.sys.Fs.rename(std.path.join(root, from), std.path.join(root, to))).ok().is_some() { "" } else { "$from can't be renamed to that" }
 }
 
-/// `taken`: something is there already, and nothing was done. `was`: what gave way, when it can be put back from here too.
-pub struct Moved { pub problem: str = "", pub taken: bool = false, pub was: Vec<Undone> = [] }
-/// Gives a file or a folder another place. What is there already stays, unless `over`: then it goes to the trash first.
-pub fn move_file(root: str, from: str, to: str, over: bool) -> Moved needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let wrong = misnamed(to)
-    if !wrong.is_empty() { return Moved { problem: wrong } }
-    if is_missing(root, from) { return Moved { problem: "$from isn't there anymore" } }
-    if is_missing(root, to) || std.text.ascii_lower_str(from) == std.text.ascii_lower_str(to) { return Moved { problem: rename(root, from, to) } }
-    if from.starts_with("$to/") { return Moved { problem: "$from lies in what it would replace" } }
-    if to.starts_with("$from/") { return Moved { problem: "A folder can't be put in itself" } }
-    if !over { return Moved { problem: "$to is already there", taken: true } }
-    let was: Vec<Undone> = if before(root, to) is .Some(x) { [x] } else { [] }
-    let why = trash(root, to)
-    if !why.is_empty() { return Moved { problem: why } }
-    let bad = rename(root, from, to)
-    if bad.is_empty() { return Moved { was } }
-    let _ = put_back(root, was)
-    Moved { problem: bad }
+/// `taken`: what is there already, and then nothing was done. `was`: what gave way, as far as it can be put back from here too.
+pub struct Moved { pub problem: str = "", pub taken: Vec<str> = [], pub was: Vec<Undone> = [] }
+/// `over`: what is there already goes to the trash first, and else it stays. `copy`: they stay where they are, and others are made there.
+@derive(Copy)
+pub struct Moving { pub over: bool = false, pub copy: bool = false }
+/// Gives files and folders other places: all of them, or none.
+pub fn move_files(root: str, all: Vec<(str, str)>, how: Moving = Moving {}) -> Moved needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let taken: Vec<str> = []
+    for (from, to) in all {
+        let wrong = misnamed(to)
+        if !wrong.is_empty() { return Moved { problem: wrong } }
+        if is_missing(root, from) { return Moved { problem: "$from isn't there anymore" } }
+        if to.starts_with("$from/") { return Moved { problem: "A folder can't be put in itself" } }
+        // Only other letters of the same name, which are one file on a Mac.
+        if is_missing(root, to) || !how.copy && std.text.ascii_lower_str(from) == std.text.ascii_lower_str(to) { continue }
+        if from.starts_with("$to/") { return Moved { problem: "$from lies in what it would replace" } }
+        taken.push(to.clone())
+    }
+    if !taken.is_empty() && !how.over { return Moved { problem: "${taken[0]} is already there", taken } }
+    let was: Vec<Undone> = []
+    for to in taken {
+        let x = before(root, to)
+        let why = trash(root, to)
+        if !why.is_empty() {
+            let _ = put_back(root, was)
+            return Moved { problem: why }
+        }
+        if x is .Some(u) { was.push(u) }
+    }
+    for k in 0..all.len() {
+        let why = if how.copy { copied(root, all[k].0, all[k].1) } else { rename(root, all[k].0, all[k].1) }
+        if why.is_empty() { continue }
+        for n in 0..k { let _ = if how.copy { trash(root, all[k - 1 - n].1) } else { rename(root, all[k - 1 - n].1, all[k - 1 - n].0) } }
+        let _ = put_back(root, was)
+        return Moved { problem: why }
+    }
+    Moved { was }
+}
+/// With all that is in it. A link stays one.
+priv fn copied(root: str, from: str, to: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let dir = codeblood.patch.dir_of(to)
+    if !dir.is_empty() && is_missing(root, dir) { return "$dir isn't there anymore" }
+    let _ = codeblood.tools.run("cp", "/", ["-RPp", std.path.join(root, from), std.path.join(root, to)], codeblood.tools.How { seconds: 120 })
+    if is_missing(root, to) { "$to couldn't be made" } else { "" }
+}
+/// Which of these, or what lies in them, Git has something of that isn't committed.
+pub fn uncommitted(root: str, paths: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let (staged, loose) = pending(root)
+    [p.clone() for p in paths if staged.any({ x => x.path == p }) || loose.any({ x => x.path == p || x.path.ends_with("/") && p.starts_with(x.path) })]
 }
 
 /// The Mac's own way, which asks for no leave to steer the Finder. It says "yes" when it is done.

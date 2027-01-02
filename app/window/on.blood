@@ -17,6 +17,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         s.card = .None
         if !(m is .Lift { .. } | .LiftTo { .. } | .LiftEnd | .Close) { s.lift = .None }
     }
+    s.keep_tree(m, after)
     let asked = s.ask.is_some()
     let (covered, holder) = (s.is_covered(), s.holder())
     // What one asks to see isn't left under a terminal that has all the room.
@@ -114,6 +115,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Drag { x, y } => if s.hold is .Some(h) { s.hold = .Some(Hold { x, y, on: h.on || (x - h.x0).abs() + (y - h.y0).abs() > 8.0, ..h }) }
         .Drop => s.drop_tab()
         .Haul(x) => s.haul_do(x, mut c)
+        .Pick(x) => s.pick(x, mut c)
         .Term => s.term_turn(mut c)
         .AskReview => s.type_command("claude '/code-review'", mut c)
         .InTerminal(command) => s.type_command(command, mut c)
@@ -160,14 +162,11 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             if s.look.mode is .Mac { s.set_look(s.look.turn(.Mac, dark)) }
         }
         .ToggleSince => s.turn_since()
-        .Folder(path) => {
-            turn(mut s.folders, path)
-            s.lay_names()
-        }
+        .Folder(path) => s.turn_folder(path)
         .CloseFolders => s.close_folders()
         .NewFile { dir, folder } => s.new_file(dir, folder, mut c)
         .Rename(path) => s.begin_rename(path)
-        .Trash(path) => s.ask_trash(path)
+        .Trash(path) => s.ask_trash([path])
         .Naming(text) => if s.naming is .Some(n) { s.naming = .Some(Naming { text, wrong: "", ..n.clone() }) }
         .NamingDone => s.name_it()
         .NamingEnd => s.naming = .None

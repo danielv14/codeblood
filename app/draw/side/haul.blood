@@ -1,14 +1,17 @@
 /// A file or a folder that is pulled from the list of the files: the row hears of it, and the window shows where it would land.
 namespace codeblood
 
-/// The row that was just drawn can be pulled.
-fn haulable(mut v: ui.View<Msg>, path: str, folder: bool, row: u64) {
-    v.on_drag { e => match e.kind {
-        .Start => .Some(.Haul(.Take { path: path.clone(), folder, row, x: e.x, y: e.y }))
-        .Move => .Some(.Haul(.To { x: e.x, y: e.y }))
-        .End => .Some(.Haul(.Drop))
-        .Cancel => .Some(.Haul(.Leave))
-    } }
+/// What the pointer does with a row of the files: with a key held it chooses it, and else it may pull it. None: it is nothing of this.
+fn pull_row(s: State, e: ui.InputEvent, row: str, k: u64) -> Option<Msg> {
+    let (x, y, mac) = (e.rect.x + e.x, e.rect.y + e.y, std.os.macos())
+    let held = s.haul.is_some()
+    match e.kind {
+        .Down { button: .Left, .. } => .Some(if e.mods.cmd || !mac && e.mods.ctrl { .Pick(.One(row.clone())) } else if e.mods.shift { .Pick(.Reach(row.clone())) } else { .Haul(.Take { path: bare(row), folder: row.starts_with("+"), row: k, x, y }) })
+        .Move if held => .Some(.Haul(.To { x, y, copy: if mac { e.mods.opt } else { e.mods.ctrl } }))
+        .Up { button: .Left } if held => .Some(.Haul(.Drop))
+        .Cancel if held => .Some(.Haul(.Leave))
+        _ => .None
+    }
 }
 fn draw_haul(mut v: ui.View<Msg>, look: Signs, s: State, h: Haul) {
     let to = s.berth(h)
@@ -20,7 +23,7 @@ fn draw_haul(mut v: ui.View<Msg>, look: Signs, s: State, h: Haul) {
     // Its name goes with the pointer, and is faint where nothing would come of it.
     let none = to is .Nowhere
     let st = type_of(s, 12.0, MEDIUM, if none { FAINT } else { TEXT })
-    let name = codeblood.patch.name_of(h.path)
+    let name = "${if h.copy { "Copy " } else { "" }}${if h.all.len() > 1 { count(h.all.len(), "item") } else { codeblood.patch.name_of(h.path) }}"
     let (w, high) = (std.f32.min(wide(mut v, name, st.font), s.z(240.0)) + s.z(36.0), s.z(24.0))
     let x = std.f32.max(std.f32.min(h.x + s.z(12.0), s.w - w - 4.0), 0.0)
     let y = std.f32.max(std.f32.min(h.y + s.z(12.0), s.h - high - 4.0), 0.0)

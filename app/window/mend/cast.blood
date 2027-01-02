@@ -3,13 +3,16 @@
 /// the button under it or with ⌘Z in any of them.
 namespace codeblood
 
-/// `words`: what is said when it is done. `what`: what is taken back with it, as the end of a sentence.
+/// `words`: what is said when it is done. `what`: what is taken back with it, as the end of a sentence. `of`: what was moved, when it is
+/// about the imports of that.
 @derive(Eq, Show)
-pub struct Why { pub words: str, pub what: str }
+pub struct Why { pub words: str, pub what: str, pub of: Vec<(str, str)> = [] }
 
+/// The move is done, whatever becomes of its imports.
+priv fn Why.about(w: Why, problem: str) -> str { if w.of.is_empty() { problem.clone() } else { "The imports of ${codeblood.patch.name_of(w.of[0].1)} aren't updated: ${problem.replace(". Try again", "")}" } }
 fn State.cast(mut s: State, root: str, why: Why, all: Vec<Recast>, problem: str) {
     if !problem.is_empty() {
-        s.fault(problem)
+        s.fault(why.about(problem))
         return
     }
     if all.is_empty() {
@@ -17,14 +20,15 @@ fn State.cast(mut s: State, root: str, why: Why, all: Vec<Recast>, problem: str)
         return
     }
     if s.switching == root {
-        s.fault("Wait until the branch is switched")
+        s.fault(why.about("Wait until the branch is switched"))
         return
     }
     for x in all { for v in s.views { if v.goal.root == root && v.goal.path == x.path { if v.text is .Some(t) { if (v.is_dirty() || all.len() == 1 && s.here_id() == v.id) && t.text() != x.was {
-        s.fault("${codeblood.patch.name_of(x.path)} has changed meanwhile. Try again")
+        s.fault(why.about("${codeblood.patch.name_of(x.path)} has changed meanwhile. Try again"))
         return
     } } } } }
-    if all.len() == 1 { if s.here() is .Some(i) { if s.views[i].goal.root == root && s.views[i].goal.path == all[0].path && s.views[i].text.is_some() {
+    // What was moved is on the disk already.
+    if all.len() == 1 && why.of.is_empty() { if s.here() is .Some(i) { if s.views[i].goal.root == root && s.views[i].goal.path == all[0].path && s.views[i].text.is_some() {
         s.mend(i, all[0])
         if !why.words.is_empty() { s.say(why.words) }
         return
@@ -50,13 +54,14 @@ priv fn State.pause(mut s: State, i: u64) { if std.mem.replace(mut s.views[i].te
 fn State.recast_done(mut s: State, root: str, why: Why, all: Vec<Recast>, undone: Vec<codeblood.repo.Undone>, problem: str) {
     s.bulb = .None
     if !problem.is_empty() {
-        s.fault(problem)
+        s.fault(why.about(problem))
         s.after_disk(root)
         return
     }
     s.say(why.words)
     if !undone.is_empty() { s.can_go_back(root, undone[0].path, undone, why.what) }
     let id = s.gives_back
+    if !why.of.is_empty() { s.imports_done(why.of, id) }
     for x in all { for i in 0..s.views.len() { if s.views[i].goal.root == root && s.views[i].goal.path == x.path && (if s.views[i].text is .Some(t) { t.text() == x.was } else { false }) {
         s.mend(i, x)
         if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
@@ -99,6 +104,14 @@ fn State.turn_all(mut s: State, i: u64, back: bool) -> bool {
 }
 /// `here`: it was asked for in one of the files, which can be turned by itself if the others can't.
 fn State.turn(mut s: State, id: u64, here: bool) {
+    // Imports that went along with a move only go back with it, or they would point at nothing.
+    for (all, back) in [(s.moves.clone(), true), (s.unmoved.clone(), false)] { if !all.is_empty() && all[all.len() - 1].cast == id {
+        s.turn_move(back)
+        return
+    } }
+    s.turn_now(id, here)
+}
+fn State.turn_now(mut s: State, id: u64, here: bool) {
     let k = s.regrets.find_index({ r => r.id == id }) ?? return
     let r = s.regrets[k].clone()
     if s.switching == r.root {
@@ -121,6 +134,10 @@ fn State.turn(mut s: State, id: u64, here: bool) {
     s.jobs.push(.Turn { root: r.root.clone(), id, all, here })
 }
 priv fn State.cant_turn(mut s: State, r: Regret, why: str, here: bool) {
+    if std.mem.replace(mut s.after_turn, .None) is .Some(x) { if x.cast == r.id {
+        s.stuck_move(x, why)
+        return
+    } }
     if here { s.alone = r.id }
     s.fault("$why, so ${r.what} ${if r.again { "isn't done again" } else { "isn't taken back" }} in any file${if here { ". Once more does it only here" } else { "" }}")
 }
@@ -141,6 +158,12 @@ fn State.turned(mut s: State, root: str, id: u64, all: Vec<codeblood.repo.Rewrit
     s.regrets = [q.clone() for q in s.regrets if q.id != id]
     s.regrets.push(Regret { again: !r.again, at: s.clock, all: [codeblood.repo.Undone { path: u.path.clone(), was: u.now.clone(), now: u.was.clone(), mode: u.mode } for u in r.all], ..r.clone() })
     s.fresh_move = false
+    if std.mem.replace(mut s.after_turn, .None) is .Some(x) { if x.cast == id {
+        s.jobs.push(.Move(x))
+        return
+    } }
+    // The move was done again, and these with it.
+    if s.moves.any({ m => m.cast == id }) { s.fresh_move = true }
     s.say(if r.again { r.words.clone() } else { "Took back ${r.what} in ${count(r.all.len(), "file")}" })
     if r.again { s.offer_back(id) }
     if s.search_here() && root == s.root() { s.search_now() }

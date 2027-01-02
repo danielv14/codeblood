@@ -20,9 +20,11 @@ pub enum Asks {
     Branch { name: str, from: str }
     /// Takes that worktree away.
     Tree(str)
-    Trash { root: str, path: str }
+    Trash { root: str, all: Vec<str> }
     /// Puts it there in place of what has that name.
     Move(Moving)
+    /// Writes its imports too.
+    Imports(Moving)
     /// Goes there, to what it has changed.
     Look(str)
     /// Writes the other words in all that was found.
@@ -76,8 +78,9 @@ priv fn State.go_on(mut s: State, what: Asks) {
         }
         .Branch { name, from } => s.switch_branch(name, from, true)
         .Tree(root) => s.drop_tree(root)
-        .Trash { root, path } => s.jobs.push(.Trash { root: root.clone(), path: path.clone() })
+        .Trash { root, all } => s.jobs.push(.Trash { root: root.clone(), all: all.clone() })
         .Move(x) => s.move_now(x)
+        .Imports(x) => s.write_imports(x)
         .Swap(x) => s.put_found(x)
         .Look(root) => {
             s.go(Goal { root: root.clone(), base: .Uncommitted }, false, .None)

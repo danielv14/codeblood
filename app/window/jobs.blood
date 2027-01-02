@@ -76,9 +76,10 @@ pub enum Job {
     UndoBlock { root: str, base: codeblood.repo.Base, block: codeblood.repo.Block }
     Solve { root: str, path: str, line: u64, keep: codeblood.repo.Keep }
     Make { root: str, path: str, folder: bool }
-    Rename { root: str, from: str, to: str }
-    Trash { root: str, path: str }
+    Trash { root: str, all: Vec<str> }
     Move(Moving)
+    /// Looks for what imports it, before it is moved. `asks`: from where to where, and a file there.
+    Imports { what: Moving, asks: Vec<(str, str, str)>, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> }
     PutBack { root: str, id: u64, all: Vec<codeblood.repo.Undone> }
     /// No `paths`: only pushes. `all`: they have to be staged first. Otherwise `sign` is of what is staged.
     Send { root: str, paths: Vec<str>, all: bool, sign: u64, words: str, push: bool }
@@ -183,10 +184,11 @@ pub enum News {
     Solved { root: str, path: str, all: Vec<codeblood.repo.Undone>, problem: str }
     /// `ignored`: by Git, so that it won't be listed.
     Made { root: str, path: str, folder: bool, ignored: bool, problem: str }
-    Renamed { root: str, from: str, to: str, problem: str }
-    Trashed { root: str, path: str, problem: str }
+    Trashed { root: str, all: Vec<str>, problem: str }
     /// `taken`: something with that name is there, and nothing was done.
-    Moved { what: Moving, taken: bool, problem: str }
+    Moved { what: Moving, taken: Vec<str>, problem: str }
+    /// What imports it is known.
+    Imports(Moving)
     PutBack { root: str, id: u64, problem: str }
     /// `committed`: that much was done, even with a `problem` after it.
     Sent { root: str, committed: bool, pushed: bool, problem: str }
@@ -227,7 +229,7 @@ pub fn News.whose(n: News) -> Whose {
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } | .Source { .. } => .Any
         .Searched { .. } | .Swapped { .. } | .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
-        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .Moved { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Ground { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
+        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Imports(_) | .Trashed { .. } | .Moved { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Ground { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }
 /// Whether an answer is still about what the window shows.

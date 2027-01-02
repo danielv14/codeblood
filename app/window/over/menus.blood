@@ -89,17 +89,24 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             out
         }
         .File(path) => {
+            if s.picked(path).len() > 1 { return s.on_picked(path) }
             let out: Vec<Item> = [open_item(path), Item { label: "Open to the side", sign: .Some(.SplitRight), msg: .Haul(.Beside(path.clone())) }]
             if s.review_here() is .Some(i) { if s.views[i].list.any({ f => f.path == path }) { out.push(Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }) } }
             out.push(history_of(path))
             out.push(graph_from(path))
             out.append_move(new_in(codeblood.patch.dir_of(path)))
+            out.append_move(s.clip_for(path, codeblood.patch.dir_of(path)))
             out.append_move(other_for(path))
             out.append_move(s.about_path(path, false))
             out
         }
-        .Root => new_in("")
+        .Root => {
+            let out = new_in("")
+            out.append_move(s.paste_in(""))
+            out
+        }
         .Folder { path, open, view } => {
+            if view.is_none() && s.picked(path).len() > 1 { return s.on_picked(path) }
             let out: Vec<Item> = [Item { label: if open { "Close folder" } else { "Open folder" }, sign: .Some(.Folder), msg: .Folder(path.clone()) }]
             // Among the files there is a sign before the path, which is no part of it.
             let files = view.is_none()
@@ -108,6 +115,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
                 out.push(Item { label: "Search in this folder", sign: .Some(.Search), msg: .Search(.In(dir.clone())) })
                 out.push(graph_from("$dir/"))
                 out.append_move(new_in(dir))
+                out.append_move(s.clip_for(path, dir))
                 out.append_move(other_for(dir))
             }
             out.append_move(s.about_path(dir, if view is .Some(id) { s.goal_of(id) is .Some(g) && !g.is_here() } else { false }))
@@ -192,6 +200,19 @@ priv fn graph_from(at: str) -> Item { Item { label: "Show in the graph", sign: .
 fn history_of(path: str, at: str = "") -> Item { Item { label: "File history", part: .File, sign: .Some(.Clock), msg: .History { path: path.clone(), at: at.clone() } } }
 priv fn new_in(dir: str) -> Vec<Item> { [Item { label: "New file", part: .New, sign: .Some(.FilePlus), msg: .NewFile { dir: dir.clone(), folder: false } }, Item { label: "New folder", part: .New, sign: .Some(.FolderPlus), msg: .NewFile { dir: dir.clone(), folder: true } }] }
 priv fn other_for(path: str) -> Vec<Item> { [Item { label: "Rename", part: .Change, sign: .Some(.Pen), msg: .Rename(path.clone()) }, Item { label: "Move to Trash", part: .Change, sign: .Some(.Bin), msg: .Trash(path.clone()) }] }
+/// `row`: as the list has it, and `dir`: where something would be put from there.
+priv fn State.clip_for(s: State, row: str, dir: str) -> Vec<Item> {
+    let out: Vec<Item> = [Item { label: "Cut", part: .Clip, sign: .Some(.Scissors), msg: .Pick(.Of(row.clone(), .Cut)) }, Item { label: "Copy", part: .Clip, sign: .Some(.Copy), msg: .Pick(.Of(row.clone(), .Copy)) }]
+    out.append_move(s.paste_in(dir))
+    out.push(Item { label: "Duplicate", part: .Clip, sign: .Some(.FilePlus), msg: .Pick(.Of(row.clone(), .Twice)) })
+    out
+}
+priv fn State.paste_in(s: State, dir: str) -> Vec<Item> { if s.picks.clip.is_empty() { [] } else { [Item { label: if s.picks.clip.len() == 1 { "Paste ${codeblood.patch.name_of(s.picks.clip[0])}" } else { "Paste ${s.picks.clip.len()} items" }, part: .Clip, sign: .Some(.Paste), msg: .Pick(.Paste(.Some(dir.clone()))) }] } }
+/// What can be done with several at once.
+priv fn State.on_picked(s: State, row: str) -> Vec<Item> {
+    let n = s.picked(row).len()
+    [Item { label: "Cut $n items", part: .Clip, sign: .Some(.Scissors), msg: .Pick(.Of(row.clone(), .Cut)) }, Item { label: "Copy $n items", part: .Clip, sign: .Some(.Copy), msg: .Pick(.Of(row.clone(), .Copy)) }, Item { label: "Duplicate", part: .Clip, sign: .Some(.FilePlus), msg: .Pick(.Of(row.clone(), .Twice)) }, Item { label: "Move $n items to Trash", part: .Change, sign: .Some(.Bin), msg: .Pick(.Of(row.clone(), .Bin)) }, Item { label: "Copy paths", sign: .Some(.Copy), msg: .CopyText(std.text.join(s.picked(row), "\n")) }]
+}
 /// Stage it or not, and take it back.
 priv fn turned(path: str, t: Turns) -> Vec<Item> {
     let out: Vec<Item> = []

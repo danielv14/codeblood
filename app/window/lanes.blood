@@ -16,10 +16,10 @@ pub fn Job.lane(j: Job) -> Lane {
         // It may read every file, and one goes on reading meanwhile.
         .Search { .. } | .SeeSwap { .. } => .Search
         // Git lets only one at a time change the index.
-        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .Move(_) | .PutBack { .. } | .Swap(_) | .Recast { .. } | .Turn { .. } | .Switch { .. } | .DropTree { .. } => .Disk
+        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Trash { .. } | .Move(_) | .PutBack { .. } | .Swap(_) | .Recast { .. } | .Turn { .. } | .Switch { .. } | .DropTree { .. } => .Disk
         .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
         .Places { served, .. } => if served { .Words } else { .Front }
-        .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Remedies { .. } | .RemedyAll { .. } | .Call { .. } | .NewName { .. } => .Words
+        .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Remedies { .. } | .RemedyAll { .. } | .Call { .. } | .NewName { .. } | .Imports { .. } => .Words
         // A linter takes its time, and one who writes waits for what the language server says.
         .Faults { lint, .. } | .Hush { lint, .. } | .Anew { lint } => if lint { .Lint } else { .Words }
         .Check { .. } | .Fix { .. } => .Checks

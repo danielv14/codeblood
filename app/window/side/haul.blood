@@ -1,13 +1,14 @@
 /// Pulls a file or a folder out of the list of the files: to another folder there, or a file to a pane, to be opened in it or beside it.
 namespace codeblood
 
-/// `folder`: it is one. `x0` and `y0`: where it was pressed, `row`: which row of the list that was, and `on`: it was pulled from there, and not
+/// `path`: the one that was pressed, and `all`: what goes along with it, when it was one of those that were chosen. `folder`: it is one. `copy`:
+/// another of them is made there, and they stay. `x0` and `y0`: where it was pressed, `row`: which row of the list that was, and `on`: it was pulled from there, and not
 /// only pressed. `over`: the closed folder that the pointer rests on, which opens at `opens`. `rolls`: when the list goes on under it.
-pub struct Haul { pub path: str, pub folder: bool, pub row: u64, pub x0: f32, pub y0: f32, pub x: f32, pub y: f32, pub on: bool = false, pub over: str = "", pub opens: Option<u64> = .None, pub rolls: Option<u64> = .None }
+pub struct Haul { pub path: str, pub all: Vec<str>, pub folder: bool, pub copy: bool = false, pub row: u64, pub x0: f32, pub y0: f32, pub x: f32, pub y: f32, pub on: bool = false, pub over: str = "", pub opens: Option<u64> = .None, pub rolls: Option<u64> = .None }
 pub enum Hauling {
     /// The button went down on it, the pointer moved, and the button was let go.
     Take { path: str, folder: bool, row: u64, x: f32, y: f32 }
-    To { x: f32, y: f32 }
+    To { x: f32, y: f32, copy: bool = false }
     Drop
     /// Nothing comes of it.
     Leave
@@ -46,12 +47,16 @@ pub fn State.berth(s: State, h: Haul) -> Berth {
         if !(s.side is .Files) { return .Nowhere }
         // The head of the panel and the room below the last row stand for the project itself.
         let dir = match s.hauled_over(h) { .Some(.Folder { path, .. }) => path[1..].clone(), .Some(.File { path, .. }) => codeblood.patch.dir_of(path), _ => "" }
-        return if can_move(h.path, dir) { .Dir(dir) } else { .Nowhere }
+        // A copy can lie beside the first.
+        let fits = !h.all.any({ p => is_in(dir, p) }) && (h.copy || h.all.any({ p => can_move(p, dir) }))
+        return if fits { .Dir(dir) } else { .Nowhere }
     }
-    if h.folder || s.term_fills() { return .Nowhere }
+    if s.files_of_haul(h).is_empty() || s.term_fills() { return .Nowhere }
     let (pane, side, before, at) = s.landing(Hold { view: 0, x0: h.x0, y0: h.y0, x: h.x, y: h.y, on: true }) ?? return .Nowhere
     .Pane { pane, side, before, at }
 }
+/// Those that can be opened.
+priv fn State.files_of_haul(s: State, h: Haul) -> Vec<str> { if h.all.len() == 1 { if h.folder { [] } else { h.all.clone() } } else { [p.clone() for p in h.all if !s.name_rows.any({ r => r.file.is_none() && r.path == p })] } }
 /// What is lit for a folder: its row and all that is listed in it, as far as that is in sight.
 pub fn State.berth_rows(s: State, dir: str) -> codeblood.panes.Rect {
     let (top, room) = (s.files_top(), s.side_room())
@@ -78,10 +83,11 @@ pub fn Haul.due(h: Haul) -> Option<u64> { if h.rolls is .Some(a) { if h.opens is
 
 fn State.haul_do(mut s: State, what: Hauling, mut c: ui.Cmds<Msg>) {
     match what {
-        .Take { path, folder, row, x, y } => s.haul = .Some(Haul { path: path.clone(), folder, row, x0: x, y0: y, x, y })
-        .To { x, y } => if s.haul.clone() is .Some(h) {
+        .Take { path, folder, row, x, y } => s.haul = .Some(Haul { path: path.clone(), all: s.picked(if folder { "+$path" } else { path.clone() }), folder, row, x0: x, y0: y, x, y })
+        .To { x, y, copy } => if s.haul.clone() is .Some(h) {
             h.x = x
             h.y = y
+            h.copy = copy
             h.on = h.on || (x - h.x0).abs() + (y - h.y0).abs() > 8.0
             s.haul = .Some(h)
             s.haul_rests()
@@ -89,8 +95,11 @@ fn State.haul_do(mut s: State, what: Hauling, mut c: ui.Cmds<Msg>) {
         .Due => s.haul_due()
         .Leave => s.haul = .None
         .Drop => s.haul_end(mut c)
-        .Back => s.move_back(mut c)
-        .Again => s.move_again(mut c)
+        .Back | .Again => {
+            s.hush()
+            s.turn_move(what is .Back)
+            s.type_into(mut c)
+        }
         .Beside(path) => {
             let (pane, side) = s.pane_beside()
             s.open_at(path, pane, side, LAST_TAB)
@@ -131,13 +140,24 @@ priv fn State.haul_end(mut s: State, mut c: ui.Cmds<Msg>) {
     let h = std.mem.replace(mut s.haul, .None) ?? return
     // It was only a press.
     if !h.on {
+        s.pick_only(if h.folder { "+${h.path}" } else { h.path.clone() })
         on(mut s, if h.folder { .Folder("+${h.path}") } else { .OpenNow { path: h.path.clone(), line: 0, col: 0 } }, mut c)
+        // One goes on in the list from a folder, and in the code from a file.
+        if h.folder {
+            s.picks.keys = true
+            s.type_into(mut c)
+        }
         return
     }
     match s.berth(h) {
         .Nowhere => {}
-        .Dir(dir) => s.move_to(h.path, dir)
-        .Pane { pane, side, before, .. } => s.open_at(h.path, pane, side, before)
+        .Dir(dir) => if h.copy { s.copy_to(h.all, dir) } else { s.move_to(h.all, dir) }
+        .Pane { pane, side, before, .. } => {
+            let all = s.files_of_haul(h)
+            s.open_at(all[0], pane, side, before)
+            // The others come beside it, in the same pane.
+            for k in 1..all.len() { s.open_at(all[k], s.layout.focus, .Middle, LAST_TAB) }
+        }
     }
     s.type_into(mut c)
 }

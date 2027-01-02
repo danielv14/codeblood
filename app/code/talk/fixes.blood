@@ -128,7 +128,7 @@ fn combined_in(body: str, root: str) -> Vec<Change> fails { std.json.Bad } {
     files_in_old(mut found, root)? ?? []
 }
 /// None: one of them is out of our reach.
-priv fn files_in_old(mut all: std.json.Cursor, root: str) -> Option<Vec<Change>> fails { std.json.Bad } {
+fn files_in_old(mut all: std.json.Cursor, root: str) -> Option<Vec<Change>> fails { std.json.Bad } {
     let out: Vec<Change> = []
     while all.next_elem()? is .Some(x) {
         let path = inside(root, x.str_or("fileName", "")?) ?? return .None

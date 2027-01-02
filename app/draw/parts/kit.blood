@@ -151,15 +151,21 @@ priv fn pill(mut v: ui.View<Msg>, s: State, key: str, label: str, move msg: Msg,
 }
 
 /// Tells what the part before it is when the pointer rests there, and which keys do the same. Without `words` only these: the part says itself what it is.
+/// `pulls`: the row of the files that it is, and how far down.
 /// `on`: what the other button of the pointer opens a list for. `twice`: what a double click does.
-fn hinted(mut v: ui.View<Msg>, s: State, words: str, keys: str = "", on: Option<Thing> = .None, twice: Option<Msg> = .None) {
+fn hinted(mut v: ui.View<Msg>, s: State, words: str, keys: str = "", on: Option<Thing> = .None, twice: Option<Msg> = .None, pulls: Option<(str, u64)> = .None) {
     let known = if s.hint is .Some(h) { h.words == words && h.keys == keys } else { false }
     v.on_input { move e => match e.kind {
         .Down { .. } if on.is_some() && other_button(e) => if on is .Some(what) { .Send(.MenuOn { x: e.rect.x + e.x, y: e.rect.y + e.y, on: what.clone() }) } else { .Pass }
         .Down { button: .Left, clicks: 2 } => if twice is .Some(m) { .Send(m.clone()) } else { .Pass }
-        .Move if !known => .Send(.Point { words: words.clone(), keys: keys.clone(), at: e.rect, x: e.rect.x + e.x, y: e.rect.y + e.y })
-        .Leave => .Send(.PointOut)
-        _ => .Pass
+        _ => {
+            if pulls is .Some((row, k)) { if pull_row(s, e, row, k) is .Some(m) { return .Send(m) } }
+            match e.kind {
+                .Move if !known => .Send(.Point { words: words.clone(), keys: keys.clone(), at: e.rect, x: e.rect.x + e.x, y: e.rect.y + e.y })
+                .Leave => .Send(.PointOut)
+                _ => .Pass
+            }
+        }
     } }
 }
 

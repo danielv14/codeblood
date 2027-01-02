@@ -185,7 +185,7 @@ test "the palette begins with the latest files, without the one in front and tho
     assert recent_of(s) == ["a.ts"]
     hear(mut s, .Heard(.Names { root: "/r", all: ["src/a.ts", "src/c.ts"], gone: ["src/b.ts"] }))
     assert recent_of(s) == ["c.ts", "a.ts"]
-    hear(mut s, .Heard(.Renamed { root: "/r", from: "src", to: "lib", problem: "" }))
+    hear(mut s, .Heard(.Moved { what: Moving { root: "/r", all: [("src", "lib")], named: true }, taken: [], problem: "" }))
     assert [r.goal.path.clone() for r in s.recent] == ["lib/b.ts", "lib/c.ts", "lib/a.ts"]
 }
 test "a tab is put back with the pointer, beside the tabs and where none is left, and with the key" {

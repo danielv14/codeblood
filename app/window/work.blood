@@ -144,14 +144,26 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             let problem = codeblood.repo.make(root, path, folder)
             .Some(.Made { root: root.clone(), path: path.clone(), folder, ignored: problem.is_empty() && codeblood.repo.is_ignored(root, if folder { "$path/" } else { path.clone() }), problem })
         }
-        .Rename { root, from, to } => .Some(.Renamed { root: root.clone(), from: from.clone(), to: to.clone(), problem: codeblood.repo.rename(root, from, to) })
-        .Trash { root, path } => .Some(.Trashed { root: root.clone(), path: path.clone(), problem: codeblood.repo.trash(root, path) })
+        .Trash { root, all } => {
+            let (gone, problem): (Vec<str>, str) = ([], "")
+            for p in all {
+                problem = codeblood.repo.trash(root, p)
+                if !problem.is_empty() { break }
+                gone.push(p.clone())
+            }
+            .Some(.Trashed { root: root.clone(), all: gone, problem })
+        }
+        .Imports { what, asks, changed, drafts } => .Some(.Imports(plan_imports(what, asks, changed, drafts, mut servers)))
         .Move(x) => {
-            let back = x.way is .Back
-            let got = codeblood.repo.move_file(x.root, if back { x.to.clone() } else { x.from.clone() }, if back { x.from.clone() } else { x.to.clone() }, x.over && !back)
+            if !(x.way is .Back) {
+                let got = codeblood.repo.move_files(x.root, x.all, codeblood.repo.Moving { over: x.over, copy: x.copy })
+                return .Some(.Moved { what: Moving { was: got.was.clone(), ..x.clone() }, taken: got.taken.clone(), problem: got.problem.clone() })
+            }
+            let problem = ""
+            if x.copy { for (_, to) in x.all { if problem.is_empty() { problem = codeblood.repo.trash(x.root, to) } } } else { problem = codeblood.repo.move_files(x.root, [(x.all[x.all.len() - 1 - k].1.clone(), x.all[x.all.len() - 1 - k].0.clone()) for k in 0..x.all.len()]).problem }
             // What gave way comes back to where it was.
-            if back && got.problem.is_empty() && !x.was.is_empty() { got.problem = codeblood.repo.put_back(x.root, x.was) }
-            .Some(.Moved { what: Moving { was: if back { x.was.clone() } else { got.was.clone() }, ..x.clone() }, taken: got.taken, problem: got.problem.clone() })
+            if problem.is_empty() && !x.was.is_empty() { problem = codeblood.repo.put_back(x.root, x.was) }
+            .Some(.Moved { what: x.clone(), taken: [], problem })
         }
         .PutBack { root, id, all } => .Some(.PutBack { root: root.clone(), id, problem: codeblood.repo.put_back(root, all) })
         .Send { root, paths, all, sign, words, push } => {

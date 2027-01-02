@@ -250,6 +250,7 @@ pub struct State {
     pub name_rows: Vec<codeblood.tree.Row> = []
     pub names_of: str = ""
     pub naming: Option<Naming> = .None
+    pub picks: Picks = Picks {}
     /// What is pulled from the list of the files.
     pub haul: Option<Haul> = .None
     /// Files and folders that were moved or renamed here, the latest last, and those of them that were taken back. `fresh_move`: nothing was
@@ -257,6 +258,8 @@ pub struct State {
     pub moves: Vec<Moving> = []
     pub unmoved: Vec<Moving> = []
     pub fresh_move: bool = false
+    /// What is moved back as soon as its imports are as they were.
+    pub after_turn: Option<Moving> = .None
     pub hub: Hub = Hub {}
     /// The graphs that are open, or were a while ago.
     pub charts: Vec<Chart> = []

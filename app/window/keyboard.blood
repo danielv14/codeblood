@@ -48,6 +48,10 @@ fn State.type_into(mut s: State, mut c: ui.Cmds<Msg>) {
         c.focus(refs_id())
         return
     }
+    if s.in_tree() {
+        c.focus(tree_id())
+        return
+    }
     let back = std.mem.replace(mut s.back_to, .None)
     if back is .Some(x) { if !(x is .Say) { s.held = x } }
     if s.held is .Send && !s.writes() || s.held is .Term && !s.term { s.held = .Code }
@@ -107,6 +111,7 @@ pub fn Msg.after(m: Msg) -> After {
         .LookForUpdate | .Update | .UpdateLater => .Page
 
         .Search(x) => if x is .Go { .. } { .Goes } else if x is .Open | .Leave | .For(_) | .In(_) | .See | .Step { .. } | .Past { .. } | .Recall(_) | .Mark(.Drop) { .Itself } else { .Stays }
+        .Pick(_) => .Itself
         .Haul(x) => match x { .Due => .Quiet, .To { .. } | .Leave => .Stays, _ => .Itself }
         .Drag { .. } | .Drop | .PullEdge { .. } | .SideGrow(_) | .RollSide { .. } | .HoldSide(_, _) | .PullSide(_) => .Stays
         .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .PeekRoll(_) | .Scroll { .. } | .Slide { .. } => .Stays
