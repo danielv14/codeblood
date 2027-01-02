@@ -10,6 +10,7 @@ fn View.is_replaced(mut v: View, x: codeblood.repo.Undone, asked: u64) {
             t.is_saved(true)
             v.disk = print_of(text)
             v.torn = false
+            v.refused = false
             v.wrote = asked
         }
         v.text = .Some(move t)
@@ -101,6 +102,7 @@ fn State.close_view(mut s: State, id: u64) {
     v.loading = false
     if v.is_dirty() { v.text = .None }
     v.torn = false
+    v.refused = false
     if (match v.goal.what() { .Review => !v.list.is_empty(), .Topic(_) => !v.paper.is_empty(), .File | .Paper | .Picture | .Run(_) | .Chart => false }) { s.shelve(v) }
     if mine && !sent { s.draft = .None }
     s.arrange()

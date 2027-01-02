@@ -71,6 +71,7 @@ fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
     if !other { s.views[i].word = s.word_here(i) }
     if changed { s.views[i].pinned = true } else {
         s.views[i].torn = false
+        s.views[i].refused = false
         // What is on the disk may be known from a save that was refused. It isn't what stands here, so it is to be read.
         if other { if s.views[i].text is .Some(x) { s.views[i].disk = print_of(x.text()) } }
     }

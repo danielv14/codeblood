@@ -323,6 +323,7 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, if s.look.calls { "Turn off parameter hints" } else { "Turn on parameter hints" }, "", .SetLook(codeblood.look.Look { calls: !s.look.calls, ..s.look.clone() }))
     act(mut out, if s.look.marks { "Hide marks for changed lines" } else { "Show marks for changed lines" }, "", .SetLook(codeblood.look.Look { marks: !s.look.marks, ..s.look.clone() }))
     act(mut out, if s.look.form { "Turn off format on save" } else { "Turn on format on save" }, "", .SetLook(codeblood.look.Look { form: !s.look.form, ..s.look.clone() }))
+    act(mut out, if s.look.autosave { "Turn off saving when you leave a file" } else { "Turn on saving when you leave a file" }, "", .SetLook(codeblood.look.Look { autosave: !s.look.autosave, ..s.look.clone() }))
     act(mut out, if s.look.map { "Hide the minimap" } else { "Show the minimap" }, "", .SetLook(codeblood.look.Look { map: !s.look.map, ..s.look.clone() }))
     act(mut out, if s.look.guides { "Hide indent guides in the code" } else { "Show indent guides in the code" }, "", .SetLook(codeblood.look.Look { guides: !s.look.guides, ..s.look.clone() }))
     act(mut out, if s.look.lines { "Hide indent guides in the file tree" } else { "Show indent guides in the file tree" }, "", .SetLook(codeblood.look.Look { lines: !s.look.lines, ..s.look.clone() }))

@@ -1,0 +1,43 @@
+/// A file that is saved by itself when one goes from it, for who has chosen that in the settings. It never goes over what somebody else
+/// wrote on the disk: a save that was refused, or would be, is left to a person.
+namespace codeblood
+
+/// The file that the keyboard is in. What lies over all for a while, such as the palette, doesn't take one from it, and neither does the
+/// search in the file.
+priv fn State.file_held(s: State) -> Option<u64> {
+    if !s.focused || !(s.held is .Code) || s.keyed == sift_id() || s.keyed == hub_id() || s.keyed == s.search_id() { return .None }
+    let id = s.layout.focused().shown() ?? return .None
+    let i = s.view_at(id) ?? return .None
+    if s.views[i].text.is_some() { .Some(id) } else { .None }
+}
+/// After each message: whichever way one went, it is seen here.
+fn State.leave_written(mut s: State) {
+    let now = s.file_held()
+    let was = std.mem.replace(mut s.wrote_in, now)
+    if was == now { return }
+    let id = was ?? return
+    if s.save_left(id) || !s.look.autosave { return }
+    if s.view_at(id) is .Some(i) { if s.views[i].torn && s.views[i].is_dirty() && s.ask.is_none() { s.say("${codeblood.patch.name_of(s.views[i].goal.path)} isn't saved, since it has changed on the disk too") } }
+}
+/// Nobody has to decide anything about it.
+priv fn View.saves_itself(v: View) -> bool { v.is_dirty() && !v.torn && !v.refused && v.goal.file_path().is_some() && v.goal.at().is_empty() }
+/// Saves what was written in this tab, of whichever worktree. Whether all of it is on its way to the disk now.
+fn State.save_left(mut s: State, id: u64) -> bool {
+    if !s.look.autosave { return false }
+    if s.view_at(id) is .Some(i) {
+        if !s.views[i].is_on_its_way() && s.views[i].saves_itself() { s.write_out(i, s.saves_as(s.views[i].goal)) }
+        return s.views[i].is_on_its_way()
+    }
+    for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() { if s.desks[d].views[i].id == id {
+        let how = s.saves_as(s.desks[d].views[i].goal)
+        if !s.desks[d].views[i].is_on_its_way() && s.desks[d].views[i].saves_itself() { if s.desks[d].views[i].saving(how) is .Some(j) { s.jobs.push(j) } }
+        return s.desks[d].views[i].is_on_its_way()
+    } } }
+    false
+}
+/// The window is to close, and with it all that is open.
+fn State.save_all_left(mut s: State) {
+    let all = [v.id for v in s.views]
+    for d in s.desks { for v in d.views { all.push(v.id) } }
+    for id in all { let _ = s.save_left(id) }
+}

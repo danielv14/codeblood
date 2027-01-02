@@ -2,7 +2,7 @@
 namespace codeblood
 
 @derive(Copy)
-enum Help { Author, Names, Params, Guides, Map, Form }
+enum Help { Author, Names, Params, Guides, Map, Form, Leave }
 const PIC_W: f32 = 196.0
 const PIC_H: f32 = 64.0
 /// How large the letters in them are.
@@ -61,6 +61,16 @@ fn draw_help(mut v: ui.View<Msg>, s: State, what: Help, on: bool) {
                 paint_small(mut v, s, x + s.z(8.0), 0.9, "before", s.ink(FAINT))
                 let y = tiny(mut v, s, 1, 2.7, "x = { a: 1, b: 2 }", TEXT)
                 paint_small(mut v, s, y + s.z(8.0), 2.7, "after", s.ink(ADDED))
+            }
+            .Leave => {
+                // The tab that was left, and the one that is in front now.
+                box(mut v, 0.0, 0.0, s.z(PIC_W), s.z(23.0), s.ink(SIDE))
+                box(mut v, s.z(92.0), 0.0, s.z(84.0), s.z(23.0), s.ink(BACK))
+                box(mut v, s.z(92.0), 0.0, s.z(84.0), s.z(2.0), s.ink(ACCENT))
+                paint_small(mut v, s, s.z(12.0), 0.8, "cart.ts", s.ink(SOFT))
+                paint_small(mut v, s, s.z(106.0), 0.8, "total.ts", s.ink(TEXT))
+                paint_small(mut v, s, s.z(12.0), 2.7, "saved", s.ink(ADDED))
+                let _ = tiny_at(mut v, s, s.z(106.0), 2.7, "sum += 1", SOFT)
             }
         }
     }

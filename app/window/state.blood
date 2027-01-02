@@ -111,6 +111,8 @@ pub struct View {
     pub shuts: bool = false
     /// The file is another one on the disk, and there is something here that isn't in it.
     pub torn: bool = false
+    /// It couldn't be saved, and that was told: only who saves it again tries once more.
+    pub refused: bool = false
     pub word: Option<Word> = .None
     /// Who changed the lines of a file, once that is read.
     pub past: Option<Past> = .None
@@ -405,6 +407,8 @@ pub struct State {
     /// What has to be answered first, and what goes on when the files are written that it asked about.
     pub ask: Option<Ask> = .None
     pub saves: Option<Asks> = .None
+    /// The file that the keyboard was in after the last message. See `window/pane/leave.blood`.
+    pub wrote_in: Option<u64> = .None
     /// It was said that there is nothing to format with.
     pub told_missing: bool = false
     /// Something was on its way to the disk at the last beat.

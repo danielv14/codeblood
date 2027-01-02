@@ -1,0 +1,189 @@
+namespace codeblood
+
+priv fn Rig.saves(mut r: Rig, on: bool) { r.tell(.SetLook(codeblood.look.Look { autosave: on, ..r.s.look.clone() })) }
+
+/// The same with the keyboard, which a message alone doesn't move here.
+priv fn Rig.comes(mut r: Rig, id: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    r.tell(.Front(id))
+    r.settle()
+    r.turn(.Focus { id: code_id(id) })
+}
+
+test "a file is saved when one goes from it, whichever way, if that is chosen" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let fix = "$top/fix"
+        let r = rig("$top/own")
+        r.open(fix, ["src/a.ts:1"])
+        r.tell(.Pin(r.front().id))
+        r.open(fix, ["src/c.ts:1"])
+        r.tell(.Pin(r.front().id))
+        let c = r.front().id
+        // Not unless one chose it.
+        r.type_("0")
+        r.cmd('[', true)
+        assert r.front().id != c && on_disk(fix, "src/c.ts") == "lane;\n"
+        r.saves(true)
+        r.comes(c)
+        // To another tab.
+        r.type_("1")
+        r.cmd('[', true)
+        assert r.front().id != c && on_disk(fix, "src/c.ts") == "01lane;\n" && !r.s.views.any({ v => v.is_dirty() }) && r.s.toast.is_empty()
+        // To a file in the list, with the pointer.
+        r.comes(c)
+        r.type_("2")
+        r.tell(.Side(.Files))
+        r.tell(.OpenNow { path: "README.md", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.path == "README.md" && on_disk(fix, "src/c.ts") == "012lane;\n"
+        // To another app. What lies over all for a while isn't somewhere else.
+        r.comes(c)
+        r.type_("3")
+        r.cmd('p')
+        r.hit(.Escape)
+        r.cmd(',')
+        r.hit(.Escape)
+        assert on_disk(fix, "src/c.ts") == "012lane;\n" && r.front().is_dirty()
+        r.tell(.Resized { w: r.s.w, h: r.s.h, focused: false })
+        r.settle()
+        assert on_disk(fix, "src/c.ts") == "0123lane;\n" && r.front().id == c
+        r.tell(.Resized { w: r.s.w, h: r.s.h, focused: true })
+        r.settle()
+        // To the terminal under it, and to the message of a commit.
+        r.type_("4")
+        r.tell(.Term)
+        r.settle()
+        assert on_disk(fix, "src/c.ts") == "01234lane;\n"
+        r.tell(.TermHide)
+        r.comes(c)
+        r.type_("5")
+        r.tell(.Sending)
+        r.settle()
+        assert on_disk(fix, "src/c.ts") == "012345lane;\n"
+        t.close()?
+    }
+}
+
+test "a file is saved when one goes to another pane or another worktree, or closes its tab, and is formatted then" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        with_prettier(top)
+        let fix = "$top/fix"
+        let r = rig("$top/own")
+        r.open(fix, ["src/a.ts:1"])
+        r.tell(.Split(.Right))
+        r.open(fix, ["src/c.ts:1"])
+        r.saves(true)
+        let c = r.front().id
+        r.type_("  a")
+        r.cmd('e', true)
+        assert r.front().id != c && on_disk(fix, "src/c.ts") == "alane;\n"
+        r.comes(c)
+        r.type_("  b")
+        r.open("$top/main", ["src/a.ts:1"])
+        assert r.s.view_at(c).is_none() && on_disk(fix, "src/c.ts") == "a  blane;\n"
+        r.open(fix, ["src/c.ts:1"])
+        assert r.text() == "a  blane;\n" && !r.front().is_dirty()
+        // The tab closes without a question.
+        let id = r.front().id
+        r.type_("  c")
+        r.cmd('w')
+        assert r.s.ask.is_none() && r.s.view_at(id).is_none() && on_disk(fix, "src/c.ts").contains("c")
+        // And so does the window.
+        r.open(fix, ["src/b.ts:1"])
+        r.type_("  // d ")
+        r.s.leave(false)
+        assert r.s.ask.is_none() && !r.s.leaving
+        r.settle()
+        assert r.s.leaving && on_disk(fix, "src/b.ts").starts_with("// d ")
+        t.close()?
+    }
+}
+
+test "what an agent wrote is never gone over by a file that saves itself, however often one goes from it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        // Seen before one goes, or not until it is to be saved, or refused to who saved it.
+        for how in 0..3u64 {
+            let t = std.r#test.TempDir.with_prefix("codeblood")?
+            let top = t.path().clone()
+            project(top)
+            let fix = "$top/fix"
+            let r = rig("$top/own")
+            r.open(fix, ["src/a.ts:1"])
+            r.tell(.Pin(r.front().id))
+            let a = r.front().id
+            r.open(fix, ["src/c.ts:1"])
+            r.saves(true)
+            let c = r.front().id
+            r.type_("mine ")
+            sh(fix, "echo 'agent();' > src/c.ts")
+            if how == 0 {
+                r.tell(.Beat)
+                r.settle()
+                assert r.front().torn
+            }
+            if how == 2 { r.cmd('s') }
+            for n in 0..3u64 {
+                r.comes(a)
+                assert on_disk(fix, "src/c.ts") == "agent();\n"
+                if n == 0 && how < 2 { assert r.s.toast.starts_with("c.ts isn't saved") && r.s.toast_bad == (how == 1) }
+                r.comes(c)
+                r.tell(.Beat)
+                r.settle()
+                r.type_("x")
+                assert r.front().torn && r.text().starts_with("mine x")
+            }
+            // Nor when it closes: that asks, as the window does.
+            r.tell(.CloseTab(c))
+            r.settle()
+            assert asks(r.s).starts_with("Save c.ts?") && on_disk(fix, "src/c.ts") == "agent();\n"
+            r.tell(.Answer(.No))
+            r.s.leave(false)
+            r.settle()
+            assert asks(r.s).starts_with("Save c.ts?") && !r.s.leaving && on_disk(fix, "src/c.ts") == "agent();\n"
+            r.tell(.Answer(.No))
+            // Who saves it has seen that, and after that it saves itself again.
+            r.comes(c)
+            r.cmd('s')
+            if on_disk(fix, "src/c.ts") == "agent();\n" { r.cmd('s') }
+            assert on_disk(fix, "src/c.ts").starts_with("mine xxx") && !r.front().torn
+            r.type_("y")
+            r.comes(a)
+            assert on_disk(fix, "src/c.ts").starts_with("mine xxxy")
+            t.close()?
+        }
+    }
+}
+
+test "a file that can't be saved is told of once, and can still be closed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let fix = "$top/fix"
+        let r = rig("$top/own")
+        r.open(fix, ["src/a.ts:1"])
+        r.tell(.Pin(r.front().id))
+        let a = r.front().id
+        r.open(fix, ["src/c.ts:1"])
+        r.saves(true)
+        let c = r.front().id
+        r.type_("x")
+        sh(fix, "rm src/c.ts")
+        r.tell(.CloseTab(c))
+        r.settle()
+        assert r.s.toast_bad && r.s.view_at(c).is_some()
+        r.tell(.Hush)
+        r.comes(a)
+        assert !r.s.toast_bad
+        r.tell(.CloseTab(c))
+        assert asks(r.s).starts_with("Save c.ts?")
+        r.tell(.Answer(.Yes))
+        assert r.s.view_at(c).is_none()
+        t.close()?
+    }
+}

@@ -123,6 +123,7 @@ fn State.unsent_words(s: State) -> str {
 /// ever thrown away. `sure`: see `Asks.Leave`.
 fn State.leave(mut s: State, again: bool, sure: u64 = 0) {
     s.again = again
+    if sure < 1 { s.save_all_left() }
     let files = s.unsaved()
     if sure < 1 && !files.is_empty() {
         let one = files.len() == 1
@@ -177,15 +178,15 @@ fn State.leave_now(mut s: State, programs: Vec<str>) {
 }
 fn State.close_tab(mut s: State, id: u64) {
     let i = s.view_at(id) ?? return
-    let v = s.views[i]
-    if !v.is_dirty() {
+    if !s.views[i].is_dirty() {
         s.shut([id])
         return
     }
-    if v.is_on_its_way() {
+    if s.views[i].is_on_its_way() || s.save_left(id) {
         s.views[i].shuts = true
         return
     }
+    let v = s.views[i]
     s.put(if v.goal.topic() is .Some(n) { Ask { name: "Throw away your comment on #$n?", more: "It hasn't been sent.", yes: "Throw it away", what: .Tab(id) } } else { Ask { name: "Save ${codeblood.patch.name_of(v.goal.path)}?", more: "What you changed is lost if you don't.", yes: "Don't save", save: true, what: .Tab(id) } })
 }
 /// Closes the box that is being written in. The words are there again when it is opened at the same place.

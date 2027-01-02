@@ -149,6 +149,7 @@ fn State.turned(mut s: State, root: str, id: u64, all: Vec<codeblood.repo.Rewrit
 priv fn View.is_as_disk(mut v: View, print: u64, asked: u64) {
     v.disk = print
     v.torn = false
+    v.refused = false
     v.wrote = asked
     if std.mem.replace(mut v.text, .None) is .Some(t) {
         // Somebody who types on while it is written has more than the disk.

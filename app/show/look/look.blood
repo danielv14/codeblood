@@ -58,6 +58,8 @@ pub struct Look {
     pub blame: bool = true
     /// What is saved is formatted first, where the project has Prettier or oxfmt.
     pub form: bool = true
+    /// What is written in a file is saved when one goes from it.
+    pub autosave: bool = false
     /// A file is also shown small, at the right of itself.
     pub map: bool = true
     /// The files of a pull request are a tree beside its changes.

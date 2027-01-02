@@ -82,6 +82,7 @@ test "each help in the editor is turned off and on with a press in the settings"
             ("typing", "Autocomplete", codeblood.look.Look { ideas: false, ..was.clone() })
             ("typing", "Parameter hints", codeblood.look.Look { calls: false, ..was.clone() })
             ("around", "Indent guides", codeblood.look.Look { guides: false, ..was.clone() })
+            ("typing", "Save when you leave a file", codeblood.look.Look { autosave: true, ..was.clone() })
             ("errors", "Error messages", codeblood.look.Look { inline: false, ..was.clone() })
             ("git", "Mark changed lines", codeblood.look.Look { marks: false, ..was.clone() })
             ("git", "Git blame", codeblood.look.Look { blame: false, ..was.clone() })

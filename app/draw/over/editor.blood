@@ -28,10 +28,11 @@ priv fn type_switches(s: State) -> Vec<(str, str, bool, Msg)> {
         ("Autocomplete", "Suggests names as you type, and adds the import", l.ideas, .SetLook(codeblood.look.Look { ideas: !l.ideas, ..l.clone() }))
         ("Parameter hints", "Shows which arguments a function takes as you call it", l.calls, .SetLook(codeblood.look.Look { calls: !l.calls, ..l.clone() }))
         ("Format on save", "Runs Prettier or oxfmt when you save, if the project uses it", l.form, .SetLook(codeblood.look.Look { form: !l.form, ..l.clone() }))
+        ("Save when you leave a file", "Saves your changes when you go to another tab, the terminal or another app", l.autosave, .SetLook(codeblood.look.Look { autosave: !l.autosave, ..l.clone() }))
     ]
 }
 /// The pictures of those, in the same order.
-priv const TYPE_HELPS: [Help; 3] = [.Names, .Params, .Form]
+priv const TYPE_HELPS: [Help; 4] = [.Names, .Params, .Form, .Leave]
 priv fn map_switch(s: State) -> (str, str, bool, Msg) {
     let l = s.look
     ("Minimap", "Shows the whole file in miniature. Click in it to go there", l.map, .SetLook(codeblood.look.Look { map: !l.map, ..l.clone() }))

@@ -12,7 +12,7 @@ exports.format = async (text) => {
   return text.replace(/^ +/gm, '')
 }
 "
-priv fn Rig.text(r: Rig) -> str { if r.front().text is .Some(t) { t.text() } else { "" } }
+fn Rig.text(r: Rig) -> str { if r.front().text is .Some(t) { t.text() } else { "" } }
 
 test "a file is formatted when it is saved, and goes back in one step" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {

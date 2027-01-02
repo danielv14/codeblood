@@ -184,6 +184,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         // `strength=40,70`: of the colours of errors, and of changes.
         "strength" => .SetLook(codeblood.look.Look { inline_part: x.to_u64(), marks_part: y.to_u64(), ..s.look.clone() })
         "marks" => .SetLook(codeblood.look.Look { marks: with != "no", ..s.look.clone() })
+        "autosave" => .SetLook(codeblood.look.Look { autosave: with != "no", ..s.look.clone() })
         "map" => .SetLook(codeblood.look.Look { map: with != "no", ..s.look.clone() })
         "pull" => .Visit { goal: Goal { root: s.root(), base: s.base_of(x.to_u64()) }, keep: false }
         "commit" => .Visit { goal: Goal { root: s.root(), base: .Commit(if x.to_u64() < s.commits.all.len() { s.commits.all[x.to_u64()].id.clone() } else { "HEAD" }) }, keep: true }
