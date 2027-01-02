@@ -166,10 +166,18 @@ pub fn Sheet.cell(x: Sheet, zone: Zone, file: u64) -> Option<Cell> {
     .None
 }
 
+/// The edges of the cards that the boxes of a part lie in.
+priv fn Sheet.left(x: Sheet, zone: Zone) -> f32 {
+    if zone is .Start { return x.mid.x }
+    for k in x.cards { if k.used == (zone is .Used) { return k.x } }
+    0.0
+}
+priv fn Sheet.right(x: Sheet, zone: Zone) -> f32 { x.left(zone) + if zone is .Start { x.mid.w } else { x.side } }
+
 /// An arrow, bent from one place to another. `down`: it goes from the top to the bottom, and else from left to right, or out to the right and back when `round`. `hot`: it
-/// belongs to what has the light.
+/// belongs to what has the light. `lead` and `tail`: so far it goes straight at each end, inside a card, since a bend would cross the name of the folder.
 @derive(Copy, Show)
-pub struct Wire { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32, pub down: bool = false, pub round: bool = false, pub hot: bool = false }
+pub struct Wire { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32, pub lead: f32 = 0.0, pub tail: f32 = 0.0, pub down: bool = false, pub round: bool = false, pub hot: bool = false }
 /// With more arrows than this on a side each folder has only one, to the start as a whole. The others come with the pointer.
 const WIRES_MOST: u64 = 24
 /// And so many are drawn of what has the light. The boxes at their ends are lit all the same.
@@ -182,7 +190,7 @@ pub fn State.wires(s: State, c: Chart, x: Sheet) -> Vec<Wire> {
         for (a, b) in c.ties().0.ties {
             if out.len() >= HOT_MOST { break }
             let (from, to): (Zone, Zone) = if c.near.has(a) { (.Start, .Used) } else if c.near.has(b) { (.Users, .Start) } else { (.Users, .Users) }
-            if x.cell(from, a) is .Some(p) { if x.cell(to, b) is .Some(q) { out.push(if from == to { Wire { x0: p.x + p.w, y0: p.y + p.h * 0.5, x1: q.x + q.w + 1.0, y1: q.y + q.h * 0.5, round: true, hot: true } } else if x.tall { Wire { x0: p.x + p.w * 0.5, y0: p.y + p.h, x1: q.x + q.w * 0.5, y1: q.y - 1.0, down: true, hot: true } } else { Wire { x0: p.x + p.w, y0: p.y + p.h * 0.5, x1: q.x - 1.0, y1: q.y + q.h * 0.5, hot: true } }) } }
+            if x.cell(from, a) is .Some(p) { if x.cell(to, b) is .Some(q) { out.push(if from == to { Wire { x0: p.x + p.w, y0: p.y + p.h * 0.5, x1: q.x + q.w + 1.0, y1: q.y + q.h * 0.5, round: true, hot: true } } else if x.tall { Wire { x0: p.x + p.w * 0.5, y0: p.y + p.h, x1: q.x + q.w * 0.5, y1: q.y - 1.0, down: true, hot: true } } else { Wire { x0: p.x + p.w, y0: p.y + p.h * 0.5, x1: q.x - 1.0, y1: q.y + q.h * 0.5, lead: x.right(from) - p.x - p.w, tail: q.x - 1.0 - x.left(to), hot: true } }) } }
         }
         return out
     }
@@ -209,9 +217,9 @@ priv fn State.wires_of(s: State, c: Chart, x: Sheet, used: bool, all: Vec<codebl
         if sum > WIRES_MOST {
             out.push(if used { Wire { x0: m.x + m.w + 1.0, y0: head, x1: k.x - 2.0, y1: y } } else { Wire { x0: k.x + k.w + 1.0, y0: y, x1: m.x - 2.0, y1: head } })
         } else if used {
-            for f in all[k.at].direct { if x.cell(.Used, f) is .Some(q) { out.push(Wire { x0: m.x + m.w + 1.0, y0: head, x1: q.x - 1.0, y1: q.y + q.h * 0.5 }) } }
+            for f in all[k.at].direct { if x.cell(.Used, f) is .Some(q) { out.push(Wire { x0: m.x + m.w + 1.0, y0: head, x1: q.x - 1.0, y1: q.y + q.h * 0.5, tail: q.x - 1.0 - k.x }) } }
         } else {
-            for f in all[k.at].ends { if x.cell(.Start, f) is .Some(q) { out.push(Wire { x0: k.x + k.w + 1.0, y0: y, x1: q.x - 1.0, y1: q.y + q.h * 0.5 }) } }
+            for f in all[k.at].ends { if x.cell(.Start, f) is .Some(q) { out.push(Wire { x0: k.x + k.w + 1.0, y0: y, x1: q.x - 1.0, y1: q.y + q.h * 0.5, tail: q.x - 1.0 - m.x }) } }
         }
     }
 }

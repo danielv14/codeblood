@@ -52,7 +52,7 @@ priv fn draw_around(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Char
     let all = s.wires(c, sheet)
     v.stack("sheet", ui.Box { w: px(sheet.w), h: px(std.f32.max(sheet.h, s.chart_room(c, x))) }) { v =>
         v.describe_label("What uses ${s.start_name(c, c.start)}, and what it uses")
-        draw_boxes(mut v, s, c, sheet)
+        draw_frames(mut v, s, c, sheet)
         // Each has its own canvas, since one takes only so many pieces of a curve, and only as large as it is, since that takes memory.
         for k in 0..all.len() {
             let w = all[k]
@@ -60,6 +60,12 @@ priv fn draw_around(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Char
             let out = if w.round { s.z(44.0) } else { 0.0 }
             let (x0, y0, x1, y1) = (std.f32.max(std.f32.floor(std.f32.min(w.x0, w.x1) - air), 0.0), std.f32.max(std.f32.floor(std.f32.min(w.y0, w.y1) - air), 0.0), std.f32.ceil(std.f32.max(w.x0, w.x1) + air + out), std.f32.ceil(std.f32.max(w.y0, w.y1) + air))
             v.col("wire$k", ui.Box { w: px(x1), h: px(y1), pad: corner(x0, y0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.canvas_static("way", ui.Size { w: x1 - x0, h: y1 - y0 }) { mut k => bow(mut k, s, Wire { x0: w.x0 - x0, y0: w.y0 - y0, x1: w.x1 - x0, y1: w.y1 - y0, ..w }) } }
+        }
+        // The arrows go behind the boxes that they pass. Only their heads are in front.
+        at_place(mut v, "boxes", 0.0, 0.0, sheet.w, sheet.h) { v => draw_boxes(mut v, s, c, sheet) }
+        for k in 0..all.len() {
+            let (w, r) = (all[k], s.z(8.0))
+            at_place(mut v, "head$k", w.x1 - r, w.y1 - r, r * 2.0, r * 2.0) { v => v.canvas_static("head", ui.Size { w: r * 2.0, h: r * 2.0 }) { mut k => tip(mut k, s, Wire { x1: r, y1: r, ..w }) } }
         }
         for f in sheet.flanks { draw_flank(mut v, s, id, c, sheet, f) }
         draw_mid(mut v, look, s, c, sheet)
@@ -75,8 +81,7 @@ priv fn draw_around(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Char
     if c.over.is_some() { v.cursor(.Pointer) }
 }
 
-/// The frames, and the boxes of all files in them.
-priv fn draw_boxes(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
+priv fn draw_frames(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
     let round = s.z(8.0)
     let m = sheet.mid
     let _ = v.paint_rect(ui.PaintRect { at: m, fill: s.ink(SIDE), radius: round, border_w: 1.0, border_color: s.veil(0.55) })
@@ -84,6 +89,9 @@ priv fn draw_boxes(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
         let on = c.pick == .Party { used: k.used, at: k.at }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: k.x, y: k.y, w: k.w, h: k.h }, fill: s.ink(RAISED), radius: round, border_w: 1.0, border_color: if on { s.ink(ACCENT) } else { s.veil(0.26) } })
     }
+}
+/// The boxes of all files.
+priv fn draw_boxes(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
     let (ties, own) = c.ties()
     let light = !(c.lit() is .Nothing)
     let (now, kin): (std.Set<u64>, std.Set<u64>) = (std.Set.new(), std.Set.new())
@@ -103,23 +111,29 @@ priv fn draw_boxes(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
     }
 }
 
-/// An arrow with its head.
+/// An arrow without its head.
 priv fn bow(mut k: ui.canvas.Ctx, s: State, w: Wire) {
     let rgb = if w.hot { s.ink(ACCENT) } else { s.ink(.Grey(5)) }
     let st = ui.canvas.StrokeStyle { width: if w.hot { 1.5 } else { 1.0 }, ink: rgb, dash_period: 0.0, dash_duty: 1.0 }
     let size = s.z(3.6)
-    let (from, to) = (ui.canvas.Pt.new(w.x0, w.y0), ui.canvas.Pt.new(w.x1, w.y1))
+    let from = ui.canvas.Pt.new(w.x0, w.y0)
     if w.down {
         let m = std.f32.max((w.y1 - w.y0) * 0.5, s.z(10.0))
         if w.x0 == w.x1 { k.line(from, ui.canvas.Pt.new(w.x1, w.y1 - size), st) } else { k.cubic_bezier(from, ui.canvas.Pt.new(w.x0, w.y0 + m), ui.canvas.Pt.new(w.x1, w.y1 - size - m), ui.canvas.Pt.new(w.x1, w.y1 - size), st) }
-        k.tri_solid(to, ui.canvas.Pt.new(w.x1 - size, w.y1 - size * 1.7), ui.canvas.Pt.new(w.x1 + size, w.y1 - size * 1.7), rgb, 0)
         return
     }
     let ahead: f32 = if w.round { -1.0 } else { 1.0 }
     let near_ = w.x1 - size * ahead
-    let m = if w.round { s.z(44.0) } else { std.f32.max((w.x1 - w.x0) * 0.5, s.z(20.0)) }
-    k.cubic_bezier(from, ui.canvas.Pt.new(w.x0 + m, w.y0), ui.canvas.Pt.new(near_ - m * ahead, w.y1), ui.canvas.Pt.new(near_, w.y1), st)
-    k.tri_solid(to, ui.canvas.Pt.new(w.x1 - size * 1.7 * ahead, w.y1 - size), ui.canvas.Pt.new(w.x1 - size * 1.7 * ahead, w.y1 + size), rgb, 0)
+    let m = if w.round { s.z(44.0) } else { std.f32.max((w.x1 - w.tail - w.x0 - w.lead) * 0.5, s.z(20.0)) }
+    let (left, right) = (w.x0 + w.lead, std.f32.min(near_, w.x1 - w.tail))
+    if w.lead > 0.0 { k.line(from, ui.canvas.Pt.new(left, w.y0), st) }
+    k.cubic_bezier(ui.canvas.Pt.new(left, w.y0), ui.canvas.Pt.new(left + m, w.y0), ui.canvas.Pt.new((if w.round { near_ } else { right }) - m * ahead, w.y1), ui.canvas.Pt.new(if w.round { near_ } else { right }, w.y1), st)
+    if w.tail > size { k.line(ui.canvas.Pt.new(right, w.y1), ui.canvas.Pt.new(near_, w.y1), st) }
+}
+priv fn tip(mut k: ui.canvas.Ctx, s: State, w: Wire) {
+    let (to, rgb, size) = (ui.canvas.Pt.new(w.x1, w.y1), if w.hot { s.ink(ACCENT) } else { s.ink(.Grey(5)) }, s.z(3.6))
+    let back = size * if w.round { -1.7 } else { 1.7 }
+    if w.down { k.tri_solid(to, ui.canvas.Pt.new(w.x1 - size, w.y1 - size * 1.7), ui.canvas.Pt.new(w.x1 + size, w.y1 - size * 1.7), rgb, 0) } else { k.tri_solid(to, ui.canvas.Pt.new(w.x1 - back, w.y1 - size), ui.canvas.Pt.new(w.x1 - back, w.y1 + size), rgb, 0) }
 }
 
 /// The name of a side, how much there is on it, and a way to the rest.
