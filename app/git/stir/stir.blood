@@ -21,8 +21,8 @@ const WAIT_MS: u64 = 300
 pub fn watch(roots: std.sync.Channel<str>, tell: |Stir| -> ()) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc } {
     let next: Option<str> = .None
     loop {
-        let root = next ?? (try roots.recv()).ok() ?? return
-        next = (try follow(newest(root, roots), roots, tell)).ok() ?? .None
+        let root = next ?? roots.recv() ?? return
+        next = follow(newest(root, roots), roots, tell) ?? .None
         tell(.Blind)
     }
 }

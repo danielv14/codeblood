@@ -12,7 +12,7 @@ priv fn wait_for(mut x: Terms, root: str, words: str) -> bool needs { pty.PtySys
 test "a shell starts in its folder, takes keys, and is gone when it ends" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
-        let root = (try std.sys.Fs.resolve(t.path())).ok() ?? ""
+        let root = std.sys.Fs.resolve(t.path()) ?? ""
         let x = Terms.new()
         defer x.close()
         let f = Fit { cell: 8.0, row: 18.0, size: 13.0, face: 20, icons: 23 }

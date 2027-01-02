@@ -153,37 +153,25 @@ priv fn asked_page(root: str, query: str, more: Vec<str>, after: str) -> codeblo
 pub fn pulls(root: str, after: str, closed: bool, now: u64) -> Listed<Pull> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let on = codeblood.repo.on_github(root) ?? ""
     let first = after.is_empty() && !on.is_empty() && !closed
-    match asked_page(root, if closed { of_closed(ask_pulls()) } else { ask_pulls() }, ["-F", "first=$first", "-f", "wanted=repo:$on is:pr is:open review-requested:@me"], after) {
-        .Done(raw) => pulls_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => Listed { off: reason(why) }
-        .Missing => Listed { off: .NoGh }
-    }
+    let (j, off) = told(asked_page(root, if closed { of_closed(ask_pulls()) } else { ask_pulls() }, ["-F", "first=$first", "-f", "wanted=repo:$on is:pr is:open review-requested:@me"], after))
+    if off.is_empty() { pulls_in(j, now) } else { Listed { off } }
 }
 /// The open ones, a hundred at a time: first those that are the person's to solve, then the latest. Or the closed ones, the latest first.
 pub fn issues(root: str, after: str, closed: bool, now: u64) -> Listed<Issue> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    match asked_page(root, if closed { of_closed(ask_issues()) } else { ask_issues() }, [], after) {
-        .Done(raw) => issues_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => Listed { off: reason(why) }
-        .Missing => Listed { off: .NoGh }
-    }
+    let (j, off) = told(asked_page(root, if closed { of_closed(ask_issues()) } else { ask_issues() }, [], after))
+    if off.is_empty() { issues_in(j, now) } else { Listed { off } }
 }
 pub const FOUND_MOST: u64 = 50
 /// The fifty best with these words of those that are open, and of those that are closed. GitHub's own signs work in them, as `label:bug`.
 pub fn find(root: str, words: str, now: u64) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let on = codeblood.repo.on_github(root) ?? return Found { off: .NotThere }
-    match codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${ask_find()}", "-f", "open=repo:$on is:open $words", "-f", "closed=repo:$on is:closed $words"], codeblood.tools.How { seconds: 30 }) {
-        .Done(raw) => found_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => Found { off: reason(why) }
-        .Missing => Found { off: .NoGh }
-    }
+    let (j, off) = told(codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${ask_find()}", "-f", "open=repo:$on is:open $words", "-f", "closed=repo:$on is:closed $words"], codeblood.tools.How { seconds: 30 }))
+    if off.is_empty() { found_in(j, now) } else { Found { off } }
 }
 /// `now`: seconds since 1970, for how long ago things were said.
 pub fn topic(root: str, number: u64, now: u64) -> Topic needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    match asked(root, "$ASK_TOPIC $PULL $ISSUE", codeblood.repo.on_github(root), ["-F", "number=$number"], "") {
-        .Done(raw) => topic_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, number, now)
-        .Failed(why) => Topic { number, off: reason(why) }
-        .Missing => Topic { number, off: .NoGh }
-    }
+    let (j, off) = told(asked(root, "$ASK_TOPIC $PULL $ISSUE", codeblood.repo.on_github(root), ["-F", "number=$number"], ""))
+    if off.is_empty() { topic_in(j, number, now) } else { Topic { number, off } }
 }
 
 /// The open pull request of the branch that a worktree is on: 0 for none, and None when that can't be found out.
@@ -237,19 +225,11 @@ pub fn post(root: str, number: u64, what: Post) -> str needs { std.sys.Process, 
         .Reply { to, words } => sent(root, "POST", "pulls/$number/comments/$to/replies", std.json.encode(SentWords { body: words.clone() }))
         .Remark { tip, note: n } => sent(root, "POST", "pulls/$number/comments", std.json.encode(SentRemark { commit_id: tip.clone(), path: n.path.clone(), line: n.line, side: if n.old { "LEFT" } else { "RIGHT" }, body: n.words.clone() }))
         .Open(yes) => sent(root, "PATCH", "issues/$number", std.json.encode(SentState { state: if yes { "open" } else { "closed" } }))
-        .Settle { thread, done } => match codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${if done { ASK_RESOLVE } else { ASK_UNRESOLVE }}", "-f", "thread=$thread"], codeblood.tools.How { seconds: 30 }) {
-            .Done(_) => ""
-            .Failed(why) => reason(why).words()
-            .Missing => Off.NoGh.words()
-        }
+        .Settle { thread, done } => told(codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${if done { ASK_RESOLVE } else { ASK_UNRESOLVE }}", "-f", "thread=$thread"], codeblood.tools.How { seconds: 30 })).1.words()
     }
 }
 priv fn sent(root: str, how: str, what: str, body: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    match codeblood.tools.run("gh", root, ["api", "--method", how.clone(), "repos/${where_in(root)}/$what", "--input", "-"], codeblood.tools.How { input: body.clone(), seconds: 30 }) {
-        .Done(_) => ""
-        .Failed(why) => reason(why).words()
-        .Missing => Off.NoGh.words()
-    }
+    told(codeblood.tools.run("gh", root, ["api", "--method", how.clone(), "repos/${where_in(root)}/$what", "--input", "-"], codeblood.tools.How { input: body.clone(), seconds: 30 })).1.words()
 }
 @derive(std.Json)
 priv struct SentWords { priv body: str }
@@ -261,6 +241,15 @@ priv struct SentState { priv state: str }
 /// Of the server that is fetched from: left to itself `gh` may choose the repository that this one was copied from.
 fn where_in(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { codeblood.repo.on_github(root) ?? "{owner}/{repo}" }
 
+fn json_of(raw: Vec<u8>) -> Json { Json { raw: std.text.from_utf8_lossy(raw.view_of()) } }
+/// What `gh` answered, or why it didn't.
+fn told(a: codeblood.tools.Answer) -> (Json, Off) {
+    match a {
+        .Done(raw) => (json_of(raw), .Nothing)
+        .Failed(why) => (Json { raw: "" }, reason(why))
+        .Missing => (Json { raw: "" }, .NoGh)
+    }
+}
 /// Why GitHub gave nothing.
 @derive(Eq, Show)
 pub enum Off {
@@ -315,8 +304,8 @@ priv fn Json.at(j: Json, path: str) -> Json {
     }
     Json { raw }
 }
-fn Json.text(j: Json, path: str) -> str { (try std.json.decode<str>(j.at(path).raw)).ok() ?? "" }
-fn Json.n(j: Json, path: str) -> u64 { (try std.json.decode<u64>(j.at(path).raw)).ok() ?? 0 }
+fn Json.text(j: Json, path: str) -> str { std.json.decode<str>(j.at(path).raw) ?? "" }
+fn Json.n(j: Json, path: str) -> u64 { std.json.decode<u64>(j.at(path).raw) ?? 0 }
 priv fn Json.yes(j: Json, path: str) -> bool { j.at(path).raw == "true" }
 fn Json.all(j: Json, path: str) -> Vec<Json> {
     let out: Vec<Json> = []

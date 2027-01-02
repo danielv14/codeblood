@@ -27,7 +27,7 @@ fn State.turn_to(mut s: State, root: str) {
     s.shut_panel()
     s.typed = .None
     for k in 0..s.desks.len() { if s.desks[k].root == root {
-        let d = (try s.desks.remove(k)).ok() ?? break
+        let d = s.desks.remove(k) ?? break
         s.side_top = d.side_top
         s.term = d.term
         s.layout = d.layout
@@ -62,7 +62,7 @@ pub fn State.last_in(s: State, home: str) -> str {
 }
 fn State.off_shelf(mut s: State, g: Goal) -> Option<View> {
     for i in 0..s.shelf.len() { if s.shelf[i].goal.same(g) {
-        let v = (try s.shelf.remove(i)).ok() ?? return .None
+        let v = s.shelf.remove(i) ?? return .None
         // The toolkit knows by the number how far a conversation was rolled.
         if v.goal.topic().is_none() { v.id = s.next }
         return .Some(move v)
@@ -140,7 +140,7 @@ priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout, row: f32, label: (Vie
 }
 /// Whether there was something to come back to.
 pub fn State.come_back(mut s: State, text: str) -> bool {
-    let all = (try std.json.decode<KeptDesks>(text)).ok() ?? return false
+    let all = std.json.decode<KeptDesks>(text) ?? return false
     if all.project.is_empty() { return false }
     for d in all.desks {
         if !d.layout.is_sound() { continue }

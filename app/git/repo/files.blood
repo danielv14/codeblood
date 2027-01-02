@@ -50,7 +50,7 @@ priv fn bare(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sy
     while looks < left.len() && looks < LOOKS_MOST {
         let dir = left[looks].clone()
         looks += 1
-        let all = (try std.sys.Fs.list(std.path.join(root, dir))).ok() ?? continue
+        let all = std.sys.Fs.list(std.path.join(root, dir)) ?? continue
         if all.is_empty() { out.push(dir.clone()) }
         // Another repository has a list of its own.
         if all.any({ x => x.name == ".git" }) { continue }
@@ -68,7 +68,7 @@ pub fn rename(root: str, from: str, to: str) -> str needs { std.sys.Fs } {
     // On a Mac `a.ts` is there when `A.ts` is, and only its letters may be what changes.
     let same = std.text.ascii_lower_str(from) == std.text.ascii_lower_str(to)
     let dir = std.path.join(root, codeblood.patch.dir_of(to))
-    let there = if same { ((try std.sys.Fs.list(dir)).ok() ?? []).any({ x => x.name == codeblood.patch.name_of(to) }) } else { !is_missing(root, to) }
+    let there = if same { (std.sys.Fs.list(dir) ?? []).any({ x => x.name == codeblood.patch.name_of(to) }) } else { !is_missing(root, to) }
     if there { return "$to is already there" }
     let _ = (try std.sys.Fs.make_dir_all(dir)).ok()
     if (try std.sys.Fs.rename(std.path.join(root, from), std.path.join(root, to))).ok().is_some() { "" } else { "$from can't be renamed to that" }

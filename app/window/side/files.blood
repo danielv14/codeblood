@@ -55,16 +55,18 @@ fn State.name_it(mut s: State) {
 }
 /// Says it under the field, where the name is put right. Without a field it is said at the bottom.
 priv fn State.misname(mut s: State, wrong: str) { if s.naming is .Some(n) { s.naming = .Some(Naming { busy: false, wrong: wrong.clone(), ..n.clone() }) } else { s.fault(wrong) } }
+/// Git or the disk has answered about a name. With a problem it is still there to be written in another way, unless one has gone to another
+/// worktree. Whether all went well.
+priv fn State.end_naming(mut s: State, root: str, problem: str) -> bool {
+    if s.naming is .Some(n) { s.naming = if problem.is_empty() || root != s.project { .None } else { .Some(Naming { busy: false, ..n.clone() }) } }
+    if !problem.is_empty() { s.misname(problem) }
+    problem.is_empty()
+}
 /// What was made. `ignored`: by Git, so that it won't be listed.
 struct Fresh { path: str, folder: bool, ignored: bool }
-/// With a problem the name is still there to be written in another way.
 fn State.made(mut s: State, root: str, x: Fresh, problem: str) {
     let (path, folder) = (x.path.clone(), x.folder)
-    if s.naming is .Some(n) { s.naming = if problem.is_empty() || root != s.project { .None } else { .Some(Naming { busy: false, ..n.clone() }) } }
-    if !problem.is_empty() {
-        s.misname(problem)
-        return
-    }
+    if !s.end_naming(root, problem) { return }
     s.after_disk(root)
     if root != s.project { return }
     if x.ignored {
@@ -88,10 +90,12 @@ fn State.begin_rename(mut s: State, path: str) {
 }
 /// Where `path` is when `from` is called `to`.
 fn moved_to(path: str, from: str, to: str) -> str { if path == from { to.clone() } else if path.starts_with("$from/") { "$to${path[from.len()..]}" } else { path.clone() } }
+/// Whether it is of a file on the disk of that worktree.
+priv fn Goal.is_file_of(g: Goal, root: str) -> bool { g.root == root && g.is_here() && !g.is_talk() }
 priv fn is_in(path: str, at: str) -> bool { path == at || path.starts_with("$at/") }
 priv fn rename_views(mut all: Vec<View>, root: str, from: str, to: str) {
     for v in mut all {
-        if v.goal.root != root || !v.goal.is_here() || v.goal.is_talk() || !is_in(v.goal.path, from) { continue }
+        if !v.goal.is_file_of(root) || !is_in(v.goal.path, from) { continue }
         v.goal.path = moved_to(v.goal.path, from, to)
         // What was asked for goes by the old name, and is never answered.
         v.loading = false
@@ -100,17 +104,13 @@ priv fn rename_views(mut all: Vec<View>, root: str, from: str, to: str) {
 }
 fn State.renamed(mut s: State, root: str, names: (str, str), problem: str) {
     let (from, to) = (names.0.clone(), names.1.clone())
-    if s.naming is .Some(n) { s.naming = if problem.is_empty() || root != s.project { .None } else { .Some(Naming { busy: false, ..n.clone() }) } }
-    if !problem.is_empty() {
-        s.misname(problem)
-        return
-    }
+    if !s.end_naming(root, problem) { return }
     // What is open goes along, with what isn't saved in it.
     rename_views(mut s.views, root, from, to)
     for d in mut s.desks { rename_views(mut d.views, root, from, to) }
     s.shelf = [v.clone() for v in s.shelf if v.goal.root != root || !v.goal.is_here() || !is_in(v.goal.path, from)]
-    for g in mut s.back { if g.root == root && g.is_here() && !g.is_talk() { g.path = moved_to(g.path, from, to) } }
-    for g in mut s.ahead { if g.root == root && g.is_here() && !g.is_talk() { g.path = moved_to(g.path, from, to) } }
+    for g in mut s.back { if g.is_file_of(root) { g.path = moved_to(g.path, from, to) } }
+    for g in mut s.ahead { if g.is_file_of(root) { g.path = moved_to(g.path, from, to) } }
     s.after_disk(root)
     if root != s.project { return }
     let open: std.Set<str> = std.Set.new()
@@ -139,7 +139,7 @@ fn State.trashed(mut s: State, root: str, path: str, problem: str) {
         s.fault(problem)
         return
     }
-    for id in [v.id for v in s.views if v.goal.root == root && v.goal.is_here() && !v.goal.is_talk() && is_in(v.goal.path, path)] { s.close_view(id) }
+    for id in [v.id for v in s.views if v.goal.is_file_of(root) && is_in(v.goal.path, path)] { s.close_view(id) }
     s.shelf = [v.clone() for v in s.shelf if v.goal.root != root || !v.goal.is_here() || !is_in(v.goal.path, path)]
     s.after_disk(root)
     s.say("${codeblood.patch.name_of(path)} is in the Trash")

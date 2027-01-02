@@ -19,7 +19,7 @@ fn project(top: str) needs { std.sys.Process } {
     sh(top, "git init -q -b main main && cd main && mkdir src && printf 'export const lane = 1;\\nexport const other = 2;\\n' > src/a.ts && printf 'import { lane } from \"./a\";\\n\\nlane;\\n' > src/b.ts && printf 'lane;\\n' > src/c.ts && printf '# Title\\n\\nWords.\\n' > README.md && git add . && git commit -qm first && git worktree add -q ../fix -b fix && cd ../fix && printf 'export const lane = 1;\\nexport const other = 3;\\n' > src/a.ts && printf 'import { lane } from \"./a\";\\n\\nlane + 1;\\n' > src/b.ts && git commit -qam second && echo 'const n = lane;' > src/n.ts")
 }
 
-fn on_disk(dir: str, name: str) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text("$dir/$name")).ok() ?? "" }
+fn on_disk(dir: str, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$dir/$name") ?? "" }
 
 fn rig(home: str) -> Rig needs { pty.PtySys, std.os.Libc } {
     let r = Rig { w: ui.Scene.open<Msg>(1024, 1280.0, 800.0), s: State {}, home: home.clone() }

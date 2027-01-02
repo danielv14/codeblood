@@ -156,7 +156,7 @@ priv fn texts_in(v: std.json.Value) -> Vec<str> {
 /// One that can't be read says nothing.
 priv fn config_of(dir: str, text: str) -> Config {
     let out = Config { dir: dir.clone() }
-    let v = (try std.json.Value.parse(strict(text))).ok() ?? return out
+    let v = std.json.Value.parse(strict(text)) ?? return out
     if v.get_view("extends") is .Some(x) { out.extends = texts_in(x) }
     if v.get_view("references") is .Some(x) { if x is .List { items } { for i in 0..items.len() { if items[i].get_view("path") is .Some(p) { out.parts.append_move(texts_in(p)) } } } }
     let o = v.get_view("compilerOptions") ?? return out
@@ -188,7 +188,7 @@ priv fn strict(text: str) -> str {
         if c == ',' { comma = .Some(out.len()) } else if c > ' ' { comma = .None }
         out.push_str(text[from..i])
     }
-    (try out.to_str()).ok() ?? ""
+    out.to_str() ?? ""
 }
 /// A tsconfig.json with what it takes from others. `seen`: those that were read for it, since they can go in a ring.
 priv fn settled(path: str, all: Map<str, Config>, mut seen: std.Set<str>) -> Config {

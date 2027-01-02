@@ -107,13 +107,13 @@ pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Optio
         .Ref { name, onto } => {
             let on = if onto.is_empty() { main_branch(root) } else { onto.clone() }
             // The name may stand for another commit in a moment.
-            tip = (git(root, ["rev-parse", "--verify", "--quiet", "$name^{commit}"]) ?? "").trim()
+            tip = word(root, ["rev-parse", "--verify", "--quiet", "$name^{commit}"])
             let what = if tip.is_empty() { name.clone() } else { tip.clone() }
-            let fork = (git(root, ["merge-base", what.clone(), on.clone()]) ?? "").trim()
+            let fork = word(root, ["merge-base", what.clone(), on.clone()])
             // All of it is in the other branch already: then it is compared with what that was before it was merged.
             if !tip.is_empty() && fork == tip {
                 let merge = (git(root, ["rev-list", "--merges", "--first-parent", "--ancestry-path", "--reverse", "$tip..$on"]) ?? "").split("\n")[0].trim()
-                if !merge.is_empty() { fork = (git(root, ["merge-base", "$merge^1", tip.clone()]) ?? "").trim() }
+                if !merge.is_empty() { fork = word(root, ["merge-base", "$merge^1", tip.clone()]) }
             }
             (if fork.is_empty() { EMPTY_TREE.clone() } else { fork }, what, on.replace("origin/", ""))
         }
@@ -178,7 +178,7 @@ fn whole_files(diff: str) -> str {
     let end = std.text.rfind(diff, "\ndiff --git ") ?? std.text.rfind(diff, "\n") ?? return ""
     diff[0..end + 1].clone()
 }
-priv fn is_shallow(root: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } { (git(root, ["rev-parse", "--is-shallow-repository"]) ?? "").trim() == "true" }
+priv fn is_shallow(root: str) -> bool needs { std.sys.Process, std.sys.Env, std.sys.Fs } { word(root, ["rev-parse", "--is-shallow-repository"]) == "true" }
 
 /// Colours the files with what comes before each part of the diff, where a comment may have begun.
 priv fn settle(root: str, to: str, mut files: Vec<codeblood.patch.FileDiff>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
@@ -334,9 +334,9 @@ fn hunk_in(path: str, line: str) -> Option<Shift> {
     let parts = line.split(" ")
     if parts.len() < 3 { return .None }
     let (old, new) = (parts[1].replace("-", "").split(","), parts[2].replace("+", "").split(","))
-    let at = (try std.num.parse_u64(old[0])).ok() ?? return .None
-    let gone = if old.len() > 1 { (try std.num.parse_u64(old[1])).ok() ?? 1 } else { 1 }
-    .Some(Shift { path: path.clone(), at: if gone == 0 { at } else { at - 1 }, gone, new: if new.len() > 1 { (try std.num.parse_u64(new[1])).ok() ?? 1 } else { 1 } })
+    let at = std.num.parse_u64(old[0]) ?? return .None
+    let gone = if old.len() > 1 { std.num.parse_u64(old[1]) ?? 1 } else { 1 }
+    .Some(Shift { path: path.clone(), at: if gone == 0 { at } else { at - 1 }, gone, new: if new.len() > 1 { std.num.parse_u64(new[1]) ?? 1 } else { 1 } })
 }
 
 /// Every file that Git has or would take, in the order of the tree.
@@ -355,10 +355,10 @@ pub fn is_large(root: str, path: str) -> bool needs { std.sys.Fs } { if (try std
 pub struct OnDisk { pub text: str, pub exact: bool, pub locked: bool }
 pub fn on_disk(root: str, path: str) -> Option<OnDisk> needs { std.sys.Fs } {
     let file = std.path.join(root, path)
-    let info = (try std.sys.Fs.lstat(file)).ok() ?? return .None
+    let info = std.sys.Fs.lstat(file) ?? return .None
     // A link can lead out of the worktree, and to something that never ends.
     if info.len > BYTES_MOST || !(info.kind is .File) { return .None }
-    let raw = (try std.sys.Fs.read(file)).ok() ?? return .None
+    let raw = std.sys.Fs.read(file) ?? return .None
     let text = as_text(raw) ?? return .None
     let exact = std.bytes.of_str(text) == raw.view_of()
     .Some(OnDisk { text, exact, locked: info.mode != 0 && info.mode & 0o222 == 0 })
@@ -394,7 +394,7 @@ priv fn sum_of(s: str) -> (u64, u64, u64) {
 
 /// The branch that work goes back to, as the server has it when there is one; "" when none is found.
 fn main_branch(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let there = (git(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) ?? "").trim()
+    let there = word(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
     if !there.is_empty() { return there }
     for x in ["origin/main", "origin/master", "main", "master"] {
         if git(root, ["rev-parse", "--verify", "--quiet", "$x^{commit}"]).is_some() { return x.clone() }
@@ -403,7 +403,7 @@ fn main_branch(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.F
 }
 
 /// Where the branch that is checked out left `main`; "" when Git can't tell.
-priv fn fork_from(root: str, main: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { if main.is_empty() { "" } else { (git(root, ["merge-base", "HEAD", main.clone()]) ?? "").trim() } }
+priv fn fork_from(root: str, main: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { if main.is_empty() { "" } else { word(root, ["merge-base", "HEAD", main.clone()]) } }
 /// The files that Git doesn't have yet and would take.
 priv fn untracked(root: str, only: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let args: Vec<str> = ["ls-files", "--others", "--exclude-standard", "-z", "--"]
@@ -437,6 +437,9 @@ fn listed(root: str, args: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sy
 }
 
 fn git(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } { ask(root, args).text() }
+
+/// An answer of one line, or "" when there is none.
+fn word(root: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { (git(root, args) ?? "").trim() }
 
 /// The settings of a project may name programs to run, and its hooks are some: with somebody else's branch they come from there.
 /// Reading, fetching and checking out must not start any.

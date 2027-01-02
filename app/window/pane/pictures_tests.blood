@@ -1,6 +1,6 @@
 namespace codeblood
 
-priv fn png(w: u32, h: u32) -> Vec<u8> { (try image.png_encode(image.Image { w, h, pixels: Vec.filled(w.to_u64() * h.to_u64() * 4, 255u8) })).ok() ?? [] }
+priv fn png(w: u32, h: u32) -> Vec<u8> { image.png_encode(image.Image { w, h, pixels: Vec.filled(w.to_u64() * h.to_u64() * 4, 255u8) }) ?? [] }
 
 priv fn put(path: str, raw: Vec<u8>) needs { std.sys.Fs } { assert (try std.sys.Fs.write(path, raw)).is_ok() }
 

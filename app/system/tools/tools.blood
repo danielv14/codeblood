@@ -30,7 +30,7 @@ pub fn run(name: str, cwd: str, args: Vec<str>, how: How = How {}) -> Answer nee
         c.env = .Some(env)
     }
     if !how.input.is_empty() { return hand(c, how.input) }
-    let out = (try std.sys.run_bytes(c, OUTPUT_MOST)).ok() ?? return .Failed("$name could not be started, or took too long.")
+    let out = std.sys.run_bytes(c, OUTPUT_MOST) ?? return .Failed("$name could not be started, or took too long.")
     if out.truncated && how.cut { return .Done(out.stdout.clone()) }
     if out.truncated { return .Failed("$name had more to say than fits.") }
     if out.status is .Code { code: 0 } { .Done(out.stdout.clone()) } else { .Failed(std.text.from_utf8_lossy(out.stderr.view_of()).trim()) }
@@ -54,7 +54,7 @@ pub struct Said { pub out: str, pub err: str, pub ok: bool }
 pub fn report(name: str, cwd: str, args: Vec<str>, how: How = How {}) -> Option<Said> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let c = command(find(name) ?? return .None, cwd, args)
     c.timeout_ns = how.seconds * 1_000_000_000
-    let out = (try std.sys.run_bytes(c, OUTPUT_MOST)).ok() ?? return .None
+    let out = std.sys.run_bytes(c, OUTPUT_MOST) ?? return .None
     .Some(Said { out: std.text.from_utf8_lossy(out.stdout.view_of()), err: std.text.from_utf8_lossy(out.stderr.view_of()), ok: out.status is .Code { code: 0 } })
 }
 

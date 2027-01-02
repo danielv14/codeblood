@@ -23,7 +23,7 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     if !goal.path.is_empty() && goal.base is .Staged | .Unstaged { goal.base = .Branch }
     s.turn_to(goal.root)
     for i in 0..s.views.len() { if s.views[i].goal.same(goal) && !s.has_tab(s.views[i].id) {
-        s.shelve((try s.views.remove(i)).ok() ?? return)
+        s.shelve(s.views.remove(i) ?? return)
         break
     } }
     for i in 0..s.views.len() { if s.views[i].goal.same(goal) {
@@ -73,7 +73,7 @@ fn State.close_view(mut s: State, id: u64) {
     // An answer on its way stays until GitHub has said how it went.
     let (mine, note, sent) = if s.draft is .Some(d) { (d.view == id, d.to.is_none() && (d.busy || d.text.changed()), d.to.is_some() && d.busy) } else { (false, false, false) }
     if mine && note { s.keep_note() }
-    let v = (try s.views.remove(i)).ok() ?? return
+    let v = s.views.remove(i) ?? return
     s.layout.close(id)
     s.untip()
     // The answer to what it asked for doesn't find it any more.

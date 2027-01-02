@@ -210,7 +210,7 @@ priv fn done(mut t: Term, move acts: Vec<ui.terminal.PaneAction>) -> Vec<Wish> n
 pub fn watch(eyes: std.sync.Channel<Vec<i32>>) -> bool needs { std.sys.Poll } {
     let now: Vec<i32> = []
     loop {
-        if now.is_empty() { now = (try eyes.recv()).ok() ?? return false }
+        if now.is_empty() { now = eyes.recv() ?? return false }
         loop {
             let .Some(x) = std.Result.ok(eyes.try_recv()) else { break }
             now = move x

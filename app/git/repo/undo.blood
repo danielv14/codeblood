@@ -43,7 +43,7 @@ pub fn solve(root: str, path: str, at: u64, keep: Keep) -> (Vec<Undone>, str) ne
     let name = codeblood.patch.name_of(path)
     let x = before(root, path) ?? return ([], "$name can't be changed from here.")
     let raw = x.was.clone() ?? return ([], "$name isn't there anymore.")
-    let text = (try std.bytes.to_str(raw)).ok() ?? return ([], "$name isn't UTF-8, so it can't be changed from here.")
+    let text = std.bytes.to_str(raw) ?? return ([], "$name isn't UTF-8, so it can't be changed from here.")
     let new = kept(text, at, keep) ?? return ([], "$name has changed meanwhile. Look at it again.")
     if (try write_anew(std.path.join(root, path), std.bytes.of_str(new), x.mode)).ok().is_none() { return ([], "$name can't be written.") }
     ([after(root, x)], "")
@@ -92,9 +92,9 @@ priv fn write_anew(file: str, raw: Vec<u8>, mode: u32) needs { std.sys.Fs } fail
 /// None for what can't be kept: a link, a folder, or something very large.
 priv fn before(root: str, path: str) -> Option<Undone> needs { std.sys.Fs } {
     let file = std.path.join(root, path)
-    let info = (try std.sys.Fs.lstat(file)).ok() ?? return if std.sys.Fs.exists(file) ?? true { .None } else { .Some(Undone { path: path.clone(), was: .None, now: .None, mode: 0o644 }) }
+    let info = std.sys.Fs.lstat(file) ?? return if std.sys.Fs.exists(file) ?? true { .None } else { .Some(Undone { path: path.clone(), was: .None, now: .None, mode: 0o644 }) }
     if !(info.kind is .File) || info.len > UNDO_MOST { return .None }
-    .Some(Undone { path: path.clone(), was: .Some((try std.sys.Fs.read(file)).ok() ?? return .None), now: .None, mode: if info.mode == 0 { 0o644 } else { info.mode.to_u32() } })
+    .Some(Undone { path: path.clone(), was: .Some(std.sys.Fs.read(file) ?? return .None), now: .None, mode: if info.mode == 0 { 0o644 } else { info.mode.to_u32() } })
 }
 priv fn after(root: str, x: Undone) -> Undone needs { std.sys.Fs } { Undone { now: (try std.sys.Fs.read(std.path.join(root, x.path))).ok(), ..x.clone() } }
 
@@ -107,7 +107,7 @@ priv fn turn(root: str, base: Base, b: Block, how: Vec<str>) -> str needs { std.
     if !from.is_empty() { args.push(from) }
     args.append_move(["--", ":(literal)${b.path}"])
     let .Done(raw) = ask(root, args) else { return "Git could not compare $name." }
-    let diff = (try std.bytes.to_str(raw)).ok() ?? return "$name isn't UTF-8, so only all of it can be taken."
+    let diff = std.bytes.to_str(raw) ?? return "$name isn't UTF-8, so only all of it can be taken."
     let one = hunk_of(diff, b) ?? return "$name has changed meanwhile. Look at it again."
     let all: Vec<str> = ["apply", "--unidiff-zero", "--whitespace=nowarn"]
     all.append_cloned(how)

@@ -47,8 +47,8 @@ pub fn switch_to(root: str, name: str, from: str) -> Switched needs { std.sys.Pr
     let left = branch_of(root)
     // On no branch nothing else would lead back to these.
     if left.is_empty() && from != HERE {
-        let said = (git(root, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"]) ?? "").trim()
-        let lone = (try std.num.parse_u64(said)).ok() ?? return Switched { left, problem: "Not switched. Git can't tell whether the commits here are on a branch" }
+        let said = word(root, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"])
+        let lone = std.num.parse_u64(said) ?? return Switched { left, problem: "Not switched. Git can't tell whether the commits here are on a branch" }
         if lone > 0 { return Switched { left, problem: "Not switched. ${if lone == 1 { "1 commit here is" } else { "$lone commits here are" }} on no branch and would be lost. Make a branch of it first" } }
     }
     // An ignored file, such as `.env`, would be written over without a word.

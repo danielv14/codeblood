@@ -11,11 +11,11 @@ test "messages are taken out one by one" {
 
 test "answers are read in both ways" {
     let body = "{\"id\":2,\"result\":[{\"uri\":\"file:///r/a%20b/%C3%A5.ts\",\"range\":{\"start\":{\"line\":0,\"character\":16},\"end\":{\"line\":0,\"character\":19}}},{\"uri\":\"file:///r/node_modules/x.d.ts\",\"range\":{\"start\":{\"line\":0,\"character\":0}}}]}"
-    let all = (try spots_in(body, "/r")).ok() ?? []
+    let all = spots_in(body, "/r") ?? []
     assert all == [Spot { path: "a b/å.ts", line: 1, col: 17 }]
     assert path_of(uri_of("/r/a b/å.ts")) == "/r/a b/å.ts"
     let old = "{\"seq\":0,\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"refs\":[{\"file\":\"/private/r/b.ts\",\"start\":{\"line\":4,\"offset\":2},\"lineText\":\"x\"}],\"symbolName\":\"x\"}}"
-    assert ((try spots_in_old(old, "/r")).ok() ?? []) == [Spot { path: "b.ts", line: 4, col: 2 }]
+    assert (spots_in_old(old, "/r") ?? []) == [Spot { path: "b.ts", line: 4, col: 2 }]
 }
 
 /// Answers with how many questions it was asked. One in column 99 it answers only when the next one comes.

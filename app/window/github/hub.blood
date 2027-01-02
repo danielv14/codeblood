@@ -126,22 +126,19 @@ pub fn State.hub_rows(s: State) -> Vec<HubRow> {
     }
     match s.hub.kind {
         .Pulls => {
-            let (asks, mine, rest) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
-            for i in all { if s.pulls.at(i) is .Some(p) { if seek || s.hub.closed { rest.push(i) } else if p.wanted { asks.push(i) } else if p.mine { mine.push(i) } else { rest.push(i) } } }
+            let (asks, mine, rest) = in_three(all) { i => if seek || s.hub.closed { 2 } else if s.pulls.at(i) is .Some(p) { if p.wanted { 0 } else if p.mine { 1 } else { 2 } } else { 2 } }
             part(mut out, "Waiting for your review", asks) { i => .Pull(i) }
             part(mut out, "Yours", mine) { i => .Pull(i) }
             part(mut out, if out.is_empty() { "" } else { "Others" }, rest) { i => .Pull(i) }
         }
         .Issues => {
-            let (given, mine, rest) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
-            for i in all { if s.issues.at(i) is .Some(x) { if seek || s.hub.closed { rest.push(i) } else if x.wanted { given.push(i) } else if x.mine { mine.push(i) } else { rest.push(i) } } }
+            let (given, mine, rest) = in_three(all) { i => if seek || s.hub.closed { 2 } else if s.issues.at(i) is .Some(x) { if x.wanted { 0 } else if x.mine { 1 } else { 2 } } else { 2 } }
             part(mut out, "Assigned to you", given) { i => .Issue(i) }
             part(mut out, "Opened by you", mine) { i => .Issue(i) }
             part(mut out, if out.is_empty() { "" } else { "Others" }, rest) { i => .Issue(i) }
         }
         .Branches => {
-            let (here, asked, rest) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
-            for i in all { if seek { rest.push(i) } else if s.tree_of(s.branches[i].name) { here.push(i) } else if s.pull_of(s.branches[i].name) > 0 { asked.push(i) } else { rest.push(i) } }
+            let (here, asked, rest) = in_three(all) { i => if seek { 2 } else if s.tree_of(s.branches[i].name) { 0 } else if s.pull_of(s.branches[i].name) > 0 { 1 } else { 2 } }
             let own = s.own_trees()
             if seek { part(mut out, "", own) { i => .Tree(i) } } else {
                 part(mut out, "In a worktree here", here) { i => .Branch(i) }
@@ -302,7 +299,7 @@ fn State.more_hub(mut s: State) {
     if kind is .Runs {
         if s.hub.reads { return }
         s.hub.reads = true
-        s.ask_runs((try std.num.parse_u64(page.next)).ok() ?? return)
+        s.ask_runs(std.num.parse_u64(page.next) ?? return)
         return
     }
     if kind is .Pulls { s.jobs.push(.Pulls { root: s.root(), after: s.pulls.next_page(closed), closed }) } else { s.jobs.push(.Issues { root: s.root(), after: s.issues.next_page(closed), closed }) }

@@ -21,7 +21,7 @@ fn State.get_ready(mut s: State, number: u64) {
 /// Takes what was fetched early for this goal, if it still is the latest.
 fn State.take_ready(mut s: State, g: Goal) -> Option<codeblood.repo.Review> {
     let k = s.ready.find_index({ r => r.root == g.root && r.base == g.base }) ?? return .None
-    let r = (try s.ready.remove(k)).ok() ?? return .None
+    let r = s.ready.remove(k) ?? return .None
     let number = if g.base is .Ref { name, .. } { codeblood.repo.pull_number(name) ?? 0 } else { 0 }
     if is_at(r, s.head_of(number)) { .Some(move r) } else { .None }
 }

@@ -36,7 +36,7 @@ pub fn standing(root: str) -> Standing needs { std.sys.Process, std.sys.Env, std
     out.new = git(root, ["rev-parse", "--verify", "--quiet", there.clone()]).is_none()
     if out.new {
         let main = main_branch(root)
-        out.ahead = std.num.parse_u64((git(root, ["rev-list", "--count", if main.is_empty() { "HEAD" } else { "$main..HEAD" }]) ?? "").trim()) ?? 0
+        out.ahead = std.num.parse_u64(word(root, ["rev-list", "--count", if main.is_empty() { "HEAD" } else { "$main..HEAD" }])) ?? 0
         return out
     }
     let (behind, ahead) = apart(root, there)
@@ -46,7 +46,7 @@ pub fn standing(root: str) -> Standing needs { std.sys.Process, std.sys.Env, std
 }
 /// How many commits only `there` has, and how many only the worktree.
 priv fn apart(root: str, there: str) -> (u64, u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let n = (git(root, ["rev-list", "--left-right", "--count", "$there...HEAD"]) ?? "").trim().split("\t")
+    let n = word(root, ["rev-list", "--left-right", "--count", "$there...HEAD"]).split("\t")
     if n.len() == 2 { (std.num.parse_u64(n[0]) ?? 0, std.num.parse_u64(n[1]) ?? 0) } else { (0, 0) }
 }
 /// How a branch stands against the one of the same name on the server, as of the last fetch.
@@ -60,7 +60,7 @@ pub fn lag(root: str) -> Option<Lag> needs { std.sys.Process, std.sys.Env, std.s
     let (behind, ahead) = apart(root, there)
     .Some(Lag { branch, behind, ahead })
 }
-priv fn branch_of(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { (git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? "").trim() }
+priv fn branch_of(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { word(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) }
 /// What is staged, and what isn't. A file that was moved is two: the old one is gone, the new one is there.
 priv fn pending(root: str) -> (Vec<Pending>, Vec<Pending>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (staged, loose): (Vec<Pending>, Vec<Pending>) = ([], [])

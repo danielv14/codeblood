@@ -6,7 +6,7 @@ pub fn pull_ref(number: u64) -> str { "refs/codeblood/pull/$number" }
 /// The other way round. None for a branch.
 pub fn pull_number(name: str) -> Option<u64> { if name.starts_with("refs/codeblood/pull/") { (try std.num.parse_u64(codeblood.patch.name_of(name))).ok() } else { .None } }
 /// "owner/name" on GitHub of the server that is fetched from. None when it goes by another name.
-pub fn on_github(root: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } { github_in((git(root, ["config", "--get", "remote.origin.url"]) ?? "").trim()) }
+pub fn on_github(root: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } { github_in(word(root, ["config", "--get", "remote.origin.url"])) }
 fn github_in(url: str) -> Option<str> {
     for x in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] { if url.starts_with(x) {
         let name = url[x.len()..].clone()
@@ -17,10 +17,10 @@ fn github_in(url: str) -> Option<str> {
 }
 /// What the branch of a worktree is called on the server. None on the main branch, or on none.
 pub fn branch_there(root: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let here = (git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? "").trim()
+    let here = word(root, ["symbolic-ref", "--quiet", "--short", "HEAD"])
     if here.is_empty() { return .None }
     let main = main_branch(root).replace("origin/", "")
-    let there = (git(root, ["for-each-ref", "--format=%(upstream:lstrip=3)", "refs/heads/$here"]) ?? "").trim()
+    let there = word(root, ["for-each-ref", "--format=%(upstream:lstrip=3)", "refs/heads/$here"])
     // A new branch may still follow the main one, where it began.
     let name = if there.is_empty() || there == main { here } else { there }
     if name == main { .None } else { .Some(name) }
@@ -50,7 +50,7 @@ pub const NO_SERVER: str = "This repository has no server to fetch from or push 
 /// Git says the same when it has no address of a server and when nothing is there.
 fn at_server(root: str, why: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     if why != NO_SERVER { return why.clone() }
-    let at = bare_address((git(root, ["remote", "get-url", "origin"]) ?? "").trim())
+    let at = bare_address(word(root, ["remote", "get-url", "origin"]))
     if at.is_empty() { why.clone() } else { "The server of this repository can't be found: $at" }
 }
 /// Without the name and the password that may stand in it.

@@ -22,7 +22,7 @@ pub fn releases() -> (Vec<Release>, str) needs { std.sys.Process, std.sys.Env, s
 }
 /// Those that have the app in them, the latest first.
 pub fn releases_in(json: str) -> (Vec<Release>, str) {
-    let all = (try std.json.decode<Vec<Raw>>(json)).ok() ?? return ([], "GitHub's answer could not be read")
+    let all = std.json.decode<Vec<Raw>>(json) ?? return ([], "GitHub's answer could not be read")
     ([Release { version: if x.tag_name.starts_with("v") { x.tag_name[1..].clone() } else { x.tag_name.clone() }, what: changes_in(x.body ?? "") } for x in all if !x.draft && !x.prerelease && x.assets.any({ a => a.name == "Codeblood.zip" })], "")
 }
 /// The points of the notes, `- Something new`. When nobody wrote any, GitHub did: `* Title by @somebody in https://...`.
@@ -50,7 +50,7 @@ priv fn parts(version: str) -> Vec<u64> {
 }
 
 /// The version of the app, or "" when it isn't one.
-pub fn version_of(app: str) -> str needs { std.sys.Fs } { if app.is_empty() { "" } else { version_in((try std.sys.Fs.read_text("$app/Contents/Info.plist")).ok() ?? "") } }
+pub fn version_of(app: str) -> str needs { std.sys.Fs } { if app.is_empty() { "" } else { version_in(std.sys.Fs.read_text("$app/Contents/Info.plist") ?? "") } }
 pub fn version_in(plist: str) -> str {
     let rest = plist.split("<key>CFBundleShortVersionString</key>")
     if rest.len() < 2 { return "" }

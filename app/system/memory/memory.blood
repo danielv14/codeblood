@@ -37,7 +37,7 @@ pub struct Memory {
 
 pub fn empty() -> Memory { Memory { places: [], strange: [], wary: false, known: [], theirs: [], repos: [] } }
 /// Reads what `text` wrote. Something else gives a memory that is empty and trusts nobody.
-pub fn Memory.from_text(s: str) -> Memory { if s.trim().is_empty() { empty() } else { (try std.json.decode<Memory>(s)).ok() ?? Memory { wary: true, ..empty() } } }
+pub fn Memory.from_text(s: str) -> Memory { if s.trim().is_empty() { empty() } else { std.json.decode<Memory>(s) ?? Memory { wary: true, ..empty() } } }
 /// Whether something was written there that can't be read.
 pub fn is_broken(s: str) -> bool { !s.trim().is_empty() && (try std.json.decode<Memory>(s)).ok().is_none() }
 pub fn Memory.text(m: Memory) -> str { std.json.encode(m) }

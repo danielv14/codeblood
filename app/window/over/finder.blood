@@ -143,7 +143,7 @@ priv fn tree_item(t: codeblood.repo.Worktree, here: bool = false) -> Item { Item
 /// The line of this file with that number.
 priv fn State.number_items(s: State, text: str) -> Vec<Item> {
     let i = s.here() ?? return []
-    let n = (try std.num.parse_u64(text)).ok() ?? return []
+    let n = std.num.parse_u64(text) ?? return []
     if s.views[i].goal.path.is_empty() || s.views[i].list.is_empty() || n == 0 { return [] }
     let line = std.num.min(n, s.views[i].list[0].lines.len())
     [Item { label: "Go to line $line", group: "Files", msg: .Open { path: s.views[i].goal.path.clone(), line, col: 1 } }]

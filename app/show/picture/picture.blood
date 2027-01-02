@@ -67,13 +67,13 @@ pub fn fetch(p: Place, known: str) -> Got needs { std.sys.Process, std.sys.Env, 
     let (raw, stamp): (Vec<u8>, str) = match p {
         .File { root, at, path } => if at.is_empty() {
             let file = std.path.join(root, path)
-            let x = (try std.sys.Fs.lstat(file)).ok() ?? return not("It is gone")
+            let x = std.sys.Fs.lstat(file) ?? return not("It is gone")
             // A link can lead out of the worktree, and to something that never ends.
             if !(x.kind is .File) { return not("It is not a file") }
             let stamp = "${x.len} ${x.modified.ns} ${x.inode}"
             if stamp == known { return .Same }
             if x.len > BYTES_MOST { return not(LARGE, stamp) }
-            ((try std.sys.Fs.read(file)).ok() ?? return not("It can't be read"), stamp)
+            (std.sys.Fs.read(file) ?? return not("It can't be read"), stamp)
         } else {
             let id = (codeblood.repo.git(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", "$at:$path"]) ?? return not("It is gone")).trim()
             if id == known { return .Same }
@@ -135,7 +135,7 @@ pub fn decode(raw: [u8]) -> Result<Picture, str> {
     }
     let (w, h) = (x.w.to_u64(), x.h.to_u64())
     let by = share(w, h)
-    if by < 1.0 { x = (try image.resample(x, part(w, by).to_u32(), part(h, by).to_u32(), .Box)).ok() ?? return .Err(LARGE.clone()) }
+    if by < 1.0 { x = image.resample(x, part(w, by).to_u32(), part(h, by).to_u32(), .Box) ?? return .Err(LARGE.clone()) }
     let image.Image { w: wide, h: high, pixels } = move x
     .Ok(Picture { w, h, wide: wide.to_u64(), high: high.to_u64(), clear: is_clear(pixels), pixels: move pixels, bytes: raw.len() })
 }
@@ -145,11 +145,11 @@ priv fn looks_drawn(raw: [u8]) -> bool {
 }
 /// Twice as fine as it is large, for a sharp screen.
 priv fn drawn(raw: [u8]) -> Result<Picture, str> {
-    let own = (try svg.render(raw, 0, 0)).ok() ?? return .Err("It can't be drawn")
+    let own = svg.render(raw, 0, 0) ?? return .Err("It can't be drawn")
     let (w, h) = (own.width, own.height)
     if w == 0 || h == 0 { return .Err("It can't be drawn") }
     let by = share(w * 2, h * 2) * 2.0
-    let x = (try svg.render(raw, part(w, by), part(h, by))).ok() ?? own
+    let x = svg.render(raw, part(w, by), part(h, by)) ?? own
     let svg.Surface { width: wide, height: high, pixels } = move x
     .Ok(Picture { w, h, wide, high, clear: is_clear(pixels), pixels: move pixels, mute: std.text.from_utf8_lossy(raw).contains("<text"), bytes: raw.len() })
 }

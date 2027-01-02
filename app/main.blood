@@ -63,7 +63,7 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
     let asks_shell = !how.shots && std.os.macos()
     let first = asks_shell && known.is_empty()
     if first { known = keep_path(home) }
-    if !known.is_empty() { env = (try std.sys.EnvMap.set(env.clone(), "PATH", "${env.get("PATH") ?? ""}:$known")).ok() ?? env }
+    if !known.is_empty() { env = std.sys.EnvMap.set(env.clone(), "PATH", "${env.get("PATH") ?? ""}:$known") ?? env }
     let (post, bells) = (std.sync.Mutex.new(Post {}), bells())
     defer { let _ = std.sync.Mutex.into_inner(move post) }
     let lanes = Lanes { post, bells }
@@ -481,7 +481,7 @@ pub fn main() -> u8 {
         if !how.words.is_empty() { codeblood.own.ask(home, codeblood.own.Ask { cwd: std.sys.Env.var_non_empty("PWD") ?? "/", words: how.words.clone() }) }
         if how.asks { return 0 }
         // One window is enough: the one that is there finds what was asked for.
-        let lock = (try std.sys.Fs.try_lock_path(codeblood.own.lock_path(home))).ok() ?? {
+        let lock = std.sys.Fs.try_lock_path(codeblood.own.lock_path(home)) ?? {
             std.sys.Stdio.eprintln("${codeblood.look.NAME} can't write in $home")
             return 1
         }

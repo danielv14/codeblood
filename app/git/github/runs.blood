@@ -49,25 +49,19 @@ priv const WORKS: str = "{total: .total_count, all: [.jobs[] | {id, name, url: .
 
 /// `page`: from 1. `now`: seconds since 1970.
 pub fn runs(root: str, page: u64, now: u64) -> Runs needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    match got(root, "actions/runs?per_page=$RUNS_PAGE&page=$page", "{all: [.workflow_runs[] | $ONE]}") {
-        .Done(raw) => runs_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, page, now)
-        .Failed(why) => Runs { off: reason(why) }
-        .Missing => Runs { off: .NoGh }
-    }
+    let (j, off) = told(got(root, "actions/runs?per_page=$RUNS_PAGE&page=$page", "{all: [.workflow_runs[] | $ONE]}"))
+    if off.is_empty() { runs_in(j, page, now) } else { Runs { off } }
 }
 /// `known`: the jobs as they were read before. What one of them said when it failed doesn't change, and isn't asked for again.
 pub fn run(root: str, id: u64, known: Vec<Work>, now: u64) -> RunPage needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let none = Run { id }
     let one = match got(root, "actions/runs/$id", ONE) {
-        .Done(raw) => run_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => return RunPage { run: none, off: if why.contains("HTTP 404") { .NoSuch } else { reason(why) } }
-        .Missing => return RunPage { run: none, off: .NoGh }
+        .Done(raw) => run_in(json_of(raw), now)
+        .Failed(why) => return RunPage { run: Run { id }, off: if why.contains("HTTP 404") { .NoSuch } else { reason(why) } }
+        .Missing => return RunPage { run: Run { id }, off: .NoGh }
     }
-    let (works, total) = match got(root, "actions/runs/$id/jobs?per_page=100", WORKS) {
-        .Done(raw) => works_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => return RunPage { run: one, off: reason(why) }
-        .Missing => return RunPage { run: one, off: .NoGh }
-    }
+    let (j, off) = told(got(root, "actions/runs/$id/jobs?per_page=100", WORKS))
+    if !off.is_empty() { return RunPage { run: one, off } }
+    let (works, total) = works_in(j, now)
     let read: u64 = 0
     for k in 0..works.len() {
         if !(works[k].went is .Badly) { continue }

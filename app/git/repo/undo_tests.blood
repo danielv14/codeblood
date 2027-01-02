@@ -15,7 +15,7 @@ test "files are taken back to what is staged, and put there again" {
         sh(root, "echo two > '[a].txt' && git --literal-pathspecs add '[a].txt' && echo three > '[a].txt' && echo b > a.txt && rm old.txt && mkdir -p new && printf '\\377\\n' > new/run && chmod +x new/run && ln -s a.txt link")
         // A trash of its own, in the place of the computer's, and then none that works.
         sh(root, "mkdir .git/bin .git/trash && printf '#!/bin/sh\nmv \"$$3\" ${root}/.git/trash/\n' > .git/bin/gio && chmod +x .git/bin/gio")
-        let env = (try std.sys.EnvMap.set(std.sys.Env.snapshot(), "PATH", "$root/.git/bin:/usr/bin:/bin")).ok() ?? std.sys.Env.snapshot()
+        let env = std.sys.EnvMap.set(std.sys.Env.snapshot(), "PATH", "$root/.git/bin:/usr/bin:/bin") ?? std.sys.Env.snapshot()
         let (all, why) = provide { std.sys.Env.Fixed(env.clone()) } { undo(root, ["[a].txt", "old.txt", "new/run", "nothing"]) }
         assert why == "" && all.len() == 3 && (std.os.macos() || (std.sys.Fs.exists("$root/.git/trash/run") ?? false))
         // What was staged stays, and a file that wasn't named too.

@@ -35,7 +35,7 @@ pub const USUAL: Size = Size { w: 1360.0, h: 860.0 }
 pub fn Size.text(x: Size) -> str { std.json.encode(x) }
 /// Reads what `text` wrote, but no larger than `room`: the screen it was on may be gone. Something else gives the usual size.
 pub fn size_from(text: str, room: Option<Size>) -> Size {
-    let x = (try std.json.decode<Size>(text)).ok() ?? USUAL
+    let x = std.json.decode<Size>(text) ?? USUAL
     if room is .Some(r) { x = Size { w: std.f32.min(x.w, r.w), h: std.f32.min(x.h, r.h) } }
     Size { w: std.f32.max(x.w, LEAST.w), h: std.f32.max(x.h, LEAST.h) }
 }
@@ -56,7 +56,7 @@ pub fn old_home() -> str needs { std.sys.Env } {
 pub fn take_over(old: str, home: str) needs { std.sys.Fs } {
     let all = [Kept.Memory, Kept.Look, Kept.Desk, Kept.Size, Kept.Path]
     if old.is_empty() || all.any({ k => std.sys.Fs.exists("$home/${k.name()}") ?? true }) { return }
-    for f in (try std.sys.Fs.list("$old/read")).ok() ?? [] { if as_read(old, f.name) is .Some(text) { keep_as_read(home, f.name, text) } }
+    for f in std.sys.Fs.list("$old/read") ?? [] { if as_read(old, f.name) is .Some(text) { keep_as_read(home, f.name, text) } }
     for k in all {
         let text = read(old, k)
         // Pull requests that were fetched lie under the name of the app in each repository.
@@ -67,7 +67,7 @@ pub fn take_over(old: str, home: str) needs { std.sys.Fs } {
 pub fn lock_path(home: str) -> str { "$home/lock" }
 
 /// "" when nothing was kept.
-pub fn read(home: str, what: Kept) -> str needs { std.sys.Fs } { (try std.sys.Fs.read_text("$home/${what.name()}")).ok() ?? "" }
+pub fn read(home: str, what: Kept) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("$home/${what.name()}") ?? "" }
 pub fn keep(home: str, what: Kept, text: str) needs { std.sys.Fs } { put(home, what.name(), text) }
 /// Puts a memory that can't be read out of the way of the next one, where somebody can still look at it. What it is called there.
 pub fn set_aside(home: str) -> str needs { std.sys.Fs } {
@@ -82,11 +82,11 @@ pub struct Ask { pub cwd: str, pub words: Vec<str> }
 pub fn ask(home: str, a: Ask) needs { std.sys.Fs, std.sys.Clock, std.sys.Process } { put("$home/asks", "${std.sys.Clock.now()}-${std.sys.Process.pid()}.json", std.json.encode(a)) }
 /// The first of the questions that were left. It is taken away with that, also when it can't be read.
 pub fn left(home: str) -> Option<Ask> needs { std.sys.Fs } {
-    let all = [f.name.clone() for f in (try std.sys.Fs.list("$home/asks")).ok() ?? [] if f.name.ends_with(".json")]
+    let all = [f.name.clone() for f in std.sys.Fs.list("$home/asks") ?? [] if f.name.ends_with(".json")]
     if all.is_empty() { return .None }
     all.sort()
     let at = "$home/asks/${all[0]}"
-    let x = (try std.json.decode<Ask>((try std.sys.Fs.read_text(at)).ok() ?? "")).ok()
+    let x = (try std.json.decode<Ask>(std.sys.Fs.read_text(at) ?? "")).ok()
     let _ = (try std.sys.Fs.remove(at)).ok()
     x
 }
@@ -95,7 +95,7 @@ pub fn left(home: str) -> Option<Ask> needs { std.sys.Fs } {
 pub fn keep_as_read(home: str, slot: str, text: str) needs { std.sys.Fs } { put("$home/read", slot, text) }
 pub fn as_read(home: str, slot: str) -> Option<str> needs { std.sys.Fs } { (try std.sys.Fs.read_text("$home/read/$slot")).ok() }
 /// Throws away the texts that go by none of `slots`.
-pub fn clear_read(home: str, slots: std.Set<str>) needs { std.sys.Fs } { for f in (try std.sys.Fs.list("$home/read")).ok() ?? [] { if !slots.contains(f.name) { let _ = (try std.sys.Fs.remove("$home/read/${f.name}")).ok() } } }
+pub fn clear_read(home: str, slots: std.Set<str>) needs { std.sys.Fs } { for f in std.sys.Fs.list("$home/read") ?? [] { if !slots.contains(f.name) { let _ = (try std.sys.Fs.remove("$home/read/${f.name}")).ok() } } }
 
 /// Whether a folder was removed. One on a disk that isn't there now, as below `/Volumes/Name`, may come back.
 pub fn is_gone(path: str) -> bool needs { std.sys.Fs } {

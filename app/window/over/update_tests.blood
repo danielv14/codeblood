@@ -21,7 +21,7 @@ test "the app is opened again when the window that was is gone, and not before" 
         let top = t.path().clone()
         sh(top, r#"printf '#!/bin/sh\necho "$1" > "%s/opened"\n' "$PWD" > open && chmod +x open && { sleep 1 > /dev/null 2>&1 & echo $! > pid; }"#)
         let pid = std.num.parse_u64((std.sys.Fs.read_text("$top/pid") ?? "").trim()) ?? 0
-        let env = (try std.sys.EnvMap.set(std.sys.Env.snapshot(), "PATH", "$top:/usr/bin:/bin")).ok() ?? std.sys.Env.snapshot()
+        let env = std.sys.EnvMap.set(std.sys.Env.snapshot(), "PATH", "$top:/usr/bin:/bin") ?? std.sys.Env.snapshot()
         provide { std.sys.Env.Fixed(env) } { codeblood.updates.open_again("/a b/Codeblood.app", pid) }
         assert pid > 0 && !(std.sys.Fs.exists("$top/opened") ?? true)
         sh(top, "for i in $(seq 100); do [ -s opened ] && exit 0; sleep 0.1; done; exit 1")

@@ -183,13 +183,8 @@ pub fn State.pull_for(s: State, branch: str) -> Option<codeblood.github.Pull> {
 /// All that there is code to read in: what waits for one's review, the worktrees here with their pull requests, and the other pull
 /// requests. Each stands once.
 priv fn State.branch_list(s: State) -> Vec<SideRow> {
-    let (asks, mine, rest) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
     let all = s.branch_pulls()
-    for i in 0..all.len() {
-        let p = all[i]
-        if s.trees.any({ t => t.name == p.local_branch() }) { continue }
-        if p.wanted { asks.push(i) } else if p.mine { mine.push(i) } else { rest.push(i) }
-    }
+    let (asks, mine, rest) = in_three([i for i in 0..all.len() if !s.tree_of(all[i].local_branch())]) { i => if all[i].wanted { 0 } else if all[i].mine { 1 } else { 2 } }
     let out: Vec<SideRow> = []
     pulls_under(mut out, "Waiting for your review", asks)
     out.push(.Label("On this computer"))
@@ -211,6 +206,12 @@ priv fn pulls_under(mut out: Vec<SideRow>, name: str, all: Vec<u64>) {
     if all.is_empty() { return }
     out.push(.Label(name.clone()))
     for i in all { out.push(.Pull(i)) }
+}
+/// Divides a list by which of its three parts each belongs to, from 0. They keep their order.
+fn in_three(all: Vec<u64>, part: (u64) -> u64) -> (Vec<u64>, Vec<u64>, Vec<u64>) {
+    let (a, b, c): (Vec<u64>, Vec<u64>, Vec<u64>) = ([], [], [])
+    for i in all { match part(i) { 0 => a.push(i), 1 => b.push(i), _ => c.push(i) } }
+    (a, b, c)
 }
 /// Whether the worktrees are in sight.
 pub fn State.shows_trees(s: State) -> bool { s.side_shown && s.side is .Branches }

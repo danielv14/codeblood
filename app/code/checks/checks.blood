@@ -244,12 +244,12 @@ priv struct EslintFile { @std.Json(rename: "filePath") priv path: str, priv mess
 priv struct EslintWord { @std.Json(rename: "ruleId") priv rule: Option<str> = .None, priv severity: u64 = 2, priv message: str = "", priv line: u64 = 1, priv column: u64 = 1, @std.Json(rename: "endLine") priv end_line: Option<u64> = .None, @std.Json(rename: "endColumn") priv end: Option<u64> = .None }
 /// The files that it would write otherwise, with their new text.
 fn eslint_fixes(out: str, root: str) -> Vec<(str, str)> {
-    let files = (try std.json.decode<Vec<EslintFile>>(out)).ok() ?? return []
+    let files = std.json.decode<Vec<EslintFile>>(out) ?? return []
     [(inside(root, f.path), f.output.clone() ?? "") for f in files if f.output.is_some()]
 }
 fn eslint_in(out: str, root: str) -> Vec<Problem> {
     let all: Vec<Problem> = []
-    let files = (try std.json.decode<Vec<EslintFile>>(out)).ok() ?? return all
+    let files = std.json.decode<Vec<EslintFile>>(out) ?? return all
     for f in files { for m in f.messages {
         // That a file is left out by the settings is no fault.
         if m.rule.is_none() && m.message.starts_with("File ignored") { continue }
@@ -273,7 +273,7 @@ priv struct OxWord { priv message: str = "", priv code: str = "oxlint", priv sev
 priv struct OxOut { priv diagnostics: Vec<OxWord> = [] }
 fn oxlint_in(out: str) -> Vec<Problem> {
     let all: Vec<Problem> = []
-    let o = (try std.json.decode<OxOut>(out)).ok() ?? return all
+    let o = std.json.decode<OxOut>(out) ?? return all
     for d in o.diagnostics {
         let (line, col, n) = if d.labels.is_empty() { (1u64, 1u64, 0u64) } else { (d.labels[0].span.line, d.labels[0].span.column, d.labels[0].span.length) }
         all.push(Problem { path: d.filename.clone(), line, col, end: if n == 0 { 0 } else { col + n }, grave: if d.severity == "error" { .Wrong } else { .Careful }, words: d.message.clone(), by: d.code.clone() })

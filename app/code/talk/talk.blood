@@ -158,7 +158,7 @@ fn typescript_in(at: str, node: Option<str>) -> Option<Found> needs { std.sys.Fs
 
 priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sys.Process, std.sys.Env, std.sys.Clock } {
     let c = codeblood.tools.command(p.path, root, p.args)
-    let child = (try std.sys.spawn_io(c, std.sys.SpawnOptions.piped())).ok() ?? return .None
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions.piped()) ?? return .None
     let x = Server { root: root.clone(), kind: kind.clone(), way: p.way, child, heard: std.bytes.Bytes.new(), next: 1, texts: [], patience: PATIENCE_NS, silent: 0, gone: false }
     if p.way is .Lsp {
         let uri = quoted(uri_of(root))
@@ -179,13 +179,13 @@ priv fn Server.question(mut x: Server, path: str, line: u64, col: u64, what: Wha
         .Tsserver => {
             let name = match what { .Made => "definition", .Used => "references", .About => "quickinfo" }
             let raw = x.request(name, "{\"file\":${quoted("${x.root}/$path")},\"line\":$line,\"offset\":$col}") ?? return .None
-            .Some(if what is .About { .Words((try about_in_old(raw)).ok() ?? "") } else { .Spots((try spots_in_old(raw, x.root)).ok() ?? []) })
+            .Some(if what is .About { .Words(about_in_old(raw) ?? "") } else { .Spots(spots_in_old(raw, x.root) ?? []) })
         }
         .Lsp => {
             let name = match what { .Made => "definition", .Used => "references", .About => "hover" }
             let more = if what is .Used { ",\"context\":{\"includeDeclaration\":true}" } else { "" }
             let raw = x.request("textDocument/$name", "{\"textDocument\":{\"uri\":${quoted(uri_of("${x.root}/$path"))}},\"position\":{\"line\":${std.num.max(line, 1) - 1},\"character\":${std.num.max(col, 1) - 1}}$more}") ?? return .None
-            .Some(if what is .About { .Words((try about_in(raw)).ok() ?? "") } else { .Spots((try spots_in(raw, x.root)).ok() ?? []) })
+            .Some(if what is .About { .Words(about_in(raw) ?? "") } else { .Spots(spots_in(raw, x.root) ?? []) })
         }
     }
 }
@@ -230,7 +230,7 @@ fn Server.request(mut x: Server, name: str, args: str) -> Option<str> needs { st
     while !x.gone && clock.elapsed_ns() < x.patience {
         loop {
             let body = frame(mut x.heard) ?? break
-            match (try heard_in(body)).ok() ?? .Other {
+            match heard_in(body) ?? .Other {
                 .Reply(n) => if n == id { return .Some(body) }
                 // It wants something of us: we have nothing to say to that, but it waits.
                 .Asks(raw) => x.send("{\"jsonrpc\":\"2.0\",\"id\":$raw,\"result\":null}")
@@ -255,7 +255,7 @@ priv fn Server.send(mut x: Server, body: str) needs { std.sys.Clock } {
     let clock = std.time.Timer.start()
     // While it takes nothing it may be waiting for us to listen.
     while out.len() > 0 && !x.gone && clock.elapsed_ns() < x.patience {
-        let n = (try x.child.write_some(out.view_of())).ok() ?? 0
+        let n = x.child.write_some(out.view_of()) ?? 0
         if n > 0 { out.consume(n) } else { x.listen(2_000_000) }
     }
     if out.len() > 0 { x.gone = true }

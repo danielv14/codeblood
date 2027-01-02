@@ -92,7 +92,7 @@ pub struct Ears { priv was: Vec<(str, str)> }
 /// Throws away what older windows left behind. Only for the one that has the window.
 pub fn clear(home: str) needs { std.sys.Fs } {
     let dir = std.path.join(home, "claude/now")
-    for f in (try std.sys.Fs.list(dir)).ok() ?? [] { let _ = (try std.sys.Fs.remove(std.path.join(dir, f.name))).ok() }
+    for f in std.sys.Fs.list(dir) ?? [] { let _ = (try std.sys.Fs.remove(std.path.join(dir, f.name))).ok() }
 }
 /// What is there already is not news.
 pub fn Ears.new(home: str) -> Ears needs { std.sys.Fs } { Ears { was: words_in(home) } }
@@ -106,7 +106,7 @@ priv fn words_in(home: str) -> Vec<(str, str)> needs { std.sys.Fs } {
     let dir = std.path.join(home, "claude/now")
     let out: Vec<(str, str)> = []
     // One with a point in its name is still being written.
-    for f in (try std.sys.Fs.list(dir)).ok() ?? [] { if !f.name.contains(".") { out.push((f.name.clone(), (try std.sys.Fs.read_text(std.path.join(dir, f.name))).ok() ?? "")) } }
+    for f in std.sys.Fs.list(dir) ?? [] { if !f.name.contains(".") { out.push((f.name.clone(), std.sys.Fs.read_text(std.path.join(dir, f.name)) ?? "")) } }
     out
 }
 priv fn news(was: Vec<(str, str)>, now: Vec<(str, str)>) -> Vec<Heard> {
