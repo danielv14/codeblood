@@ -1,0 +1,40 @@
+/// What shows which block the code is in: lines down through it, and a box around each of two brackets that belong together.
+namespace codeblood
+
+/// The lines of one file down through row `l` of it, one for each step that it is in. The one of `block` is clearer.
+/// `at`: where the first letter of a line stands.
+fn draw_guides(mut v: ui.View<Msg>, s: State, x: View, file: u64, l: u64, block: Option<codeblood.page.Block>, at: f32, w: f32, y: f32) {
+    if !s.look.guides || file >= x.page.steps.len() { return }
+    let k = x.page.steps[file]
+    let here: u64 = if block is .Some(b) { if l >= b.from && l <= b.to { b.deep } else { 0 } } else { 0 }
+    for d in 0..k.deep(x.list[file].lines, l) {
+        let left = std.f32.round(at + (d * k.step).to_f32() * s.cell)
+        if left >= w { return }
+        if left >= 0.0 { box(mut v, left, y, 1.0, s.row(), s.veil(if d + 1 == here { GUIDE_HERE } else { GUIDE })) }
+    }
+}
+const GUIDE: f32 = 0.3
+const GUIDE_HERE: f32 = 0.8
+/// The block with the caret, as far as it is in sight.
+fn State.block_here(s: State, x: View, first: u64, end: u64) -> Option<codeblood.page.Block> {
+    let .Some(t) = x.text else { return .None }
+    if !s.look.guides || first >= end || x.page.steps.is_empty() || x.list.is_empty() { return .None }
+    // Other rows can stand between the lines, but never the other way around.
+    let from = for n in first..end { if x.page.rows[n].on(false) is .Some(l) { break l } } else { return .None }
+    x.page.steps[0].block(x.list[0].lines, t.caret.line, from, from + (end - first))
+}
+
+/// Where the keyboard writes: around the bracket beside the caret and its partner, or else around those that the caret is between.
+fn draw_couple(mut v: ui.View<Msg>, s: State, i: u64, at: f32) {
+    let .Some(t) = s.views[i].text else { return }
+    if t.mark != t.caret || t.is_many() || !s.types_in(s.views[i].id) { return }
+    if t.around(t.caret) is .Some((a, z)) { for p in [a, z] { draw_bracket(mut v, s, i, p, at) } }
+}
+priv fn draw_bracket(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32) {
+    let (row, col) = s.caret_spot(i, p) ?? return
+    let y = row.to_f32() * s.row() - s.views[i].top
+    if y <= -s.row() || y >= s.views[i].h { return }
+    let (x, w, h) = (at + col.to_f32() * s.cell - 1.0, s.cell + 2.0, s.row() - 2.0)
+    box(mut v, x, y + 1.0, w, h, s.veil(0.32), 2.0)
+    for (dx, dy, long, high) in [(0.0f32, 0.0f32, w, 1.0f32), (0.0, h - 1.0, w, 1.0), (0.0, 0.0, 1.0, h), (w - 1.0, 0.0, 1.0, h)] { box(mut v, x + dx, y + 1.0 + dy, long, high, s.ink(DIM)) }
+}

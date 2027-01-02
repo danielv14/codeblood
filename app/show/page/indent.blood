@@ -1,0 +1,50 @@
+/// How far in the lines of a file stand, for the lines that are drawn down through the code. The rules are those of VS Code.
+namespace codeblood.page
+
+/// `step`: how many columns one step in is. `open`: nothing closes a block, as in Python, so what is blank after one isn't in it.
+@derive(Copy, Eq, Show)
+pub struct Steps { pub step: u64 = 2, pub open: bool = false }
+/// A block of lines that are at least `deep` steps in, `to` counted in.
+@derive(Copy, Eq, Show)
+pub struct Block { pub from: u64, pub to: u64, pub deep: u64 }
+
+/// How many columns come before the first letter, or None where there is none.
+priv fn lead(s: str) -> Option<u64> {
+    let col: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c != ' ' && c != '\t' { return if c == '\r' { .None } else { .Some(col) } }
+        col += codeblood.patch.step(c, col)
+    }
+    .None
+}
+/// Told by how far the lines are from those before them. One letter more, as in a comment, says nothing.
+pub fn steps_of(lines: Vec<codeblood.patch.Line>, open: bool) -> Steps {
+    let (twos, fours, last, even) = (0u64, 0u64, 0u64, true)
+    for l in lines {
+        let n = lead(l.text) ?? continue
+        let far = if n > last { n - last } else { last - n }
+        if far == 2 { twos += 1 } else if far == 4 { fours += 1 }
+        if n % 4 != 0 { even = false }
+        last = n
+    }
+    Steps { step: if fours > twos || even && fours > 0 { 4 } else { 2 }, open }
+}
+/// How many steps in line `l` is. One that is blank goes by those around it.
+pub fn Steps.deep(k: Steps, lines: Vec<codeblood.patch.Line>, l: u64) -> u64 {
+    if lead(lines[l].text) is .Some(n) { return (n + k.step - 1) / k.step }
+    let above = for i in 1..l + 1 { if lead(lines[l - i].text) is .Some(n) { break n } } else { return 0 }
+    let below = for i in l + 1..lines.len() { if lead(lines[i].text) is .Some(n) { break n } } else { return 0 }
+    if above < below { above / k.step + 1 } else if above == below || k.open { (below + k.step - 1) / k.step } else { below / k.step + 1 }
+}
+/// The innermost block that line `l` is in, or that it opens or closes. Nobody looks further than from `first` to `last`.
+pub fn Steps.block(k: Steps, lines: Vec<codeblood.patch.Line>, l: u64, first: u64, last: u64) -> Option<Block> {
+    if l >= lines.len() { return .None }
+    let own = k.deep(lines, l)
+    let b = Block { from: l, to: l, deep: own }
+    if l + 1 < lines.len() && k.deep(lines, l + 1) == own + 1 { b = Block { from: l + 1, to: l + 1, deep: own + 1 } } else if l > 0 && k.deep(lines, l - 1) == own + 1 { b = Block { from: l - 1, to: l - 1, deep: own + 1 } }
+    if b.deep == 0 { return .None }
+    while b.from > first && k.deep(lines, b.from - 1) >= b.deep { b.from -= 1 }
+    while b.to < last && b.to + 1 < lines.len() && k.deep(lines, b.to + 1) >= b.deep { b.to += 1 }
+    .Some(b)
+}

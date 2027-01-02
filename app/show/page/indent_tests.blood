@@ -1,0 +1,32 @@
+namespace codeblood.page
+
+priv fn lines_of(text: str) -> Vec<codeblood.patch.Line> { codeblood.patch.whole("a.ts", .Some(text.clone())).lines.clone() }
+priv fn deeps(text: str, open: bool = false) -> Vec<u64> {
+    let all = lines_of(text)
+    let k = steps_of(all, open)
+    [k.deep(all, l) for l in 0..all.len()]
+}
+
+test "one step in is two columns, four or a tab, as the file has it" {
+    assert steps_of(lines_of("a {\n  b {\n    c\n  }\n}"), false).step == 2
+    assert steps_of(lines_of("a {\n    b {\n        c\n    }\n}"), false).step == 4
+    assert steps_of(lines_of("a {\n\tb {\n\t\tc\n\t}\n}"), false).step == 4
+    // The star of a comment stands one further in.
+    assert steps_of(lines_of("/**\n * a\n */\na {\n    b\n}"), false).step == 4
+    assert steps_of([], false).step == 2
+}
+test "a blank line is as far in as the block it is in" {
+    assert deeps("a {\n  b\n\n  c\n\n}\n\nd") == [0, 1, 1, 1, 1, 0, 0, 0]
+    assert deeps("a:\n  b\n\nc", true) == [0, 1, 0, 0]
+    assert deeps("a {\n   b\n}") == [0, 2, 0]
+}
+test "the block of a line is the one it opens, closes or is in" {
+    let all = lines_of("a {\n  b\n  c {\n    d\n    e\n  }\n}\nf")
+    let k = steps_of(all, false)
+    let at: Vec<Option<(u64, u64, u64)>> = []
+    for l in 0..8 { at.push(if k.block(all, l, 0, 7) is .Some(b) { .Some((b.from, b.to, b.deep)) } else { .None }) }
+    let (outer, inner): (Option<(u64, u64, u64)>, Option<(u64, u64, u64)>) = (.Some((1, 5, 1)), .Some((3, 4, 2)))
+    assert at == [outer, outer, inner, inner, inner, inner, outer, .None]
+    // No further than what is in sight.
+    assert k.block(all, 1, 0, 2) == .Some(Block { from: 1, to: 2, deep: 1 })
+}

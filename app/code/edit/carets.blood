@@ -226,6 +226,38 @@ pub fn Text.couple(t: Text, p: Place) -> Option<(Place, Place)> {
     }
     .None
 }
+/// The same, or else the two that a place is between, the closest ones.
+pub fn Text.around(t: Text, p: Place) -> Option<(Place, Place)> {
+    if t.couple(p) is .Some(x) { return .Some(x) }
+    if !t.tongue.code || p.line >= t.lines.len() { return .None }
+    // What was closed on the way, by what opens it.
+    let shut: Vec<u8> = []
+    for n in 0..std.num.min(COUPLE_MOST, p.line + 1) {
+        let line = p.line - n
+        let l = t.lines[line]
+        let end = if n == 0 { std.num.min(p.at, l.len()) } else { l.len() }
+        let some = for k in 0..end { if is_bracket(l.byte(k)) { break true } } else { false }
+        if !some { continue }
+        let what = stuff_of(t.tongue, l)
+        for b in 0..end {
+            let k = end - 1 - b
+            let c = l.byte(k)
+            if what[k] != 0 || !is_bracket(c) { continue }
+            if !opens(c) {
+                shut.push(closes(c))
+                continue
+            }
+            if !shut.is_empty() {
+                // One that is left open in between doesn't keep the others from finding each other.
+                if shut[shut.len() - 1] == c { shut.truncate(shut.len() - 1) }
+                continue
+            }
+            let a = Place { line, at: k }
+            if t.matching(a) is .Some(z) { if !z.before(p) { return .Some((a, z)) } }
+        }
+    }
+    .None
+}
 /// How many lines are looked through for it. It is drawn each time the window is.
 priv const COUPLE_MOST: u64 = 3000
 priv fn Text.matching(t: Text, p: Place) -> Option<Place> { t.seek(p, t.byte(p)) }

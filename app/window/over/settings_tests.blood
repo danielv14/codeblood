@@ -81,6 +81,7 @@ test "each help in the editor is turned off and on with a press in the settings"
         let off: Vec<(str, str, codeblood.look.Look)> = [
             ("typing", "Autocomplete", codeblood.look.Look { ideas: false, ..was.clone() })
             ("typing", "Parameter hints", codeblood.look.Look { calls: false, ..was.clone() })
+            ("around", "Indent guides", codeblood.look.Look { guides: false, ..was.clone() })
             ("errors", "Error messages", codeblood.look.Look { inline: false, ..was.clone() })
             ("git", "Mark changed lines", codeblood.look.Look { marks: false, ..was.clone() })
             ("git", "Git blame", codeblood.look.Look { blame: false, ..was.clone() })
@@ -88,7 +89,7 @@ test "each help in the editor is turned off and on with a press in the settings"
         // Some of them are further down than there is room for.
         let within = r.w.rect_of(all) ?? ui.Rect.zero()
         for (group, name, want) in off {
-            r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: if group == "typing" { 2000.0 } else { -2000.0 } })
+            r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: if group == "typing" || group == "around" { 2000.0 } else { -2000.0 } })
             for look in [want.clone(), was.clone()] {
                 r.press(r.w.rect_of(all.child(group).child("in").child(name)) ?? ui.Rect.zero())
                 assert r.s.look == look

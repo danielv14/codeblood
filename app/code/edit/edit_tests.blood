@@ -349,6 +349,16 @@ test "the caret goes to the other bracket, and both are shown" {
     assert t.caret == at(0, 11)
     assert t.couple(at(0, 0)).is_none()
 }
+test "a caret between two brackets has them around it, the closest ones" {
+    let t = code("a {\n  b(c) {\n    d = \"}\"\n\n  }\n}\ne", 2, 5)
+    assert t.couple(t.caret).is_none() && t.around(t.caret) == .Some((at(1, 7), at(4, 2)))
+    // Beside one, that goes first.
+    assert t.around(at(1, 7)) == .Some((at(1, 7), at(4, 2))) && t.around(at(1, 6)) == .Some((at(1, 3), at(1, 5)))
+    // What is closed before the caret isn't around it.
+    assert t.around(at(1, 2)) == .Some((at(0, 2), at(5, 0))) && t.around(at(6, 1)).is_none()
+    // One that nothing closes is passed over.
+    assert code("a {\n  f(\n  b\n}", 2, 2).around(at(2, 2)) == .Some((at(0, 2), at(3, 0)))
+}
 test "a caret at the end of each line that is chosen" {
     let t = Text.new("a\nbb\nccc")
     let _ = t.do(.All)

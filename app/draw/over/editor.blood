@@ -36,13 +36,17 @@ priv fn map_switch(s: State) -> (str, str, bool, Msg) {
     let l = s.look
     ("Minimap", "Shows the whole file in miniature. Click in it to go there", l.map, .SetLook(codeblood.look.Look { map: !l.map, ..l.clone() }))
 }
+priv fn guide_switch(s: State) -> (str, str, bool, Msg) {
+    let l = s.look
+    ("Indent guides", "Vertical lines in the code, clearer for the block you are in", l.guides, .SetLook(codeblood.look.Look { guides: !l.guides, ..l.clone() }))
+}
 
 fn editor_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 {
     let (w, under) = (in_group(s, room), slides_under(s, room))
     let out = group_h(mut v, s, "", room) * 4.0 + s.z(GROUP_GAP) * 3.0 + switches_h(mut v, s, [error_switch(s)], w) + switches_h(mut v, s, [marks_switch(s)], w)
     // The lines between them.
-    out += 3.0
-    for x in [blame_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
+    out += 4.0
+    for x in [blame_switch(s), guide_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
     for x in type_switches(s) { out += pictured_h(mut v, s, x.1, w, under) }
     for about in [ERRORS_ABOUT, MARKS_ABOUT, BLAME_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
     out + s.row() * 5.0 + s.z(SHOWN_H) * 2.0
@@ -84,7 +88,11 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
                 draw_switch(mut v, look, s, all[k], .Some(TYPE_HELPS[k]), under)
             }
         }
-        group(mut v, s, "around", "Beside the code", "") { v => draw_switch(mut v, look, s, map_switch(s), .Some(.Map), under) }
+        group(mut v, s, "around", "Find your way in the code", "") { v =>
+            draw_switch(mut v, look, s, guide_switch(s), .Some(.Guides), under)
+            parted(mut v, s, "line")
+            draw_switch(mut v, look, s, map_switch(s), .Some(.Map), under)
+        }
         if rolls { gap(mut v, "end", s.z(20.0)) }
     }
 }

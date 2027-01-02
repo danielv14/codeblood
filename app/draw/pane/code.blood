@@ -260,6 +260,9 @@ priv fn draw_side_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, key: st
         let of: u64 = codeblood.patch.NONE
         let left: f32 = 0.0
         let same = s.same_as(x)
+        let block = s.block_here(x, first, end)
+        // Under the letters.
+        if x.text.is_some() { draw_couple(mut v, s, i, LEAD - s.left(x, 0)) }
         for n in first..end {
             let r = x.page.rows[n]
             if !(r.kind is .Line) { continue }
@@ -269,11 +272,14 @@ priv fn draw_side_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, key: st
                 known = if k.half > 0.0 && x0 == 0.0 { [] } else { s.problems(x.goal, x.list[of].path) }
                 left = s.left(x, of)
             }
-            if r.on(x0 > 0.0) is .Some(l) { draw_line(mut v, s, i, r, l, x0 > 0.0, left, wide, n.to_f32() * s.row() - x.top, known, same) }
+            if r.on(x0 > 0.0) is .Some(l) {
+                let y = n.to_f32() * s.row() - x.top
+                draw_guides(mut v, s, x, of, l, block, LEAD - left, wide, y)
+                draw_line(mut v, s, i, r, l, x0 > 0.0, left, wide, y, known, same)
+            }
         }
         if x.text is .Some(t) {
             let at = LEAD - s.left(x, 0)
-            if t.couple(t.caret) is .Some((a, z)) { for p in [a, z] { draw_bracket(mut v, s, i, p, at) } }
             for c in t.carets() { draw_caret(mut v, s, i, c.at, at, .Caret) }
             if s.carry is .Some(c) { if c.to is .Some(p) { draw_caret(mut v, s, i, p, at, TEXT) } }
         }
@@ -429,14 +435,6 @@ priv fn draw_caret(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Plac
     let (row, col) = s.caret_spot(i, p) ?? return
     let y = row.to_f32() * s.row() - s.views[i].top
     if y > -s.row() && y < s.views[i].h { box(mut v, at + col.to_f32() * s.cell - 1.0, y + 1.0, 2.0, s.row() - 2.0, s.ink(rgb)) }
-}
-/// A line around a bracket that has the caret beside it, and around the one that belongs to it.
-priv fn draw_bracket(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32) {
-    let (row, col) = s.caret_spot(i, p) ?? return
-    let y = row.to_f32() * s.row() - s.views[i].top
-    if y <= -s.row() || y >= s.views[i].h { return }
-    let (x, w, h) = (at + col.to_f32() * s.cell - 1.0, s.cell + 2.0, s.row() - 2.0)
-    for (dx, dy, long, high) in [(0.0f32, 0.0f32, w, 1.0f32), (0.0, h - 1.0, w, 1.0), (0.0, 0.0, 1.0, h), (w - 1.0, 0.0, 1.0, h)] { box(mut v, x + dx, y + 1.0 + dy, long, high, s.ink(DIM)) }
 }
 
 /// How far down the bar of a file is that shows which part of its long lines is in sight. Between two files it is under the lines of

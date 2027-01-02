@@ -65,6 +65,8 @@ pub struct Page {
     pub heads: Vec<u64> = []
     /// How many columns the longest line of each file takes, 0 when none is shown.
     pub wide: Vec<u64> = []
+    /// How far in the lines of each stand.
+    pub steps: Vec<Steps> = []
 }
 
 /// Under a line stand first what others said there, then the reader's own notes.
@@ -80,12 +82,14 @@ pub fn build(files: Vec<codeblood.patch.FileDiff>, shut: Vec<bool>, notes: Vec<c
         p.heads.push(p.rows.len())
         if !shape.bare { for part in 0..2u64 { p.rows.push(Row { kind: .Head, file: i, part }) } }
         p.wide.push(0)
+        p.steps.push(Steps {})
         if shut[i] { continue }
         let f = files[i]
         if i < pictures.len() && pictures[i] > 0 {
             for part in 0..pictures[i] { p.rows.push(Row { kind: .Picture, file: i, part }) }
             continue
         }
+        p.steps[i] = steps_of(f.lines, codeblood.edit.tongue_of(f.path).colon)
         for l in f.lines { p.wide[i] = std.num.max(p.wide[i], l.cols) }
         if f.lines.is_empty() {
             p.rows.push(Row { kind: .Word, file: i })

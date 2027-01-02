@@ -2,7 +2,7 @@
 namespace codeblood
 
 @derive(Copy)
-enum Help { Author, Names, Params, Map, Form }
+enum Help { Author, Names, Params, Guides, Map, Form }
 const PIC_W: f32 = 196.0
 const PIC_H: f32 = 64.0
 /// How large the letters in them are.
@@ -39,6 +39,14 @@ fn draw_help(mut v: ui.View<Msg>, s: State, what: Help, on: bool) {
                 let _ = tiny_at(mut v, s, y, 1.15, ")", SOFT)
                 let z = tiny(mut v, s, 2, 3.1, "add(2, ", TEXT)
                 box(mut v, z + 1.0, s.z(39.0), 1.5, s.z(14.0), s.ink(.Caret))
+            }
+            .Guides => {
+                // As the code has them, with the caret in the inner block.
+                let left = s.z(3.0) + tiny_w(s)
+                for (k, from, a) in [(0u64, 22.0f32, GUIDE), (2, 41.0, GUIDE_HERE)] { box(mut v, std.f32.round(left + k.to_f32() * tiny_w(s)), s.z(from), 1.0, s.z(PIC_H - from), s.veil(a)) }
+                let _ = tiny(mut v, s, 1, 0.9, "for (const x of all) {", SOFT)
+                let _ = tiny(mut v, s, 3, 2.1, "if (x.open) {", SOFT)
+                let _ = tiny(mut v, s, 5, 3.3, "sum += x.price", TEXT)
             }
             .Map => {
                 let rows: [(f32, f32, codeblood.look.Hue); 9] = [(0.0, 52.0, .Keyword), (8.0, 74.0, .Text), (8.0, 46.0, .Written), (16.0, 60.0, .Function), (16.0, 38.0, .Text), (8.0, 20.0, .Keyword), (0.0, 8.0, .Text), (0.0, 64.0, .Comment), (0.0, 44.0, .Keyword)]
