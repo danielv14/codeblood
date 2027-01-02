@@ -36,19 +36,16 @@ fi
 pull=$(gh api "$REPO/pulls?state=open&head=danielv14:$branch" --jq '.[0].number // empty')
 [ -n "$pull" ] || { echo "PUSHED $sha. Open a pull request for $branch, and run this again."; exit; }
 
-# Nothing is checked when only the news change: test.yml has the rest, and site.yml the site.
-tests=$(git diff --name-only "$main" HEAD -- . ':!RELEASE.md')
 for _ in $(seq 60); do
-    [ -n "$tests" ] || break
     how=$(gh api "$REPO/commits/$sha/check-runs" --jq 'if .total_count == 0 then "none" elif any(.check_runs[]; .status != "completed") then "running" elif all(.check_runs[]; .conclusion == "success" or .conclusion == "skipped") then "green" else "red" end' || echo unknown)
     case $how in green) break ;; red) stop "the checks are red: https://github.com/danielv14/codeblood/pull/$pull/checks" ;; esac
     sleep 10
 done
-[ -z "$tests" ] || [ "$how" = green ] || stop "the checks are still $how after ten minutes. Look at the pull request, and run this again."
+[ "$how" = green ] || stop "the checks are still $how after ten minutes. Look at the pull request, and run this again."
 
 # GitHub refuses a release when main gets other workflows while it is being built.
 if ! git diff --quiet "$main" HEAD -- .github/workflows; then
-    going=$(gh api "$REPO/actions/workflows/release.yml/runs?per_page=5" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+    going=$(gh api "$REPO/actions/workflows/release.yml/runs?per_page=30" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
     [ "$going" = 0 ] || stop "a release is being built, and this changes the workflows. Wait for it, and run this again."
 fi
 # Refused if main has moved meanwhile, since nothing is forced.

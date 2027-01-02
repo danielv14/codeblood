@@ -110,7 +110,7 @@ blood build -o codeblood codeblood.main && ./codeblood .
 
 `tools/install.sh` builds the app on your Mac and installs that. It needs Apple's command line tools, and before macOS 15 also `brew install llvm`, and fetches the right version of Blood by itself. `codeblood update` goes back to the latest version from GitHub.
 
-GitHub builds and releases a new version when `RELEASE.md` on main gets one. Ask Claude for it, or press *Run workflow* for [Release](https://github.com/danielv14/codeblood/actions/workflows/release.yml).
+GitHub builds and releases a new version when main gets a commit that is called `release v1.2.3`, with the news in its message. Ask Claude for it, or press *Run workflow* for [Release](https://github.com/danielv14/codeblood/actions/workflows/release.yml).
 
 It runs on Linux as well, where `tools/linux.sh` fetches what it needs. `tools/shots.sh STEP...` saves pictures of the app without a window, over a made-up project; the steps are in `app/shots.blood`. `tools/check.sh` runs all the tests and checks.
 

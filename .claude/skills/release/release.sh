@@ -69,7 +69,7 @@ tested() {
     local sha how
     read -r sha how < <(gh api "$REPO/actions/workflows/test.yml/runs?branch=main&event=push&per_page=1" --jq '.workflow_runs[0] | "\(.head_sha) \(.conclusion)"')
     [ "$how" = success ] || stop "NOT RELEASED: the tests on main are not green, but ${how/null/still running}."
-    git -C "$work/main" diff --quiet "$sha" HEAD -- . ':!RELEASE.md' ':!site' || stop "NOT RELEASED: the tests have not run on the latest main yet."
+    git -C "$work/main" diff --quiet "$sha" HEAD -- . ':!site' || stop "NOT RELEASED: the tests have not run on the latest main yet."
 }
 
 publish() {
@@ -80,12 +80,9 @@ publish() {
     tested
     version=$("$work/main/tools/next.sh" "$last" "${kind:?"Say patch or minor."}")
     tag="v$version"
-    { printf '# %s\n\n' "$tag"; grep . "$file"; } > "$work/main/RELEASE.md"
-    # It stands there already when that release failed. Only a change starts another.
-    if git -C "$work/main" diff --quiet; then echo >> "$work/main/RELEASE.md"; fi
-    git -C "$work/main" add RELEASE.md
+    # The commit has no files, only the news in its message. `release.yml` takes them from there.
     # Pushed and not merged: a merge on GitHub would write the private address of the account.
-    git -C "$work/main" -c user.name=Claude -c user.email=noreply@anthropic.com commit -qm "release $tag"
+    git -C "$work/main" -c user.name=Claude -c user.email=noreply@anthropic.com commit -q --allow-empty -m "release $tag" -m "$(grep . "$file")"
     git -C "$work/main" push -q origin HEAD:refs/heads/main || stop "main could not be pushed. If somebody else just did, publish again."
     sha=$(git -C "$work/main" rev-parse HEAD)
     say "GitHub builds $tag, which takes about three minutes, and longer when it has no Mac free."

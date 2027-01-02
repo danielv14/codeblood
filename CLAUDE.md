@@ -42,7 +42,7 @@ It is opened seldom, so it has to be understood at once, with only the pointer. 
 
 ## Releases
 
-A pull request needs no version. When asked for one, use the skill `release` (`.claude/skills/release/SKILL.md`): it writes `RELEASE.md`, and GitHub builds and publishes what stands there. "Run workflow" on GitHub does without the skill.
+A pull request needs no version. When asked for one, use the skill `release` (`.claude/skills/release/SKILL.md`): it pushes a commit `release v1.2.3` with the news in its message and no files, and GitHub builds and publishes that. The news of every version stand on its release on GitHub, and in no file. "Run workflow" on GitHub does without the skill.
 
 GitHub's Mac only builds the app for a release. Don't put tests there, of the installation, the update, the pointer or anything else: they failed on the tests and not on the app, and each failure is a mail. The released version is tried by hand on a Mac. What is wrong there is looked into on that Mac, in a remote session, once its owner has agreed.
 
