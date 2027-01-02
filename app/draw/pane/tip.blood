@@ -1,0 +1,156 @@
+/// The box that says what a name is: what is wrong there, its type, and what was written about it.
+namespace codeblood
+
+const TIP_W: f32 = 620.0
+const TIP_H: f32 = 340.0
+const TIP_SIZE: f32 = 13.0
+const WAITS: str = "Reading the project"
+
+/// What stands in the box from `y` on, `h` high. All of it is measured before it is drawn, since the box ends at the name when it
+/// stands over it.
+priv enum TipInk {
+    /// Rows of code: the line, and its bytes. `own`: on a ground of its own, as an example in the words.
+    Code { lines: Vec<codeblood.patch.Line>, rows: Vec<(u64, u64, u64)>, own: bool }
+    Words { laid: Laid, size: f32, face: u8, rgb: codeblood.look.Hue, mark: str }
+    Rule
+    Waits
+}
+priv struct TipPart { priv ink: TipInk, priv x: f32, priv y: f32, priv w: f32, priv h: f32 }
+priv struct TipSheet { priv all: Vec<TipPart> = [], priv w: f32 = 0.0, priv h: f32 = 0.0 }
+priv fn TipSheet.put(mut t: TipSheet, move ink: TipInk, x: f32, w: f32, h: f32, over: f32) {
+    let y = if t.all.is_empty() { 0.0 } else { t.h + over }
+    t.all.push(TipPart { ink, x, y, w, h })
+    t.w = std.f32.max(t.w, x + w)
+    t.h = y + h
+}
+
+/// `most`: how wide it may be.
+priv fn tip_sheet(mut v: ui.View<Msg>, s: State, t: Tip, most: f32) -> TipSheet {
+    let out = TipSheet {}
+    let (air, row) = (s.z(6.0), s.row())
+    let apart = false
+    if !t.words.is_empty() {
+        for l in t.words.split("\n") {
+            let x = laid(mut v, s, [codeblood.paper.Bit { text: l.clone(), how: codeblood.paper.How {} }], most, TIP_SIZE, REGULAR)
+            let (w, h) = (x.w, x.h)
+            out.put(.Words { laid: x, size: TIP_SIZE, face: REGULAR, rgb: TEXT, mark: "" }, 0.0, w, h, 0.0)
+        }
+        apart = true
+    }
+    // The types come first, and a line under them.
+    let (typed, listed) = (false, false)
+    for p in t.about {
+        if p.kind is .Code(lines) {
+            let own = !typed && !out.all.is_empty() && !apart
+            let room = most - (if own { s.z(20.0) } else { 0.0 })
+            let rows = codeblood.page.broken([l.text.clone() for l in lines], std.num.max((room / s.cell).to_u64(), 10))
+            let long: u64 = 0
+            for (l, a, z) in rows { long = std.num.max(long, codeblood.patch.between_cols(lines[l].text, a, z)) }
+            if apart { out.put(.Rule, 0.0, 0.0, 1.0, air) }
+            apart = false
+            listed = false
+            typed = !own
+            let w = std.f32.min(std.f32.ceil(long.to_f32() * s.cell) + 2.0, room)
+            let h = rows.len().to_f32() * row + (if own { s.z(12.0) } else { 0.0 })
+            out.put(.Code { lines: lines.clone(), rows, own }, 0.0, w + most - room, h, air)
+            continue
+        }
+        if p.kind is .Rule {
+            apart = !out.all.is_empty()
+            continue
+        }
+        let first = typed || apart
+        if first { out.put(.Rule, 0.0, 0.0, 1.0, air) }
+        typed = false
+        apart = false
+        let left = (p.depth + p.quote).to_f32() * s.z(16.0)
+        let (size, face): (f32, u8) = if p.kind is .Head(_) { (14.0, HALF) } else { (TIP_SIZE, REGULAR) }
+        let x = laid(mut v, s, p.bits, std.f32.max(most - left, s.z(80.0)), size, face)
+        let (w, h) = (x.w, x.h)
+        let mark = if p.kind is .Item(m) { m.clone() } else { "" }
+        // The items of a list stand together.
+        let over = if !first && listed && !mark.is_empty() { s.z(1.0) } else { air }
+        out.put(.Words { laid: x, size, face, rgb: if p.quote > 0 { DIM } else if p.kind is .Head(_) { TEXT } else { BODY }, mark }, left, w, h, over)
+        listed = p.kind is .Item(_)
+    }
+    let small = if !t.lacks.is_empty() { "No types here: ${t.lacks}" } else if t.late { WAITS } else { return out }
+    if apart { out.put(.Rule, 0.0, 0.0, 1.0, air) }
+    let st = font_of(s, TIP_SIZE)
+    if t.late { out.put(.Waits, 0.0, s.z(22.0) + wide(mut v, small, st), s.z(20.0), air) } else {
+        let x = laid(mut v, s, [codeblood.paper.Bit { text: small, how: codeblood.paper.How {} }], most, TIP_SIZE, REGULAR)
+        let (w, h) = (x.w, x.h)
+        out.put(.Words { laid: x, size: TIP_SIZE, face: REGULAR, rgb: DIM, mark: "" }, 0.0, w, h, air)
+    }
+    out
+}
+
+fn draw_tip(mut v: ui.View<Msg>, look: Signs, s: State, t: Tip) {
+    let (side, rim) = (s.z(12.0), s.z(8.0))
+    let sheet = tip_sheet(mut v, s, t, std.f32.min(s.z(TIP_W), s.w - 16.0) - side * 2.0)
+    // The name that it is about.
+    at_place(mut v, "tip-name", t.x, t.y, codeblood.patch.width(t.word.name).to_f32() * s.cell, s.row()) { v => box(mut v, -1.0, 1.0, codeblood.patch.width(t.word.name).to_f32() * s.cell + 2.0, s.row() - 2.0, s.veil(0.24), 3.0) }
+    let w = std.f32.ceil(sheet.w) + side * 2.0
+    let all = std.f32.ceil(sheet.h) + rim * 2.0
+    // Right at the line, so that the pointer meets nothing else on its way. Over it, or else where there is more room.
+    // The tabs and the name of the file stay in sight.
+    let top = if s.view_at(t.view) is .Some(i) { s.views[i].y + s.cover(s.views[i]) } else { 0.0 }
+    let (above, below) = (t.y - top, s.h - t.y - s.row() - 8.0)
+    let h = std.f32.min(all, std.f32.min(s.z(TIP_H), std.f32.max(above, below)))
+    let most = all - h
+    let y = if h <= above { t.y - h } else { t.y + s.row() }
+    let x = std.f32.clamp(t.x - side, 8.0, std.f32.max(s.w - w - 8.0, 8.0))
+    v.col("tip", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("p", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { overlay: true, radius: s.z(7.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.5), clip_children: true, blocks_input: true }) }) { v =>
+            if most <= 0.0 {
+                draw_tip_sheet(mut v, look, s, sheet, w, all, side, rim)
+                return
+            }
+            let roll = std.f32.min(t.roll, most)
+            v.list("list", ui.Box { w: px(w), h: px(h) }, ui.ListAt { first: 0, end: 1, anchor: 0, top: -roll, sticky: .None, count: 1 }) { v => v.col_ix(0, ui.Box { w: px(w), h: px(all) }) { v => draw_tip_sheet(mut v, look, s, sheet, w, all, side, rim) } }
+            // It is there all the time, since nothing else tells that there is more.
+            let long = std.f32.max(h * h / all, s.z(24.0))
+            at_place(mut v, "thumb", w - 8.0, 3.0 + (h - 6.0 - long) * roll / most, 5.0, long) { v => box(mut v, 0.0, 0.0, 5.0, long, s.veil(0.4), 2.5) }
+        }
+        v.on_input { move e => match e.kind {
+            .Move => .Send(.TipHold)
+            .Down { .. } => .Send(.TipPress)
+            .Leave => .Send(.TipLeave)
+            .Wheel { dy, .. } => .Send(.TipRoll { dy, most })
+            _ => .Pass
+        } }
+    }
+}
+priv fn draw_tip_sheet(mut v: ui.View<Msg>, look: Signs, s: State, sheet: TipSheet, w: f32, h: f32, side: f32, rim: f32) {
+    v.stack("sheet", ui.Box { w: px(w), h: px(h) }) { v =>
+        // Before the words: the toolkit paints nothing in a stack after the parts in it.
+        for p in sheet.all {
+            let (x, y) = (side + p.x, rim + p.y)
+            match p.ink {
+                .Rule => box(mut v, 0.0, y, w, 1.0, s.veil(0.24))
+                .Code { lines, rows, own } => {
+                    let (pad, top): (f32, f32) = if own { (s.z(10.0), s.z(6.0)) } else { (0.0, 0.0) }
+                    if own { box(mut v, x, y, w - side * 2.0, p.h, s.veil(0.14), s.z(5.0)) }
+                    for n in 0..rows.len() { write_runs(mut v, s, lines[rows[n].0], rows[n].1, rows[n].2, x + pad, y + top + n.to_f32() * s.row()) }
+                }
+                .Words { size, mark, .. } => if !mark.is_empty() {
+                    let font = font_of(s, size)
+                    let high = std.f32.ceil(font.size_pt * 1.4)
+                    let _ = v.paint_text(mark, ui.PaintText { at: ui.Rect { x: x - s.z(14.0), y: y + std.f32.round((std.f32.round(font.size_pt * 1.55) - high) * 0.5), w: s.z(14.0), h: high }, color: s.ink(DIM), font })
+                }
+                .Waits => {}
+            }
+        }
+        for k in 0..sheet.all.len() {
+            let p = sheet.all[k]
+            let (x, y) = (side + p.x, rim + p.y)
+            match p.ink {
+                .Words { laid: words, size, face, rgb, .. } => at_place(mut v, "w$k", x, y, std.f32.max(w - x, 1.0), p.h) { v => write_laid(mut v, s, "t", words, size, face, rgb) }
+                .Waits => at_place(mut v, "w$k", x, y, p.w, p.h) { v => v.row("r", ui.Box { h: px(p.h), gap: s.z(8.0), align: .Center }) { v =>
+                    turning(mut v, look, s, "i")
+                    line(mut v, "t", WAITS, .Fill, type_of(s, TIP_SIZE, REGULAR, DIM))
+                } }
+                _ => {}
+            }
+        }
+    }
+}

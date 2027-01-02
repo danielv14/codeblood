@@ -53,22 +53,26 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         }
         .Picture { place, known } => .Some(.Picture { place: place.clone(), got: codeblood.picture.fetch(place, known) })
         .Fill { view, root, at, path, hunk, print } => .Some(.Fill { view, path: path.clone(), hunk, print, text: text_of(root, at, path) })
-        .Places { view, root, at, word, go, changed, served } => {
+        .Places { view, root, at, word, go, changed, served, drafts } => {
             let lacks: str = ""
             if served {
-                let made = servers.ask(root, word.path, word.line, word.col, .Made, changed)
+                let made = servers.ask(root, word.path, word.line, word.col, .Made, changed, drafts)
                 if made is .Spots(first) { if !first.is_empty() {
                     let found = first.clone()
-                    if !go { if servers.ask(root, word.path, word.line, word.col, .Used, []) is .Spots(uses) { for x in uses { if !found.any({ y => y.path == x.path && y.line == x.line }) { found.push(x.clone()) } } } }
-                    return .Some(.Places { view, word: word.clone(), all: settled(root, at, codeblood.find.sorted(lined(root, found, first, word.name), word.path), word.path), go, served: true, lacks })
+                    if !go { if servers.ask(root, word.path, word.line, word.col, .Used, [], drafts) is .Spots(uses) { for x in uses { if !found.any({ y => y.path == x.path && y.line == x.line }) { found.push(x.clone()) } } } }
+                    return .Some(.Places { view, word: word.clone(), all: settled(root, at, codeblood.find.sorted(lined(root, found, first, word.name, drafts), word.path), word.path), go, served: true, lacks })
                 } }
                 if made is .Nobody(what) { lacks = what.clone() }
             }
             .Some(.Places { view, word: word.clone(), all: settled(root, at, codeblood.find.places(root, at, word.name, word.path), word.path), go, served: false, lacks })
         }
-        .About { root, word, changed } => {
-            let words: str = if servers.ask(root, word.path, word.line, word.col, .About, changed) is .Words(x) { x.clone() } else { "" }
-            .Some(.About { word: word.clone(), words })
+        .About { root, word, changed, drafts } => {
+            let (words, lacks): (str, str) = match servers.ask(root, word.path, word.line, word.col, .About, changed, drafts) {
+                .Words(x) => (x, "")
+                .Nobody(x) => ("", x)
+                .Spots(_) => ("", "")
+            }
+            .Some(.About { word: word.clone(), about: tip_parts(words), lacks })
         }
         .Grep { root, at, text, how } => .Some(.Grep { root: root.clone(), text: text.clone(), all: codeblood.find.lines_with(root, at, text, how.capitals, how.whole) })
         .Standing { root, turns } => .Some(.Standing { root: root.clone(), turns, now: codeblood.repo.standing(root) })
@@ -236,14 +240,14 @@ priv fn settled(root: str, at: str, all: Vec<codeblood.find.Place>, from: str) -
     codeblood.find.sorted(out, from)
 }
 /// The places of a language server, with their lines. `first`: where it is made.
-priv fn lined(root: str, all: Vec<codeblood.talk.Spot>, first: Vec<codeblood.talk.Spot>, name: str) -> Vec<codeblood.find.Place> needs { std.sys.Fs } {
+priv fn lined(root: str, all: Vec<codeblood.talk.Spot>, first: Vec<codeblood.talk.Spot>, name: str, drafts: Vec<codeblood.talk.Draft>) -> Vec<codeblood.find.Place> needs { std.sys.Fs } {
     let out: Vec<codeblood.find.Place> = []
     let path: str = ""
     let lines: Vec<str> = []
     for x in all {
         if x.path != path {
             path = x.path.clone()
-            lines = (codeblood.repo.text(root, path) ?? "").split("\n")
+            lines = (if drafts.find_index({ d => d.path == path }) is .Some(k) { drafts[k].text.clone() } else { codeblood.repo.text(root, path) ?? "" }).split("\n")
         }
         if x.line == 0 || x.line > lines.len() { continue }
         let p = codeblood.find.place(path, x.line, lines[x.line - 1], name)

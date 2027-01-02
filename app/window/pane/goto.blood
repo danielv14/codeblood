@@ -63,7 +63,7 @@ fn State.ask_places(mut s: State, go: bool) {
     s.done(LOOKING)
     s.begin("$LOOKING ${w.name}")
     s.looking = true
-    s.jobs.push(.Places { view: s.views[i].id, root: g.root.clone(), at: g.at(), word: w, go, changed: s.changed_in(g.root), served: g.at().is_empty() && s.runs_tools(g.root) })
+    s.jobs.push(.Places { view: s.views[i].id, root: g.root.clone(), at: g.at(), word: w, go, changed: s.changed_in(g.root), served: g.at().is_empty() && s.runs_tools(g.root), drafts: s.drafts_in(g.root) })
 }
 
 fn State.to_file(mut s: State, path: str) {

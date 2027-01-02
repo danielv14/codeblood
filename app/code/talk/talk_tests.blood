@@ -16,8 +16,6 @@ test "answers are read in both ways" {
     assert path_of(uri_of("/r/a b/å.ts")) == "/r/a b/å.ts"
     let old = "{\"seq\":0,\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"refs\":[{\"file\":\"/private/r/b.ts\",\"start\":{\"line\":4,\"offset\":2},\"lineText\":\"x\"}],\"symbolName\":\"x\"}}"
     assert ((try spots_in_old(old, "/r")).ok() ?? []) == [Spot { path: "b.ts", line: 4, col: 2 }]
-    assert (try about_in("{\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```ts\\nconst x: 1\\n```\\nhello\"}}}")).ok() == .Some("const x: 1\nhello")
-    assert (try about_in("{\"result\":null}")).ok() == .Some("")
 }
 
 /// Answers with how many questions it was asked. One in column 99 it answers only when the next one comes.
@@ -34,7 +32,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', l => {
 })
 """
 priv fn asked(mut s: Servers, root: str, col: u64) -> u64 needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
-    match s.ask(root, "a.ts", 1, col, .Made, []) {
+    match s.ask(root, "a.ts", 1, col, .Made, [], []) {
         .Spots(all) => if all.len() == 1 { all[0].line } else { 0 }
         _ => 0
     }

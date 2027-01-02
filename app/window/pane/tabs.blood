@@ -86,11 +86,6 @@ fn State.close_view(mut s: State, id: u64) {
     s.arrange()
     if s.here() is .Some(k) { s.wake(k) }
 }
-/// What the pointer rested on is no longer under it, and nobody may tell that it left.
-fn State.untip(mut s: State) {
-    s.rest = .None
-    s.tip = .None
-}
 fn State.front(mut s: State, id: u64) {
     let was = s.layout.focus
     s.untip()

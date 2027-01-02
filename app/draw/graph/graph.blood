@@ -41,7 +41,7 @@ priv fn draw_chart_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: 
 }
 
 /// Something at a place of the sheet.
-priv fn at_place(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: (mut ui.View<Msg>) -> ()) {
+fn at_place(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: (mut ui.View<Msg>) -> ()) {
     v.col(key, ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.stack("in", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { blocks_input: false }) }) { v => body(mut v) } }
 }
 priv fn put_words(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, font: ui.Font, rgb: codeblood.look.Hue, part: f32 = 1.0) { let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y, w, h: std.f32.ceil(font.size_pt * 1.42) }, color: s.faded(rgb, part), font }) }

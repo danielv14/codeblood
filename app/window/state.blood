@@ -110,8 +110,6 @@ pub struct Gauge { pub split: bool, pub cols: u64, pub row: f32, pub draft: u64,
 /// All that is open in a worktree which isn't in front. `home`: its main worktree.
 pub struct Desk { pub root: str, pub home: str, pub layout: codeblood.panes.Layout, pub views: Vec<View>, pub folders: std.Set<str> = std.Set.new(), pub side_top: f32 = 0.0, pub term: bool = false }
 
-/// The pointer rests on a name, until `due`.
-pub struct Rest { pub view: u64, pub word: Word, pub x: f32, pub y: f32, pub due: u64 }
 /// The list that the other button of the pointer opens, at a place in the window. `right` of a row has its keys.
 /// `on`: what it is about. `ends`: it is to end at `x`, under a button at the right, and not begin there.
 pub struct Menu { pub x: f32, pub y: f32, pub all: Vec<Item>, pub on: Option<Thing> = .None, pub ends: bool = false }
@@ -123,7 +121,6 @@ pub struct Carry { pub from: codeblood.edit.Place, pub to: Option<codeblood.edit
 pub struct Pulled { pub view: u64, pub x: f32, pub y: f32, pub last: u64, pub due: u64 }
 /// What the pointer is on. It is told at `due`, and no more once something was done there.
 pub struct Hint { pub words: str, pub keys: str, pub at: ui.Rect, pub due: u64, pub shown: bool = false, pub spent: bool = false }
-pub struct Tip { pub view: u64, pub word: Word, pub x: f32, pub y: f32, pub words: str }
 
 /// A tab that is being moved. It counts from the moment that the pointer has gone a little way.
 @derive(Copy)

@@ -22,6 +22,12 @@ pub fn byte_to_unit(l: str, at: u64) -> u64 {
 }
 /// Whether the keyboard writes in the file in front.
 fn State.in_code(s: State) -> bool { !s.verdicts && !(s.held is .Send) && !s.drafting() && !s.talks() && (if s.here() is .Some(i) { s.views[i].text.is_some() } else { false }) }
+/// What is written in the files of a worktree and isn't on the disk.
+fn State.drafts_in(s: State, root: str) -> Vec<codeblood.talk.Draft> {
+    let out: Vec<codeblood.talk.Draft> = []
+    for v in s.views { if v.goal.root == root && v.is_dirty() && !out.any({ d => d.path == v.goal.path }) { if v.text is .Some(t) { out.push(codeblood.talk.Draft { path: v.goal.path.clone(), text: t.text() }) } } }
+    out
+}
 fn State.copy_code(mut s: State) { if s.pad() is .Some(t) {
     let all = t.copied()
     s.copied = clip_text(all)

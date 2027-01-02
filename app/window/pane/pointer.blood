@@ -245,12 +245,6 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
     if g.is_here() && !gone { all.push(Item { label: "Open in VS Code", right: if own { "" } else { "V" }, part: .File, sign: .Some(.Out), msg: .Browse(elsewhere(g, line)) }) }
     s.menu = .Some(Menu { x: s.views[i].x + x, y: s.views[i].y + y, all })
 }
-/// What the tools found wrong in the line of a name.
-fn State.wrong_at(s: State, g: Goal, w: Word) -> str {
-    let out: Vec<str> = []
-    if w.line > 0 { for p in s.problems(g, w.path) { if p.line == w.line && !(p.grave is .Form) { out.append_move(broken("${p.words}  (${p.by})", 84)) } } }
-    std.text.join(out, "\n")
-}
 fn State.over(mut s: State, view: u64, x: f32, y: f32) {
     let i = s.view_at(view) ?? return
     s.hover_y = y
@@ -259,14 +253,16 @@ fn State.over(mut s: State, view: u64, x: f32, y: f32) {
     let word: Option<Word> = if g.at().is_empty() && s.runs_tools(g.root) && !g.shown { s.word_at(i, x, y) } else { .None }
     let w = word ?? {
         s.rest = .None
-        s.tip = .None
+        s.leave_tip()
         return
     }
-    if s.tip is .Some(t) { if t.word == w { return } }
-    s.tip = .None
+    if s.tip is .Some(t) { if t.word == w {
+        s.hold_tip()
+        return
+    } }
+    s.leave_tip()
     if s.rest is .Some(r) { if r.word == w { return } }
-    if w.col == 0 || !codeblood.talk.knows(w.path) && s.wrong_at(s.views[i].goal, w).is_empty() { return }
-    s.rest = .Some(Rest { view, word: w, x: s.views[i].x + x, y: s.views[i].y + (std.f32.floor((s.views[i].top + y) / s.row()) * s.row() - s.views[i].top), due: s.clock + REST_NS })
+    s.rest = if w.col == 0 || !codeblood.talk.knows(w.path) && s.wrong_at(s.views[i].goal, w).is_empty() { .None } else { .Some(Rest { view, word: w, due: s.clock + REST_NS }) }
 }
 
 fn State.plant(mut s: State, view: u64, x: f32, y: f32, clicks: u32, mut c: ui.Cmds<Msg>) {
@@ -363,13 +359,6 @@ fn State.point_at(mut s: State, move words: str, move keys: str, at: ui.Rect, x:
     // A row hears of the pointer also while it is on a button in it, and the button is what it is about.
     if s.hint is .Some(h) { if h.at.w * h.at.h < at.w * at.h && x >= h.at.x && x < h.at.x + h.at.w && y >= h.at.y && y < h.at.y + h.at.h { return } }
     s.hint = .Some(Hint { words, keys, at, due: s.clock + REST_NS })
-}
-fn State.rest_done(mut s: State) {
-    if std.mem.replace(mut s.rest, .None) is .Some(r) {
-        let i = s.view_at(r.view) ?? return
-        s.tip = .Some(Tip { view: r.view, word: r.word.clone(), x: r.x, y: r.y, words: s.wrong_at(s.views[i].goal, r.word) })
-        s.jobs.push(.About { root: s.views[i].goal.root.clone(), word: r.word.clone(), changed: s.changed_in(s.views[i].goal.root) })
-    }
 }
 /// A part of the lines of a file, from where the button went down. `right`: of what is after, when both sides are beside each other.
 /// `print`: of the file, which may be another one since. `grip`: what two clicks chose, or with `true` three, and grows by.

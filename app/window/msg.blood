@@ -123,6 +123,18 @@ pub enum Msg {
     Pointed
     /// The pointer has rested on a name.
     Rested
+    /// It is in the box that tells what the name is, or left it.
+    TipHold
+    TipLeave
+    /// A press beside its links, which would else take the keyboard from the code.
+    TipPress
+    /// `most`: how far it can be rolled.
+    TipRoll { dy: f32, most: f32 }
+    /// The box is to say that the answer is waited for, or it goes.
+    TipLate
+    TipGone
+    /// What the name at the caret is.
+    Tell
     /// What is chosen is pulled over the edge, and the code comes along.
     Roll
 

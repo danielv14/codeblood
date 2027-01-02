@@ -1,0 +1,84 @@
+/// What a server says of a name, as one text in Markdown: its type as code, then what was written about it. Newer servers write it so
+/// themselves, and for the older one of TypeScript it is put together here in the same way.
+namespace codeblood.talk
+
+/// Hints are one text, marked code, or a list of either.
+fn about_in(body: str) -> str fails { std.json.Bad } {
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return ""
+    if !(r.kind()? is .Object) { return "" }
+    let c = r.opt_field("contents")? ?? return ""
+    if c.kind()? is .Array {
+        let all: Vec<str> = []
+        while c.next_elem()? is .Some(x) { all.push(one_hint(x)?) }
+        return std.text.join([x.clone() for x in all if !x.is_empty()], "\n\n")
+    }
+    one_hint(c)?
+}
+priv fn one_hint(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    match c.kind()? {
+        .Str => c.as_str()?.trim()
+        .Object => {
+            let words = c.str_or("value", "")?.trim()
+            // Marked code has a language. Plain words are kept as they are, or a `*` in them would be read as Markdown.
+            let lang = c.str_or("language", "")?
+            if words.is_empty() { "" } else if !lang.is_empty() || c.str_or("kind", "")? == "plaintext" { fenced(lang, words) } else { words }
+        }
+        _ => ""
+    }
+}
+
+fn about_in_old(body: str) -> str fails { std.json.Bad } {
+    let b = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return ""
+    let type_ = b.str_or("displayString", "")?.trim()
+    let out: Vec<str> = []
+    if !type_.is_empty() { out.push(fenced("typescript", type_)) }
+    let words = linked(words_in(b, "documentation")?).trim()
+    if !words.is_empty() { out.push(words) }
+    let tags = b.opt_field("tags")? ?? return std.text.join(out, "\n\n")
+    if tags.kind()? is .Array { while tags.next_elem()? is .Some(t) { out.push(tagged(t.str_or("name", "")?, words_in(t, "text")?)) } }
+    std.text.join(out, "\n\n")
+}
+priv fn words_in(c: std.json.Cursor, name: str) -> str fails { std.json.Bad } {
+    let x = c.opt_field(name)? ?? return ""
+    if x.kind()? is .Str { x.as_str()? } else { "" }
+}
+
+/// What stands after an `@` in the remark over a name.
+fn tagged(name: str, text: str) -> str {
+    let words = linked(text).trim()
+    if words.is_empty() { return "*@$name*" }
+    if name == "example" { return "*@example*\n\n${if words.contains("```") { words } else { fenced("typescript", words) }}" }
+    if name != "param" && name != "template" { return "*@$name* — $words" }
+    let at = words.split(" ")[0].split("\n")[0].clone()
+    let rest = words[at.len()..].trim()
+    if rest.starts_with("- ") { rest = rest[2..].trim() }
+    "*@$name* `$at`${if rest.is_empty() { "" } else { " — $rest" }}"
+}
+/// With more marks around it than there are in it.
+priv fn fenced(lang: str, code: str) -> str {
+    let mark = "```"
+    while code.contains(mark) { mark.push("`") }
+    "$mark$lang\n$code\n$mark"
+}
+/// `{@link X}` is left as its words, or as a link where it leads to a page.
+fn linked(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let a = s.find_from("{@link", from) ?? break
+        let z = s.find_from("}", a) ?? break
+        out.push(s[from..a])
+        from = z + 1
+        let inner = s[a + 6..z].clone()
+        // `{@linkcode X}` and `{@linkplain X}` are the same with other letters.
+        let code = inner.starts_with("code")
+        let what = (if code { inner[4..].clone() } else if inner.starts_with("plain") { inner[5..].clone() } else { inner }).trim()
+        let cut = what.find("|") ?? what.find(" ") ?? what.len()
+        let (to, said) = (what[..cut].trim(), if cut < what.len() { what[cut + 1..].trim() } else { "" })
+        let words = if said.is_empty() { to.clone() } else { said }
+        let shown = if code { "`$words`" } else { words }
+        out.push(if to.starts_with("https://") || to.starts_with("http://") { "[$shown]($to)" } else { shown })
+    }
+    out.push(s[from..])
+    out
+}

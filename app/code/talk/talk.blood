@@ -14,6 +14,7 @@ pub struct Spot { pub path: str, pub line: u64, pub col: u64 }
 
 pub enum Answer {
     Spots(Vec<Spot>)
+    /// In Markdown.
     Words(str)
     /// No server knows it. With the name of the one to install, if there is any.
     Nobody(str)
@@ -27,6 +28,10 @@ priv struct Program { priv way: Way, priv path: str, priv args: Vec<str>, priv n
 /// `Lacks`: what has to be there first, as the end of a sentence.
 @derive(Eq, Show)
 priv enum Found { Runs(Program), Lacks(str) }
+
+/// The text of a file as it is written here, when the disk doesn't have it yet.
+@derive(Eq, Show)
+pub struct Draft { pub path: str, pub text: str }
 
 priv struct Text { priv path: str, priv print: u64, priv version: u64 }
 
@@ -69,32 +74,42 @@ const PATIENCE_NS: u64 = 25_000_000_000
 const SILENT_MOST: u64 = 2
 const TEXT_MOST: u64 = 2_000_000
 
-/// `col`: from 1, in UTF-16 units. `changed`: files that may be others than when it was asked last.
-pub fn Servers.ask(mut s: Servers, root: str, path: str, line: u64, col: u64, what: What, changed: Vec<str>) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+/// `col`: from 1, in UTF-16 units. `changed`: files that may be others than when it was asked last. `drafts`: what isn't on the disk.
+pub fn Servers.ask(mut s: Servers, root: str, path: str, line: u64, col: u64, what: What, changed: Vec<str>, drafts: Vec<Draft>) -> Answer needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = match s.reach(root, path) {
+        .Ok(i) => i
+        .Err(lacks) => return .Nobody(lacks.clone())
+    }
+    let out = s.all[i].question(path, line, col, what, changed, drafts)
+    s.heed(i, out.is_some())
+    out ?? .Nobody("")
+}
+/// Finds the server for a file, or starts it. Answers which of `all` it is, or what is missing. Each question to it is followed by `heed`.
+fn Servers.reach(mut s: Servers, root: str, path: str) -> Result<u64, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let kind = kind_of(path)
-    if kind.is_empty() { return .Nobody("") }
+    if kind.is_empty() { return .Err("") }
     let at = s.all.find_index({ x => x.root == root && x.kind == kind })
     if at.is_none() {
         let p = match program_for(kind, root, path) {
             .Runs(p) => p
-            .Lacks(missing) => return .Nobody(missing)
+            .Lacks(missing) => return .Err(missing)
         }
-        let .Some(x) = start(p, root, kind) else { return .Nobody("${p.name} did not start") }
+        let .Some(x) = start(p, root, kind) else { return .Err("${p.name} did not start") }
         if s.all.len() >= SERVERS_MOST { if (try s.all.remove(0)).ok() is .Some(old) { old.close() } }
         s.all.push(move x)
         at = .Some(s.all.len() - 1)
     }
-    let i = at ?? 0
-    let out = s.all[i].question(path, line, col, what, changed)
-    if out is .Some(a) {
+    .Ok(at ?? 0)
+}
+/// Whether the server `i` answered. One that is of no use any more is closed, and the next question starts another.
+fn Servers.heed(mut s: Servers, i: u64, answered: bool) needs { std.sys.Process } {
+    if answered {
         s.all[i].silent = 0
-        return a
+        return
     }
     s.all[i].silent += 1
-    if !s.all[i].gone && s.all[i].silent < SILENT_MOST { return .Nobody("") }
-    // The next question starts another.
+    if !s.all[i].gone && s.all[i].silent < SILENT_MOST { return }
     if (try s.all.remove(i)).ok() is .Some(old) { old.close() }
-    .Nobody("")
 }
 
 /// Which server is asked about a file, or "" for none. All that TypeScript reads has one.
@@ -140,7 +155,7 @@ priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sy
     let x = Server { root: root.clone(), kind: kind.clone(), way: p.way, child, heard: std.bytes.Bytes.new(), next: 1, texts: [], patience: PATIENCE_NS, silent: 0, gone: false }
     if p.way is .Lsp {
         let uri = quoted(uri_of(root))
-        let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"plaintext\",\"markdown\"]}}}}")
+        let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"textDocument\":{\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]}}}}")
         if begun.is_none() {
             x.close()
             return .None
@@ -151,8 +166,8 @@ priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sy
 }
 
 /// None: it is of no use any more.
-priv fn Server.question(mut x: Server, path: str, line: u64, col: u64, what: What, changed: Vec<str>) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock } {
-    x.refresh(path, changed)
+priv fn Server.question(mut x: Server, path: str, line: u64, col: u64, what: What, changed: Vec<str>, drafts: Vec<Draft>) -> Option<Answer> needs { std.sys.Fs, std.sys.Clock } {
+    x.refresh(path, changed, drafts)
     match x.way {
         .Tsserver => {
             let name = match what { .Made => "definition", .Used => "references", .About => "quickinfo" }
@@ -168,12 +183,13 @@ priv fn Server.question(mut x: Server, path: str, line: u64, col: u64, what: Wha
     }
 }
 
-/// Gives it the file, and again those that are others now.
-priv fn Server.refresh(mut x: Server, path: str, changed: Vec<str>) needs { std.sys.Fs, std.sys.Clock } {
+/// Gives it the file, and again those that are others now. What is only written here goes before the disk, and is given up with its draft.
+fn Server.refresh(mut x: Server, path: str, changed: Vec<str>, drafts: Vec<Draft>) needs { std.sys.Fs, std.sys.Clock } {
     let open: Vec<str> = [t.path.clone() for t in x.texts]
     if !open.contains(path) { open.push(path.clone()) }
+    for d in drafts { if !open.contains(d.path) && kind_of(d.path) == x.kind { open.push(d.path.clone()) } }
     for p in open {
-        let text = std.sys.Fs.read_text("${x.root}/$p") ?? continue
+        let text: str = if drafts.find_index({ d => d.path == p }) is .Some(k) { drafts[k].text.clone() } else { std.sys.Fs.read_text("${x.root}/$p") ?? continue }
         if text.len() > TEXT_MOST { continue }
         let print = std.hash.xxh64(std.bytes.of_str(text), 0)
         let at = x.texts.find_index({ t => t.path == p })
@@ -192,14 +208,14 @@ priv fn Server.refresh(mut x: Server, path: str, changed: Vec<str>) needs { std.
 
 // The words on the way
 
-priv fn quoted(s: str) -> str { std.json.encode(s) }
+fn quoted(s: str) -> str { std.json.encode(s) }
 
 /// Says something that needs no answer.
-priv fn Server.tell(mut x: Server, name: str, args: str) needs { std.sys.Clock } {
+fn Server.tell(mut x: Server, name: str, args: str) needs { std.sys.Clock } {
     if x.way is .Tsserver { x.send("{\"seq\":0,\"type\":\"request\",\"command\":\"$name\",\"arguments\":$args}") } else { x.send("{\"jsonrpc\":\"2.0\",\"method\":\"$name\",\"params\":$args}") }
 }
 /// Asks, and waits for the answer to this very question. None: it is gone or silent.
-priv fn Server.request(mut x: Server, name: str, args: str) -> Option<str> needs { std.sys.Clock } {
+fn Server.request(mut x: Server, name: str, args: str) -> Option<str> needs { std.sys.Clock } {
     let id = x.next
     x.next += 1
     if x.way is .Tsserver { x.send("{\"seq\":$id,\"type\":\"request\",\"command\":\"$name\",\"arguments\":$args}") } else { x.send("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$name\",\"params\":$args}") }
@@ -284,22 +300,6 @@ priv fn spot_in(c: std.json.Cursor, root: str) -> Option<Spot> fails { std.json.
     let path = inside(root, path_of(uri)) ?? return .None
     .Some(Spot { path, line: at.field("line")?.as_u64()? + 1, col: at.field("character")?.as_u64()? + 1 })
 }
-/// Hints are plain words, marked words, or a list of either.
-fn about_in(body: str) -> str fails { std.json.Bad } {
-    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return ""
-    if !(r.kind()? is .Object) { return "" }
-    let c = r.opt_field("contents")? ?? return ""
-    plain(match c.kind()? {
-        .Array => {
-            let all: Vec<str> = []
-            while c.next_elem()? is .Some(x) { all.push(if x.kind()? is .Str { x.as_str()? } else { x.str_or("value", "")? }) }
-            std.text.join(all, "\n")
-        }
-        .Object => c.str_or("value", "")?
-        .Str => c.as_str()?
-        _ => ""
-    })
-}
 fn spots_in_old(body: str, root: str) -> Vec<Spot> fails { std.json.Bad } {
     let out: Vec<Spot> = []
     let b = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return out
@@ -310,17 +310,8 @@ fn spots_in_old(body: str, root: str) -> Vec<Spot> fails { std.json.Bad } {
     }
     out
 }
-fn about_in_old(body: str) -> str fails { std.json.Bad } {
-    let b = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return ""
-    let doc = b.opt_field("documentation")?
-    let more = if doc is .Some(d) { if d.kind()? is .Str { d.as_str()? } else { "" } } else { "" }
-    plain("${b.str_or("displayString", "")?}\n$more")
-}
-/// Without the fences of a code block.
-priv fn plain(s: str) -> str { std.text.join([l.clone() for l in s.split("\n") if !l.starts_with("```")], "\n").trim() }
-
 /// Only places in the worktree can be shown. Its own packages are left out as well.
-priv fn inside(root: str, path: str) -> Option<str> {
+fn inside(root: str, path: str) -> Option<str> {
     let i = path.find("$root/") ?? return .None
     let p = path[i + root.len() + 1..].clone()
     if p.starts_with("node_modules/") || p.contains("/node_modules/") { .None } else { .Some(p) }

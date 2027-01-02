@@ -1,0 +1,130 @@
+namespace codeblood
+
+/// A server of TypeScript that says of each name what it is, and that it was asked about line and column.
+const SAYS: str = """
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l)
+  if (q.command !== 'quickinfo') return
+  const a = q.arguments
+  const long = Array.from({ length: a.line === 2 ? 60 : 1 }, (_, n) => 'Words ' + n + ', see [page](https://example.com).').join('\\n\\n')
+  const body = JSON.stringify({ type: 'response', request_seq: q.seq, body: { displayString: 'const at' + a.line + '_' + a.offset + ': 1', documentation: long, tags: [{ name: 'returns', text: 'One.' }] } })
+  process.stdout.write('Content-Length: ' + Buffer.byteLength(body) + '\\r\\n\\r\\n' + body)
+})
+"""
+priv fn with_types(top: str) -> Rig needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    project(top)
+    sh("$top/fix", "mkdir -p node_modules/typescript/lib")
+    let made = try std.sys.write_text("$top/fix/node_modules/typescript/lib/tsserver.js", SAYS)
+    assert made.is_ok()
+    let r = rig("$top/own")
+    r.open("$top/fix", ["src/a.ts"])
+    r
+}
+/// Where the name at a column of a line is, in the window.
+priv fn Rig.place(r: Rig, line: u64, col: u64) -> (f32, f32) {
+    let v = r.front()
+    (v.x + r.s.columns(v).code + (col.to_f32() + 1.0) * r.s.cell, v.y - v.top + (line.to_f32() - 0.5) * r.s.row())
+}
+priv fn Rig.rest_on(mut r: Rig, line: u64, col: u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let (x, y) = r.place(line, col)
+    r.turn(.Move { x, y })
+    assert r.s.rest.is_some()
+    r.tell(.Rested)
+    r.settle()
+}
+priv fn in_tip(s: State) -> str {
+    let out: Vec<str> = []
+    if s.tip is .Some(t) { for p in t.about { match p.kind {
+        .Code(lines) => for l in lines { out.push(l.text.clone()) }
+        _ => out.push(std.text.join([b.text.clone() for b in p.bits], ""))
+    } } }
+    std.text.join(out, "|")
+}
+
+test "the pointer on a name tells its type and what was written about it, and can go into the box" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = with_types(t.path())
+        r.rest_on(1, 13)
+        assert in_tip(r.s) == "const at1_14: 1|Words 0, see page.|@returns — One."
+        let box_ = ui.key("window").child("tip").child("p")
+        let at = r.w.rect_of(box_) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let (x, y) = r.place(1, 13)
+        // Right under the line, and not over what the pointer is on.
+        assert at.h > 40.0 && at.y >= y && at.y < y + r.s.row()
+        // On the way there it may be over another name.
+        r.turn(.Move { x: r.place(2, 6).0, y })
+        assert (if r.s.tip is .Some(k) { k.leaves.is_some() } else { false })
+        r.turn(.Move { x: at.x + 30.0, y: at.y + 20.0 })
+        assert r.s.rest.is_none() && (if r.s.tip is .Some(k) { k.leaves.is_none() } else { false })
+        // A press in it is nothing for the code, which keeps the keyboard.
+        r.turn(.Down { x: at.x + at.w - 8.0, y: at.y + at.h - 4.0 })
+        r.turn(.Up { x: at.x + at.w - 8.0, y: at.y + at.h - 4.0 })
+        assert r.s.tip.is_some() && r.s.keyed == code_id(r.front().id)
+        // Out of it, it goes when its time is up.
+        r.turn(.Move { x, y: r.s.h - 20.0 })
+        assert (if r.s.tip is .Some(k) { k.leaves.is_some() } else { false })
+        r.tell(.TipGone)
+        assert r.s.tip.is_none()
+        t.close()?
+    }
+}
+
+test "a long text is rolled in its box, and the code behind it stays" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = with_types(t.path())
+        r.rest_on(2, 13)
+        let box_ = ui.key("window").child("tip").child("p")
+        let at = r.w.rect_of(box_) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert at.h > 200.0 && at.h < 400.0 && at.y + at.h <= r.s.h
+        r.turn(.Move { x: at.x + 30.0, y: at.y + 50.0 })
+        r.turn(.Wheel { x: at.x + 30.0, y: at.y + 50.0, dx: 0.0, dy: 120.0 })
+        assert (if r.s.tip is .Some(k) { k.roll == 120.0 } else { false }) && r.front().top <= 0.0
+        r.turn(.Wheel { x: at.x + 30.0, y: at.y + 50.0, dx: 0.0, dy: 99_999.0 })
+        assert (if r.s.tip is .Some(k) { k.roll > 120.0 && k.roll < 9_000.0 } else { false })
+        t.close()?
+    }
+}
+
+test "what isn't saved yet is what is asked about, and the caret can ask too" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = with_types(t.path())
+        r.tell(.Type(.To { place: codeblood.edit.Place { line: 0, at: 14 }, keep: false }))
+        r.tell(.Tell)
+        r.settle()
+        assert in_tip(r.s).starts_with("const at1_14: 1|")
+        r.type_("x")
+        assert r.s.tip.is_none()
+        t.close()?
+    }
+}
+
+test "only what is wrong at the name is told, and all of the line when its end isn't known" {
+    let s = two_tabs()
+    let g = s.views[0].goal.clone()
+    let w = Word { name: "line", path: "a.ts", line: 3, col: 5 }
+    let at: Vec<codeblood.checks.Problem> = [codeblood.checks.Problem { end: 9, col: 5, ..problem(3, "here") }, codeblood.checks.Problem { end: 12, col: 9, ..problem(3, "beside") }, problem(3, "somewhere"), problem(4, "below")]
+    s.checked = [Checked { root: g.root.clone(), sign: 0, busy: false, report: .Some(codeblood.checks.Report { problems: at }) }]
+    assert s.wrong_at(g, w) == "here (TypeScript)\nsomewhere (TypeScript)"
+}
+
+test "a box without an answer says that it waits, and why there are no types" {
+    let s = two_tabs()
+    let w = Word { name: "line", path: "b.ts", line: 2, col: 1 }
+    s.tip = .Some(Tip { view: s.views[1].id, word: w.clone(), x: 0.0, y: 0.0, due: .Some(5) })
+    assert !(if s.tip is .Some(t) { t.is_seen() } else { true })
+    hear(mut s, .TipLate)
+    assert s.waits() && (if s.tip is .Some(t) { t.is_seen() } else { false })
+    hear(mut s, .Heard(.About { word: w.clone(), about: [], lacks: "the packages of this worktree are missing" }))
+    assert !s.waits() && (if s.tip is .Some(t) { t.lacks.starts_with("the packages") } else { false })
+    hear(mut s, .Heard(.About { word: w.clone(), about: [], lacks: "" }))
+    assert s.tip.is_none()
+}
+
+test "a link that leads nowhere is only its words, and a table is its rows" {
+    let all = tip_parts("[a](#b) [c](https://d.e)\n\n| x | y |\n| - | - |\n| 1 | 2 |")
+    assert [b.link.clone() for b in all[0].bits if !b.link.is_empty()] == ["https://d.e"]
+    assert all.len() == 3 && std.text.join([b.text.clone() for b in all[2].bits], "") == "1  ·  2"
+}

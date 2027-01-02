@@ -205,6 +205,12 @@ fn draw_face(mut v: ui.View<Msg>, s: State, who: str, size: f32 = 20.0, among: V
 priv struct Put { priv x: f32, priv y: f32, priv w: f32, priv text: str, priv how: codeblood.paper.How, priv link: str, priv picture: Option<Hung> = .None, priv h: f32 = 0.0 }
 /// Words with looks of their own, broken into lines. The toolkit only breaks text that looks the same all through.
 priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.Bit>, w: f32, size: f32, face: u8, rgb: codeblood.look.Hue) {
+    let x = laid(mut v, s, bits, w, size, face)
+    write_laid(mut v, s, key, Laid { w, ..x }, size, face, rgb)
+}
+/// Words that have their places, and how much room all of them take.
+struct Laid { priv all: Vec<Put>, w: f32, h: f32 }
+fn laid(mut v: ui.View<Msg>, s: State, bits: Vec<codeblood.paper.Bit>, w: f32, size: f32, face: u8) -> Laid {
     let high = std.f32.round(size * s.look.scale() * 1.55)
     let all: Vec<Put> = []
     let (x, y) = (0.0f32, 0.0f32)
@@ -236,7 +242,7 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
             tall = high
             hung = false
         }
-        let font = font_of(s, if b.how.code { size * 0.9 } else { size }, if b.how.code { MONO } else if b.how.strong && face == REGULAR { HALF } else { face })
+        let font = font_of(s, if b.how.code { size * 0.9 } else { size }, face_for(b.how, face))
         // The ground under code reaches a little beyond its letters.
         let rim: f32 = if b.how.code { 3.0 } else { 0.0 }
         // The words on a line are written as one, so that what is between them is right also where only their length is guessed.
@@ -246,12 +252,14 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
             let forced = words[k] == "\n"
             let part = if forced { "" } else if k + 1 < words.len() { "${words[k]} " } else { words[k].clone() }
             if part.is_empty() && !forced { continue }
+            // What is between two words is nothing at the beginning of a line.
+            if x == 0.0 && y > 0.0 && !b.how.code && !forced && part.trim().is_empty() { continue }
             if forced || x > 0.0 && x + guessed(s, words[k], font) + rim * 2.0 > w {
                 put_run(mut v, s, mut all, run, font)
                 x = 0.0
                 y += high
                 run = Put { x: rim, y, text: "", ..run.clone() }
-                if forced { continue }
+                if forced || !b.how.code && part.trim().is_empty() { continue }
             }
             // An address can be longer than a line. It goes on in the next one.
             while x == 0.0 && guessed(s, part, font) + rim * 2.0 > w && part.len() > 1 {
@@ -268,7 +276,14 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
         // What comes after it begins where it really ends.
         if !run.text.is_empty() { x = run.x + put_run(mut v, s, mut all, run, font) + rim }
     }
-    v.stack(key, ui.Box { w: px(w), h: px(y + tall) }) { v =>
+    let far = 0.0f32
+    for p in all { far = std.f32.max(far, p.x + p.w) }
+    Laid { all, w: far, h: y + tall }
+}
+fn write_laid(mut v: ui.View<Msg>, s: State, key: str, t: Laid, size: f32, face: u8, rgb: codeblood.look.Hue) {
+    let high = std.f32.round(size * s.look.scale() * 1.55)
+    let all = t.all
+    v.stack(key, ui.Box { w: px(t.w), h: px(t.h) }) { v =>
         for p in all {
             if p.picture.is_some() { continue }
             if p.how.code { box(mut v, p.x - 3.0, p.y + 2.0, p.w + 6.0, high - 4.0, s.veil(0.2), 3.0) }
@@ -276,7 +291,7 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
         }
         for p in all {
             if p.picture.is_some() { continue }
-            let font = font_of(s, if p.how.code { size * 0.9 } else { size }, if p.how.code { MONO } else if p.how.strong && face == REGULAR { HALF } else { face })
+            let font = font_of(s, if p.how.code { size * 0.9 } else { size }, face_for(p.how, face))
             let h = std.f32.ceil(font.size_pt * 1.4)
             let color = if !p.link.is_empty() { ACCENT } else if p.how.gone { FAINT } else if p.how.slant || p.how.strong { TEXT } else { rgb }
             let _ = v.paint_text(p.text, ui.PaintText { at: ui.Rect { x: p.x, y: p.y + std.f32.round((high - h) * 0.5), w: p.w * 1.05 + 4.0, h }, color: s.ink(color), font })
@@ -297,6 +312,7 @@ priv fn flow(mut v: ui.View<Msg>, s: State, key: str, bits: Vec<codeblood.paper.
     }
 }
 
+priv fn face_for(h: codeblood.paper.How, face: u8) -> u8 { if h.code { MONO } else if h.strong && face == REGULAR { HALF } else if h.slant && face != HALF { leaning(face) } else { face } }
 /// Whether it goes on with the link before it, on the same line.
 priv fn is_next(all: Vec<Put>, k: u64) -> bool { k > 0 && all[k].picture.is_none() && all[k - 1].picture.is_none() && all[k - 1].link == all[k].link && all[k - 1].y == all[k].y }
 

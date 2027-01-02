@@ -70,6 +70,8 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "side-w" => .SideGrow(x)
         "side-roll" => .RollSide { dy: x, x: 0.0, y: 0.0 }
         "rested" => .Rested
+        "tip-late" => .TipLate
+        "tip-roll" => .TipRoll { dy: x, most: 9_999.0 }
         "read" => .ReadOn
         "note" => .NoteHere
         "say" => .Type(.Put(with.replace("|", "\n")))

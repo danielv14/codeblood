@@ -21,7 +21,7 @@ pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: St
         draw_top(mut v, look, s)
         draw_rail(mut v, look, s)
         if s.hold is .Some(h) { if h.on { draw_hold(mut v, s, h) } }
-        if s.tip is .Some(t) { if !t.words.is_empty() { draw_tip(mut v, s, t) } }
+        if s.tip is .Some(t) { if t.is_seen() { draw_tip(mut v, look, s, t) } }
         if s.drafting() { if s.draft is .Some(d) { draw_draft(mut v, look, s, d) } }
         if s.offer is .Some(o) { if o.shown { draw_offer(mut v, look, s, o) } }
         if s.refs is .Some(r) { if r.open { draw_refs(mut v, look, s, r) } }
@@ -376,24 +376,6 @@ priv fn told_rows(mut v: ui.View<Msg>, words: str, font: ui.Font, most: f32) -> 
         out.push(row)
     }
     out
-}
-
-/// What a name is, over the line that it stands in.
-priv fn draw_tip(mut v: ui.View<Msg>, s: State, t: Tip) {
-    let font = font_of(s, 12.0, MONO)
-    let rows: Vec<str> = []
-    for l in t.words.split("\n") { if rows.len() < 12 && !(l.trim().is_empty() && rows.is_empty()) { rows.push(l.clone()) } }
-    let w: f32 = 60.0
-    for l in rows { w = std.f32.max(w, wide(mut v, l, font)) }
-    w = std.f32.min(w + s.z(24.0), std.f32.min(s.z(620.0), s.w - 16.0))
-    let high = std.f32.ceil(font.size_pt * 1.55)
-    let h = rows.len().to_f32() * high + s.z(16.0)
-    let x = std.f32.clamp(t.x - s.z(12.0), 8.0, std.f32.max(s.w - w - 8.0, 8.0))
-    let y = if t.y - h - 4.0 > 8.0 { t.y - h - 4.0 } else { t.y + s.row() + 4.0 }
-    v.col("tip", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
-        v.decorative()
-        v.col("p", ui.Box { w: px(w), h: px(h), pad: insets(s.z(12.0), s.z(8.0)), style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.5), clip_children: true }) }) { v => for k in 0..rows.len() { v.row_ix(k, ui.Box { h: px(high) }) { v => line(mut v, "l", rows[k], .Fill, ui.Style { color: .Some(s.ink(if k == 0 { TEXT } else { DIM })), font }) } } }
-    }
 }
 
 /// A new version, in a row under the panes. All that is new stands in the settings.

@@ -42,8 +42,8 @@ pub enum Job {
     Picture { place: codeblood.picture.Place, known: str }
     /// Fills in the lines before a hunk.
     Fill { view: u64, root: str, at: str, path: str, hunk: u64, print: u64 }
-    Places { view: u64, root: str, at: str, word: Word, go: bool, changed: Vec<str>, served: bool }
-    About { root: str, word: Word, changed: Vec<str> }
+    Places { view: u64, root: str, at: str, word: Word, go: bool, changed: Vec<str>, served: bool, drafts: Vec<codeblood.talk.Draft> = [] }
+    About { root: str, word: Word, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> = [] }
     Grep { root: str, at: str, text: str, how: Match }
     /// What could be committed, pushed and pulled.
     Standing { root: str, turns: u64 }
@@ -117,7 +117,8 @@ pub enum News {
     Fill { view: u64, path: str, hunk: u64, print: u64, text: Option<str> }
     /// `served`: by a server that knows the language. `lacks`: why there was none.
     Places { view: u64, word: Word, all: Vec<codeblood.find.Place>, go: bool, served: bool, lacks: str }
-    About { word: Word, words: str }
+    /// `lacks`: why there was no server to ask.
+    About { word: Word, about: Vec<codeblood.paper.Part>, lacks: str }
     Grep { root: str, text: str, all: Vec<codeblood.find.Place> }
     /// `home`: the repository it was asked for in. Another one may be in front by now.
     Since { place: str, all: Vec<codeblood.patch.FileDiff> }

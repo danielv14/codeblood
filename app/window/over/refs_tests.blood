@@ -99,6 +99,9 @@ test "what a name is goes away with the pointer, and with the view" {
         r.s.tip = .Some(tip.clone())
         r.show()
         r.turn(.Move { x: 20.0, y: 400.0 })
+        // There is time to get to the box.
+        assert (if r.s.tip is .Some(k) { k.leaves.is_some() } else { false })
+        r.tell(.TipGone)
         assert r.s.tip.is_none()
         r.s.tip = .Some(tip.clone())
         r.tell(.NextChange(true))

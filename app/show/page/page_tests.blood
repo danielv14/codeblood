@@ -109,3 +109,7 @@ test "a page without room for the name of its file begins with the first line, a
     let a = p.anchor(fs, 0) ?? Anchor { path: "", old: false, line: 9, into: 9 }
     assert a.line == 1 && p.find(fs, a) == .Some(0)
 }
+
+test "a row doesn't end inside of a sign" {
+    assert part_of("(a) => b", 8, 5, 0) == (0, 4) && part_of("x = a => bc", 11, 8, 0) == (0, 6)
+}

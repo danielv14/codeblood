@@ -203,9 +203,17 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Pointed => if s.hint is .Some(h) { if !h.spent && !(h.words.is_empty() && h.keys.is_empty()) { s.hint = .Some(Hint { shown: true, ..h.clone() }) } }
         .HoverOut => {
             s.hover = .None
-            s.untip()
+            s.rest = .None
+            s.leave_tip()
         }
         .Rested => s.rest_done()
+        .TipHold => s.hold_tip()
+        .TipLeave => s.leave_tip()
+        .TipPress => s.type_into(mut c)
+        .TipRoll { dy, most } => s.roll_tip(dy, most)
+        .TipLate => s.late_tip()
+        .TipGone => s.tip = .None
+        .Tell => s.tell_here()
 
         .Type(step) => s.write_on(move step)
         .Copy => if s.in_code() { s.copy_code() } else if s.pad() is .Some(t) { if !t.chosen().is_empty() { s.copied = t.chosen() } } else if s.here() is .Some(i) {

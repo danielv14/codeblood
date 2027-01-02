@@ -180,6 +180,10 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                     sh.every("beat", std.time.millis(1000), .Beat)
                 }
                 if s.rest is .Some(x) { sh.at("rest", x.due, .Rested) }
+                if s.tip is .Some(x) {
+                    if x.due is .Some(at) { sh.at("tip-late", at, .TipLate) }
+                    if x.leaves is .Some(at) { sh.at("tip-gone", at, .TipGone) }
+                }
                 if s.pulled is .Some(x) { sh.at("roll", x.due, .Roll) }
                 if s.hint is .Some(x) { if !x.shown && !x.spent { sh.at("hint", x.due, .Pointed) } }
                 if s.synced { sh.at("synced", s.synced_due, .Synced) }

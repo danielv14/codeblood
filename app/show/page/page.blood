@@ -114,7 +114,7 @@ pub fn cuts(text: str, cols: u64, room: u64) -> Vec<u64> {
     for i in 0..text.len() {
         let c = text.byte(i)
         if c & 0xc0 == 0x80 { continue }
-        if i > 0 && c != ' ' && parts_words(text.byte(i - 1)) {
+        if i > 0 && c != ' ' && parts_words(text.byte(i - 1)) && !(is_sign(text.byte(i - 1)) && is_sign(c)) {
             good = i
             good_col = col
         }
@@ -133,6 +133,8 @@ pub fn cuts(text: str, cols: u64, room: u64) -> Vec<u64> {
     out
 }
 priv fn parts_words(c: u8) -> bool { match c { ' ' | ',' | ';' | '(' | '[' | '{' | '/' | '|' | '&' | '=' | '-' | '.' => true, _ => false } }
+/// Two of these after each other are one sign, as `=>` is.
+priv fn is_sign(c: u8) -> bool { match c { '=' | '>' | '-' | '&' | '|' | '.' | '/' => true, _ => false } }
 /// The bytes of a line that stand in its row `n`.
 pub fn part_of(text: str, cols: u64, room: u64, n: u64) -> (u64, u64) {
     if cols <= room { return if n == 0 { (0, text.len()) } else { (text.len(), text.len()) } }

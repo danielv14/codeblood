@@ -1,0 +1,20 @@
+namespace codeblood.talk
+
+test "a hint is the type as code, and then what was written about it" {
+    let old = "{\"request_seq\":2,\"body\":{\"kind\":\"alias\",\"displayString\":\"(alias) define(...args: C[]): C[]\\nimport define\",\"documentation\":\"Helps, see {@link Config }.\",\"tags\":[{\"name\":\"param\",\"text\":\"args The arguments.\"},{\"name\":\"param\",\"text\":\"b - The second\"},{\"name\":\"returns\",\"text\":\"The array.\"},{\"name\":\"deprecated\"}]}}"
+    assert (try about_in_old(old)).ok() == .Some("```typescript\n(alias) define(...args: C[]): C[]\nimport define\n```\n\nHelps, see Config.\n\n*@param* `args` — The arguments.\n\n*@param* `b` — The second\n\n*@returns* — The array.\n\n*@deprecated*")
+    assert (try about_in_old("{\"request_seq\":2,\"success\":false}")).ok() == .Some("")
+}
+
+test "a newer server writes Markdown itself, or words that are kept as they are" {
+    assert (try about_in("{\"result\":{\"contents\":{\"kind\":\"markdown\",\"value\":\"```ts\\nconst x: 1\\n```\\nhello\"}}}")).ok() == .Some("```ts\nconst x: 1\n```\nhello")
+    assert (try about_in("{\"result\":{\"contents\":{\"kind\":\"plaintext\",\"value\":\"a *b\"}}}")).ok() == .Some("```\na *b\n```")
+    assert (try about_in("{\"result\":{\"contents\":[{\"language\":\"go\",\"value\":\"func F()\"},\"\",\"Does *it*.\"]}}")).ok() == .Some("```go\nfunc F()\n```\n\nDoes *it*.")
+    assert (try about_in("{\"result\":null}")).ok() == .Some("")
+}
+
+test "links and examples in a remark can be read" {
+    assert linked("a {@link B} {@linkcode c.d | the d} {@link https://x.y/z here} {@link") == "a B `the d` [here](https://x.y/z) {@link"
+    assert tagged("example", "add(1)") == "*@example*\n\n```typescript\nadd(1)\n```"
+    assert tagged("example", "```js\nadd(1)\n```") == "*@example*\n\n```js\nadd(1)\n```"
+}

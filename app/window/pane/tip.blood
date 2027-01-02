@@ -1,0 +1,126 @@
+/// What a name is, told in a box beside it: where the pointer rests, or where the caret is when it is asked for. As in VS Code one can
+/// go into the box with the pointer, to roll in it and to press its links.
+namespace codeblood
+
+/// How long the box stays when the pointer left the name, so that there is time to get to it.
+const LINGER_NS: u64 = 300_000_000
+/// How long the answer may take before the box says that it is waited for.
+const LATE_NS: u64 = 500_000_000
+
+/// The pointer rests on a name, until `due`.
+pub struct Rest { pub view: u64, pub word: Word, pub due: u64 }
+/// `x` and `y`: where the name begins in the window. `words`: what the tools found wrong there. `about`: what the language server says.
+/// `lacks`: why it says nothing.
+pub struct Tip {
+    pub view: u64
+    pub word: Word
+    pub x: f32
+    pub y: f32
+    pub words: str = ""
+    pub about: Vec<codeblood.paper.Part> = []
+    pub lacks: str = ""
+    /// When it says that the answer is waited for, and whether it does.
+    pub due: Option<u64> = .None
+    pub late: bool = false
+    /// How far it is rolled.
+    pub roll: f32 = 0.0
+    /// When it goes, once the pointer has left.
+    pub leaves: Option<u64> = .None
+}
+pub fn Tip.is_seen(t: Tip) -> bool { t.late || !t.words.is_empty() || !t.about.is_empty() || !t.lacks.is_empty() }
+
+/// What the pointer rested on is no longer under it, and nobody may tell that it left.
+fn State.untip(mut s: State) {
+    s.rest = .None
+    s.tip = .None
+}
+/// The pointer isn't on the name any more, but it may be on its way into the box.
+fn State.leave_tip(mut s: State) {
+    let t = std.mem.replace(mut s.tip, .None) ?? return
+    if t.is_seen() { s.tip = .Some(Tip { leaves: .Some(t.leaves ?? s.clock + LINGER_NS), ..t }) }
+}
+/// The pointer is in the box. What it passed on the way is not asked for.
+fn State.hold_tip(mut s: State) {
+    s.rest = .None
+    if s.tip is .Some(t) { if t.leaves.is_some() { s.tip = .Some(Tip { leaves: .None, ..t.clone() }) } }
+}
+/// `most`: how far that goes.
+fn State.roll_tip(mut s: State, dy: f32, most: f32) { if s.tip is .Some(t) { s.tip = .Some(Tip { roll: std.f32.clamp(t.roll + dy, 0.0, most), leaves: .None, ..t.clone() }) } }
+fn State.late_tip(mut s: State) { if s.tip is .Some(t) { if t.due.is_some() { s.tip = .Some(Tip { due: .None, late: true, ..t.clone() }) } } }
+
+/// Where a name begins in the window.
+priv fn State.name_spot(s: State, i: u64, w: Word) -> Option<(f32, f32)> {
+    let v = s.views[i]
+    let row = v.page.find(v.list, codeblood.page.Anchor { path: w.path.clone(), old: false, line: w.line, into: 0 }) ?? return .None
+    if row >= v.page.rows.len() { return .None }
+    let (r, k) = (v.page.rows[row], s.columns(v))
+    let text = v.list[r.file].lines[r.on(k.half > 0.0) ?? return .None].text
+    let col = codeblood.patch.between_cols(text, 0, unit_to_byte(text, std.num.max(w.col, 1) - 1))
+    // Rolled sideways it may begin under the numbers.
+    .Some((v.x + k.half + k.code + std.f32.max(col.to_f32() * s.cell - s.left(v, r.file), 0.0), v.y + row.to_f32() * s.row() - v.top))
+}
+fn State.rest_done(mut s: State) { if std.mem.replace(mut s.rest, .None) is .Some(r) { if s.view_at(r.view) is .Some(i) { s.tell_name(i, r.word) } } }
+/// What the name at the caret is, or the one that was pressed.
+fn State.tell_here(mut s: State) {
+    let i = s.here() ?? return
+    let w = s.word_here(i) ?? {
+        s.say("There is no name there. Click on one in the code first")
+        return
+    }
+    let g = s.views[i].goal
+    if !g.at().is_empty() || w.col == 0 {
+        s.say("Only what is in the worktree now can be asked about")
+        return
+    }
+    if !s.runs_tools(g.root) {
+        s.say("Trust this branch first, in the list of problems")
+        return
+    }
+    s.untip()
+    s.tell_name(i, w)
+}
+priv fn State.tell_name(mut s: State, i: u64, w: Word) {
+    let (x, y) = s.name_spot(i, w) ?? return
+    let g = s.views[i].goal.clone()
+    let asks = codeblood.talk.knows(w.path)
+    s.tip = .Some(Tip { view: s.views[i].id, word: w.clone(), x, y, words: s.wrong_at(g, w), due: if asks { .Some(s.clock + LATE_NS) } else { .None } })
+    if asks { s.jobs.push(.About { root: g.root.clone(), word: w.clone(), changed: s.changed_in(g.root), drafts: s.drafts_in(g.root) }) }
+}
+/// What the tools found wrong at a name. What they don't say the end of counts for all of its line.
+fn State.wrong_at(s: State, g: Goal, w: Word) -> str {
+    let end = w.col + byte_to_unit(w.name, w.name.len())
+    let out: Vec<str> = []
+    if w.line > 0 { for p in s.problems(g, w.path) { if p.line == w.line && !(p.grave is .Form) && (p.end <= p.col || p.col < end && p.end > w.col) { out.push("${p.words} (${p.by})") } } }
+    std.text.join(out, "\n")
+}
+fn State.hear_about(mut s: State, word: Word, about: Vec<codeblood.paper.Part>, lacks: str) {
+    let t = s.tip.clone() ?? return
+    if t.word != word { return }
+    // Other servers are not missed by everybody, but without its packages a project in TypeScript has no types at all.
+    let told = Tip { about: about.clone(), lacks: if lacks.starts_with("the packages") { lacks.clone() } else { "" }, due: .None, late: false, ..t }
+    s.tip = if told.is_seen() { .Some(told) } else { .None }
+}
+
+/// What a server wrote, as the box shows it. Only links to pages can be followed from there, and a table is its rows.
+pub fn tip_parts(words: str) -> Vec<codeblood.paper.Part> {
+    let out: Vec<codeblood.paper.Part> = []
+    for p in codeblood.paper.read(words) {
+        if p.kind is .Table { rows } {
+            for r in rows {
+                let bits: Vec<codeblood.paper.Bit> = []
+                for c in r {
+                    if !bits.is_empty() { bits.push(codeblood.paper.Bit { text: "  ·  ", how: codeblood.paper.How {} }) }
+                    for b in c { bits.push(only_pages(b)) }
+                }
+                out.push(codeblood.paper.Part { kind: .Text, bits, depth: p.depth, quote: p.quote })
+            }
+            continue
+        }
+        out.push(codeblood.paper.Part { bits: [only_pages(b) for b in p.bits], ..p.clone() })
+    }
+    out
+}
+priv fn only_pages(b: codeblood.paper.Bit) -> codeblood.paper.Bit {
+    let far = b.link.starts_with("https://") || b.link.starts_with("http://")
+    codeblood.paper.Bit { link: if far { b.link.clone() } else { "" }, picture: .None, ..b.clone() }
+}
