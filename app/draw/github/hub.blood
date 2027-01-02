@@ -16,7 +16,7 @@ fn draw_hub(mut v: ui.View<Msg>, look: Signs, s: State) {
         let high = s.z(30.0)
         v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
             sign(mut v, look, s, "i", .Search, 16.0, 13.0, FAINT)
-            v.field("f", "Words, name or #number", s.hub.words, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, s.hub.words.is_empty()) }) { move t => .HubFind(t) }
+            v.field("f", if s.hub.kind is .Branches { "Branch or person" } else { "Words, name or #number" }, s.hub.words, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, s.hub.words.is_empty()) }) { move t => .HubFind(t) }
             v.on_key(.Down, ui.Mods {}, .HubMove(1))
             v.on_key(.Up, ui.Mods {}, .HubMove(-1))
             v.on_key(.PageDown, ui.Mods {}, .HubMove(10))
@@ -75,7 +75,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
     let pad = insets(s.z(INSET))
     let seeks = !s.hub.words.trim().is_empty()
     match r {
-        .Head(words) => v.row_ix(k, ui.Box { h: px(h), align: .End, pad: ui.Insets { left: s.z(INSET), top: 0.0, right: s.z(INSET), bottom: s.z(6.0) } }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
+        .Head(words) => v.row_ix(k, ui.Box { h: px(h), align: .End, pad: ui.Insets { left: s.z(INSET), top: 0.0, right: s.z(INSET), bottom: s.z(3.0) } }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
         .Word(words) => v.row_ix(k, ui.Box { h: px(h), align: .Center, pad }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, REGULAR, DIM)) }
         .Deed { label, msg } => v.row_ix(k, ui.Box { h: px(h), align: .Center, pad, style: row_style(mut v, s, false) }) { v =>
             v.on_click(msg.clone())
@@ -127,7 +127,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             let about: Vec<str> = [b.who.clone(), ago_in(b.age)]
             if tree && seeks { about.push("in a worktree") }
             let here = if s.here() is .Some(i) { s.views[i].goal.path.is_empty() && (if s.views[i].goal.base is .Ref { name, .. } { name == "origin/${b.name}" } else { false }) } else { false }
-            entry(mut v, look, s, r, k, keyed, here, (.Branch, if tree { ADDED } else { FAINT }), [b.name.clone()], about, true) { v => if pull > 0 { word(mut v, "p", "#$pull", type_of(s, 12.0, REGULAR, FAINT)) } }
+            entry(mut v, look, s, r, k, keyed, here, (.Branch, FAINT), [b.name.clone()], about, true) { v => if pull > 0 { word(mut v, "p", "#$pull", type_of(s, 12.0, REGULAR, FAINT)) } }
             v.describe_label("Branch ${b.name}")
             hinted(mut v, s, b.name)
         }
@@ -146,7 +146,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
         }
         .Tree(n) => {
             if n >= s.trees.len() { return }
-            entry(mut v, look, s, r, k, keyed, false, (.Branch, ADDED), [s.trees[n].name.clone()], ["Only on this computer"], true) { _v => }
+            entry(mut v, look, s, r, k, keyed, false, (.Branch, FAINT), [s.trees[n].name.clone()], ["Only on this computer"], true) { _v => }
             v.describe_label("Worktree ${s.trees[n].name}")
             hinted(mut v, s, s.trees[n].name)
         }
@@ -164,12 +164,16 @@ priv fn tag(mut v: ui.View<Msg>, s: State, key: str, words: str, rgb: codeblood.
 priv fn entry(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u64, keyed: bool, here: bool, what: (Sign, codeblood.look.Hue), titles: Vec<str>, about: Vec<str>, bright: bool, body: (mut ui.View<Msg>) -> ()) {
     v.row_ix(k, ui.Box { h: px(s.hub_row_h(r)), gap: s.z(8.0), align: .Center, pad: insets(s.z(INSET)), style: row_style(mut v, s, keyed || here, v.scope_id().index(k)) }) { v =>
         v.on_click(s.opens(r) ?? .Nothing)
-        sign(mut v, look, s, "what", what.0, 16.0, 14.0, what.1)
+        // The signs stand at the first line of the title, and not between two.
+        let first = type_of(s, 13.0, MEDIUM, TEXT)
+        let tall = std.f32.ceil(first.font.size_pt * 1.42)
+        let block = tall * titles.len().to_f32() + s.z(1.0) * titles.len().to_f32() + std.f32.ceil(font_of(s, 12.0).size_pt * 1.42)
+        v.col("at", ui.Box { w: px(s.z(16.0)), h: px(block) }) { v => v.row("in", ui.Box { h: px(tall), align: .Center }) { v => sign(mut v, look, s, "what", what.0, 16.0, 14.0, what.1) } }
         v.col("l", ui.Box { gap: s.z(1.0) }) { v =>
             for n in 0..titles.len() { line(mut v, "t$n", titles[n], .Fill, type_of(s, 13.0, MEDIUM, if bright { TEXT } else { DIM })) }
             line(mut v, "a", std.text.join(about, "  ·  "), .Fill, type_of(s, 12.0, REGULAR, FAINT))
         }
-        body(mut v)
+        v.col("how", ui.Box { w: .Hug, h: px(block) }) { v => v.row("in", ui.Box { w: .Hug, h: px(tall), gap: s.z(8.0), align: .Center }) { v => body(mut v) } }
     }
     if keyed || here { v.describe(ui.SELECTED, "") }
 }

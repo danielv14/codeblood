@@ -53,6 +53,13 @@ test "small words can be read on every ground, also in a row that is chosen" {
     }
 }
 
+test "what can't be pressed can still be read, and is fainter than all that can" {
+    for t in THEMES { for g in [Hue.Back, .Side, .Raised] {
+        assert apart(t.rgb(.Out), t.rgb(g)) >= 3.0
+        assert apart(t.rgb(.Faint), t.rgb(g)) > apart(t.rgb(.Out), t.rgb(g)) * 1.2
+    } }
+}
+
 test "a row that is chosen stands out more than one under the pointer" {
     for t in THEMES { for g in [Hue.Side, .Raised] {
         let (over, on) = (apart(lifted(t, t.rgb(g), ROW_OVER), t.rgb(g)), apart(lifted(t, t.rgb(g), ROW_ON), t.rgb(g)))

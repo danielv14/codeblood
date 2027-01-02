@@ -7,8 +7,8 @@ fn draw_run_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, id: u64) {
     let x = s.views[i]
     let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
     if s.run_known(id) is .Some(r) {
-        let (what, rgb) = run_look(r)
-        left.push(Tool { key: "n", label: "${r.name} #${r.number}", what: .Some(what), rank: 9, how: Look_ { rgb } })
+        let (what, _) = run_look(r)
+        left.push(Tool { key: "n", label: "${r.name} #${r.number}", what: .Some(what), rank: 9 })
         if r.pull > 0 { left.push(Tool { key: "pull", label: "#${r.pull}", what: .Some(.Pull), msg: .Topic { number: r.pull }, tip: "Show the pull request", how: Look_ { quiet: true }, rank: 8 }) }
         right.push(Tool { key: "web", label: "Open on GitHub", what: .Some(.Out), msg: .Browse(r.url.clone()), how: Look_ { quiet: true }, rank: 4 })
         if r.went is .Badly { right.push(Tool { key: "copy", label: "Copy for Claude", what: .Some(.Copy), msg: .CopyTopic, how: Look_ { quiet: true }, rank: 5, tip: "Copies what failed and what it said, to paste into Claude" }) }

@@ -7,7 +7,7 @@ fn draw_topic_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
     let x = s.views[i]
     let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
     if s.topic(n) is .Some(t) {
-        if !t.off.is_empty() { left.push(Tool { key: "n", label: "#$n", what: .Some(.Talk), rank: 9 }) } else if t.pull.is_some() { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "Issue #$n", what: .Some(if t.stand is .Open { .Issue } else { .Check }), rank: 9, how: Look_ { rgb: if t.stand is .Open { ADDED } else { ACCENT } } }) }
+        if !t.off.is_empty() { left.push(Tool { key: "n", label: "#$n", what: .Some(.Talk), rank: 9 }) } else if t.pull.is_some() { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "Issue #$n", what: .Some(if t.stand is .Open { .Issue } else { .Check }), rank: 9 }) }
         if t.off.is_empty() {
             right.push(Tool { key: "web", label: "Open on GitHub", what: .Some(.Out), msg: .Browse(t.url.clone()), how: Look_ { quiet: true }, rank: 4 })
             if t.pull.is_some() && t.stand is .Open && x.goal.base is .Ref { .. } {
@@ -66,6 +66,8 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
             let w = paper_w(s, x)
             v.stack("page", ui.Box { h: .Fill }) { v =>
                 draw_sheet(mut v, look, s, x)
+                // And under the bar.
+                v.rect("over it", ui.Box { h: px(s.z(18.0)), style: v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(ui.Gradient { from: s.ink(BACK), to: s.ink(BACK, 0.0), vertical: true }) }) })
                 // The words fade out over the box, or the last line would be cut in half.
                 v.col("fade", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
                     v.rect("g", ui.Box { h: px(s.z(36.0)), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: s.ink(BACK, 0.0), to: s.ink(BACK), vertical: true }) }) })
@@ -107,7 +109,9 @@ fn draw_draft(mut v: ui.View<Msg>, look: Signs, s: State, d: Draft) {
     let (w, h) = (s.draft_w(x), s.draft_h(x, d))
     let inner = w - s.z(24.0)
     let row = x.page.room() ?? (s.under_line(x, d) ?? 0) + 1
-    let y = std.f32.clamp(x.y + row.to_f32() * s.row() - x.top + s.z(6.0), x.y, std.f32.max(x.y + x.h - h - 8.0, x.y))
+    // As far from the line over it as from the one under it.
+    let air = std.f32.max((s.draft_rows(x).to_f32() * s.row() - h) * 0.5, s.z(6.0))
+    let y = std.f32.clamp(x.y + row.to_f32() * s.row() - x.top + air, x.y, std.f32.max(x.y + x.h - h - 8.0, x.y))
     let note = d.to.is_none()
     let pull = x.pull.is_some()
     let name = if d.to is .Some(t) { "Reply to ${t.says[t.says.len() - 1].who}" } else if d.note.line == 0 { "Note" } else { "Note on line ${d.note.line}${if d.note.old { ", as it was" } else { "" }}" }
@@ -119,13 +123,13 @@ fn draw_draft(mut v: ui.View<Msg>, look: Signs, s: State, d: Draft) {
                 v.row("t", ui.Box { h: px(s.z(20.0)), gap: s.z(6.0), align: .Center }) { v =>
                     sign(mut v, look, s, "i", .Talk, 14.0, 13.0, ACCENT)
                     line(mut v, "t", name, .Fill, type_of(s, 13.0, MEDIUM, TEXT))
-                    if d.busy { word(mut v, "h", "Sending", type_of(s, 12.0, REGULAR, FAINT)) } else if w > s.z(380.0) { word(mut v, "h", if note { "Shift+Enter for a new line" } else { "${key("Enter")} sends it" }, type_of(s, 12.0, REGULAR, FAINT)) }
-                }
+                    }
                 draw_pad(mut v, s, d.text, if !note { "Write a reply" } else if pull { "What should change here?" } else { "Write a note, to copy to Claude with the others" }, inner, x.id, true, 3, 10)
                 v.space()
                 v.row("do", ui.Box { h: px(s.z(24.0)), gap: s.z(6.0), align: .Center }) { v =>
                     button(mut v, s, "cancel", "Cancel", .NoteCancel, Look_ { quiet: true })
                     v.space()
+                    if d.busy { word(mut v, "h", "Sending…", type_of(s, 12.0, REGULAR, FAINT)) } else if w > s.z(if note && pull { 480.0 } else { 380.0 }) { word(mut v, "h", if note { "Shift+Enter for a new line" } else { "${key("Enter")} sends it" }, type_of(s, 12.0, REGULAR, FAINT)) }
                     let empty = d.text.text().trim().is_empty()
                     if !note { button(mut v, s, "now", "Reply", .NoteNow, Look_ { main: true, off: empty || d.busy }) } else {
                         if pull && w > s.z(320.0) { button(mut v, s, "now", "Comment now", .NoteNow, Look_ { off: empty || d.busy }) }
@@ -234,11 +238,14 @@ priv fn talk_keys(e: ui.InputEvent, id: u64, far: f32) -> ui.Reply<Msg> {
     }
 }
 
-/// The ground that what was said about a line stands on.
-fn talk_ground(mut v: ui.View<Msg>, s: State, y: f32, span: (f32, f32), mine: bool) {
+/// What parts it from the line that it is about.
+fn talk_air(s: State) -> f32 { std.f32.round(s.row() * 0.4) }
+/// The ground that what was said about a line stands on. `air`: how much of the row is left free over it.
+fn talk_ground(mut v: ui.View<Msg>, s: State, y0: f32, span: (f32, f32), mine: bool, air: f32) {
+    let (y, high) = (y0 + air, s.row() - air)
     let left = span.0 - s.z(10.0)
-    box(mut v, left, y, span.1 - left, s.row(), if mine { s.ink(ACCENT, 0.02) } else { s.veil(0.14) })
-    box(mut v, left, y, 2.0, s.row(), if mine { s.ink(ACCENT) } else { s.veil(0.5) })
+    box(mut v, left, y, span.1 - left, high, if mine { s.ink(ACCENT, 0.02) } else { s.veil(0.14) })
+    box(mut v, left, y, 2.0, high, if mine { s.ink(ACCENT) } else { s.veil(0.5) })
 }
 /// Words that know how they look, on one row. Answers where its links are.
 priv fn draw_told(mut v: ui.View<Msg>, s: State, t: codeblood.page.Told, x0: f32, y: f32, w: f32) -> Vec<(f32, f32, str)> {
@@ -270,7 +277,8 @@ fn draw_said(mut v: ui.View<Msg>, s: State, i: u64, n: u64, y: f32) {
     let d = x.page.said[x.page.rows[n].a]
     let span = s.talk_span(x, x.page.rows[n].b == 1)
     let (from, room) = (span.0, span.1 - span.0 - s.z(6.0))
-    talk_ground(mut v, s, y, span, false)
+    // What is said begins with a row without words. Half of it parts it from the code.
+    talk_ground(mut v, s, y, span, false, if n == 0 || !(x.page.rows[n - 1].kind is .Said) { talk_air(s) } else { 0.0 })
     match d.part {
         .Who => {
             let cut = d.words.split("  ")
@@ -314,7 +322,7 @@ fn draw_talk_deeds(mut v: ui.View<Msg>, look: Signs, s: State, x: View, cover: f
         match d.part {
             .Deeds => deed_row(mut v, s, n, from, y) { v =>
                 if s.number_of(x) is .Some(number) {
-                    signed(mut v, look, s, "reply", .Talk, "Reply", .Reply { view: x.id, thread: t.id.clone() })
+                    if !(if s.draft is .Some(d) { if d.to is .Some(to) { to.id == t.id } else { false } } else { false }) { signed(mut v, look, s, "reply", .Talk, "Reply", .Reply { view: x.id, thread: t.id.clone() }) }
                     signed(mut v, look, s, "settle", if t.done { .Undo } else { .Check }, if t.done { "Open again" } else { "Resolve" }, .Settle { number, thread: t.id.clone(), done: !t.done }, Look_ { off: s.posting })
                 }
                 if t.done { button(mut v, s, "hide", "Hide", .Unfold { view: x.id, thread: t.id.clone() }, Look_ { quiet: true }) }

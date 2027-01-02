@@ -439,7 +439,8 @@ const TOLD_FEW: u64 = 6
 pub const MORE_H: f32 = 32.0
 /// The row with what commits, and the one with how the branch stands against the server.
 pub const COMMIT_H: f32 = 40.0
-pub const NEWS_H: f32 = 32.0
+/// With air over it: what is on GitHub is another matter than what is committed.
+pub const NEWS_H: f32 = 40.0
 /// What went wrong, in so many lines.
 pub fn State.problem_h(s: State, lines: u64) -> f32 { if lines == 0 { 0.0 } else { lines.to_f32() * s.row() + s.z(8.0) } }
 priv fn State.told_in(s: State, lines: Vec<str>) -> Vec<str> { [lines[l][a..z].clone() for (l, a, z) in codeblood.page.broken(lines, std.num.max((s.words_w() / s.cell).to_u64(), 10))] }

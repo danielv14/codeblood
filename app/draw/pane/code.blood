@@ -188,8 +188,8 @@ priv fn draw_block_turns(mut v: ui.View<Msg>, look: Signs, s: State, x: View, fi
     let at = std.f32.max(x.w - RULER - w - s.z(6.0), 0.0)
     v.col_at("turns", n, ui.Box { w: px(at + w), h: px(y + s.row()), pad: corner(at, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.row("in", ui.Box { w: px(w), h: px(s.row()) }) { v =>
-            if !(x.goal.base is .Staged) { icon(mut v, look, s, "undo", .Undo, if s.is_committed(x.goal.root, x.list[file].path) { "Undo this change. It is committed, so that makes a new change to commit" } else { "Undo this change" }, .UndoBlock { view: x.id, file, line: l }, 13.0, side, "", SOFT) }
-            if x.goal.is_part() { icon(mut v, look, s, "turn", if x.goal.base is .Staged { .Minus } else { .Plus }, if x.goal.base is .Staged { "Unstage this change" } else { "Stage this change" }, .StageBlock { view: x.id, file, line: l, on: !(x.goal.base is .Staged) }, 12.0, side, "", SOFT) }
+            if !(x.goal.base is .Staged) { icon(mut v, look, s, "undo", .Undo, if s.is_committed(x.goal.root, x.list[file].path) { "Undo this change. It is committed, so that makes a new change to commit" } else { "Undo this change" }, .UndoBlock { view: x.id, file, line: l }, 13.0, side, "", FAINT) }
+            if x.goal.is_part() { icon(mut v, look, s, "turn", if x.goal.base is .Staged { .Minus } else { .Plus }, if x.goal.base is .Staged { "Unstage this change" } else { "Stage this change" }, .StageBlock { view: x.id, file, line: l, on: !(x.goal.base is .Staged) }, 12.0, side, "", FAINT) }
         }
     }
 }
@@ -397,7 +397,7 @@ priv fn draw_note(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
     let lines = notes[r.a].words.split("\n")
     let all = codeblood.page.broken(lines, std.num.max(k.cols, 10))
     let span = s.talk_span(x, r.b == 1)
-    talk_ground(mut v, s, y, span, true)
+    talk_ground(mut v, s, y, span, true, if r.part == 0 { talk_air(s) } else { 0.0 })
     if r.part == 1 {
         let font = font_of(s, 13.0, HALF)
         let _ = v.paint_text("Your note", ui.PaintText { at: ui.Rect { x: span.0, y: y + std.f32.round((s.row() - font.size_pt * 1.4) * 0.5), w: span.1 - span.0, h: std.f32.ceil(font.size_pt * 1.4) }, color: s.ink(ACCENT), font })

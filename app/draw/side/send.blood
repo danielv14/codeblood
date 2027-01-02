@@ -52,7 +52,7 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
             button(mut v, s, "copy", "Copy", .CopyText(x.problem.clone()))
         } }
         if !news.is_empty() {
-            v.row("news", ui.Box { h: px(s.z(NEWS_H)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left: s.z(INSET), top: 0.0, right: 0.0, bottom: 0.0 } }) { v =>
+            v.row("news", ui.Box { h: px(s.z(NEWS_H)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left: s.z(INSET), top: s.z(8.0), right: 0.0, bottom: 0.0 } }) { v =>
                 line(mut v, "w", news, .Fill, type_of(s, 12.0, REGULAR, DIM))
                 if !x.busy.is_empty() || now.branch.is_empty() { return }
                 if now.behind > 0 { button(mut v, s, "pull", "Pull", .PullIn) } else { button(mut v, s, "push", "Push", .Send(.Push), Look_ { main: !some && main }) }

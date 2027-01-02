@@ -8,7 +8,7 @@ fn draw_tree_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     let (row, air, top) = (s.side_row(), s.tree_air(), s.tree_at(x, rows.len()))
     v.col_at("tree", id, ui.Box { w: px(left + w), h: px(x.y + x.h), pad: corner(left, x.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("in", ui.Box { w: px(w), h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
-            box(mut v, w - 1.0, 0.0, 1.0, x.h, s.veil(0.2))
+            box(mut v, w - 1.0, 0.0, 1.0, x.h, s.veil(0.34))
             let first = (std.f32.max(top - air, 0.0) / row).to_u64()
             let end = std.num.min(first + (x.h / row).to_u64() + 2, rows.len())
             let at = if x.page.heads.is_empty() { codeblood.patch.NONE } else { s.file_at_top(i) }
@@ -34,7 +34,7 @@ priv fn draw_file_row(mut v: ui.View<Msg>, look: Signs, s: State, x: View, r: Si
             tree_row(mut v, s, 0, w, depth, lit_from(s, depth), s.z(4.0), false, .Folder { path: path.clone(), open, view: .Some(id) }) { v =>
                 v.on_click(.Folder(path.clone()))
                 sign(mut v, look, s, "o", if open { .Down } else { .Right }, 14.0, 10.0, FAINT)
-                sign(mut v, look, s, "i", .Filled, 14.0, 13.0, DIM)
+                sign(mut v, look, s, "i", .Filled, 14.0, 13.0, FAINT)
                 line(mut v, "n", short_of(mut v, name, st.font, most), .Fill, st)
             }
             v.describe_label("${if open { "Close" } else { "Open" }} the folder $name")

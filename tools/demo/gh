@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-import sys,json,datetime as D
+import sys,json,subprocess,datetime as D
 a=sys.argv[1:]; q=' '.join(a)
 now=D.datetime.utcnow()
 def t(h): return (now-D.timedelta(hours=h)).strftime('%Y-%m-%dT%H:%M:%SZ')
+HEAD=(subprocess.run(['git','ls-remote','origin','refs/pull/42/head'],capture_output=True,text=True).stdout.split() or ['17eebeddf2bc974c915f2c7a63a44962c2ba86a9'])[0]
 def val(k):
     for x in a:
         if x.startswith(k+'='): return x[len(k)+1:]
     return ''
 L=lambda u:{'login':u}
 def pr(n,title,who,branch,h,add,gone,st='SUCCESS',draft=False,want=False,dec=None,state='OPEN',talk=0):
-    return {'__typename':'PullRequest','number':n,'title':title,'isDraft':draft,'pullState':state,'state':state,'url':f'https://github.com/acme/shop-api/pull/{n}','updatedAt':t(h),'headRefName':branch,'baseRefName':'main','headRefOid':'17eebeddf2bc974c915f2c7a63a44962c2ba86a9','isCrossRepository':False,'additions':add,'deletions':gone,'reviewDecision':dec,'viewerDidAuthor':who=='sam','author':L(who),'reviewRequests':{'nodes':[{'requestedReviewer':L('sam')}] if want else []},'comments':{'totalCount':talk},'commits':{'nodes':[{'commit':{'statusCheckRollup':{'state':st} if st else None}}]}}
+    return {'__typename':'PullRequest','number':n,'title':title,'isDraft':draft,'pullState':state,'state':state,'url':f'https://github.com/acme/shop-api/pull/{n}','updatedAt':t(h),'headRefName':branch,'baseRefName':'main','headRefOid':HEAD,'isCrossRepository':False,'additions':add,'deletions':gone,'reviewDecision':dec,'viewerDidAuthor':who=='sam','author':L(who),'reviewRequests':{'nodes':[{'requestedReviewer':L('sam')}] if want else []},'comments':{'totalCount':talk},'commits':{'nodes':[{'commit':{'statusCheckRollup':{'state':st} if st else None}}]}}
 def iss(n,title,who,h,labels,mine=False,state='OPEN',talk=0):
     return {'__typename':'Issue','number':n,'title':title,'state':state,'url':f'https://github.com/acme/shop-api/issues/{n}','updatedAt':t(h),'viewerDidAuthor':who=='sam','author':L(who),'assignees':{'nodes':[L('sam')] if mine else []},'labels':{'nodes':[{'name':l} for l in labels]},'comments':{'totalCount':talk}}
-P=[pr(42,'Split order totals from payments','alex','split-totals',2,184,61,want=True,talk=3),pr(41,'Rate limit the login by address and by account so that neither can be tried for ever','robin','rate-limit',5,92,8,'FAILURE',dec='CHANGES_REQUESTED',talk=7),pr(39,'Move receipts to a job','sam','receipts',26,310,122,'PENDING',dec='APPROVED'),pr(37,'Try a new cache','kim','cache',90,40,2,None,draft=True)]
+P=[pr(42,'Split order totals from payments','alex','split-totals',2,32,11,'FAILURE',want=True,dec='CHANGES_REQUESTED',talk=3),pr(41,'Rate limit the login by address and by account so that neither can be tried for ever','robin','rate-limit',5,92,8,'FAILURE',dec='CHANGES_REQUESTED',talk=7),pr(39,'Move receipts to a job','sam','receipts',26,310,122,'PENDING',dec='APPROVED'),pr(37,'Try a new cache','kim','cache',90,40,2,None,draft=True)]
 PC=[pr(36,'Validate addresses','alex','addr',120,22,4,state='MERGED'),pr(30,'Drop the old exporter','kim','exp',900,0,420,state='CLOSED')]
 I=[iss(40,'Receipts are sent twice when a payment is retried','alex',3,['bug','payments'],True,talk=4),iss(38,'Document the webhook signatures','kim',50,['docs']),iss(33,'Products without a price crash the list on the start page for people who are not signed in','robin',200,['bug'],talk=12)]
 IC=[iss(21,'Wrong currency on refunds','kim',700,['bug'],state='CLOSED')]
@@ -23,10 +24,11 @@ if 'issueOrPullRequest' in q:
     n=int(val('number')); x=next((dict(x) for x in P+PC+I+IC if x['number']==n),None)
     if not x: out({'repository':{'issueOrPullRequest':None}})
     c=lambda w,b,h,i=0:{'databaseId':i,'author':L(w),'body':b,'createdAt':t(h)}
-    x.update(body='Order totals were counted in two places, and they did not agree on discounts.\n\n## What changes\n\n- `totals.ts` is the **only** place that counts\n- Payments asks it instead\n\n```ts\nexport function total(lines: Line[]): number {\n  return lines.reduce((sum, l) => sum + l.price * l.count, 0)\n}\n```\n\nSee [the notes](https://example.com).',createdAt=t(30),viewerCanUpdate=True,mergeable='MERGEABLE',said={'nodes':[c('robin','Nice. Does this also cover refunds?',20),c('alex','Yes, they go through the same function.',19),c('sam','Then I will have a look today.',4)]},reviews={'nodes':[{'author':L('robin'),'body':'Looks good, one question on a line.','state':'CHANGES_REQUESTED','submittedAt':t(18)}]})
+    x.update(body='Order totals were counted in two places, and they did not agree on discounts.\n\n## What changes\n\n- `totals.ts` is the **only** place that counts\n- Payments asks it instead\n\n```ts\nexport function total(lines: Line[]): number {\n  return lines.reduce((sum, l) => sum + l.price * l.count, 0)\n}\n```\n\nSee [the notes](https://example.com).',createdAt=t(30),viewerCanUpdate=True,mergeable='MERGEABLE',said={'nodes':[c('robin','Nice. Does this also cover refunds?',20),c('alex','Yes, they go through the same function.',19),c('sam','Then I will have a look today.',4)]},reviews={'nodes':[] if x['__typename']=='Issue' else [{'author':L('robin'),'body':'Looks good, one question on a line.','state':'CHANGES_REQUESTED','submittedAt':t(18)}]})
     x['comments']={'totalCount':3}
-    x['reviewThreads']={'nodes':[{'id':'T1','isResolved':False,'isOutdated':False,'path':'src/services/invoices/totals.ts','line':5,'originalLine':5,'diffSide':'RIGHT','comments':{'nodes':[c('robin','Should this round before the sum or after it?',18,7),c('alex','After. I will write a test for it.',17,8)]}}]}
-    x['checks']={'nodes':[{'commit':{'statusCheckRollup':{'contexts':{'nodes':[{'__typename':'CheckRun','name':m,'conclusion':r,'status':'COMPLETED','detailsUrl':'https://github.com/acme/shop-api/actions/runs/900/job/2'} for m,r in (('test','SUCCESS'),('lint','FAILURE'),('build','SUCCESS'))]}}}}]}
+    if x['__typename']=='PullRequest':
+        x['reviewThreads']={'nodes':[{'id':'T1','isResolved':False,'isOutdated':False,'path':'src/services/invoices/totals.ts','line':5,'originalLine':5,'diffSide':'RIGHT','comments':{'nodes':[c('robin','Should this round before the sum or after it?',18,7),c('alex','After. I will write a test for it.',17,8)]}}]}
+        x['checks']={'nodes':[{'commit':{'statusCheckRollup':{'contexts':{'nodes':[{'__typename':'CheckRun','name':m,'conclusion':r,'status':'COMPLETED','detailsUrl':'https://github.com/acme/shop-api/actions/runs/900/job/2'} for m,r in (('test','SUCCESS'),('lint','FAILURE'),('build','SUCCESS'))]}}}}]}
     out({'repository':{'issueOrPullRequest':x}})
 def run(i,n,name,title,who,br,h,mins,c,s='completed',pull=None):
     return {'id':i,'number':n,'name':name,'title':title,'who':who,'branch':br,'event':'pull_request' if pull else 'push','url':f'https://github.com/acme/shop-api/actions/runs/{i}','status':s,'conclusion':c,'from':t(h),'to':t(h-mins/60),'pull':pull}

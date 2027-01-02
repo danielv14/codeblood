@@ -318,9 +318,10 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         }
         .Ref { .. } => {
             if x.number() is .Some(n) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "id", label: "Branch on the server", what: .Some(.Cloud), rank: 7 }) }
-            if x.has_tree() {
-                let (room, listed) = (s.tree_fits(x.w + x.tree), s.tree_in_side(x))
-                left.push(Tool { key: "tree", label: "Files", what: .Some(.Tree), msg: .ToggleTree, how: Look_ { on: x.tree > 0.0, quiet: true, off: !room || listed }, rank: 5, tip: if listed { "The files are in the panel already" } else if !room { "The files need a wider pane" } else if x.tree > 0.0 { "Hide the files" } else { "Show the files beside the changes" } })
+            // While the panel lists them there is nothing to show.
+            if x.has_tree() && !s.tree_in_side(x) {
+                let room = s.tree_fits(x.w + x.tree)
+                left.push(Tool { key: "tree", label: "Files", what: .Some(.Tree), msg: .ToggleTree, how: Look_ { on: x.tree > 0.0, quiet: true, off: !room }, rank: 5, tip: if !room { "The files need a wider pane" } else if x.tree > 0.0 { "Hide the files" } else { "Show the files beside the changes" } })
             }
         }
     }

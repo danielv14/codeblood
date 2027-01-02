@@ -89,3 +89,50 @@ sed -i.bak 's/charge/total/g; s#"./payments"#"./invoices/totals"#' src/services/
 git add src/services/receipts.ts
 printf '\nexport const currency = "SEK"\n' >> src/services/invoices/totals.ts
 printf '# Totals\n\nOne function counts them.\n' > docs/totals.md
+
+# What GitHub has of pull request 42: the same commit and one more, in a folder of its own, so that nothing here looks pushed.
+git worktree add -q --detach ../pushed HEAD
+cd ../pushed
+mkdir -p src/services/refunds
+cat > src/services/refunds/refund.ts <<'Y'
+import type { Line } from "../invoices/lines"
+import { total } from "../invoices/totals"
+
+/** What is paid back for the lines that were returned. */
+export function refund(lines: Line[], returned: string[], discount = 0): number {
+  const back = lines.filter((line) => returned.includes(line.name))
+  return Math.min(total(back), total(lines, discount))
+}
+Y
+cat > src/services/receipts.ts <<'Y'
+import type { Line } from "./invoices/lines"
+import { total } from "./invoices/totals"
+
+export function receipt(lines: Line[], discount = 0): string {
+  return lines.map((line) => `${line.count} x ${line.name}`).join("\n") + `\nTotal ${total(lines, discount)}`
+}
+Y
+cat > test/totals.test.ts <<'Y'
+import { strict as assert } from "node:assert"
+import { test } from "node:test"
+import { total } from "../src/services/invoices/totals"
+
+test("a discount is taken off once", () => {
+  assert.equal(total([{ name: "Cup", price: 50, count: 2 }], 10), 90)
+})
+Y
+cat > src/http/orders.ts <<'Y'
+import { charge } from "../services/payments"
+import { receipt } from "../services/receipts"
+
+type Body = { lines: { name: string; price: number; count: number }[]; discount?: number }
+
+export function post(body: Body) {
+  return { charged: charge(body.lines, body.discount), receipt: receipt(body.lines, body.discount) }
+}
+Y
+printf '\nA discount is taken off the total once, in `src/services/invoices/totals.ts`.\n' >> README.md
+git add . && git commit -qm "Count refunds and receipts the same way"
+git push -q origin HEAD:refs/pull/42/head
+cd ..
+git -C shop-api worktree remove pushed

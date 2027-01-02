@@ -171,7 +171,8 @@ test "headings have air over them, and what is under them is still found by the 
         r.show()
         assert r.rows_stand() > 10
         let all = r.s.side_list()
-        assert r.s.side_row_h(all[0]) == r.s.hub_row_h(.Head("x")) && r.s.side_row_h(all[0]) > r.s.side_row()
+        // The rows of the hub are higher, and so is the air over its headings.
+        assert r.s.side_row_h(all[0]) < r.s.hub_row_h(.Head("x")) && r.s.side_row_h(all[0]) > r.s.side_row()
         // At its end the last row is whole.
         r.tell(.RollSide { dy: 99999.0, x: 0.0, y: 0.0 })
         r.show()

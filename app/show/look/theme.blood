@@ -152,7 +152,7 @@ priv fn own(h: Hue) -> u32 {
         .Soft => 0xc9cdd4
         .Dim => 0xa8aeb8
         .Faint => 0x8d939d
-        .Out => 0x565b64
+        .Out => 0x666c76
         .Accent | .Caret | .Chosen => 0x8aa4ff
         .AccentOver => 0xa3b7ff
         .AccentDown => 0x7590f0
@@ -253,7 +253,7 @@ priv fn Flavour.dark(f: Flavour, h: Hue) -> u32 {
         .Faint => mix(f.overlay2, f.subtext0, 0.6)
         .Comment | .Punctuation => mix(f.overlay2, f.subtext0, 0.3)
         .Chosen => f.overlay2
-        .Out => f.overlay0
+        .Out => mix(f.overlay0, f.overlay2, 0.25)
         .Accent | .Function => f.blue
         .AccentOver => mix(f.blue, f.text, 0.35)
         .AccentDown => mix(f.blue, f.base, 0.2)
@@ -338,6 +338,7 @@ priv fn Flavour.light(f: Flavour, h: Hue) -> u32 {
         .Operator | .Sky => mix(0, f.sky, 0.64)
         .Pink => mix(0, f.pink, 0.66)
         .Chosen => f.overlay0
+        .Out => mix(0, f.overlay0, 0.75)
         .BandAdded => mix(f.base, f.green, 0.11)
         .BandGone => mix(f.base, f.red, 0.09)
         .WordAdded => mix(f.base, f.green, 0.25)

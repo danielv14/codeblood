@@ -57,7 +57,9 @@ fn draw_verdicts(mut v: ui.View<Msg>, look: Signs, s: State) {
     let mine = if x.pull is .Some(p) { p.mine } else { false }
     let read = if x.review is .Some(r) { x.pull.is_some() && r.problem.is_empty() } else { false }
     let says = !notes.is_empty() || !s.remark.text().trim().is_empty()
-    let tell: str = if !read { if x.loading || x.review.is_none() { "Reading the changes" } else { "The changes couldn't be read, so they can't be reviewed yet." } } else if mine { if says { "It is your own pull request, so you can only comment." } else { "It is your own pull request, so you can only comment. Write something first." } } else if !says { "To comment or ask for changes, write something above or a note on a line." } else { "" }
+    let tell: str = if !read { if x.loading || x.review.is_none() { "Reading the changes" } else { "The changes couldn't be read, so they can't be reviewed yet." } } else if mine { if says { "It is your own pull request, so you can only comment." } else { "It is your own pull request, so you can only comment. Write something first." } } else { "" }
+    // One sentence tells where notes come from, and what they are needed for when nothing is said yet.
+    let none = lines_in(mut v, if read && !mine && !says { "To comment or ask for changes, write above or click a line number in the code." } else { "No notes. Click a line number in the code to write one." }, st.font, inner)
     let hints = lines_in(mut v, tell, st.font, inner)
     // What one wants to know before one says yes.
     let warns: Vec<(Sign, codeblood.look.Hue, str)> = []
@@ -67,7 +69,7 @@ fn draw_verdicts(mut v: ui.View<Msg>, look: Signs, s: State) {
         if !words.is_empty() { warns.push(match went { .Badly => (.Alert, GONE, words), .Running => (.Clock, AMBER, words), _ => (.Check, ADDED, words) }) }
     } }
     let pad = std.num.clamp(pad_rows(s, s.remark, inner - s.z(20.0)).len(), 3, 8).to_f32() * s.row() + s.z(16.0)
-    let list = if notes.is_empty() { 1 } else { shown + 1 + (if notes.len() > shown { 1 } else { 0 }) }
+    let list = if notes.is_empty() { none.len() } else { shown + 1 + (if notes.len() > shown { 1 } else { 0 }) }
     let h = s.z(26.0) + row + warns.len().to_f32() * row + s.z(12.0) + pad + s.z(12.0) + list.to_f32() * row + s.z(12.0) + (if hints.is_empty() { 0.0 } else { hints.len().to_f32() * std.f32.ceil(st.font.size_pt * 1.5) + s.z(10.0) }) + s.z(BUTTON_H)
     dialog(mut v, s, "verdicts", w, h) { v =>
         v.stack("in", ui.Box { h: .Fill }) { v =>
@@ -88,7 +90,7 @@ fn draw_verdicts(mut v: ui.View<Msg>, look: Signs, s: State) {
                 v.col("words", ui.Box { h: px(pad), pad: insets(s.z(10.0), s.z(8.0)), style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.ink(BACK)), border_w: 1.0, border: .Some(s.veil(0.34)), blocks_input: false }) }) { v => draw_pad(mut v, s, s.remark, if mine { "What do you want to say?" } else { "What do you think of it? You can leave this empty" }, inner - s.z(20.0), REVIEW_PAD, true, 3, 8) }
                 gap(mut v, "g2", s.z(12.0))
                 v.col("notes", ui.Box {}) { v =>
-                    if notes.is_empty() { v.row("none", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "l", "No notes. Click a line number in the code to write one.", .Fill, st) } } else {
+                    if notes.is_empty() { for k in 0..none.len() { v.row_ix(k, ui.Box { h: px(row), align: .Center }) { v => line(mut v, "l", none[k], .Fill, st) } } } else {
                         v.row("n", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "l", "${count(notes.len(), "note")} ${if notes.len() == 1 { "goes" } else { "go" }} along", .Fill, type_of(s, 13.0, MEDIUM, TEXT)) }
                         for k in 0..shown { v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center }) { v =>
                             word(mut v, "at", "${codeblood.patch.name_of(notes[k].path)}:${notes[k].line}", type_of(s, 12.0, REGULAR, FAINT))

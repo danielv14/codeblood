@@ -57,7 +57,7 @@ priv fn draw_part(mut v: ui.View<Msg>, look: Signs, s: State, x: View, p: codebl
     let room = w - left
     match p.kind {
         .Head(n) => {
-            let size: f32 = match n { 1 => if w < s.z(480.0) { 19.0 } else if x.goal.is_talk() { 23.0 } else { 26.0 }, 2 => 20.0, 3 => 16.5, _ => 14.5 }
+            let size: f32 = match n { 1 => if w < s.z(480.0) { 19.0 } else if x.goal.is_talk() { 23.0 } else { 26.0 }, 2 => if x.goal.is_talk() { 17.5 } else { 20.0 }, 3 => if x.goal.is_talk() { 15.5 } else { 16.5 }, _ => 14.5 }
             v.col_ix(k, ui.Box { pad: ui.Insets { left, top: s.z(if n < 3 { 22.0 } else { 14.0 }), right: 0.0, bottom: s.z(6.0) } }) { v => flow(mut v, s, "t", p.bits, room, size, HALF, TEXT) }
         }
         .By { who, about, mark, did } => v.col_ix(k, ui.Box { gap: s.z(14.0), pad: ui.Insets { left, top: s.z(if p.depth > 0 { 8.0 } else { 18.0 }), right: 0.0, bottom: 0.0 } }) { v =>

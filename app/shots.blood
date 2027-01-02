@@ -110,6 +110,8 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "sift" => .Sift(with)
         "topic" => .Topic { number: x.to_u64() }
         "run" => .Run(std.num.parse_u64(with) ?? 0)
+        // `reply=T1`: in the code.
+        "reply" => .Reply { view, thread: with }
         "answers" => .Answers { view, thread: with }
         "send-now" => .NoteNow
         "comment-now" => .Say
