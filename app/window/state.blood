@@ -112,7 +112,7 @@ pub struct View {
 pub struct Gauge { pub split: bool, pub cols: u64, pub row: f32, pub draft: u64, pub inline: bool = false, pub peek: u64 = 0 }
 
 /// All that is open in a worktree which isn't in front. `home`: its main worktree.
-pub struct Desk { pub root: str, pub home: str, pub layout: codeblood.panes.Layout, pub views: Vec<View>, pub folders: std.Set<str> = std.Set.new(), pub side_top: f32 = 0.0, pub term: bool = false }
+pub struct Desk { pub root: str, pub home: str, pub layout: codeblood.panes.Layout, pub views: Vec<View>, pub folders: std.Set<str> = std.Set.new(), pub side_top: f32 = 0.0, pub term: bool = false, pub closed: Vec<Closed> = [], pub recent: Vec<Recent> = [] }
 
 /// The list that the other button of the pointer opens, at a place in the window. `right` of a row has its keys.
 /// `on`: what it is about. `ends`: it is to end at `x`, under a button at the right, and not begin there.
@@ -196,6 +196,11 @@ pub struct State {
     pub hold: Option<Hold> = .None
     /// The view that was last given the keyboard.
     pub typed: Option<u64> = .None
+    /// What the reader closed in this worktree, the latest last, and which tabs just came back.
+    pub closed: Vec<Closed> = []
+    pub revived: Vec<u64> = []
+    /// The files of it that were in front, the latest first.
+    pub recent: Vec<Recent> = []
     pub back: Vec<Goal> = []
     pub ahead: Vec<Goal> = []
 

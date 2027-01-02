@@ -1,0 +1,218 @@
+namespace codeblood
+
+/// The names of the files and reviews in the tabs of the pane in front.
+priv fn tabs_of(s: State) -> Vec<str> { [s.tab_title(t) for t in s.layout.focused().tabs] }
+priv fn recent_of(s: State) -> Vec<str> { [x.label.clone() for x in s.recent_items()] }
+/// `/r` with its changes and these files open, in this order.
+priv fn with_files(names: Vec<str>) -> State {
+    let s = two_tabs()
+    hear(mut s, .CloseTab(s.views[1].id))
+    s.closed = []
+    s.recent = []
+    for p in names {
+        hear(mut s, .Visit { goal: Goal { root: "/r", path: p.clone() }, keep: true })
+        hear(mut s, .Heard(.Text { root: "/r", at: "", path: p.clone(), asked: s.asked + 1, text: .Some("one\ntwo\nthree\n"), exact: true }))
+    }
+    s
+}
+priv fn tab(s: State, path: str) -> u64 {
+    for v in s.views { if v.goal.path == path { return v.id } }
+    0
+}
+
+test "closed tabs come back one after another, each where it stood and as it was left" {
+    let s = with_files(["a.ts", "b.ts", "c.ts"])
+    let before = tabs_of(s)
+    hear(mut s, .Front(tab(s, "b.ts")))
+    hear(mut s, .Type(.To { place: codeblood.edit.Place { line: 2, at: 3 }, keep: false }))
+    hear(mut s, .CloseTab(tab(s, "b.ts")))
+    hear(mut s, .CloseTab(tab(s, "a.ts")))
+    assert tabs_of(s).len() == 2 && s.closed_name() == "a.ts"
+    hear(mut s, .ReopenTab)
+    hear(mut s, .ReopenTab)
+    assert tabs_of(s) == before && s.closed.is_empty()
+    let i = s.here() ?? 9
+    assert s.views[i].goal.path == "b.ts" && s.views[i].pinned
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: s.asked + 1, text: .Some("one\ntwo\nthree\n"), exact: true }))
+    assert if s.views[i].text is .Some(t) { t.caret == (codeblood.edit.Place { line: 2, at: 3 }) } else { false }
+    hear(mut s, .ReopenTab)
+    assert tabs_of(s) == before && s.toast == "No tab was closed here"
+}
+test "the tabs that were closed at once come back at once, and what one reads stays" {
+    let s = with_files(["a.ts", "b.ts", "c.ts"])
+    let before = tabs_of(s)
+    hear(mut s, .CloseOthers(tab(s, "b.ts")))
+    assert tabs_of(s) == ["b.ts"] && s.closed_name() == "r and 2 more"
+    hear(mut s, .ReopenTab)
+    assert tabs_of(s) == before && s.views[s.here() ?? 9].goal.path == "b.ts"
+}
+test "a tab comes back beside one that doesn't stay, and one that gave way to another wasn't closed" {
+    let s = with_files(["a.ts", "b.ts"])
+    hear(mut s, .CloseTab(tab(s, "a.ts")))
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "x.ts" }, keep: false })
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "y.ts" }, keep: false })
+    assert s.closed.len() == 1
+    hear(mut s, .ReopenTab)
+    assert tabs_of(s).contains("a.ts") && tabs_of(s).contains("y.ts") && !tabs_of(s).contains("x.ts")
+    // One that was opened in another way isn't opened twice.
+    hear(mut s, .CloseTab(tab(s, "b.ts")))
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "b.ts" }, keep: true })
+    assert s.closed_name().is_empty()
+}
+test "a closed tab whose file is gone lets the one before it come" {
+    let s = with_files(["a.ts", "b.ts"])
+    hear(mut s, .CloseTab(tab(s, "a.ts")))
+    hear(mut s, .CloseTab(tab(s, "b.ts")))
+    hear(mut s, .ReopenTab)
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: s.asked + 1, text: .None, exact: true, gone: true }))
+    assert s.views[s.here() ?? 9].goal.path == "a.ts" && !tabs_of(s).contains("b.ts")
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "a.ts", asked: s.asked + 1, text: .None, exact: true, gone: true }))
+    assert tabs_of(s).len() == 1 && s.toast == "a.ts isn't there any more"
+}
+test "a tab that came back stays when its file goes later" {
+    let s = with_files(["a.ts", "b.ts"])
+    hear(mut s, .CloseTab(tab(s, "a.ts")))
+    hear(mut s, .CloseTab(tab(s, "b.ts")))
+    hear(mut s, .ReopenTab)
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: s.asked + 1, text: .Some("one\n"), exact: true }))
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: s.asked + 1, text: .None, exact: true, gone: true }))
+    assert tabs_of(s).contains("b.ts") && s.closed_name() == "a.ts" && !s.recent[0].there
+    // It is there again, as after a branch and back.
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: s.asked + 1, text: .Some("one\n"), exact: true }))
+    assert s.recent[0].there
+}
+test "where no tab is open, the file before the changes can be put back" {
+    let s = with_files(["a.ts"])
+    hear(mut s, .CloseTab(tab(s, "a.ts")))
+    hear(mut s, .CloseTab(s.views[0].id))
+    assert s.here().is_none() && s.closed_name() == "r"
+    let all = s.start_deeds()
+    assert [d.label.clone() for d in all][0..2].to_vec() == ["Show changes", "Reopen a.ts"]
+    hear(mut s, all[1].msg.clone())
+    assert tabs_of(s) == ["a.ts"] && s.closed_name() == "r"
+}
+test "a file that is open in another pane too comes back in its own" {
+    let s = with_files(["a.ts", "b.ts"])
+    hear(mut s, .Split(.Right))
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "d.ts" }, keep: true })
+    let right = s.layout.focus
+    let id = s.layout.focused().tabs[0]
+    hear(mut s, .CloseTab(id))
+    assert tabs_of(s) == ["d.ts"] && s.closed_name() == "b.ts"
+    hear(mut s, .ReopenTab)
+    assert s.layout.focus == right && tabs_of(s) == ["b.ts", "d.ts"]
+}
+test "a closed tab keeps its name when nothing else tells it" {
+    let s = with_files(["a.ts"])
+    hear(mut s, .Visit { goal: Goal { root: "/r", base: .Commit("9e637179aa") }, keep: true })
+    let i = s.here() ?? return
+    s.views[i].label = Label { title: "Count the lanes" }
+    hear(mut s, .CloseTab(s.views[i].id))
+    assert s.closed_name() == "Count the lanes"
+    s.shelf = []
+    hear(mut s, .ReopenTab)
+    assert tabs_of(s).contains("Count the lanes")
+}
+test "a file that was opened and changed is listed once, and the side of it that was read last comes" {
+    let s = with_files(["x.md", "b.ts"])
+    s.views[0].list = codeblood.patch.parse("diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -1,2 +1,3 @@\n one\n-two\n+2\n+3\ndiff --git a/n.ts b/n.ts\n--- a/n.ts\n+++ b/n.ts\n@@ -0,0 +1,1 @@\n+one\n")
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "x.md", shown: true }, keep: true })
+    hear(mut s, .Front(tab(s, "b.ts")))
+    let all = s.recent_items()
+    assert if all[0].msg is .Visit { goal, .. } { goal.shown } else { false }
+    hear(mut s, .Front(s.views[0].id))
+    // In the changes one goes to them, and in a file to the other file.
+    for (text, file, group) in [("", false, "Recently opened"), ("ts", false, "Changed files"), ("ts", true, "Recently opened")] {
+        if file { hear(mut s, .Front(tab(s, "x.md"))) }
+        hear(mut s, .Finder(.All))
+        hear(mut s, .FinderText(text.clone()))
+        let f = s.finder ?? return
+        assert [(x.tally, x.group.clone()) for x in f.all if x.label == "b.ts"] == [(Option<(u64, u64)>.Some((2, 1)), group.clone())]
+        assert f.all.any({ x => x.label == "n.ts" && x.group == "Changed files" })
+        hear(mut s, .Close)
+    }
+}
+test "what came back in another way isn't offered, also as another side of it" {
+    let s = with_files(["a.ts"])
+    hear(mut s, .Visit { goal: Goal { root: "/r", base: .Uncommitted }, keep: true })
+    hear(mut s, .CloseTab(s.views[s.here() ?? 0].id))
+    assert !s.closed_name().is_empty()
+    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
+    assert s.closed_name().is_empty()
+    hear(mut s, .CloseTab(tab(s, "a.ts")))
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "a.ts", base: .Uncommitted }, keep: true })
+    assert s.closed_name().is_empty()
+}
+test "what several panes show stays when several tabs come back" {
+    let s = with_files(["a.ts", "b.ts"])
+    let left = s.layout.focus
+    hear(mut s, .Split(.Right))
+    let right = s.layout.focus
+    hear(mut s, .CloseOthers([p.shown() ?? 0 for p in s.layout.panes() if p.id == left][0]))
+    hear(mut s, .Front([p.tabs[0] for p in s.layout.panes() if p.id == right][0]))
+    let before = [p.shown() for p in s.layout.panes()]
+    hear(mut s, .ReopenTab)
+    assert [p.shown() for p in s.layout.panes()] == before && s.layout.focus == right
+}
+test "closed tabs and the latest files belong to their worktree, and the files are kept to the next start" {
+    let s = with_files(["a.ts", "b.ts"])
+    hear(mut s, .CloseTab(tab(s, "a.ts")))
+    s.turn_to("/other")
+    assert s.closed_name().is_empty() && recent_of(s).is_empty()
+    s.turn_to("/r")
+    assert s.closed_name() == "a.ts" && recent_of(s) == ["a.ts"]
+    let next = State {}
+    assert next.come_back(s.desk_text())
+    assert recent_of(next) == ["a.ts"] && next.desk_text() == s.desk_text()
+}
+test "the palette begins with the latest files, without the one in front and those that are gone" {
+    let s = with_files(["src/a.ts", "src/b.ts", "src/c.ts"])
+    s.names_of = "/r"
+    hear(mut s, .Heard(.Names { root: "/r", all: ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"] }))
+    assert recent_of(s) == ["b.ts", "a.ts"]
+    // Enter goes back and forth between two.
+    hear(mut s, .Finder(.All))
+    hear(mut s, .FinderTake(.None))
+    assert s.views[s.here() ?? 9].goal.path == "src/b.ts" && recent_of(s) == ["c.ts", "a.ts"]
+    hear(mut s, .Finder(.All))
+    hear(mut s, .FinderText("ts"))
+    let all = s.finder ?? return
+    assert [x.label.clone() for x in all.all if x.group == "Recently opened"] == ["c.ts", "a.ts"]
+    assert [x.label.clone() for x in all.all if x.group == "Files"] == ["b.ts", "d.ts"]
+    hear(mut s, .Close)
+    // Another branch hasn't got it, and the next one has.
+    hear(mut s, .Heard(.Names { root: "/r", all: ["src/a.ts"], gone: ["src/b.ts", "src/c.ts"] }))
+    assert recent_of(s) == ["a.ts"]
+    hear(mut s, .Heard(.Names { root: "/r", all: ["src/a.ts", "src/c.ts"], gone: ["src/b.ts"] }))
+    assert recent_of(s) == ["c.ts", "a.ts"]
+    hear(mut s, .Heard(.Renamed { root: "/r", from: "src", to: "lib", problem: "" }))
+    assert [r.goal.path.clone() for r in s.recent] == ["lib/b.ts", "lib/c.ts", "lib/a.ts"]
+}
+test "a tab is put back with the pointer, beside the tabs and where none is left, and with the key" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/b.ts"])
+        r.cmd('w')
+        assert r.s.here().is_none()
+        r.press(r.w.rect_of(ui.key("window").child("stage").index(0).child("empty").child("do").child("Reopen b.ts")) ?? ui.Rect.zero())
+        assert r.front().goal.path == "src/b.ts" && !r.front().list.is_empty()
+        r.open("$top/fix", ["src/a.ts"])
+        r.cmd('w')
+        // The pointer of the tests has only one button.
+        r.tell(.MenuAt { x: r.s.stage().x + 500.0, y: r.s.stage().y + 10.0 })
+        assert in_menu(r.s) == ["Reopen a.ts"]
+        r.tell(.Close)
+        r.cmd('t', true)
+        assert r.front().goal.path == "src/a.ts"
+        // The button beside the tabs.
+        r.open("$top/fix", ["src/b.ts"])
+        r.cmd('w')
+        let pane = ui.key("window").child("stage").child("tabs").index(r.s.layout.focus).child("tabs").child("reopen").child("b")
+        r.press(r.w.rect_of(pane) ?? ui.Rect.zero())
+        assert r.front().goal.path == "src/b.ts" && r.w.rect_of(pane).is_none()
+        t.close()?
+    }
+}

@@ -39,6 +39,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     s.list_changes()
     s.count_changed()
     s.open_changed(mut c)
+    s.remember()
     if goes { s.hold(.Code) }
     if !covered && s.is_covered() { s.back_to = .Some(holder) }
     if back || asked != s.ask.is_some() { s.type_into(mut c) }
@@ -95,6 +96,8 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .CloseTab(id) => s.shut_tab(id, mut c)
         .CloseOthers(id) => s.close_others(id)
+        .ReopenTab => s.reopen()
+        .ReopenPast(goal) => s.reopen(.Some(goal))
         .NextTab(ahead) => s.next_tab(ahead, mut c)
         .NextPane => s.next_pane(mut c)
         .Split(side) => s.split_view(side)

@@ -53,13 +53,14 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 
 | | |
 | --- | --- |
-| `⌘P` | Files and actions. All actions are here, with their keys |
+| `⌘P` | Files and actions, with the files you opened last first. All actions are here, with their keys |
 | `⌘F`, `⌘G` / `⇧⌘G` | Search on the page, next and previous hit |
 | `⇧⌘F` | Search the project |
 | `⇧⌘O` / `⌃G` | Go to a name in the file / to a line |
 | `⌘E` | Switch worktree |
 | `⌘J` | Terminal: open it, go to it, hide it |
 | `⌘W` | Close the tab. It never closes the window; on a Mac `⇧⌘W` does |
+| `⇧⌘T` | Open the tab that was closed last again, where it stood. Once more for the one before it |
 | `⌘1` to `⌘6` | Files, changes, branches, pull requests and issues, commits, problems |
 | `J` / `K`, `N` / `P` | Next and previous change, file |
 | `⌥F3` / `⌥⇧F3` | Next and previous change in an open file, with what was there |

@@ -74,17 +74,24 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
         .Starts => f.all = s.start_items(text, SHOWN_MOST)
         .Actions => f.all = ranked(text, s.deeds(text), SHOWN_MOST)
         .All => {
-            if s.names_of != root && !root.is_empty() { s.jobs.push(.Names { root: root.clone() }) }
+            if s.names_of != root && !root.is_empty() { s.ask_names(root) }
             let (changed, others) = s.file_items()
             let number = if text.starts_with("#") { (try std.num.parse_u64(text[1..].trim())).ok() } else { Option<u64>.None }
             if number is .Some(n) { f.all = [Item { label: "Pull request or issue #$n", group: "GitHub", msg: .Topic { number: n } }] } else if text.starts_with(":") { f.all = s.number_items(text[1..].trim()) } else if text.starts_with("@") { f.all = ranked(text[1..].trim(), s.name_items(), SHOWN_MOST) } else if text.trim().is_empty() {
-                f.all = first_of(changed, 12)
+                f.all = first_of(s.recent_items(), RECENT_SHOWN)
+                let more = without_those(changed, f.all)
+                f.all.append_move(first_of(more, 12))
                 f.all.append_move(first_of(s.actions(), 12))
             } else {
                 let has = std.text.ascii_lower_str(text.trim())
                 // First the groups where something has just these letters in its name, and in each of them those first.
                 let (sure, weak): (Vec<Item>, Vec<Item>) = ([], [])
-                for list in [ranked(text, changed, 8), ranked(text, s.deeds(text), 6), ranked(text, others, 60)] {
+                let recent = s.recent_items()
+                // With the changes in front, one means the place of a file in them.
+                if s.review_here() == s.here() && s.here().is_some() { recent.retain({ x => x.tally.is_none() }) }
+                let old = ranked(text, recent, 8, text.contains("/"))
+                let rest = [x.clone() for x in others if !old.any({ r => r.label == x.label && r.detail == x.detail && r.right.is_empty() })]
+                for list in [old, ranked(text, without_those(changed, old), 8), ranked(text, s.deeds(text), 6), ranked(text, rest, 60)] {
                     let (a, b): (Vec<Item>, Vec<Item>) = ([], [])
                     for x in list { if std.text.ascii_lower_str(x.label).contains(has) { a.push(x.clone()) } else { b.push(x.clone()) } }
                     if a.is_empty() { weak.append_move(move b) } else {
@@ -100,13 +107,16 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
     }
     s.finder = .Some(move f)
 }
+/// What is listed already, with what changed in it, isn't listed once more.
+priv fn without_those(changed: Vec<Item>, old: Vec<Item>) -> Vec<Item> { [x.clone() for x in changed if !old.any({ r => r.tally.is_some() && r.label == x.label && r.detail == x.detail })] }
 priv fn first_of(all: Vec<Item>, n: u64) -> Vec<Item> { [all[i].clone() for i in 0..std.num.min(all.len(), n)] }
-fn ranked(text: str, all: Vec<Item>, most: u64) -> Vec<Item> {
+/// `far`: also by the folders that they lie in.
+fn ranked(text: str, all: Vec<Item>, most: u64, far: bool = true) -> Vec<Item> {
     if text.trim().is_empty() { return first_of(all, most) }
     let m = fuzzy.Matcher.new(.Smart)
     // What has it in its name goes before what only lies in a folder of that name.
     let order = [r.index for r in m.rank_lines(text, [x.label.clone() for x in all], most, .Fuzzy)]
-    for r in m.rank_lines(text, [if x.detail.is_empty() { x.label.clone() } else { "${x.detail}/${x.label}" } for x in all], most, .Fuzzy) { if order.len() < most && !order.contains(r.index) { order.push(r.index) } }
+    if far { for r in m.rank_lines(text, [if x.detail.is_empty() { x.label.clone() } else { "${x.detail}/${x.label}" } for x in all], most, .Fuzzy) { if order.len() < most && !order.contains(r.index) { order.push(r.index) } } }
     [all[i].clone() for i in order]
 }
 
@@ -118,7 +128,7 @@ priv fn State.deeds(s: State, text: str) -> Vec<Item> {
 
 /// Goes through the files of a review in the order they are read, also those that are read when the page leaves them out, until `f`
 /// has had enough. They aren't copied, since there may be a great many lines in them.
-priv fn State.through_changed(s: State, i: u64, f: codeblood.patch.FileDiff -> bool) {
+fn State.through_changed(s: State, i: u64, f: codeblood.patch.FileDiff -> bool) {
     if s.views[i].since && s.views[i].review is .Some(r) {
         if s.look.smart { for (k, _) in r.order { if k < r.files.len() && !f(r.files[k]) { return } } } else { for x in r.files { if !f(x) { return } } }
     } else { for x in s.views[i].list { if !f(x) { return } } }
@@ -243,6 +253,8 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, "Copy path and line", v.letter("Y"), .CopyPlace)
         act(mut out, "Open in VS Code", v.letter("V"), .Elsewhere)
     }
+    let closed = s.closed_name()
+    if !closed.is_empty() { out.push(Item { label: "Reopen closed tab", detail: closed, right: key("⇧T"), group: "Actions", msg: .ReopenTab }) }
     act(mut out, "Search the project", key("⇧F"), .Finder(.Project))
     act(mut out, "Search the changes", "", .Finder(.Changes))
     act(mut out, "Switch worktree", key("E"), .Finder(.Trees))

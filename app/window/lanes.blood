@@ -38,7 +38,7 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
         .Grep { .. } => next is .Grep { .. }
         .About { .. } => next is .About { .. }
         .Chart { root, base, .. } => if next is .Chart { root: r, base: b, .. } { r == root && b == base } else { false }
-        .Names { root } => if next is .Names { root: r } { r == root } else { false }
+        .Names { root, .. } => if next is .Names { root: r, .. } { r == root } else { false }
         .Trees { root, .. } => if next is .Trees { root: r, .. } { r == root } else { false }
         .Count(t) => if next is .Count(n) { n.root == t.root } else { false }
         .Link { root } => if next is .Link { root: r } { r == root } else { false }

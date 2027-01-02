@@ -64,11 +64,11 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
             .Pointed
         }
         "menu" => .Menu { view, x, y }
-        // `menu-on=changed 2`: as if the other button was pressed there. `tab` is the one in front.
+        // `menu-on=changed 2`: as if the other button was pressed there. `tab` is the one in front, and `strip` beside them.
         "menu-on" => {
             let p = with.split(" ")
             let n = if p.len() > 1 { std.num.parse_u64(p[1]) ?? 0 } else { 0 }
-            .MenuOn { x: 200.0, y: 300.0, on: match p[0] { "tab" => .Tab(view), "tree" => .Tree(n), "commit" => .Commit(n), "root" => .Root, "file" => .File(p[1].clone()), "folder" => .Folder { path: "+${p[1]}", open: true }, "staged" => .Pending { staged: true, at: n }, "loose" => .Pending { staged: false, at: n }, _ => .Changed(n) } }
+            .MenuOn { x: 200.0, y: 300.0, on: match p[0] { "tab" => .Tab(view), "strip" => .Strip, "tree" => .Tree(n), "commit" => .Commit(n), "root" => .Root, "file" => .File(p[1].clone()), "folder" => .Folder { path: "+${p[1]}", open: true }, "staged" => .Pending { staged: true, at: n }, "loose" => .Pending { staged: false, at: n }, _ => .Changed(n) } }
         }
         "side-w" => .SideGrow(x)
         "side-roll" => .RollSide { dy: x, x: 0.0, y: 0.0 }
@@ -135,6 +135,8 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "uncommitted" => .Visit { goal: Goal { root: s.root(), base: .Uncommitted }, keep: true }
         "verdicts" => .Verdicts
         "close-tab" => .CloseTab(view)
+        "close-others" => .CloseOthers(view)
+        "reopen-tab" => .ReopenTab
         "reopen" => .Reopen(with == "yes")
         "answer" => .Answer(match with { "save" => .Save, "yes" => .Yes, _ => .No })
         "close" => .Close

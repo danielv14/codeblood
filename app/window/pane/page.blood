@@ -153,6 +153,10 @@ fn State.go_in(mut s: State, i: u64, g: Goal) {
         let _ = t.do(.To { place: codeblood.edit.Place { line, at: unit_to_byte(t.lines[line], std.num.max(g.col, 1) - 1) }, keep: false })
         s.views[i].text = .Some(move t)
     }
+    if g.spot is .Some(a) { if s.views[i].page.find(s.views[i].list, a) is .Some(row) {
+        s.scroll_to(i, row.to_f32() * s.row())
+        return
+    } }
     if s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path: g.path.clone(), old: false, line: g.line, into: 0 }) is .Some(row) {
         s.see_row(i, row)
         let l = s.views[i].page.rows[row].a

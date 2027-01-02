@@ -30,6 +30,10 @@ pub enum Msg {
     CloseTab(u64)
     /// All but this one, in its pane.
     CloseOthers(u64)
+    /// Puts back what was closed last.
+    ReopenTab
+    /// The same, but not when that is only this.
+    ReopenPast(Goal)
     NextTab(bool)
     NextPane
     Split(codeblood.panes.Side)

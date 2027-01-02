@@ -20,7 +20,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         .Chart { root, base, known } => .Some(.Chart { root: root.clone(), base: base.clone(), graph: codeblood.graph.read(root, base, known) })
         .Count(t) => .Some(.Counted(t.count()))
         .Commits { root, words, page } => .Some(.Commits { root: root.clone(), words: words.clone(), page, all: codeblood.repo.commits(root, words, page) })
-        .Names { root } => .Some(.Names { root: root.clone(), all: codeblood.repo.names_and_folders(root) })
+        .Names { root, old } => .Some(.Names { root: root.clone(), all: codeblood.repo.names_and_folders(root), gone: [p.clone() for p in old if codeblood.repo.is_missing(root, p)] })
         .Branches { root, fetch } => {
             let problem = if fetch { codeblood.repo.fetch(root) } else { "" }
             .Some(.Branches { root: root.clone(), all: codeblood.repo.branches(root), problem })

@@ -59,6 +59,8 @@ pub enum Sign {
     Picture
     Plus
     Pull
+    /// A tab that comes back. Alone the arrow would be taken for that of changes, which throws them away.
+    Reopen
     Revise
     Right
     Runs
@@ -104,6 +106,7 @@ priv fn Sign.lines(x: Sign) -> str {
         .Twice => "<path d='M2.4 3.4h11.2M2.4 6.6h7.2M5.4 12.2h5.2M8 9.6v5.2'/>"
         .Link => "<path d='M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.4-2.4a2.6 2.6 0 0 0-3.7-3.7l-.9.9M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.1 9.2a2.6 2.6 0 0 0 3.7 3.7l.9-.9'/>"
         .Slashes => "<path d='M3.4 12.6L7.4 3.4M8.6 12.6l4-9.2'/>"
+        .Reopen => "<rect x='2' y='2.6' width='12' height='10.8' rx='1.8'/><path d='M7.2 5.4L5 7.6l2.2 2.2M5 7.6h3.8a2.1 2.1 0 0 1 2.1 2.1v.7'/>"
         .Close => "<path d='M4.5 4.5l7 7M11.5 4.5l-7 7'/>"
         .Check => "<path d='M3 8.4l3.4 3.4L13 4.8'/>"
         .Branch => "<circle cx='4.4' cy='3.6' r='1.6'/><circle cx='4.4' cy='12.4' r='1.6'/><circle cx='11.6' cy='5' r='1.6'/><path d='M4.4 5.2v5.6M11.6 6.6c0 2.6-3.4 2.2-6 3.4'/>"

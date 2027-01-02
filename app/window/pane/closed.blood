@@ -1,0 +1,195 @@
+/// What one was in before: tabs that were closed, to be put back, and the files that were opened last.
+namespace codeblood
+
+/// A tab that the reader closed. `goal` has where it was left, and `pane` and `at` where it stood. Those that were closed at once have the
+/// same `batch`, and come back together.
+pub struct Closed { pub goal: Goal, pub pull: Option<codeblood.github.Pull> = .None, pub label: Label = Label {}, pub pane: u64, pub at: u64, pub batch: u64 }
+/// A file that was in front. `there`: it isn't gone, as it may be on another branch.
+@derive(Eq, Show, std.Json)
+pub struct Recent {
+    pub goal: Goal
+    pub there: bool = true
+}
+const CLOSED_MOST: u64 = 20
+const LATEST_MOST: u64 = 200
+/// How many of them the palette begins with.
+const RECENT_SHOWN: u64 = 5
+
+/// Closes these tabs, which can be put back after that.
+fn State.shut(mut s: State, ids: Vec<u64>) {
+    let batch = if s.closed.is_empty() { 1 } else { s.closed[s.closed.len() - 1].batch + 1 }
+    for id in ids {
+        if s.view_at(id) is .Some(i) { if s.layout.pane_of(id) is .Some(p) {
+            let goal = s.views[i].left_off(s.row())
+            s.closed.retain({ x => !(x.pane == p.id && x.goal.same(goal)) })
+            // One that isn't there can't come back.
+            if !s.views[i].gone { s.closed.push(Closed { goal, pull: s.views[i].pull.clone(), label: s.label_of(s.views[i]), pane: p.id, at: p.tabs.find_index({ t => t == id }) ?? 0, batch }) }
+        } }
+        s.close_view(id)
+    }
+    if s.closed.len() > CLOSED_MOST { s.closed = s.closed[s.closed.len() - CLOSED_MOST..].to_vec() }
+}
+/// What would be put back now, the first one that was closed first. `but`: not when it is only this.
+pub fn State.closed_last(s: State, but: Option<Goal> = .None) -> Vec<Closed> {
+    let n = s.closed.len()
+    while n > 0 {
+        let batch = s.closed[n - 1].batch
+        let all = [x.clone() for x in s.closed if x.batch == batch && !s.is_up(x)]
+        if !all.is_empty() && !(if but is .Some(g) { all.all({ x => x.goal.same(g) }) } else { false }) { return all }
+        while n > 0 && s.closed[n - 1].batch == batch { n -= 1 }
+    }
+    []
+}
+/// Its tab is there already. The same may be open in another pane, as it was before.
+priv fn State.is_up(s: State, x: Closed) -> bool { s.views.any({ v => v.goal.is_as(x.goal) && s.stands_for(v, .Some((x.pane, x.at))) }) }
+/// Whether both would be in one tab: the same file, or two sides of the same page.
+priv fn Goal.is_as(a: Goal, b: Goal) -> bool { a.same(b) || a.root == b.root && !a.page().is_empty() && a.page() == b.page() || a.file_path().is_some() && a.same_file(b) && a.shown == b.shown }
+/// Whether a button for it stands beside these tabs, which needs room for it. The menus have it too.
+pub fn State.offers_reopen(s: State, p: codeblood.panes.Pane, room: f32) -> bool { p.id == s.layout.focus && p.shown() != .Some(TERM_TAB) && room >= s.z(170.0) && !s.closed_last().is_empty() }
+/// Whether this tab is the one that stood at `seat`, or is as good: two that know different things of one file would be wrong.
+fn State.stands_for(s: State, v: View, seat: Option<(u64, u64)>) -> bool {
+    let p = s.layout.pane_of(v.id) ?? return false
+    if seat is .Some((pane, _)) { p.id == pane || v.is_dirty() || !s.layout.panes().any({ x => x.id == pane }) } else { true }
+}
+/// Which tab that is, in words.
+pub fn State.closed_name(s: State, but: Option<Goal> = .None) -> str {
+    let all = s.closed_last(but)
+    if all.is_empty() { return "" }
+    let first = s.title(View { id: 0, goal: all[0].goal.clone(), pull: all[0].pull.clone(), label: all[0].label.clone() })
+    if all.len() > 1 { "$first and ${all.len() - 1} more" } else { first }
+}
+/// Puts back what was closed last, where it stood. `but`: see `closed_last`.
+fn State.reopen(mut s: State, but: Option<Goal> = .None) {
+    let all = s.closed_last(but)
+    s.revived = []
+    if all.is_empty() {
+        s.closed = []
+        s.say("No tab was closed here")
+        return
+    }
+    let batch = all[0].batch
+    // What came after them is open by now, or was passed over.
+    s.closed = [x.clone() for x in s.closed if x.batch < batch || x.batch > batch && !s.is_up(x)]
+    s.keep_spot()
+    let (focus, fronts) = (s.layout.focus, [(p.id, p.shown()) for p in s.layout.panes()])
+    // Each place was counted when those before it were gone.
+    for k in 0..all.len() {
+        let x = all[all.len() - 1 - k]
+        s.visit(x.goal.clone(), true, x.pull, .Some((x.pane, x.at)))
+        let i = s.here() ?? continue
+        if s.views[i].label.title.is_empty() { s.views[i].label = x.label.clone() }
+        s.revived.push(s.views[i].id)
+    }
+    // With several nobody knows which one is meant, so what one reads stays.
+    if all.len() > 1 {
+        for (p, id) in fronts { if p != focus { if id is .Some(t) { s.front(t) } } }
+        for (p, id) in fronts { if p == focus { if id is .Some(t) { s.front(t) } } }
+    }
+}
+/// A file was read, so it is there.
+fn State.is_there(mut s: State, root: str, at: str, path: str) {
+    for r in mut s.recent { if r.goal.root == root && r.goal.at() == at && r.goal.path == path { r.there = true } }
+    if !s.revived.is_empty() { s.revived = [x for x in s.revived if !(if s.view_at(x) is .Some(i) { s.views[i].goal.root == root && s.views[i].goal.at() == at && s.views[i].goal.path == path } else { true })] }
+}
+/// A file was asked for and isn't there. One that was only put back goes again, and the one before it comes.
+fn State.not_there(mut s: State, root: str, at: str, path: str) {
+    for r in mut s.recent { if r.goal.root == root && r.goal.at() == at && r.goal.path == path { r.there = false } }
+    let id = s.revived.find({ x => if s.view_at(x) is .Some(i) { s.views[i].gone && s.views[i].goal.root == root && s.views[i].goal.at() == at && s.views[i].goal.path == path } else { false } }) ?? return
+    let alone = s.revived.len() == 1
+    s.revived.retain({ x => x != id })
+    s.close_view(id)
+    if alone && !s.closed_last().is_empty() { s.reopen() } else { s.say("${codeblood.patch.name_of(path)} isn't there any more") }
+}
+
+/// Where a tab is left, to be just so when it is there again: the caret of a file, and what stands at the top.
+priv fn View.left_off(v: View, row: f32) -> Goal {
+    let g = v.left_at(row)
+    if v.goal.file_path().is_none() || v.list.is_empty() { return g }
+    if v.text is .Some(t) { g.col = byte_to_unit(t.lines[t.caret.line], t.caret.at) + 1 }
+    Goal { spot: v.page.anchor(v.list, (v.top / row).to_u64()), ..g }
+}
+priv fn Goal.same_file(a: Goal, b: Goal) -> bool { a.root == b.root && a.path == b.path && a.at() == b.at() }
+/// The file in front is the latest one.
+fn State.remember(mut s: State) {
+    let i = s.here() ?? return
+    let g = s.views[i].goal
+    if g.file_path().is_none() || s.views[i].gone || !s.recent.is_empty() && s.recent[0].goal.same_file(g) && s.recent[0].goal.shown == g.shown { return }
+    let new = Recent { goal: Goal { line: 0, col: 0, spot: .None, ..g.clone() } }
+    let all: Vec<Recent> = [new]
+    for r in s.recent { if all.len() < LATEST_MOST && !r.goal.same_file(g) { all.push(r.clone()) } }
+    s.recent = all
+}
+/// Its tab goes, and the file is opened at the same place the next time.
+fn State.leave_file(mut s: State, v: View) {
+    if v.goal.file_path().is_none() || v.list.is_empty() { return }
+    let goal = v.left_off(s.row())
+    for r in mut s.recent { if r.goal.same_file(goal) { r.goal = goal.clone() } }
+}
+/// Asks for the files of a worktree, and whether those that were opened last are still there: Git doesn't name all that one can open.
+fn State.ask_names(mut s: State, root: str) { s.jobs.push(.Names { root: root.clone(), old: [r.goal.path.clone() for r in s.recent if r.goal.root == root && r.goal.at().is_empty()] }) }
+/// `gone`: those that aren't. Whether that is another answer than before.
+fn State.take_gone(mut s: State, gone: Vec<str>) -> bool {
+    let other = false
+    for r in mut s.recent { if r.goal.at().is_empty() {
+        let there = !gone.contains(r.goal.path)
+        if r.there != there {
+            r.there = there
+            other = true
+        }
+    } }
+    other
+}
+/// The files that were opened last, without the one in front: one is there already. What changed in them stands there when it is what
+/// the review in front is about.
+fn State.recent_items(s: State) -> Vec<Item> {
+    let here: Option<Goal> = if s.here() is .Some(i) { .Some(s.views[i].goal.clone()) } else { .None }
+    let out: Vec<Item> = []
+    let tallies: Map<str, (u64, u64)> = Map.new()
+    let at: str = ""
+    if s.review_here() is .Some(i) {
+        at = s.views[i].goal.at()
+        s.through_changed(i) { f =>
+            tallies.insert(f.path.clone(), (f.added, f.gone))
+            true
+        }
+    }
+    for r in s.recent {
+        if !r.there || (if here is .Some(g) { g.same_file(r.goal) } else { false }) { continue }
+        let goal = r.goal.clone()
+        // One that is open stays as it is rolled.
+        let same = s.views.find_index({ v => v.goal.same(r.goal) && s.has_tab(v.id) })
+        if same.is_none() { same = s.views.find_index({ v => v.goal.same_file(r.goal) && s.has_tab(v.id) }) }
+        if same is .Some(k) { goal = Goal { line: 0, col: 0, spot: .None, ..s.views[k].goal.clone() } }
+        let from = match goal.base { .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "#$n" } else { name.clone() }, .Commit(id) => id[0..std.num.min(id.len(), 7)].clone(), _ => "" }
+        out.push(Item { label: codeblood.patch.name_of(goal.path), detail: codeblood.patch.dir_of(goal.path), right: from, tally: if goal.at() == at { tallies.lookup(goal.path) } else { .None }, group: "Recently opened", sign: .Some(file_sign(goal.path)), msg: .Visit { goal, keep: false } })
+    }
+    out
+}
+
+/// A file or a folder of the worktree has another name now.
+fn State.rename_left(mut s: State, root: str, from: str, to: str) {
+    for x in mut s.closed { rename_goal(mut x.goal, root, from, to) }
+    for x in mut s.recent { rename_goal(mut x.goal, root, from, to) }
+    for d in mut s.desks {
+        for x in mut d.closed { rename_goal(mut x.goal, root, from, to) }
+        for x in mut d.recent { rename_goal(mut x.goal, root, from, to) }
+    }
+}
+priv fn rename_goal(mut g: Goal, root: str, from: str, to: str) {
+    if g.root != root || !g.is_here() || g.file_path().is_none() { return }
+    let now = moved_to(g.path, from, to)
+    if now == g.path { return }
+    g.path = now
+    // It tells the file by its name too.
+    if g.spot is .Some(a) { g.spot = .Some(codeblood.page.Anchor { path: g.path.clone(), ..a.clone() }) }
+}
+/// It was thrown away.
+fn State.drop_left(mut s: State, root: str, path: str) {
+    s.closed.retain({ x => !x.goal.is_in(root, path) })
+    s.recent.retain({ x => !x.goal.is_in(root, path) })
+    for d in mut s.desks {
+        d.closed.retain({ x => !x.goal.is_in(root, path) })
+        d.recent.retain({ x => !x.goal.is_in(root, path) })
+    }
+}
+priv fn Goal.is_in(g: Goal, root: str, path: str) -> bool { g.root == root && g.is_here() && g.file_path().is_some() && is_in(g.path, path) }

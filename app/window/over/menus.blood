@@ -5,6 +5,8 @@ namespace codeblood
 @derive(Eq, Show)
 pub enum Thing {
     Tab(u64)
+    /// Beside the tabs.
+    Strip
     /// A file of the review, by its place in it.
     Changed(u64)
     /// The same in the tree beside the changes of this view.
@@ -28,6 +30,7 @@ fn open_item(path: str) -> Item { Item { label: "Open file", sign: .Some(.File),
 pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
     match t {
         .Tab(id) => s.on_tab(id)
+        .Strip => s.back_again()
         .Changed(f) | .Listed { file: f, .. } => {
             let i = (if t is .Listed { view, .. } { s.view_at(view) } else { s.review_here() }) ?? return []
             let x = s.views[i]
@@ -108,7 +111,7 @@ fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
             if x >= left && x < left + all[k] { return .Some(.Tab(p.tabs[from + k])) }
             left += all[k]
         }
-        return .None
+        return .Some(.Strip)
     } }
     if !s.side_shown || x < s.rail_w() || x >= s.left_w() { return .None }
     let down = y - (s.h - s.side_room())
@@ -156,16 +159,24 @@ priv fn State.on_tab(s: State, id: u64) -> Vec<Item> {
     }
     out.push(Item { label: "Close", sign: .Some(.Close), msg: .CloseTab(id) })
     if p.tabs.len() > 1 { out.push(Item { label: "Close the others", sign: .Some(.Close), msg: .CloseOthers(id) }) }
+    out.append_move(s.back_again())
     out
+}
+/// To put back the tab that was closed last.
+fn State.back_again(s: State) -> Vec<Item> {
+    let name = s.closed_name()
+    if name.is_empty() { [] } else { [Item { label: "Reopen $name", right: key("⇧T"), part: .New, sign: .Some(.Reopen), msg: .ReopenTab }] }
 }
 /// Closes all tabs beside this one. Those with something that isn't saved stay.
 fn State.close_others(mut s: State, id: u64) {
     let p = s.layout.pane_of(id) ?? return
     let kept: u64 = 0
-    for t in p.tabs.clone() {
+    let all: Vec<u64> = []
+    for t in p.tabs {
         if t == id || t == TERM_TAB { continue }
-        if s.view_at(t) is .Some(i) { if s.views[i].is_dirty() { kept += 1 } else { s.close_view(t) } }
+        if s.view_at(t) is .Some(i) { if s.views[i].is_dirty() { kept += 1 } else { all.push(t) } }
     }
+    s.shut(all)
     s.front(id)
     if kept > 0 { s.say("${count(kept, "tab")} stayed open, with something that isn't saved") }
 }

@@ -12,7 +12,7 @@ pub struct Goal {
     /// Where in the file.
     pub line: u64 = 0
     pub col: u64 = 0
-    /// Where a review was left: what stood at the top. Files may come above it meanwhile.
+    /// Where a review was left, or a file that was closed: what stood at the top. Files may come above it meanwhile.
     @std.Json(omit_empty)
     pub spot: Option<codeblood.page.Anchor> = .None
     /// In the graph: where it starts, as `Start.code` has it.

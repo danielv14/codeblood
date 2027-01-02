@@ -87,7 +87,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Rested | .SeekFaults | .TipHold | .TipLeave | .TipPress | .TipRoll { .. } | .TipLate | .TipGone | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed => .Quiet
         .TermHeld(_) | .SendHeld(_) => .Quiet
 
-        .Visit { .. } | .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Topic { .. } | .Run(_) => .Goes
+        .Visit { .. } | .ReopenTab | .ReopenPast(_) | .ToFile(_) | .TreeFile { .. } | .ToLine { .. } | .Open { .. } | .OpenNow { .. } | .Topic { .. } | .Run(_) => .Goes
 
         .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Again(_) => .Page
         .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page

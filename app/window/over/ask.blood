@@ -52,7 +52,7 @@ fn State.answer(mut s: State, x: Answer) {
 }
 priv fn State.go_on(mut s: State, what: Asks) {
     match what {
-        .Tab(id) => s.close_view(id)
+        .Tab(id) => s.shut([id])
         .Leave(k) => s.leave(s.again, k)
         .Programs => s.ending = true
         .Note { place, note } => {
@@ -164,7 +164,7 @@ fn State.close_tab(mut s: State, id: u64) {
     let i = s.view_at(id) ?? return
     let v = s.views[i]
     if !v.is_dirty() {
-        s.close_view(id)
+        s.shut([id])
         return
     }
     s.put(if v.goal.topic() is .Some(n) { Ask { name: "Throw away your comment on #$n?", more: "It hasn't been sent.", yes: "Throw it away", what: .Tab(id) } } else { Ask { name: "Save ${codeblood.patch.name_of(v.goal.path)}?", more: "What you changed is lost if you don't.", yes: "Don't save", save: true, what: .Tab(id) } })

@@ -39,7 +39,7 @@ fn View.left_at(v: View, row: f32) -> Goal {
     if v.list.is_empty() { return v.goal.clone() }
     let top = (v.top / row).to_u64()
     if v.goal.path.is_empty() { return Goal { spot: v.page.anchor(v.list, top), ..v.goal.clone() } }
-    Goal { line: if v.text is .Some(t) { t.caret.line + 1 } else if v.page.anchor(v.list, top + ABOVE) is .Some(a) { a.line } else { 1 }, col: 0, ..v.goal.clone() }
+    Goal { line: if v.text is .Some(t) { t.caret.line + 1 } else if v.page.anchor(v.list, top + ABOVE) is .Some(a) { a.line } else { 1 }, col: 0, spot: .None, ..v.goal.clone() }
 }
 /// Goes to a place, from where one can come back. `visit` alone is for what isn't a way of the reader, such as back itself.
 fn State.go(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood.github.Pull>) {

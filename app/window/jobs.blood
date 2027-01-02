@@ -12,7 +12,8 @@ pub enum Job {
     Count(codeblood.repo.Worktree)
     /// `words`: only those that have them. `page`: 0 for the first ones.
     Commits { root: str, words: str, page: u64 }
-    Names { root: str }
+    /// `old`: files that were open before, which may be gone.
+    Names { root: str, old: Vec<str> = [] }
     /// The branches of the server.
     Branches { root: str, fetch: bool }
     /// The branches that a worktree can be switched to. `fetch`: after a look at the server.
@@ -97,7 +98,7 @@ pub enum News {
     Dropped { root: str, problem: str }
     Counted(codeblood.repo.Worktree)
     Commits { root: str, words: str, page: u64, all: Vec<codeblood.repo.Commit> }
-    Names { root: str, all: Vec<str> }
+    Names { root: str, all: Vec<str>, gone: Vec<str> = [] }
     Branches { root: str, all: Vec<codeblood.repo.Branch>, problem: str }
     /// `loose`: how many files there aren't committed.
     Heads { root: str, all: Vec<codeblood.repo.Head>, loose: u64 }

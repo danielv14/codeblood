@@ -51,6 +51,7 @@ priv fn sign_for(m: Msg) -> Sign {
         .Fetch | .PullIn | .LookForUpdate => .Fetch
         .ReadOn => .Check
         .PutBack(_) => .Undo
+        .ReopenTab | .ReopenPast(_) => .Reopen
         .ToggleSide => .Bar
         .Say | .Topic { .. } => .Talk
         .Run(_) => .Runs

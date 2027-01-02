@@ -57,7 +57,7 @@ fn State.beat(mut s: State) {
             s.ask_changed()
         }
         // A pull or an agent makes files and takes them away. The palette lists them too, so they are asked for whatever stands at the side.
-        if s.names_of == s.project { s.jobs.push(.Names { root: s.project.clone() }) }
+        if s.names_of == s.project { s.ask_names(s.project.clone()) }
         if s.side is .Commits && s.commits.of == s.project {
             busy = busy || s.commits.busy
             s.ask_commits(false)

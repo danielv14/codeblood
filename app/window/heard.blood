@@ -139,10 +139,11 @@ fn State.heard(mut s: State, move n: News) {
             } }
         }
         .Commits { root: _, words, page, all } => s.take_commits(words, page, all)
-        .Names { root, all } => {
+        .Names { root, all, gone } => {
             let first = s.names_of != root
             // They are asked for at every change on the disk, and mostly are the same.
-            if !first && s.names == all { return }
+            let other = s.take_gone(gone)
+            if !first && s.names == all && !other { return }
             s.names = all
             s.names_of = root
             s.lay_names()
@@ -187,6 +188,7 @@ fn State.heard(mut s: State, move n: News) {
                 if before is .Some(t) { s.views[i].before = codeblood.patch.rows_of(t) }
                 s.views[i].mark_changes()
             } }
+            if gone { s.not_there(root, at, path) } else { s.is_there(root, at, path) }
         }
         .Picture { place, got } => s.take_picture(place, got)
         .Chart { root, base, graph } => s.take_chart(root, base, graph)

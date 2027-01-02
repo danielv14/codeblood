@@ -103,7 +103,7 @@ fn State.fill_side(mut s: State) {
             s.ask_standing()
         }
         .Files => {
-            if s.names_of != root { s.jobs.push(.Names { root }) }
+            if s.names_of != root { s.ask_names(root) }
             // It may have changed while another list stood there.
             s.ask_standing()
         }

@@ -8,9 +8,12 @@ fn State.turn_to(mut s: State, root: str) {
     s.label_tabs()
     let before = std.mem.replace(mut s.project, root.clone())
     if !before.is_empty() {
-        let left = Desk { root: before.clone(), home: s.home(before), layout: std.mem.replace(mut s.layout, codeblood.panes.Layout.new()), views: std.mem.replace(mut s.views, []), folders: std.mem.replace(mut s.folders, std.Set.new()), side_top: s.side_top, term: s.term }
+        let left = Desk { root: before.clone(), home: s.home(before), layout: std.mem.replace(mut s.layout, codeblood.panes.Layout.new()), views: std.mem.replace(mut s.views, []), folders: std.mem.replace(mut s.folders, std.Set.new()), side_top: s.side_top, term: s.term, closed: std.mem.replace(mut s.closed, []), recent: std.mem.replace(mut s.recent, []) }
         s.desks.push(move left)
     }
+    s.closed = []
+    s.recent = []
+    s.revived = []
     s.side_top = 0.0
     s.naming = .None
     s.term = false
@@ -33,6 +36,8 @@ fn State.turn_to(mut s: State, root: str) {
         s.layout = d.layout
         s.folders = d.folders
         s.views = d.views
+        s.closed = d.closed
+        s.recent = d.recent
         break
     } }
     // Notes and marks may have changed while they were away.
@@ -106,7 +111,16 @@ priv struct Kept {
     priv kind: Option<TalkKind>
 }
 @derive(std.Json)
-priv struct KeptDesk { priv root: str, priv home: str, priv layout: codeblood.panes.Layout, priv views: Vec<Kept>, priv open: Vec<str> }
+priv struct KeptDesk {
+    priv root: str
+    priv home: str
+    priv layout: codeblood.panes.Layout
+    priv views: Vec<Kept>
+    priv open: Vec<str>
+    /// Earlier versions didn't keep them.
+    @std.Json(default: true, omit_empty)
+    priv recent: Vec<Recent>
+}
 @derive(std.Json)
 priv struct KeptDesks { priv project: str, priv desks: Vec<KeptDesk>, priv next: u64, priv side: bool }
 /// Of more worktrees than this the tabs are forgotten.
@@ -117,9 +131,9 @@ pub fn State.desk_text(s: State) -> str {
     let all: Vec<KeptDesk> = []
     for k in (s.desks.len() - std.num.min(s.desks.len(), DESKS_MOST))..s.desks.len() {
         let d = s.desks[k]
-        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout, s.row(), { v => v.label.clone() }), open: d.folders.items_view().to_vec() })
+        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout, s.row(), { v => v.label.clone() }), open: d.folders.items_view().to_vec(), recent: d.recent.clone() })
     }
-    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout, s.row(), { v => s.label_of(v) }), open: s.folders.items_view().to_vec() })
+    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout, s.row(), { v => s.label_of(v) }), open: s.folders.items_view().to_vec(), recent: s.recent.clone() })
     std.json.encode(KeptDesks { project: s.project.clone(), desks: all, next: s.next, side: s.side_shown })
 }
 /// At the next start no shell is there.
@@ -150,7 +164,7 @@ pub fn State.come_back(mut s: State, text: str) -> bool {
         // The list of pull requests was a tab once, which went by "#".
         let layout = d.layout.clone()
         for k in d.views { if k.goal.path == "#" { layout.close(k.id) } }
-        s.desks.push(Desk { root: d.root.clone(), home: d.home.clone(), layout, folders, views: [View { id: k.id, goal: k.goal.clone(), pinned: k.pinned, label: Label { title: k.title.clone(), kind: k.kind } } for k in d.views if k.goal.path != "#"] })
+        s.desks.push(Desk { root: d.root.clone(), home: d.home.clone(), layout, folders, recent: d.recent.clone(), views: [View { id: k.id, goal: k.goal.clone(), pinned: k.pinned, label: Label { title: k.title.clone(), kind: k.kind } } for k in d.views if k.goal.path != "#"] })
     }
     s.next = all.next
     s.side_shown = all.side

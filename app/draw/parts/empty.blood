@@ -95,6 +95,10 @@ fn draw_side_empty(mut v: ui.View<Msg>, look: Signs, s: State) {
 fn State.start_deeds(s: State) -> Vec<Deed> {
     let none = s.changed_in == s.project && s.changed == 0
     let out: Vec<Deed> = if none { [] } else { [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: s.root() }, keep: false }, main: true }] }
+    // What the first one opens isn't offered twice.
+    let changes = Goal { root: s.root() }
+    let closed = s.closed_name(.Some(changes.clone()))
+    if !closed.is_empty() { out.push(Deed { label: "Reopen $closed", msg: .ReopenPast(changes) }) }
     out.push(Deed { label: "Browse files", msg: .Side(.Files), main: none })
     out.push(Deed { label: "Pull requests and issues", msg: .Side(.Hub) })
     out

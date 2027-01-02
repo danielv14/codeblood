@@ -55,7 +55,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     }
     let one: Vec<(u32, Msg)> = [('p', .Finder(.All)), ('k', .Finder(.All)), ('e', .Finder(.Trees)), ('f', .Seek), ('g', .SeekNext(true)), ('/', .Comment), ('o', .Finder(.Repos)), ('b', .ToggleSide), ('s', .Write), (',', .Settings), ('1', .Side(.Files)), ('2', .Side(.Changes)), ('3', .Side(.Branches)), ('4', .Side(.Hub)), ('5', .Side(.Commits)), ('6', .Side(.Problems)), ('[', .Back), (']', .Ahead), ('\\', .Split(.Right))]
     for (ch, m) in one { if !(theirs && (ch == 'f' || ch == 'k' || ch == '/')) { v.key(.Char { ch }, cmd, m.clone()) } }
-    let two: Vec<(u32, Msg)> = [('p', .Finder(.Actions)), ('f', .Finder(.Project)), ('g', .SeekNext(false)), ('o', .ToName), ('c', .CopyNotes), ('v', .Preview), ('\\', .Split(.Down)), ('e', .NextPane), ('[', .NextTab(false)), (']', .NextTab(true))]
+    let two: Vec<(u32, Msg)> = [('p', .Finder(.Actions)), ('f', .Finder(.Project)), ('g', .SeekNext(false)), ('o', .ToName), ('c', .CopyNotes), ('v', .Preview), ('\\', .Split(.Down)), ('t', .ReopenTab), ('e', .NextPane), ('[', .NextTab(false)), (']', .NextTab(true))]
     for (ch, m) in two { v.key(.Char { ch }, more, m.clone()) }
     v.key(.Char { ch: '=' }, cmd, .SetLook(codeblood.look.Look { code_size: std.num.min(s.look.code_size + 1, codeblood.look.SIZE_MOST), ..s.look.clone() }))
     v.key(.Char { ch: '-' }, cmd, .SetLook(codeblood.look.Look { code_size: std.num.max(s.look.code_size - 1, codeblood.look.SIZE_LEAST), ..s.look.clone() }))
@@ -98,6 +98,7 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             if some < p.tabs.len() {
                 let rest = [Item { label: s.tab_title(p.tabs[k]), sign: .Some(s.tab_sign(p.tabs[k])), msg: .Front(p.tabs[k]) } for k in 0..p.tabs.len() if k < from || k >= from + some]
                 let n = rest.len()
+                if front { rest.append_move(s.back_again()) }
                 v.row("rest", ui.Box { w: .Hug, h: px(s.z(24.0)), gap: s.z(3.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)), hover_bg: .Some(s.veil(0.26)) })) }) { v =>
                     v.on_click(.MenuWith(Menu { x: std.f32.min(x + taken, r.x + r.w - s.z(258.0)), y: r.y + s.tabs_h(), all: rest }))
                     word(mut v, "n", "$n", type_of(s, 12.0, REGULAR, DIM))
@@ -110,8 +111,12 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             if shown == .Some(TERM_TAB) {
                 icon(mut v, look, s, "clear", .Erase, "Clear the terminal", .TermClear, 14.0, 24.0, either("⌘K", "Ctrl ⇧K"))
                 icon(mut v, look, s, "under", .Under, "Move the terminal under the code", .TermMove)
-            } else if shown.is_some() && front { icon(mut v, look, s, "split", .SplitRight, "Split right", .Split(.Right), 14.0, 24.0, key("\\")) }
+            } else if shown.is_some() && front {
+                if s.offers_reopen(p, room) { icon(mut v, look, s, "reopen", .Reopen, "Reopen ${s.closed_name()}", .ReopenTab, 14.0, 24.0, key("⇧T")) }
+                icon(mut v, look, s, "split", .SplitRight, "Split right", .Split(.Right), 14.0, 24.0, key("\\"))
+            }
             v.spacer("end", px(s.z(EDGE - TAB_GAP)), px(1.0))
+            v.on_input { move e => if other_button(e) { .Send(.MenuAt { x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } }
         }
     }
     // By the number of the view, which the keyboard finds it by.
