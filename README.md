@@ -44,6 +44,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along. In a call, what it takes is shown over the line. You can turn off either of them in the settings, and also the error messages and the marks for changed lines. There you also set how strong the colors of errors and of Git changes are.
 - **Saving:** a file is formatted with the project's own Prettier or [oxfmt](https://oxc.rs/docs/guide/usage/formatter), whichever it has settings for, when you save it, unless you turn that off in the settings. There you can also have a file saved by itself when you go from it to another tab, the terminal or another app. What somebody else has written in the file meanwhile is never replaced that way.
 - **Problems:** type errors under the code as you write, and the project's own type check, ESLint, oxlint, Prettier and oxfmt, run on what changed. Where something can be done, a bulb stands beside the line with the caret and shows the quick fixes of TypeScript, ESLint and oxlint.
+- **Side bar:** drag the icons at the left edge to the order you like, between the large ones at the top and the small ones at the bottom. The settings show both as lists, and put them back as they were.
 - **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal. Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.
 
@@ -96,7 +97,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⌃A`, `⌃E`, `⌃K`, `⌃J` and so on | What a Mac knows everywhere: the edges of the line, delete to its end, join with the next |
 | `⌘[` / `⌘]` | Back and forward, as the arrows at the top of the window and the buttons at the side of the mouse |
 | `⌘\` / `⇧⌘\` | Split right / down |
-| `⌘,` | Settings: what is shown, which tabs stay open, what helps in the editor, the theme, fonts, sizes, weight and line height, and updates of the app |
+| `⌘,` | Settings: what is shown, which tabs stay open, where the icons of the side bar stand, what helps in the editor, the theme, fonts, sizes, weight and line height, and updates of the app |
 
 </details>
 

@@ -15,13 +15,14 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
         if !(m is .MenuTake(_) | .MenuMove(_) | .MenuRoll(_) | .MenuOver(_)) { s.menu = .None }
         s.card = .None
+        if !(m is .Lift { .. } | .LiftTo { .. } | .LiftEnd | .Close) { s.lift = .None }
     }
     let asked = s.ask.is_some()
     let (covered, holder) = (s.is_covered(), s.holder())
     // What one asks to see isn't left under a terminal that has all the room.
     let (shows, heard, front) = (goes || m is .Front(_), m is .Heard(_), s.here_id())
     // A button in the settings takes the keyboard, and the box takes it back.
-    let set = s.settings.is_some() && !(m is .SettingsPage(_) | .SetLook(_) | .MacDark(_))
+    let set = s.settings.is_some() && !(m is .SettingsPage(_) | .SetLook(_) | .MacDark(_) | .LiftEnd)
     let had = s.menu.is_some()
     let (told, beside) = (s.offer_h(), s.side_w())
     // What is pressed elsewhere has nothing to do with the name that was begun.
@@ -150,6 +151,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .ToggleOrder => s.set_look(codeblood.look.Look { smart: !s.look.smart, ..s.look.clone() })
         .ToggleTree => s.set_look(codeblood.look.Look { tree: !s.look.tree, ..s.look.clone() })
         .SetLook(l) | .Strength(l) => s.set_look(l)
+        .Lift { item, x, y } => s.lift = .Some(Lift { item, x0: x, y0: y, x, y })
+        .LiftTo { x, y, to } => if s.lift is .Some(l) { s.lift = .Some(Lift { x, y, to, on: l.on || (x - l.x0).abs() + (y - l.y0).abs() > 8.0, ..l }) }
+        .LiftEnd => s.end_lift(mut c)
+        .LiftDrop => s.lift = .None
         .MacDark(dark) => {
             s.mac_dark = dark
             if s.look.mode is .Mac { s.set_look(s.look.turn(.Mac, dark)) }

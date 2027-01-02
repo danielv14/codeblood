@@ -1,5 +1,5 @@
 /// The signs at the left edge. Their names come up under the pointer, which leaves the room to the code. One goes back and forth between the files and what is changed, so these
-/// are first. Under them is the way to other code, and at the foot, as smaller signs, what is looked at now and then. Most of them choose what
+/// are first. At the foot, as smaller signs, is what is looked at now and then. Each can be pulled to another place, here and in the settings. Most of them choose what
 /// the panel beside them shows.
 namespace codeblood
 
@@ -8,62 +8,136 @@ namespace codeblood
 /// `small`: one of those at the foot.
 struct Stop { name: str, what: Sign, msg: Msg, keys: str, tip: str, open: bool = false, front: bool = false, n: u64 = 0, mark: bool = false, rgb: codeblood.look.Hue = DIM, small: bool = false }
 
+priv const HIGH: f32 = 44.0
+priv const LOW: f32 = 36.0
+/// Under the last one.
+priv const UNDER: f32 = 4.0
+/// So far from the edge a sign that is moved still finds its place there.
+priv const REACH: f32 = 60.0
+
 /// How high each is. In a low window they move together rather than fall out of it.
 priv fn State.stop_h(s: State, small: bool) -> f32 {
-    let room = (s.h - s.top_h() - s.z(APART + 8.0)) / s.z(6.0 * HIGH + 4.0 * LOW)
+    let (top, foot) = (s.rail_shown(false).len().to_f32(), s.rail_shown(true).len().to_f32())
+    let room = (s.h - s.top_h() - s.z(UNDER + 4.0)) / s.z(top * HIGH + (foot + 1.0) * LOW)
     std.f32.floor(s.z(if small { LOW } else { HIGH }) * std.f32.min(room, 1.0))
 }
-const HIGH: f32 = 44.0
-const LOW: f32 = 36.0
-/// Between those one reads in and the ways to other code.
-const APART: f32 = 14.0
+/// Those of one end that are there now, each with its place among all.
+priv fn State.rail_shown(s: State, foot: bool) -> Vec<(u64, codeblood.look.RailItem)> {
+    let out: Vec<(u64, codeblood.look.RailItem)> = []
+    if s.root().is_empty() { return out }
+    let all = s.look.rail(foot)
+    for k in 0..all.len() { if !(all[k] is .Terminal) || !s.project.is_empty() { out.push((k, all[k])) } }
+    out
+}
+/// Where the first of one end begins.
+priv fn State.rail_from(s: State, foot: bool) -> f32 { if foot { s.h - s.z(UNDER) - s.stop_h(true) * (s.rail_shown(true).len() + 1).to_f32() } else { s.top_h() } }
+/// Where a sign would stand that is let go of there.
+fn State.rail_seat(s: State, x: f32, y: f32) -> Option<codeblood.look.Seat> {
+    if x > s.rail_w() + s.z(REACH) { return .None }
+    let end = s.rail_from(false) + s.stop_h(false) * s.rail_shown(false).len().to_f32()
+    let foot = y > (end + s.rail_from(true)) * 0.5
+    let shown = s.rail_shown(foot)
+    let k = std.f32.round(std.f32.max(y - s.rail_from(foot), 0.0) / s.stop_h(foot)).to_u64()
+    .Some(codeblood.look.Seat { foot, at: if k < shown.len() { shown[k].0 } else { s.look.rail(foot).len() } })
+}
+/// Where what is moved would stand, when that is another place than now.
+fn State.lift_seat(s: State) -> Option<codeblood.look.Seat> {
+    let l = s.lift ?? return .None
+    let to = l.to ?? return .None
+    if l.on && s.look.moves(l.item, to) { .Some(to) } else { .None }
+}
 
 fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
     let w = s.rail_w()
     v.col("rail", ui.Box { w: px(w), h: px(s.h), pad: corner(0.0, s.top_h()), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.col("in", ui.Box { w: px(w), h: .Fill, align: .Center, pad: insets(s.z(4.0)), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
-            if !s.root().is_empty() {
-                let changed = if s.changed_in == s.project { s.changed } else { 0u64 }
-                let asked = s.asked_of_me()
-                draw_stop(mut v, look, s, s.panel(.Files, "Files", .File, key("1"), 0, DIM))
-                draw_stop(mut v, look, s, s.panel(.Changes, "Changes", .Changes, key("2"), changed, DIM, if changed > 0 { count(changed, "changed file") } else { "" }))
-                let found = if s.search_here() { s.search.many().0 } else { 0u64 }
-                draw_stop(mut v, look, s, s.panel(.Search, "Search", .Search, key("⇧F"), 0, DIM, if found > 0 { count(found, "result") } else { "" }))
-                let graph = if s.here() is .Some(i) { s.views[i].goal.is_chart() } else { false }
-                draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: .Chart(.Branch), keys: "", tip: "Graph  ·  What uses the file or the changes in front, and what they use", open: graph, front: graph && !s.side_shown && s.settings.is_none() })
-                gap(mut v, "apart", s.z(APART))
-                draw_stop(mut v, look, s, s.panel(.Branches, "Branches", .Branch, key("3"), asked, ACCENT, if asked == 1 { "1 waits for your review" } else if asked > 1 { "$asked wait for your review" } else { "" }))
-                let talks = !s.side_shown && s.page_side() == .Some(.Hub)
-                let hub = s.panel(.Hub, "GitHub", OCTOCAT, key("4"), 0, DIM)
-                draw_stop(mut v, look, s, Stop { tip: if s.hub_here() { "Hide the list from GitHub" } else { "GitHub  ·  Pull requests, issues and actions" }, open: hub.open || talks, front: hub.front || talks && s.settings.is_none(), ..hub })
-            }
+            for (_, x) in s.rail_shown(false) { draw_stop(mut v, look, s, s.stop(x), .Some(x)) }
             v.space()
-            if !s.root().is_empty() {
-                draw_stop(mut v, look, s, Stop { small: true, ..s.panel(.Commits, "Commits", .Commits, key("5"), 0, DIM) })
-                // Checks that can't be run say nothing about the code, and that is worth knowing too.
-                let lacks = if s.report(s.root()) is .Some(c) { if c.report is .Some(r) { r.lacks.clone() } else { "" } } else { "" }
-                draw_stop(mut v, look, s, Stop { small: true, mark: !lacks.is_empty(), ..s.panel(.Problems, "Problems", .Alert, key("6"), s.trouble(), if s.trouble() > 0 { s.trouble_rgb() } else { DIM }, lacks) })
-                if !s.project.is_empty() { draw_stop(mut v, look, s, Stop { small: true, name: "Terminal", what: .Terminal, msg: if s.term { .TermHide } else { .Term }, keys: key("J"), tip: if s.term { "Hide the terminal" } else { "Show the terminal" }, open: s.term }) }
-            }
+            for (_, x) in s.rail_shown(true) { draw_stop(mut v, look, s, Stop { small: true, ..s.stop(x) }, .Some(x)) }
             draw_stop(mut v, look, s, Stop { small: true, name: "Settings", what: .Gear, msg: .Settings, keys: key(","), tip: if s.settings.is_some() { "Close the settings" } else { "Open the settings" }, open: s.settings.is_some(), front: s.settings.is_some() })
-            gap(mut v, "under", s.z(4.0))
+            gap(mut v, "under", s.z(UNDER))
+        }
+    }
+    if s.lift_seat() is .Some(to) {
+        let n: u64 = 0
+        for (k, _) in s.rail_shown(to.foot) { if k < to.at { n += 1 } }
+        let y = s.rail_from(to.foot) + n.to_f32() * s.stop_h(to.foot) - s.z(2.0)
+        v.col("rail seat", ui.Box { w: px(w), h: px(y + 2.0), pad: corner(0.0, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.stack("in", ui.Box { w: px(w), h: px(2.0) }) { v => box(mut v, s.z(6.0), 0.0, w - s.z(12.0), 2.0, s.ink(ACCENT), 1.0) } }
+    }
+}
+/// What is moved goes along with the pointer, in front of all. In the settings its name does too.
+fn draw_lift(mut v: ui.View<Msg>, look: Signs, s: State, l: Lift) {
+    let (name, h) = (s.settings.is_some(), s.z(32.0))
+    let w = if name { s.z(44.0) + wide(mut v, l.item.label(), font_of(s, 13.0, MEDIUM)) } else { h }
+    let (x, y) = (std.f32.max(l.x - s.z(16.0), 0.0), std.f32.max(l.y - h * 0.5, 0.0))
+    v.col("lift", ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("in", ui.Box { w: px(w), h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(7.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.4)), blocks_input: false }) }) { v =>
+            v.decorative()
+            sign(mut v, look, s, "i", rail_sign(l.item), 18.0, 16.0, TEXT)
+            if name { line(mut v, "t", l.item.label(), .Fill, type_of(s, 13.0, MEDIUM, TEXT)) }
         }
     }
 }
+
+fn rail_sign(x: codeblood.look.RailItem) -> Sign {
+    match x { .Files => .File, .Changes => .Changes, .Search => .Search, .Graph => .Graph, .GitHub => OCTOCAT, .Branches => .Branch, .Commits => .Commits, .Problems => .Alert, .Terminal => .Terminal }
+}
+priv fn State.stop(s: State, x: codeblood.look.RailItem) -> Stop {
+    match x {
+        .Files => s.panel(.Files, x, key("1"), 0, DIM)
+        .Changes => {
+            let changed = if s.changed_in == s.project { s.changed } else { 0u64 }
+            s.panel(.Changes, x, key("2"), changed, DIM, if changed > 0 { count(changed, "changed file") } else { "" })
+        }
+        .Search => {
+            let found = if s.search_here() { s.search.many().0 } else { 0u64 }
+            s.panel(.Search, x, key("⇧F"), 0, DIM, if found > 0 { count(found, "result") } else { "" })
+        }
+        .Graph => {
+            let graph = if s.here() is .Some(i) { s.views[i].goal.is_chart() } else { false }
+            Stop { name: x.label(), what: rail_sign(x), msg: .Chart(.Branch), keys: "", tip: "Graph  ·  What uses the file or the changes in front, and what they use", open: graph, front: graph && !s.side_shown && s.settings.is_none() }
+        }
+        .Branches => {
+            let asked = s.asked_of_me()
+            s.panel(.Branches, x, key("3"), asked, ACCENT, if asked == 1 { "1 waits for your review" } else if asked > 1 { "$asked wait for your review" } else { "" })
+        }
+        .GitHub => {
+            let talks = !s.side_shown && s.page_side() == .Some(.Hub)
+            let hub = s.panel(.Hub, x, key("4"), 0, DIM)
+            Stop { tip: if s.hub_here() { "Hide the list from GitHub" } else { "GitHub  ·  Pull requests, issues and actions" }, open: hub.open || talks, front: hub.front || talks && s.settings.is_none(), ..hub }
+        }
+        .Commits => s.panel(.Commits, x, key("5"), 0, DIM)
+        .Problems => {
+            // Checks that can't be run say nothing about the code, and that is worth knowing too.
+            let lacks = if s.report(s.root()) is .Some(c) { if c.report is .Some(r) { r.lacks.clone() } else { "" } } else { "" }
+            Stop { mark: !lacks.is_empty(), ..s.panel(.Problems, x, key("6"), s.trouble(), if s.trouble() > 0 { s.trouble_rgb() } else { DIM }, lacks) }
+        }
+        .Terminal => Stop { name: x.label(), what: rail_sign(x), msg: if s.term { .TermHide } else { .Term }, keys: key("J"), tip: if s.term { "Hide the terminal" } else { "Show the terminal" }, open: s.term }
+    }
+}
 /// What is in the panel already puts it away with another click.
-priv fn State.panel(s: State, t: Tab, name: str, what: Sign, keys: str, n: u64, rgb: codeblood.look.Hue, more: str = "") -> Stop {
-    let open = s.side_shown && s.side == t
+priv fn State.panel(s: State, t: Tab, x: codeblood.look.RailItem, keys: str, n: u64, rgb: codeblood.look.Hue, more: str = "") -> Stop {
+    let (name, open) = (x.label(), s.side_shown && s.side == t)
     // From a page of GitHub, a commit or a pull request one goes back to the code with it.
     let back = open && t is .Changes && (s.page_side().is_some() && s.has_changes() || !s.changes_of().is_empty()) && !s.project.is_empty()
-    Stop { name: name.clone(), what, msg: if back { .Project(s.project.clone()) } else if open { .ToggleSide } else { .Side(t) }, keys: keys.clone(), tip: "${if open && !back { "Hide ${std.text.ascii_lower_str(name)}" } else if back { "Show the changes of the branch" } else { "Show ${std.text.ascii_lower_str(name)}" }}${if more.is_empty() { "" } else { "  ·  $more" }}", open, front: open && s.settings.is_none(), n, rgb }
+    Stop { name: name.clone(), what: rail_sign(x), msg: if back { .Project(s.project.clone()) } else if open { .ToggleSide } else { .Side(t) }, keys: keys.clone(), tip: "${if open && !back { "Hide ${std.text.ascii_lower_str(name)}" } else if back { "Show the changes of the branch" } else { "Show ${std.text.ascii_lower_str(name)}" }}${if more.is_empty() { "" } else { "  ·  $more" }}", open, front: open && s.settings.is_none(), n, rgb }
 }
-priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {
+priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop, item: Option<codeblood.look.RailItem> = .None) {
     let h = s.stop_h(x.small)
-    let (w, rgb) = (s.rail_w() - s.z(8.0), if x.open { TEXT } else { DIM })
+    let held = if s.lift is .Some(l) { l.on && item == .Some(l.item) } else { false }
+    let (w, rgb) = (s.rail_w() - s.z(8.0), if held { OUT } else if x.open { TEXT } else { DIM })
     let face = h - s.z(if x.small { 2.0 } else { 4.0 })
     v.stack(x.name, ui.Box { w: px(w), h: px(h) }) { v =>
         v.col("b", ui.Box { w: px(w), h: px(face), align: .Center, justify: .Center, style: if x.open && !x.front { v.style(ringed(s, ui.Style { radius: s.z(5.0), bg: .Some(s.veil(0.1)), hover_bg: .Some(s.veil(ROW_OVER)), pressed_bg: .Some(s.veil(codeblood.look.ROW_BOTH)) })) } else { row_style(mut v, s, x.front) } }) { v =>
             v.on_click(x.msg.clone())
+            if item is .Some(y) { v.on_drag { e => match e.kind {
+                .Start => .Some(.Lift { item: y, x: e.x, y: e.y })
+                .Move => .Some(.LiftTo { x: e.x, y: e.y, to: s.rail_seat(e.x, e.y) })
+                // One that was taken has no press of its own any more.
+                .End => .Some(if held { .LiftEnd } else { x.msg.clone() })
+                .Cancel => .Some(.LiftDrop)
+            } } }
+            if held { v.cursor(.Pointer) }
             sign(mut v, look, s, "i", x.what, if x.small { 18.0 } else { 21.0 }, if x.small { 16.0 } else { 20.0 }, rgb)
         }
         v.describe_label(if x.n > 0 { "${x.name}, ${x.n}" } else { x.name.clone() })

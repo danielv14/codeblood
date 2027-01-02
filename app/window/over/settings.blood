@@ -32,3 +32,11 @@ fn State.turn_settings(mut s: State, mut c: ui.Cmds<Msg>) {
         s.type_into(mut c)
     } else { s.open_settings(page) }
 }
+
+/// The sign that was moved stands where it was let go of.
+fn State.end_lift(mut s: State, mut c: ui.Cmds<Msg>) {
+    let to = s.lift_seat()
+    let l = std.mem.replace(mut s.lift, .None) ?? return
+    if to is .Some(seat) { s.set_look(s.look.put(l.item, seat)) }
+    if l.on && s.settings.is_none() { s.type_into(mut c) }
+}

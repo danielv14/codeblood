@@ -1,0 +1,81 @@
+/// The page of the settings about the left edge: what stands at its top and at its foot, as two lists between which one pulls the signs.
+namespace codeblood
+
+priv const PLACE_H: f32 = 32.0
+priv const LISTS_GAP: f32 = 12.0
+priv const LIST_PAD: f32 = 4.0
+/// So far beside the lists a sign that is moved still finds its place.
+priv const AROUND: f32 = 40.0
+priv const RAIL_ABOUT: str = "Drag an icon to move it. You can also drag the icons in the side bar itself"
+
+/// The longer of the two, with the settings, which are last.
+priv fn rail_rows(s: State) -> f32 { std.num.max(s.look.rail_top.len(), s.look.rail_foot.len() + 1).to_f32() }
+priv fn about_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 { s.z(18.0) + more_h(mut v, s, RAIL_ABOUT, room) }
+priv fn lists_h(s: State) -> f32 { s.z(26.0) + s.z(LIST_PAD) * 2.0 + rail_rows(s) * s.z(PLACE_H) }
+fn rail_page_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 { about_h(mut v, s, room) + lists_h(s) + s.z(BUTTON_H) + s.z(14.0) * 2.0 }
+
+fn draw_rail_page(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f32) {
+    let w = std.f32.floor((room - s.z(LISTS_GAP)) * 0.5)
+    v.scroll("all", ui.Box { h: .Fill, gap: s.z(14.0) }) { v =>
+        v.col("about", ui.Box { h: px(about_h(mut v, s, room)) }) { v => v.text("a", RAIL_ABOUT, v.style(type_of(s, 12.0, REGULAR, DIM))) }
+        v.row("lists", ui.Box { h: px(lists_h(s)), gap: s.z(LISTS_GAP) }) { v =>
+            draw_rail_list(mut v, look, s, "top", "Top, large", false, w)
+            draw_rail_list(mut v, look, s, "foot", "Bottom, small", true, w)
+        }
+        v.row("turns", ui.Box { h: px(s.z(BUTTON_H)), align: .Center }) { v =>
+            let usual = s.look.rail_is_usual()
+            signed(mut v, look, s, "usual", .Undo, "Reset to default", .SetLook(s.look.usual_rail()), Look_ { off: usual })
+        }
+        if rolls { gap(mut v, "end", s.z(20.0)) }
+    }
+}
+priv fn draw_rail_list(mut v: ui.View<Msg>, look: Signs, s: State, key: str, name: str, foot: bool, w: f32) {
+    let (all, h, pad) = (s.look.rail(foot), s.z(PLACE_H), s.z(LIST_PAD))
+    v.col(key, ui.Box { w: px(w) }) { v =>
+        v.row("name", ui.Box { h: px(s.z(26.0)), pad: insets(s.z(4.0)) }) { v => line(mut v, "t", name, .Fill, type_of(s, 13.0, HALF, TEXT)) }
+        v.stack("in", ui.Box { w: px(w), h: px(rail_rows(s) * h + pad * 2.0), style: group_style(mut v, s) }) { v =>
+            if s.lift_seat() is .Some(to) { if to.foot == foot { box(mut v, pad, pad + to.at.to_f32() * h - 1.0, w - pad * 2.0, 2.0, s.ink(ACCENT), 1.0) } }
+            v.col("rows", ui.Box { h: .Fill, pad: insets(pad, pad) }) { v =>
+                for k in 0..all.len() { draw_rail_row(mut v, look, s, all[k], codeblood.look.Seat { foot, at: k }, all.len(), w) }
+                // It can't be moved, so it has nothing to take it by.
+                if foot { v.row("Settings", ui.Box { h: px(h), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
+                    v.spacer("grip", px(s.z(12.0)), px(1.0))
+                    sign(mut v, look, s, "i", .Gear, 18.0, 16.0, FAINT)
+                    line(mut v, "t", "Settings", .Fill, type_of(s, 13.0, REGULAR, FAINT))
+                } }
+            }
+        }
+    }
+}
+priv fn draw_rail_row(mut v: ui.View<Msg>, look: Signs, s: State, x: codeblood.look.RailItem, at: codeblood.look.Seat, n: u64, w: f32) {
+    let held = if s.lift is .Some(l) { l.on && l.item == x } else { false }
+    let rgb = if held { OUT } else { TEXT }
+    v.row(x.label(), ui.Box { h: px(s.z(PLACE_H)), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false) }) { v =>
+        // With the keys it moves a step at a time, or to the other list.
+        v.on_click(.Nothing)
+        if at.at > 0 { v.on_key(.Up, ui.Mods {}, .Strength(s.look.put(x, codeblood.look.Seat { at: at.at - 1, ..at }))) }
+        if at.at + 1 < n { v.on_key(.Down, ui.Mods {}, .Strength(s.look.put(x, codeblood.look.Seat { at: at.at + 2, ..at }))) }
+        v.on_key(if at.foot { .Left } else { .Right }, ui.Mods {}, .SetLook(s.look.put(x, codeblood.look.Seat { foot: !at.foot, at: at.at })))
+        v.on_key(.Escape, ui.Mods {}, .Close)
+        v.on_key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Settings)
+        v.on_drag { e => match e.kind {
+            .Start => .Some(.Lift { item: x, x: e.x, y: e.y })
+            .Move => .Some(.LiftTo { x: e.x, y: e.y, to: seat_there(s, at, e.rect, w + s.z(LISTS_GAP), e.x, e.y) })
+            // After a mere press it has the keyboard, and the keys move it.
+            .End => .Some(if held { .LiftEnd } else { .LiftDrop })
+            .Cancel => .Some(.LiftDrop)
+        } }
+        if held { v.cursor(.Pointer) }
+        sign(mut v, look, s, "grip", .Grip, 12.0, 12.0, if held { OUT } else { FAINT })
+        sign(mut v, look, s, "i", rail_sign(x), 18.0, 16.0, rgb)
+        line(mut v, "t", x.label(), .Fill, type_of(s, 13.0, REGULAR, rgb))
+    }
+    v.describe_label("${x.label()}, ${if at.foot { "bottom" } else { "top" }}, ${at.at + 1} of $n")
+}
+/// Where a row would stand that was taken at `at`, where it is `r`, and is let go of at `x`, `y`. `step`: from one list to the other.
+priv fn seat_there(s: State, at: codeblood.look.Seat, r: ui.Rect, step: f32, x: f32, y: f32) -> Option<codeblood.look.Seat> {
+    let (left, top, out) = (if at.foot { r.x - step } else { r.x }, r.y - at.at.to_f32() * r.h, s.z(AROUND))
+    if x < left - out || x > left + step + r.w + out || y < top - out * 2.0 || y > top + rail_rows(s) * r.h + out { return .None }
+    let foot = x > left + (step + r.w) * 0.5
+    .Some(codeblood.look.Seat { foot, at: std.num.min(std.f32.round(std.f32.max(y - top, 0.0) / r.h).to_u64(), s.look.rail(foot).len()) })
+}

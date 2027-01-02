@@ -1,0 +1,54 @@
+/// Which of the signs at the left edge stand at the top, where they are large, and which at the foot, and in what order.
+namespace codeblood.look
+
+/// What has a sign there. The settings have one too, but it is always the last one, so that the way back to them is never lost.
+@derive(Copy, Eq, Show, std.Json)
+pub enum RailItem { Files, Changes, Search, Graph, GitHub, Branches, Commits, Problems, Terminal }
+
+pub fn RailItem.label(x: RailItem) -> str {
+    match x { .Files => "Files", .Changes => "Changes", .Search => "Search", .Graph => "Graph", .GitHub => "GitHub", .Branches => "Branches", .Commits => "Commits", .Problems => "Problems", .Terminal => "Terminal" }
+}
+
+pub fn usual_top() -> Vec<RailItem> { [.Files, .Changes, .Search, .Graph, .GitHub] }
+pub fn usual_foot() -> Vec<RailItem> { [.Branches, .Commits, .Problems, .Terminal] }
+
+/// A place between two of them: before the one that is `at` there now.
+@derive(Copy, Eq, Show)
+pub struct Seat { pub foot: bool, pub at: u64 }
+
+pub fn Look.rail(l: Look, foot: bool) -> Vec<RailItem> { if foot { l.rail_foot.clone() } else { l.rail_top.clone() } }
+/// Where it stands now.
+pub fn Look.seat_of(l: Look, x: RailItem) -> Seat {
+    if l.rail_top.find_index({ y => y == x }) is .Some(at) { return Seat { foot: false, at } }
+    Seat { foot: true, at: l.rail_foot.find_index({ y => y == x }) ?? l.rail_foot.len() }
+}
+/// Whether it would stand elsewhere there. On both sides of itself it is where it was.
+pub fn Look.moves(l: Look, x: RailItem, to: Seat) -> bool {
+    let now = l.seat_of(x)
+    now.foot != to.foot || to.at != now.at && to.at != now.at + 1
+}
+pub fn Look.put(l: Look, x: RailItem, to: Seat) -> Look {
+    let out = l.clone()
+    out.rail_top = placed(l.rail_top, x, if to.foot { .None } else { .Some(to.at) })
+    out.rail_foot = placed(l.rail_foot, x, if to.foot { .Some(to.at) } else { .None })
+    out
+}
+priv fn placed(all: Vec<RailItem>, x: RailItem, at: Option<u64>) -> Vec<RailItem> {
+    let out: Vec<RailItem> = []
+    for k in 0..all.len() + 1 {
+        if at == .Some(k) || k == all.len() && (at ?? 0) > k { out.push(x) }
+        if k < all.len() && all[k] != x { out.push(all[k]) }
+    }
+    out
+}
+pub fn Look.rail_is_usual(l: Look) -> bool { l.rail_top == usual_top() && l.rail_foot == usual_foot() }
+pub fn Look.usual_rail(l: Look) -> Look { Look { rail_top: usual_top(), rail_foot: usual_foot(), ..l.clone() } }
+/// Each of them once. One that the file doesn't know of, since it came with a later version, goes last where it usually is.
+fn Look.whole_rail(l: Look) -> Look {
+    let out = Look { rail_top: [], rail_foot: [], ..l.clone() }
+    for x in l.rail_top { if !out.rail_top.contains(x) { out.rail_top.push(x) } }
+    for x in l.rail_foot { if !out.rail_top.contains(x) && !out.rail_foot.contains(x) { out.rail_foot.push(x) } }
+    for x in usual_top() { if !out.rail_top.contains(x) && !out.rail_foot.contains(x) { out.rail_top.push(x) } }
+    for x in usual_foot() { if !out.rail_top.contains(x) && !out.rail_foot.contains(x) { out.rail_foot.push(x) } }
+    out
+}

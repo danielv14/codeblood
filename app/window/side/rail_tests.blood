@@ -1,0 +1,119 @@
+/// The signs at the left edge: where they stand, and that the pointer and the keys move them, there and in the settings.
+namespace codeblood
+
+fn rail_at(r: Rig, name: str) -> ui.Rect { r.w.rect_of(ui.key("window").child("rail").child("in").child(name).child("b")) ?? ui.Rect.zero() }
+fn rail_row(r: Rig, foot: bool, name: str) -> ui.Rect { r.w.rect_of(ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("lists").child(if foot { "foot" } else { "top" }).child("in").child("rows").child(name)) ?? ui.Rect.zero() }
+
+test "the branches are at the foot of the left edge, and are reached there and by their key" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let (way, commits, files) = (rail_at(r, "Branches"), rail_at(r, "Commits"), rail_at(r, "Files"))
+        assert way.h > 0.0 && way.h == commits.h && way.h < files.h && way.y > r.s.h * 0.5 && way.y < commits.y
+        r.press(way)
+        assert r.s.side is .Branches && r.s.side_shown
+        r.cmd('1')
+        assert r.s.side is .Files
+        r.cmd('3')
+        assert r.s.side is .Branches
+        t.close()?
+    }
+}
+
+test "a sign is pulled to another place at the left edge, and a press still only opens what it is for" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        // A hand that shakes a little has pressed too.
+        for by in [0.0f32, 3.0] {
+            r.cmd('1')
+            let b = rail_at(r, "Branches")
+            let (x, y) = (b.x + 10.0, b.y + 10.0)
+            r.turn(.Down { x, y })
+            if by > 0.0 { r.turn(.Move { x: x + by, y }) }
+            r.turn(.Up { x: x + by, y })
+            assert r.s.side is .Branches && r.s.look.rail_is_usual() && r.s.lift.is_none()
+        }
+        r.cmd('1')
+        let (b, to) = (rail_at(r, "Branches"), rail_at(r, "Changes"))
+        r.turn(.Down { x: b.x + 10.0, y: b.y + 10.0 })
+        r.turn(.Move { x: to.x + 10.0, y: to.y + 4.0 })
+        assert r.s.lift_seat() == .Some(codeblood.look.Seat { foot: false, at: 1 })
+        r.turn(.Up { x: to.x + 10.0, y: to.y + 4.0 })
+        assert r.s.look.rail_top == [codeblood.look.RailItem.Files, .Branches, .Changes, .Search, .Graph, .GitHub] && r.s.lift.is_none()
+        // What it is for wasn't opened by that, and the next press opens it.
+        assert r.s.side is .Files && rail_at(r, "Branches").y < rail_at(r, "Changes").y
+        r.press(rail_at(r, "Branches"))
+        assert r.s.side is .Branches
+        // Far from the edge it stays where it was, and with Escape too.
+        for (x, esc) in [(600.0f32, false), (10.0, true)] {
+            let f = rail_at(r, "Files")
+            r.turn(.Down { x: f.x + 10.0, y: f.y + 10.0 })
+            r.turn(.Move { x, y: 500.0 })
+            if esc { r.hit(.Escape) }
+            r.turn(.Up { x, y: 500.0 })
+            assert r.s.look.seat_of(.Files) == codeblood.look.Seat { foot: false, at: 0 } && r.s.lift.is_none()
+        }
+        t.close()?
+    }
+}
+
+test "the settings move a sign between the two ends with the pointer and with the keys, and put all back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.SettingsPage(.Bar))
+        r.show()
+        let (a, b) = (rail_row(r, false, "Graph"), rail_row(r, true, "Problems"))
+        assert a.h > 0.0 && b.x > a.x + a.w
+        r.turn(.Down { x: a.x + 20.0, y: a.y + 10.0 })
+        r.turn(.Move { x: b.x + 20.0, y: b.y + b.h * 0.7 })
+        assert r.s.lift_seat() == .Some(codeblood.look.Seat { foot: true, at: 3 })
+        r.turn(.Up { x: b.x + 20.0, y: b.y + b.h * 0.7 })
+        assert r.s.look.rail_foot == [codeblood.look.RailItem.Branches, .Commits, .Problems, .Graph, .Terminal] && !r.s.look.rail_top.contains(.Graph)
+        assert codeblood.look.from_text(r.s.look.text()) == r.s.look && rail_at(r, "Graph").y > rail_at(r, "Problems").y
+        // Escape lets go of one first, and closes the settings after that.
+        let c = rail_row(r, false, "Changes")
+        r.turn(.Down { x: c.x + 20.0, y: c.y + 10.0 })
+        r.turn(.Move { x: c.x + 20.0, y: c.y + 90.0 })
+        r.hit(.Escape)
+        assert r.s.lift.is_none() && r.s.settings == .Some(.Bar)
+        r.turn(.Up { x: c.x + 20.0, y: c.y + 90.0 })
+        assert r.s.look.seat_of(.Changes).at == 1
+        r.press(c)
+        r.hit(.Down)
+        r.hit(.Down)
+        assert r.s.look.rail_top == [codeblood.look.RailItem.Files, .Search, .GitHub, .Changes]
+        r.hit(.Right)
+        assert r.s.look.seat_of(.Changes).foot
+        r.press(r.w.rect_of(ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("turns").child("usual")) ?? ui.Rect.zero())
+        assert r.s.look.rail_is_usual()
+        r.hit(.Escape)
+        assert r.s.settings.is_none()
+        t.close()?
+    }
+}
+
+test "all signs are in the window at the left edge, however low it is and wherever they stand" {
+    provide { pty.PtySys, std.os.Libc } {
+        let all = codeblood.look.Look {}
+        for x in codeblood.look.usual_foot() { all = all.put(x, codeblood.look.Seat { foot: false, at: 99 }) }
+        for l in [codeblood.look.Look {}, all.clone(), codeblood.look.Look { app_size: 18, ..all.clone() }] {
+            let (w, h) = (codeblood.own.LEAST.w, codeblood.own.LEAST.h)
+            let r = Rig { w: ui.Scene.open<Msg>(1024, w, h), s: State { project: "/r", w, h, look: l.clone() }, home: "/tmp/none" }
+            r.show()
+            let end = rail_at(r, "Settings")
+            assert end.h > 0.0 && end.y + end.h <= h
+            for x in l.rail_top { assert rail_at(r, x.label()).h > 0.0 && rail_at(r, x.label()).y + rail_at(r, x.label()).h <= end.y }
+        }
+    }
+}

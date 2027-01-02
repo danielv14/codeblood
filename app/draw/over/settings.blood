@@ -21,6 +21,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     let room = w - pages - s.z(PAGE_X) * 2.0
     let inner = match page {
         .General => general_h(mut v, s, room)
+        .Bar => rail_page_h(mut v, s, room)
         .Editor => editor_h(mut v, s, room)
         .Theme => themes_h(mut v, s, room)
         .Fonts => if beside(s, room) { std.f32.max(app_h(s), code_h(s)) } else { app_h(s) + s.z(GROUP_GAP) + code_h(s) }
@@ -30,13 +31,13 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     let need = s.z(26.0) + s.z(14.0) + inner + s.z(PAGE_Y) * 2.0
     let h = std.f32.min(std.f32.max(need, s.z(LEAST_H)), s.h - top - 16.0)
     // It goes on under the edge.
-    let rolls = match page { .General | .Editor | .Theme => need > h, .Fonts => !beside(s, room), .Updates => false }
+    let rolls = match page { .General | .Bar | .Editor | .Theme => need > h, .Fonts => !beside(s, room), .Updates => false }
     float(mut v, s, "settings", std.f32.max(std.f32.round((s.w - w) * 0.5), left), std.f32.round(top), w, h) { v =>
         v.row("in", ui.Box { h: .Fill }) { v =>
             v.col("pages", ui.Box { w: px(pages), h: .Fill, gap: s.z(2.0), pad: insets(s.z(10.0), s.z(PAGE_Y)), style: v.style(ui.Style { bg: .Some(s.ink(SIDE)) }) }) { v =>
                 v.row("head", ui.Box { h: px(s.z(26.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => if !signs { line(mut v, "t", "Settings", .Fill, type_of(s, 13.0, HALF, TEXT)) } }
                 gap(mut v, "g", s.z(8.0))
-                for (p, what) in [(SettingsPage.General, Sign.Gear), (SettingsPage.Editor, Sign.Pen), (SettingsPage.Theme, Sign.Paint), (SettingsPage.Fonts, Sign.Letters), (SettingsPage.Updates, Sign.Fetch)] {
+                for (p, what) in [(SettingsPage.General, Sign.Gear), (SettingsPage.Bar, Sign.Bar), (SettingsPage.Editor, Sign.Pen), (SettingsPage.Theme, Sign.Paint), (SettingsPage.Fonts, Sign.Letters), (SettingsPage.Updates, Sign.Fetch)] {
                     let label = p.label()
                     let on = p == page
                     v.row(label, ui.Box { h: px(s.z(28.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(10.0)), style: row_style(mut v, s, on) }) { v =>
@@ -57,6 +58,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
                 }
                 match page {
                     .General => draw_general(mut v, look, s, rolls)
+                    .Bar => draw_rail_page(mut v, look, s, rolls, room)
                     .Editor => draw_editor(mut v, look, s, rolls, room)
                     .Theme => draw_themes(mut v, look, s, rolls)
                     .Fonts => draw_fonts(mut v, look, s, room)
@@ -72,7 +74,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     }
 }
 
-priv fn SettingsPage.label(p: SettingsPage) -> str { match p { .General => "General", .Editor => "Editor", .Theme => "Theme", .Fonts => "Fonts and sizes", .Updates => "Software update" } }
+priv fn SettingsPage.label(p: SettingsPage) -> str { match p { .General => "General", .Bar => "Side bar", .Editor => "Editor", .Theme => "Theme", .Fonts => "Fonts and sizes", .Updates => "Software update" } }
 
 // General
 

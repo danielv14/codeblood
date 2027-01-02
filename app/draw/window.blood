@@ -31,6 +31,7 @@ pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: St
         if s.new_name is .Some(k) { draw_new_name(mut v, look, s, k) }
         if s.verdicts { draw_verdicts(mut v, look, s) }
         if s.settings is .Some(p) { draw_settings(mut v, look, s, p) }
+        if s.lift is .Some(l) { if l.on { draw_lift(mut v, look, s, l) } }
         if s.finder is .Some(f) { draw_finder(mut v, look, s, f) }
         if s.ask is .Some(a) { draw_ask(mut v, s, a) }
         if !s.toast.is_empty() { draw_toast(mut v, look, s) }

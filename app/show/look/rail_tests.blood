@@ -1,0 +1,22 @@
+namespace codeblood.look
+
+test "a sign moves within its end of the edge and to the other one, and stays where it is beside itself" {
+    let l = Look {}
+    assert l.rail_is_usual() && l.seat_of(.Branches) == Seat { foot: true, at: 0 }
+    for at in [1u64, 2] {
+        assert !l.moves(.Changes, Seat { foot: false, at }) && l.put(.Changes, Seat { foot: false, at }) == l
+    }
+    assert l.put(.Files, Seat { foot: false, at: 3 }).rail_top == [RailItem.Changes, .Search, .Files, .Graph, .GitHub]
+    assert l.put(.GitHub, Seat { foot: false, at: 0 }).rail_top == [RailItem.GitHub, .Files, .Changes, .Search, .Graph]
+    let other = l.put(.Branches, Seat { foot: false, at: 99 })
+    assert other.rail_top == [RailItem.Files, .Changes, .Search, .Graph, .GitHub, .Branches] && other.rail_foot == [RailItem.Commits, .Problems, .Terminal]
+    assert !other.rail_is_usual() && other.usual_rail() == l
+    assert from_text(other.text()) == other
+}
+
+test "each sign is at the left edge once, whatever the file says" {
+    // One that an older codeblood wrote knows of none.
+    assert from_text("{\"side\":300}").rail_is_usual()
+    let l = from_text("{\"rail_top\":[\"Terminal\",\"Files\",\"Files\"],\"rail_foot\":[\"Files\",\"Problems\"]}")
+    assert l.rail_top == [RailItem.Terminal, .Files, .Changes, .Search, .Graph, .GitHub] && l.rail_foot == [RailItem.Problems, .Branches, .Commits]
+}

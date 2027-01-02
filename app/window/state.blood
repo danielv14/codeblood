@@ -149,9 +149,13 @@ pub struct Hint { pub words: str, pub keys: str, pub at: ui.Rect, pub due: u64, 
 @derive(Copy)
 pub struct Hold { pub view: u64, pub x0: f32, pub y0: f32, pub x: f32, pub y: f32, pub on: bool }
 
+/// A sign of the left edge that is being moved, in the same way. `to`: where it would stand, and nowhere too far from there.
+@derive(Copy)
+pub struct Lift { pub item: codeblood.look.RailItem, pub x0: f32, pub y0: f32, pub x: f32, pub y: f32, pub to: Option<codeblood.look.Seat> = .None, pub on: bool = false }
+
 /// The pages of the settings.
 @derive(Copy, Eq, Show)
-pub enum SettingsPage { General, Editor, Theme, Fonts, Updates }
+pub enum SettingsPage { General, Bar, Editor, Theme, Fonts, Updates }
 
 /// How the last look for a new version went. `at`: on the clock of the window.
 @derive(Eq, Show)
@@ -217,6 +221,7 @@ pub struct State {
     /// Views that were closed or left, to be there at once when they are come back to.
     pub shelf: Vec<View> = []
     pub hold: Option<Hold> = .None
+    pub lift: Option<Lift> = .None
     /// The view that was last given the keyboard.
     pub typed: Option<u64> = .None
     /// What the reader closed in this worktree, the latest last, and which tabs just came back.

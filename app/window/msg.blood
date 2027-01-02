@@ -415,6 +415,12 @@ pub enum Msg {
     SetLook(codeblood.look.Look)
     /// The same from something that is pulled or moved with the keys, which keeps the keyboard.
     Strength(codeblood.look.Look)
+    /// A sign of the left edge is taken, there or in the settings, and may be moved. `to`: where it would stand now.
+    Lift { item: codeblood.look.RailItem, x: f32, y: f32 }
+    LiftTo { x: f32, y: f32, to: Option<codeblood.look.Seat> }
+    LiftEnd
+    /// It is let go of without a place, as when the window is left.
+    LiftDrop
     /// The Mac turned dark, or light.
     MacDark(bool)
     Close
