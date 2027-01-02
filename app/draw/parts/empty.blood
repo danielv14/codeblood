@@ -2,7 +2,7 @@
 namespace codeblood
 
 /// A way out of it. The first one is the one to press when `main`.
-struct Deed { label: str, msg: Msg, main: bool = false }
+struct Deed { label: str, msg: Msg, main: bool = false, sign: Option<Sign> = .None }
 /// `more`: why, or what it takes. `wait`: something is on its way, which `name` tells.
 struct Empty { what: Option<Sign> = .None, name: str, more: str = "", deeds: Vec<Deed> = [], wait: bool = false }
 
@@ -14,21 +14,25 @@ fn draw_empty(mut v: ui.View<Msg>, look: Signs, s: State, what: Option<Sign>, na
             gap(mut v, "under", s.z(4.0))
         }
         let most = std.f32.max(std.f32.min(w - s.z(48.0), s.z(460.0)), 40.0)
-        let head = type_of(s, 16.0, MEDIUM, TEXT)
+        let head = type_of(s, 16.0, HALF, TEXT)
         let named = at_most(lines_in(mut v, name, head.font, most), NAME_LINES)
         v.col("t", ui.Box { w: .Hug, align: .Center }) { v => for k in 0..named.len() { line(mut v, "$k", named[k], px(std.f32.min(wide(mut v, named[k], head.font), most)), head) } }
         let st = type_of(s, 13.0, REGULAR, DIM)
         let rows = lines_in(mut v, more, st.font, most)
-        v.col("more", ui.Box { w: .Hug, align: .Center }) { v => for k in 0..std.num.min(rows.len(), 4) { v.row_ix(k, ui.Box { w: .Hug, h: px(std.f32.ceil(st.font.size_pt * 1.5)), align: .Center }) { v => line(mut v, "m", rows[k], px(std.f32.min(wide(mut v, rows[k], st.font), most)), st) } } }
+        if !rows.is_empty() { v.col("more", ui.Box { w: .Hug, align: .Center }) { v => for k in 0..std.num.min(rows.len(), 4) { v.row_ix(k, ui.Box { w: .Hug, h: px(std.f32.ceil(st.font.size_pt * 1.5)), align: .Center }) { v => line(mut v, "m", rows[k], px(std.f32.min(wide(mut v, rows[k], st.font), most)), st) } } } }
         if deeds.is_empty() { return }
         gap(mut v, "apart", s.z(8.0))
         // Under each other where they have no room beside each other.
-        let long: f32 = 0.0
-        for d in deeds { long += wide(mut v, d.label, font_of(s, 12.0, MEDIUM)) + s.z(26.0) }
-        if long - s.z(8.0) > w { v.col("do", ui.Box { w: .Hug, gap: s.z(8.0), align: .Center }) { v => draw_deeds(mut v, s, deeds) } } else { v.row("do", ui.Box { w: .Hug, h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v => draw_deeds(mut v, s, deeds) } }
+        let (long, one) = (0.0f32, 0.0f32)
+        for d in deeds {
+            let own = wide(mut v, d.label, font_of(s, 12.0, MEDIUM)) + s.z(if d.sign.is_some() { 37.0 } else { 18.0 })
+            long += own + s.z(8.0)
+            one = std.f32.max(one, std.f32.ceil(own))
+        }
+        if long - s.z(8.0) > w { v.col("do", ui.Box { w: .Hug, gap: s.z(8.0), align: .Center }) { v => draw_deeds(mut v, look, s, deeds, one) } } else { v.row("do", ui.Box { w: .Hug, h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v => draw_deeds(mut v, look, s, deeds, 0.0) } }
     }
 }
-priv fn draw_deeds(mut v: ui.View<Msg>, s: State, deeds: Vec<Deed>) { for d in deeds { button(mut v, s, d.label, d.label, d.msg.clone(), Look_ { main: d.main }) } }
+priv fn draw_deeds(mut v: ui.View<Msg>, look: Signs, s: State, deeds: Vec<Deed>, w: f32) { for d in deeds { if d.sign is .Some(x) { signed(mut v, look, s, d.label, x, d.label, d.msg.clone(), Look_ { main: d.main, w }) } else { button(mut v, s, d.label, d.label, d.msg.clone(), Look_ { main: d.main, w }) } } }
 
 const NAME_LINES: u64 = 3
 /// The last one takes what is left, so that what one searched for begins in it.
@@ -94,13 +98,13 @@ fn draw_side_empty(mut v: ui.View<Msg>, look: Signs, s: State) {
 /// Changes are only offered when there can be some.
 fn State.start_deeds(s: State) -> Vec<Deed> {
     let none = s.changed_in == s.project && s.changed == 0
-    let out: Vec<Deed> = if none { [] } else { [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: s.root() }, keep: false }, main: true }] }
+    let out: Vec<Deed> = if none { [] } else { [Deed { label: "Show changes", msg: .Visit { goal: Goal { root: s.root() }, keep: false }, main: true, sign: .Some(.Changes) }] }
     // What the first one opens isn't offered twice.
     let changes = Goal { root: s.root() }
     let closed = s.closed_name(.Some(changes.clone()))
-    if !closed.is_empty() { out.push(Deed { label: "Reopen $closed", msg: .ReopenPast(changes) }) }
-    out.push(Deed { label: "Browse files", msg: .Side(.Files), main: none })
-    out.push(Deed { label: "Pull requests and issues", msg: .Side(.Hub) })
+    if !closed.is_empty() { out.push(Deed { label: "Reopen $closed", msg: .ReopenPast(changes), sign: .Some(.Reopen) }) }
+    out.push(Deed { label: "Browse files", msg: .Side(.Files), main: none, sign: .Some(.File) })
+    out.push(Deed { label: "Pull requests and issues", msg: .Side(.Hub), sign: .Some(OCTOCAT) })
     out
 }
 /// Where no tab is open.
@@ -119,7 +123,7 @@ fn draw_start(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
         let long = std.f32.min(s.z(420.0), std.f32.max(w - s.z(32.0), 40.0))
         sign(mut v, look, s, "i", .Folder, 32.0, 26.0, FAINT)
         gap(mut v, "under", s.z(4.0))
-        word(mut v, "t", "Open a repository", type_of(s, 16.0, MEDIUM, TEXT))
+        word(mut v, "t", "Open a repository", type_of(s, 16.0, HALF, TEXT))
         let st = type_of(s, 13.0, REGULAR, DIM)
         let rows = lines_in(mut v, "Choose a folder that is a Git repository, or go to one in the terminal and type codeblood.", st.font, long)
         for k in 0..rows.len() { v.row_ix(k, ui.Box { w: .Hug, h: px(std.f32.ceil(st.font.size_pt * 1.5)), align: .Center }) { v => word(mut v, "l", rows[k], st) } }

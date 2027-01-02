@@ -226,7 +226,7 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
     if chosen {
         all.push(Item { label: "Cut", right: key("X"), part: .Clip, sign: .Some(.Scissors), msg: .Cut })
     }
-    if s.views[i].text.is_some() { all.push(Item { label: "Paste", right: key("V"), part: .Clip, sign: .Some(.File), msg: .Paste }) }
+    if s.views[i].text.is_some() { all.push(Item { label: "Paste", right: key("V"), part: .Clip, sign: .Some(.Paste), msg: .Paste }) }
     if s.views[i].text.is_some() && !same.is_empty() && !s.drafting() {
         all.push(Item { label: "Select all occurrences", right: key("⇧L"), part: .Same, sign: .Some(.Same), msg: .Type(.Every) })
         all.push(Item { label: "Select next occurrence", right: key("D"), part: .Same, sign: .Some(.Down), msg: .Type(.Next) })
@@ -240,7 +240,7 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
     }
     if s.in_code() && !chosen && codeblood.talk.knows(path) {
         all.push(Item { label: "Show suggestions", right: key("I"), part: .Names, sign: .Some(.Glyph(0xeb62)), msg: .Suggest })
-        all.push(Item { label: "Show what the call takes", right: key("⇧Space"), part: .Names, sign: .Some(.Glyph(0xea8c)), msg: .Params })
+        all.push(Item { label: "Show parameter hints", right: key("⇧Space"), part: .Names, sign: .Some(.Glyph(0xea8c)), msg: .Params })
     }
     if named {
         all.push(Item { label: "Go to definition", right: "F12", part: .Names, sign: .Some(.After), msg: .Define })

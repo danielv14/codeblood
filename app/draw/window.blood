@@ -26,7 +26,7 @@ pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: St
         if s.card is .Some(c) { if c.shown { draw_who(mut v, look, s, c) } }
         draw_offers(mut v, look, s)
         if s.drafting() { if s.draft is .Some(d) { draw_draft(mut v, look, s, d) } }
-        if s.offer is .Some(o) { if o.shown { draw_offer(mut v, look, s, o) } }
+        if s.offer is .Some(o) { if o.shown && !s.tells_offer() { draw_offer(mut v, look, s, o) } }
         if s.refs is .Some(r) { if r.open { draw_refs(mut v, look, s, r) } }
         if s.new_name is .Some(k) { draw_new_name(mut v, look, s, k) }
         if s.verdicts { draw_verdicts(mut v, look, s) }
@@ -464,9 +464,8 @@ priv fn draw_offer(mut v: ui.View<Msg>, look: Signs, s: State, o: Offer) {
             let small = at.w < s.z(520.0)
             let told = if ready { "The new version is in place" } else if busy { "Installing ${o.version}" } else if bad { if small { "Not installed" } else { "${o.version} couldn't be installed" } } else if small { "${o.version} is out" } else { "${codeblood.look.NAME} ${o.version} is out" }
             if small { line(mut v, "t", told, .Fill, st) } else { word(mut v, "t", told, st) }
-            let more = o.what.len() > 1
             // A few letters of a change say less than the way to all of them.
-            if !small { if !ready && at.w <= s.z(640.0) { v.space() } else { line(mut v, "l", if ready { "Your tabs and panes come back after the restart" } else if bad { o.problem.clone() } else if o.what.is_empty() { "" } else { "${o.what[0]}${if more { ", and ${o.what.len() - 1} more" } else { "" }}" }, .Fill, type_of(s, 12.0, REGULAR, if bad { GONE } else { DIM })) } }
+            if !small { if !ready && at.w <= s.z(640.0) { v.space() } else { line(mut v, "l", if ready { "Your tabs and panes come back after the restart" } else if bad { o.problem.clone() } else if o.what.is_empty() { "" } else { o.what[0].clone() }, .Fill, type_of(s, 12.0, REGULAR, if bad { GONE } else { DIM })) } }
             if busy { return }
             if bad || !small && !ready && !o.what.is_empty() { button(mut v, s, "what", if bad { "See why" } else { "See what's new" }, .SettingsPage(.Updates), Look_ { quiet: true }) }
             if !small { button(mut v, s, "no", "Later", .UpdateLater, Look_ { quiet: true }) }

@@ -223,12 +223,12 @@ priv fn turned(path: str, t: Turns) -> Vec<Item> {
 }
 /// `gone`: it isn't on the disk, or is another one there.
 priv fn State.about_path(s: State, path: str, gone: bool) -> Vec<Item> {
-    let out: Vec<Item> = [Item { label: "Copy path", sign: .Some(.Copy), msg: .CopyText(path.clone()) }]
+    let out: Vec<Item> = [Item { label: "Copy path", part: .File, sign: .Some(.Copy), msg: .CopyText(path.clone()) }]
     if !gone && !s.project.is_empty() {
         let full = "${s.project}/$path"
-        out.push(Item { label: "Copy full path", sign: .Some(.Copy), msg: .CopyText(full.clone()) })
-        out.push(Item { label: "Open in VS Code", sign: .Some(.Out), msg: .Browse(elsewhere_of(full)) })
-        out.push(Item { label: either("Reveal in Finder", "Show in its folder"), sign: .Some(.Folder), msg: .Reveal(full) })
+        out.push(Item { label: "Copy full path", part: .File, sign: .Some(.Copy), msg: .CopyText(full.clone()) })
+        out.push(Item { label: "Open in VS Code", part: .File, sign: .Some(.Out), msg: .Browse(elsewhere_of(full)) })
+        out.push(Item { label: either("Reveal in Finder", "Show in its folder"), part: .File, sign: .Some(.Folder), msg: .Reveal(full) })
     }
     out
 }

@@ -58,7 +58,11 @@ pub fn State.refs_box(s: State) -> codeblood.panes.Rect {
 }
 /// What is said of how they were found gets a row of its own where the name leaves it no room.
 pub fn State.refs_cares(s: State, r: Refs) -> bool { !r.served && s.refs_box().w < s.z(1000.0) }
-pub fn State.refs_care_h(s: State) -> f32 { s.z(32.0) }
+pub fn State.refs_care_h(s: State) -> f32 { s.z(38.0) }
+/// The command that gets the packages that are missing there, or "".
+pub fn State.cure_of(s: State, root: str) -> str { if s.report(root) is .Some(c) { if c.report is .Some(p) { return p.cure.clone() } }
+    ""
+}
 pub fn State.refs_head_h(s: State, r: Refs) -> f32 { s.z(48.0) + (if s.refs_cares(r) { s.refs_care_h() } else { 0.0 }) }
 /// In a narrow window the code is under the list and not beside it.
 pub fn State.refs_narrow(s: State) -> bool { s.refs_box().w < s.z(600.0) }
@@ -72,7 +76,7 @@ pub fn State.refs_list_w(s: State) -> f32 {
 /// The room for the list, and for the code.
 pub fn State.refs_room(s: State, r: Refs) -> f32 {
     let h = s.refs_box().h - s.refs_head_h(r)
-    std.f32.max((if s.refs_narrow() { std.f32.floor(h * 0.42) } else { h }) - s.z(8.0), s.side_row())
+    std.f32.max((if s.refs_narrow() { std.f32.floor(h * 0.46) } else { h }) - s.z(8.0), s.side_row())
 }
 pub fn State.refs_code_h(s: State, r: Refs) -> f32 { std.f32.max(s.refs_box().h - s.refs_head_h(r) - s.refs_bar_h() - (if s.refs_narrow() { s.refs_room(r) + s.z(8.0) } else { 0.0 }), s.row()) }
 /// A folder stands a little apart from the files of the one before it.

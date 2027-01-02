@@ -2,7 +2,7 @@
 /// off, and what stands in the code has colours that can be made fainter or stronger, each for itself.
 namespace codeblood
 
-/// The air under the code that shows how strong the colours are.
+/// The air around the code that shows how strong the colours are, and within it over and under the lines.
 priv const SHOWN_H: f32 = 6.0
 priv const SLIDE_W: f32 = 130.0
 priv const PART_W: f32 = 44.0
@@ -50,7 +50,7 @@ fn editor_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 {
     for x in [blame_switch(s), guide_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
     for x in type_switches(s) { out += pictured_h(mut v, s, x.1, w, under) }
     for about in [ERRORS_ABOUT, MARKS_ABOUT, BLAME_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
-    out + s.row() * 5.0 + s.z(SHOWN_H) * 2.0
+    out + s.row() * 5.0 + s.z(SHOWN_H) * 8.0 + s.z(6.0)
 }
 /// A switch with its picture beside it, or under it.
 priv fn pictured_h(mut v: ui.View<Msg>, s: State, about: str, w: f32, under: bool) -> f32 {
@@ -61,6 +61,8 @@ priv fn slides_under(s: State, w: f32) -> bool { w < s.z(440.0) }
 fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f32) {
     let l = s.look
     let under = slides_under(s, room)
+    // Under its words it goes from their edge to that of the picture over it.
+    let long = if under { in_group(s, room) - s.z(16.0 + 30.0 + 12.0 + PART_W) } else { 0.0 }
     v.scroll("all", ui.Box { h: .Fill, gap: s.z(GROUP_GAP) }) { v =>
         group(mut v, s, "errors", "Errors from TypeScript and ESLint", "") { v =>
             draw_switch(mut v, look, s, error_switch(s))
@@ -68,7 +70,7 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
                 show_error(mut v, s, 0, "sum(lines)", 0, 3, "Cannot find name 'sum'", .Wrong)
                 show_error(mut v, s, 1, "let n = 0", 4, 1, "'n' is never used", .Careful)
             }
-            draw_strength(mut v, s, "errors strength", "Color strength", ERRORS_ABOUT, under, l.inline_part, { n => .Strength(codeblood.look.Look { inline_part: n, ..l.clone() }) })
+            draw_strength(mut v, s, "errors strength", "Color strength", ERRORS_ABOUT, long, l.inline_part, { n => .Strength(codeblood.look.Look { inline_part: n, ..l.clone() }) })
         }
         group(mut v, s, "git", "Git", "") { v =>
             draw_switch(mut v, look, s, marks_switch(s))
@@ -77,10 +79,11 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
                 show_change(mut v, s, 1, "const other = 3", .Changed)
                 show_change(mut v, s, 2, "const less = 2", .Gone)
             }
-            draw_strength(mut v, s, "marks strength", "Color strength", MARKS_ABOUT, under, l.marks_part, { n => .Strength(codeblood.look.Look { marks_part: n, ..l.clone() }) })
+            draw_strength(mut v, s, "marks strength", "Color strength", MARKS_ABOUT, long, l.marks_part, { n => .Strength(codeblood.look.Look { marks_part: n, ..l.clone() }) })
+            gap(mut v, "air", s.z(6.0))
             parted(mut v, s, "line")
             draw_switch(mut v, look, s, blame_switch(s), .Some(.Author), under)
-            draw_strength(mut v, s, "blame strength", "Color strength", BLAME_ABOUT, under, l.blame_part, { n => .Strength(codeblood.look.Look { blame_part: n, ..l.clone() }) })
+            draw_strength(mut v, s, "blame strength", "Color strength", BLAME_ABOUT, long, l.blame_part, { n => .Strength(codeblood.look.Look { blame_part: n, ..l.clone() }) })
         }
         group(mut v, s, "typing", "While you type", "") { v =>
             let all = type_switches(s)
@@ -98,27 +101,27 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
     }
 }
 
-/// What is to be faint or strong, with something to pull. `set`: what a part of a hundred does.
-priv fn draw_strength(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, under: bool, part: u64, set: (u64) -> Msg) {
+/// What is to be faint or strong, with something to pull. `long`: how long that is under the words, or 0 for beside them. `set`: what a part of a hundred does.
+priv fn draw_strength(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, long: f32, part: u64, set: (u64) -> Msg) {
     v.row(key, ui.Box { gap: s.z(12.0), align: .Center, pad: insets(s.z(8.0), s.z(5.0)) }) { v =>
         // As wide as the box of a switch, so that the words stand under each other.
         v.spacer("in", px(s.z(18.0)), px(1.0))
         v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
             line(mut v, "t", name, .Fill, type_of(s, 13.0, MEDIUM, TEXT))
             v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM)))
-            if under { v.row("pull", ui.Box { h: px(s.z(26.0)), gap: s.z(12.0), align: .Center }) { v => slide_row(mut v, s, name, part, set) } }
+            if long > 0.0 { v.row("pull", ui.Box { h: px(s.z(26.0)), gap: s.z(12.0), align: .Center }) { v => slide_row(mut v, s, name, long, part, set) } }
         }
-        if !under { slide_row(mut v, s, name, part, set) }
+        if long <= 0.0 { slide_row(mut v, s, name, s.z(SLIDE_W), part, set) }
     }
 }
-priv fn slide_row(mut v: ui.View<Msg>, s: State, name: str, part: u64, set: (u64) -> Msg) {
-    draw_slide(mut v, s, name, part, set)
-    v.text_box("n", "$part %", px(s.z(PART_W)), px(s.z(19.0)), v.style(ui.Style { color: .Some(s.ink(TEXT)), font: ui.Font.aligned(13.0 * s.look.scale(), MEDIUM, .Right) }))
+priv fn slide_row(mut v: ui.View<Msg>, s: State, name: str, w: f32, part: u64, set: (u64) -> Msg) {
+    draw_slide(mut v, s, name, w, part, set)
+    v.text_box("n", "$part%", px(s.z(PART_W)), px(s.z(19.0)), v.style(ui.Style { color: .Some(s.ink(TEXT)), font: ui.Font.aligned(13.0 * s.look.scale(), MEDIUM, .Right) }))
 }
 /// The toolkit's own has other colours and doesn't grow with the letters. What it counts with is the same.
-priv fn draw_slide(mut v: ui.View<Msg>, s: State, name: str, part: u64, set: (u64) -> Msg) {
+priv fn draw_slide(mut v: ui.View<Msg>, s: State, name: str, w: f32, part: u64, set: (u64) -> Msg) {
     let spec = ui.kit.SliderSpec { min: codeblood.look.PART_LEAST.to_f32(), max: 100.0, step: 5.0 }
-    let (now, w, h, knob) = (part.to_f32(), s.z(SLIDE_W), s.z(24.0), s.z(14.0))
+    let (now, h, knob) = (part.to_f32(), s.z(24.0), s.z(14.0))
     let at = (w - knob) * ui.kit.slider_ratio(now, spec)
     v.stack("slide", ui.Box { w: px(w), h: px(h) }) { v =>
         unseen(mut v, s, "b", name, set(ui.kit.slider_step_by(now, 1, spec).to_u64()), s.z(6.0), 0.1)
@@ -145,10 +148,10 @@ priv fn draw_slide(mut v: ui.View<Msg>, s: State, name: str, part: u64, set: (u6
 // Code that shows it at once, since the box lies over the real one
 
 priv fn sample(mut v: ui.View<Msg>, s: State, rows: u64, code: (mut ui.View<Msg>) -> ()) {
-    v.col("shown", ui.Box { pad: ui.Insets { left: s.z(8.0), top: 0.0, right: s.z(8.0), bottom: s.z(SHOWN_H) } }) { v =>
-        v.stack("code", ui.Box { h: px(rows.to_f32() * s.row()), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), radius: s.z(4.0), clip_children: true }) }) { v =>
+    v.col("shown", ui.Box { pad: insets(s.z(8.0), s.z(SHOWN_H)) }) { v =>
+        v.stack("code", ui.Box { h: px(rows.to_f32() * s.row() + s.z(SHOWN_H) * 2.0), pad: insets(0.0, s.z(SHOWN_H)), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), border_w: 1.0, border: .Some(s.veil(0.3)), radius: s.z(6.0), clip_children: true }) }) { v =>
             v.decorative()
-            code(mut v)
+            v.stack("lines", ui.Box { h: px(rows.to_f32() * s.row()) }) { v => code(mut v) }
         }
     }
 }

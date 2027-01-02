@@ -27,7 +27,7 @@ test "the pointer finds a file by its box, and starts at a folder" {
         r.press(r.w.rect_of(told.child("go")) ?? ui.Rect.zero())
         assert r.s.charts[0].start.code() == "src/b.ts" && r.s.charts[0].pick is .Nothing
         // The folder on the way to it.
-        let mid = ui.key("window").child("stage").index(r.front().id).child("code").child("over").child("from src/b.ts").child("sheet").child("mid").child("in").child("t").child("way")
+        let mid = ui.key("window").child("stage").index(r.front().id).child("code").child("over").child("from src/b.ts").child("sheet").child("way").child("in").child("r")
         r.press(r.w.rect_of(mid.index(0)) ?? ui.Rect.zero())
         assert r.s.charts[0].start.code() == "src/"
         // And by name, with the button that has the name of the start.

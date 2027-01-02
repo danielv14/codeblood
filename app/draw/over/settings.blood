@@ -14,7 +14,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     behind(mut v, s, 0.4, [(',', .Settings)])
     // It stands clear of the signs at the left edge, or they would be cut in half.
     let left = s.rail_w() + 16.0
-    let w = std.f32.min(s.z(840.0), s.w - left - 16.0)
+    let w = std.f32.min(s.z(864.0), s.w - left - 16.0)
     // In a small window the pages have only their signs, so that what stands on them has room.
     let signs = w < s.z(520.0)
     let pages = s.z(if signs { 56.0 } else { PAGES_W })
@@ -61,8 +61,8 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
                     .Bar => draw_rail_page(mut v, look, s, rolls, room)
                     .Editor => draw_editor(mut v, look, s, rolls, room)
                     .Theme => draw_themes(mut v, look, s, rolls)
-                    .Fonts => draw_fonts(mut v, look, s, room)
-                    .Updates => draw_updates(mut v, look, s)
+                    .Fonts => draw_fonts(mut v, look, s, room, if need > h { .Fill } else { px(inner) })
+                    .Updates => draw_updates(mut v, look, s, room, need > h)
                 }
             }
         }
@@ -102,7 +102,7 @@ priv fn tab_switches(s: State) -> Vec<(str, str, bool, Msg)> {
         ("Pull requests, issues and runs", "Each one opens in its own tab", l.keep_pulls, .SetLook(codeblood.look.Look { keep_pulls: !l.keep_pulls, ..l.clone() }))
     ]
 }
-priv const TABS_ABOUT: str = "When one of these is off, the next one you open replaces the tab"
+priv const TABS_ABOUT: str = "When off, the next one you open takes over the same tab"
 priv fn general_h(mut v: ui.View<Msg>, s: State, w: f32) -> f32 {
     let out = s.z(GROUP_GAP) * 2.0
     for (about, all) in [("", list_switches(s)), ("", change_switches(s)), (TABS_ABOUT, tab_switches(s))] { out += group_h(mut v, s, about, w) + switches_h(mut v, s, all, in_group(s, w)) }
@@ -120,12 +120,13 @@ priv fn draw_general(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool) {
 // Theme
 
 priv const THEME_H: f32 = 84.0
-priv const MODE_H: f32 = 36.0
+/// Some choices beside each other on a ground of their own.
+priv const SEGMENTS_H: f32 = 26.0
 priv const PEEK_W: f32 = 116.0
 priv const PEEK_H: f32 = 68.0
-priv fn mode_about(s: State) -> str { if s.look.mode is .Mac { "The theme changes when the Mac turns light or dark" } else { "It stays like this, whatever the Mac is set to" } }
+priv fn mode_about(s: State) -> str { match s.look.mode { .Mac => "The theme changes when the Mac turns light or dark", .Light => "Always light, even when the Mac is dark", .Dark => "Always dark, even when the Mac is light" } }
 priv fn themes_h(mut v: ui.View<Msg>, s: State, w: f32) -> f32 {
-    group_h(mut v, s, mode_about(s), w) + s.z(MODE_H) + s.z(GROUP_GAP) + group_h(mut v, s, "", w) + codeblood.look.THEMES.len().to_f32() * s.z(THEME_H)
+    group_h(mut v, s, mode_about(s), w) - (w - in_group(s, w)) + s.z(SEGMENTS_H + 4.0) + s.z(GROUP_GAP) + group_h(mut v, s, "", w) + codeblood.look.THEMES.len().to_f32() * s.z(THEME_H)
 }
 /// What is said of a theme. With the Mac there are two that are in use, and only one of them is on.
 priv fn about_theme(s: State, t: codeblood.look.Theme) -> str {
@@ -135,8 +136,10 @@ priv fn about_theme(s: State, t: codeblood.look.Theme) -> str {
 /// Light, dark or as the Mac is, and then each theme with the window small in its own colours. A press puts it on at once.
 priv fn draw_themes(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool) {
     v.scroll("all", ui.Box { h: .Fill, gap: s.z(GROUP_GAP) }) { v =>
-        group(mut v, s, "mode", "Appearance", mode_about(s)) { v =>
-            v.row("all", ui.Box { h: px(s.z(MODE_H)), gap: s.z(2.0), align: .Center, pad: insets(s.z(4.0)) }) { v => choices(mut v, s, [(m.label(), m == s.look.mode, Msg.SetLook(s.look.turn(m, s.mac_dark))) for m in codeblood.look.MODES]) }
+        v.col("mode", ui.Box {}) { v =>
+            group_head(mut v, s, "Appearance", mode_about(s))
+            gap(mut v, "air", s.z(4.0))
+            choices(mut v, s, [(m.label(), m == s.look.mode, Msg.SetLook(s.look.turn(m, s.mac_dark))) for m in codeblood.look.MODES])
         }
         group(mut v, s, "themes", "Color theme", "") { v =>
             for t in codeblood.look.THEMES {
@@ -189,15 +192,17 @@ priv fn news_h(mut v: ui.View<Msg>, s: State, o: Offer, w: f32) -> f32 {
     for x in o.what { out += std.f32.ceil(v.measure_text(x, font) / std.f32.max(w - s.z(56.0), 60.0) + 0.1) * s.z(20.0) + s.z(6.0) }
     out
 }
+/// The box with what is new: the air in it, its head and all of the words.
+priv fn newer_h(mut v: ui.View<Msg>, s: State, o: Offer, w: f32) -> f32 { s.z(58.0) + news_h(mut v, s, o, w) + (if o.problem.is_empty() { 0.0 } else { s.z(44.0) }) }
 priv fn updates_h(mut v: ui.View<Msg>, s: State, w: f32) -> f32 {
     if s.version.is_empty() { return s.z(90.0) }
     let out = s.z(44.0) + s.z(30.0)
     if s.lookup is .Failed { .. } { out += s.z(50.0) }
-    if s.offer is .Some(o) { out += s.z(14.0) + s.z(70.0) + news_h(mut v, s, o, w) + (if o.problem.is_empty() { 0.0 } else { s.z(44.0) }) }
+    if s.offer is .Some(o) { out += s.z(14.0) + newer_h(mut v, s, o, w) }
     out
 }
 /// Which version this is, whether there is a newer one, and what that brings.
-priv fn draw_updates(mut v: ui.View<Msg>, look: Signs, s: State) {
+priv fn draw_updates(mut v: ui.View<Msg>, look: Signs, s: State, room: f32, tight: bool) {
     let quiet = type_of(s, 13.0, REGULAR, DIM)
     if s.version.is_empty() {
         line(mut v, "own", "This one was built from the code, so it has no version", .Fill, type_of(s, 13.0, MEDIUM, TEXT))
@@ -214,7 +219,7 @@ priv fn draw_updates(mut v: ui.View<Msg>, look: Signs, s: State) {
                 .Failed { .. } => "Couldn't look for a new version"
                 _ => if s.offer.is_some() { "There is a new version" } else if s.lookup is .Done { .. } { "You have the latest version" } else { "${codeblood.look.NAME} ${s.version}" }
             }, .Fill, type_of(s, 14.0, MEDIUM, TEXT))
-            line(mut v, "how", "You have ${s.version}  ·  ${match s.lookup {
+            line(mut v, "how", "${if s.offer.is_some() { "You have ${s.version}  ·  " } else if s.lookup is .Never | .Busy { "" } else { "Version ${s.version}  ·  " }}${match s.lookup {
                 .Never => "not checked yet"
                 .Busy => "checking now"
                 .Done { at } => "checked ${since(s.clock, at)}"
@@ -224,11 +229,11 @@ priv fn draw_updates(mut v: ui.View<Msg>, look: Signs, s: State) {
         signed(mut v, look, s, "look", .Again, if busy { "Checking" } else { "Check now" }, .LookForUpdate, Look_ { off: busy || fetching })
     }
     if s.lookup is .Failed { why } { v.text("why", why, v.style(type_of(s, 13.0, REGULAR, GONE))) }
-    if s.offer is .Some(o) { draw_newer(mut v, look, s, o) }
-    line(mut v, "auto", "It also checks by itself, at the start and every third hour", .Fill, type_of(s, 12.0, REGULAR, FAINT))
+    if s.offer is .Some(o) { draw_newer(mut v, look, s, o, if tight { .Fill } else { px(newer_h(mut v, s, o, room)) }) }
+    line(mut v, "auto", "${codeblood.look.NAME} also checks when it starts, and every three hours", .Fill, type_of(s, 12.0, REGULAR, FAINT))
 }
-priv fn draw_newer(mut v: ui.View<Msg>, look: Signs, s: State, o: Offer) {
-    v.col("newer", ui.Box { h: .Fill, gap: s.z(10.0), pad: insets(s.z(14.0), s.z(12.0)), style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+priv fn draw_newer(mut v: ui.View<Msg>, look: Signs, s: State, o: Offer, h: ui.Sizing) {
+    v.col("newer", ui.Box { h, gap: s.z(10.0), pad: insets(s.z(14.0), s.z(12.0)), style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         v.row("head", ui.Box { h: px(s.z(BUTTON_H)), gap: s.z(12.0), align: .Center }) { v =>
             line(mut v, "t", if o.step is .Ready { "${o.version} is in place. Restart to use it" } else { "New in ${o.version}" }, .Fill, type_of(s, 13.0, HALF, TEXT))
             match o.step {
@@ -254,16 +259,19 @@ fn since(now: u64, at: u64) -> str {
 
 /// The air inside the group of each of the two.
 priv const FONT_PAD: f32 = 10.0
+/// The word over the list.
+priv const FONT_NAME_H: f32 = 20.0
 /// Whether there is room for the two beside each other. Otherwise they stand under each other.
 priv fn beside(s: State, room: f32) -> bool { room >= s.z(560.0) }
 /// The sample has room for two lines of the code, whatever their size. Both samples are equally high, so that the lists begin level.
 priv fn sample_h(s: State) -> f32 { std.f32.max(s.look.row() * 2.0, s.z(36.0)) + s.z(24.0) }
-priv fn app_h(s: State) -> f32 { s.z(FONT_PAD) * 2.0 + s.z(28.0) + sample_h(s) + s.z(16.0) + (s.fonts_app.len() + 1).to_f32() * s.z(FONT_H) }
-priv fn code_h(s: State) -> f32 { s.z(FONT_PAD) * 2.0 + s.z(28.0) * 3.0 + sample_h(s) + s.z(32.0) + (s.fonts_code.len() + 1).to_f32() * s.z(FONT_H) }
+priv fn app_h(s: State) -> f32 { s.z(FONT_PAD) * 2.0 + s.z(28.0) + sample_h(s) + s.z(16.0 + FONT_NAME_H + 8.0) + (s.fonts_app.len() + 1).to_f32() * s.z(FONT_H) }
+priv fn code_h(s: State) -> f32 { s.z(FONT_PAD) * 2.0 + s.z(28.0) * 3.0 + sample_h(s) + s.z(32.0 + FONT_NAME_H + 8.0) + (s.fonts_code.len() + 1).to_f32() * s.z(FONT_H) }
 
-priv fn draw_fonts(mut v: ui.View<Msg>, look: Signs, s: State, room: f32) {
+/// `high`: as high as the longer of the two lists, or as there is room for.
+priv fn draw_fonts(mut v: ui.View<Msg>, look: Signs, s: State, room: f32, high: ui.Sizing) {
     if beside(s, room) {
-        v.row("two", ui.Box { h: .Fill, gap: s.z(12.0) }) { v => both(mut v, look, s, true) }
+        v.row("two", ui.Box { h: high, gap: s.z(12.0) }) { v => both(mut v, look, s, true) }
     } else { v.scroll("two", ui.Box { h: .Fill, gap: s.z(GROUP_GAP) }) { v =>
         both(mut v, look, s, false)
         gap(mut v, "end", s.z(20.0))
@@ -273,22 +281,31 @@ priv fn both(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool) {
     let l = s.look
     column(mut v, look, s, "app", "The app", l.app_font, l.app_size, s.fonts_app, APP_FACES, rolls, { font, size => .SetLook(codeblood.look.Look { app_font: font.clone(), app_size: size, ..l.clone() }) }) { _v => }
     column(mut v, look, s, "code", "The code", l.code_font, l.code_size, s.fonts_code, CODE_FACES, rolls, { font, size => .SetLook(codeblood.look.Look { code_font: font.clone(), code_size: size, ..l.clone() }) }) { v =>
-        one_of(mut v, s, "weight", "Weight", [(w.label(), w == l.code_weight, Msg.SetLook(codeblood.look.Look { code_weight: w, ..l.clone() })) for w in codeblood.look.WEIGHTS])
-        one_of(mut v, s, "air", "Line height", [(label.clone(), a == l.code_air, Msg.SetLook(codeblood.look.Look { code_air: a, ..l.clone() })) for (a, label) in [(codeblood.look.Air.Compact, "Compact"), (codeblood.look.Air.Normal, "Normal"), (codeblood.look.Air.Relaxed, "Relaxed")]])
+        let weights = [(w.label(), w == l.code_weight, Msg.SetLook(codeblood.look.Look { code_weight: w, ..l.clone() })) for w in codeblood.look.WEIGHTS]
+        let airs = [(label.clone(), a == l.code_air, Msg.SetLook(codeblood.look.Look { code_air: a, ..l.clone() })) for (a, label) in [(codeblood.look.Air.Compact, "Compact"), (codeblood.look.Air.Normal, "Normal"), (codeblood.look.Air.Relaxed, "Relaxed")]]
+        // Both are as wide as the wider of them.
+        let w = std.f32.max(choices_w(mut v, s, weights), choices_w(mut v, s, airs))
+        one_of(mut v, s, "weight", "Weight", weights, w)
+        one_of(mut v, s, "air", "Line height", airs, w)
     }
 }
 /// A row with a name and a button for each that it can be: what it says, whether it is that now, and what it does.
-priv fn one_of(mut v: ui.View<Msg>, s: State, key: str, name: str, all: Vec<(str, bool, Msg)>) {
-    v.row(key, ui.Box { h: px(s.z(28.0)), gap: s.z(2.0), align: .Center }) { v =>
+priv fn one_of(mut v: ui.View<Msg>, s: State, key: str, name: str, all: Vec<(str, bool, Msg)>, w: f32) {
+    v.row(key, ui.Box { h: px(s.z(28.0)), align: .Center }) { v =>
         line(mut v, "t", name, .Fill, type_of(s, 13.0, REGULAR, DIM))
-        choices(mut v, s, all)
+        choices(mut v, s, all, px(w))
     }
 }
-priv fn choices(mut v: ui.View<Msg>, s: State, all: Vec<(str, bool, Msg)>) {
-    for (label, on, msg) in all {
+priv fn choices_w(mut v: ui.View<Msg>, s: State, all: Vec<(str, bool, Msg)>) -> f32 {
+    let (font, out) = (font_of(s, 12.0, MEDIUM), 2.0f32)
+    for x in all { out += std.f32.ceil(wide(mut v, x.0, font)) + s.z(18.0) }
+    out
+}
+priv fn choices(mut v: ui.View<Msg>, s: State, all: Vec<(str, bool, Msg)>, w: ui.Sizing = .Hug) {
+    v.row("all", ui.Box { w, h: px(s.z(SEGMENTS_H)), align: .Center, justify: .SpaceBetween, pad: insets(1.0), style: v.style(ui.Style { radius: s.z(7.0), bg: .Some(s.veil(0.16)) }) }) { v => for (label, on, msg) in all {
         button(mut v, s, label, label, msg.clone(), Look_ { on, quiet: !on })
         if on { v.describe(ui.SELECTED, "") }
-    }
+    } }
 }
 /// `faces`: where the fonts of this list are, in the order of it. `rolls`: the list does by itself. `more`: what else can be set.
 priv fn column(mut v: ui.View<Msg>, look: Signs, s: State, key: str, name: str, font: str, size: u64, all: Vec<str>, faces: u8, rolls: bool, set: (str, u64) -> Msg, more: (mut ui.View<Msg>) -> ()) {
@@ -309,8 +326,10 @@ priv fn column(mut v: ui.View<Msg>, look: Signs, s: State, key: str, name: str, 
             let words: Vec<str> = if code { ["let f = (a) => {", "  return a !== 0"] } else { ["Side bar, tabs and menus"] }
             for k in 0..words.len() { v.row_ix(k, ui.Box { h: px(row), align: .Center }) { v => line(mut v, "t", words[k], .Fill, ui.Style { color: .Some(s.ink(TEXT)), font: ui.Font.sized(size.to_f32(), face) }) } }
         }
-        more(mut v)
+        v.row("fonts", ui.Box { h: px(s.z(FONT_NAME_H)), align: .Center }) { v => line(mut v, "t", "Font", .Fill, type_of(s, 13.0, REGULAR, DIM)) }
         if rolls { v.scroll("list", ui.Box { h: .Fill }) { v => names(mut v, look, s, font, size, all, faces, set) } } else { v.col("list", ui.Box { h: .Fill }) { v => names(mut v, look, s, font, size, all, faces, set) } }
+        // Under the fonts, so that the two lists begin level.
+        more(mut v)
     }
 }
 /// Each font, with its name written in itself.

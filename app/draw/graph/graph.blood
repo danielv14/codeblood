@@ -97,14 +97,16 @@ priv fn draw_boxes(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
     for f in ties.kin { let _ = kin.insert(f) }
     let font = font_of(s, 12.5)
     for b in sheet.cells {
+        // A file that is the start has its name as the name of the whole card.
+        if b.zone is .Start && c.start is .File(_) { continue }
         let (is_now, is_kin) = (now.contains(b.file), kin.contains(b.file))
         // What has nothing to do with the one in the light steps back.
-        let part: f32 = if light && !is_now && !is_kin { 0.4 } else { 1.0 }
-        let fill = if is_now { s.ink(ACCENT) } else if is_kin { s.faded(ACCENT, 0.6) } else if b.named { s.faded(.Grey(2), part) } else { s.faded(.Grey(if b.weight == 2 { 6 } else if b.weight == 1 { 4 } else { 1 }), part) }
+        let part: f32 = if light && !is_now && !is_kin { if b.named { 0.6 } else { 0.4 } } else { 1.0 }
+        let fill = if is_now { s.ink(ACCENT) } else if is_kin { s.faded(ACCENT, if b.named { 0.3 } else { 0.6 }) } else if b.named { s.faded(.Grey(2), part) } else { s.faded(.Grey(if b.weight == 2 { 6 } else if b.weight == 1 { 4 } else { 1 }), part) }
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: b.x, y: b.y, w: b.w, h: b.h }, fill, radius: s.z(3.5) })
         if b.named {
             let name = short_of(mut v, codeblood.patch.name_of(c.graph.files[b.file].path), font, b.w - s.z(18.0))
-            put_words(mut v, s, name, b.x + s.z(9.0), b.y + (b.h - std.f32.ceil(font.size_pt * 1.42)) * 0.5, b.w, font, if is_now || is_kin { ON_ACCENT } else { TEXT }, if is_now || is_kin { 1.0 } else { part })
+            put_words(mut v, s, name, b.x + s.z(9.0), b.y + (b.h - std.f32.ceil(font.size_pt * 1.42)) * 0.5, b.w, font, if is_now { ON_ACCENT } else { TEXT }, if is_now || is_kin { 1.0 } else { part })
         }
     }
 }
@@ -153,7 +155,7 @@ priv fn draw_flank(mut v: ui.View<Msg>, s: State, id: u64, c: Chart, sheet: Shee
     } }
     if all.is_empty() {
         // What couldn't be followed is no proof that there is none.
-        let words = if c.graph.lost > 0 { if f.used { "Nothing that it uses was found." } else { "Nothing that uses it was found." } } else if f.used { "It uses nothing else here." } else { "Nothing else uses it." }
+        let words = if c.graph.lost > 0 { if f.used { "Nothing that it uses was found." } else { "Nothing that uses it was found." } } else if f.used { "It uses no other files." } else { "No other file uses it." }
         at_place(mut v, "no $side", f.x, f.y + s.z(FLANK_HEAD), sheet.side, s.z(24.0)) { v => line(mut v, "t", words, .Fill, type_of(s, 12.5, REGULAR, DIM)) }
     }
     if f.more > 0 { at_place(mut v, "more $side", f.x, f.more_y, sheet.side, s.z(24.0)) { v => v.row("r", ui.Box { h: .Fill }) { v => button(mut v, s, "b", "Show ${f.more} more", .ChartMore { view: id, used: f.used }, Look_ { quiet: true }) } } }
@@ -167,7 +169,8 @@ priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart,
     let more = if both { "Each uses the other" } else if p.direct.is_empty() { "Through others" } else { "" }
     let code = codeblood.graph.Start.Folder(p.path.clone()).code()
     at_place(mut v, "${if k.used { "used" } else { "users" }} $code${if p.own { " own" } else { "" }}", k.x, k.y, k.w, high) { v => v.row("r", ui.Box { h: .Fill, align: .Center, pad: corner(0.0, 0.0) }) { v =>
-        let n = "${p.direct.len() + p.far.len()} of ${p.files.len()}"
+        let some = p.direct.len() + p.far.len()
+        let n = if some == p.files.len() { count(some, "file") } else { "$some of ${count(p.files.len(), "file")}" }
         let less = type_of(s, 12.0, REGULAR, DIM)
         let row = ui.Box { h: .Fill, gap: s.z(7.0), align: .Center, pad: insets(s.z(CARD_PAD)), style: v.style(ringed(s, ui.Style { radius: s.z(8.0), bg: .Some(clear()), hover_bg: .Some(s.veil(0.14)) })) }
         v.row("name", row) { v =>
@@ -181,7 +184,7 @@ priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart,
             }
             word(mut v, "c", n, less)
         }
-        v.describe_label("${s.party_name(c, p)}, $n files${if more.is_empty() { "" } else { ". $more" }}")
+        v.describe_label("${s.party_name(c, p)}, $n${if more.is_empty() { "" } else { ". $more" }}")
         hinted(mut v, s, "${if p.path.is_empty() { "The top folder" } else { p.path }}${if p.own { ", only the files right in it" } else { "" }}")
         icon(mut v, look, s, "go", .Aim, "Start here", .ChartStart { base: c.base.clone(), at: code.clone() }, 15.0, 28.0)
     } }
@@ -193,8 +196,9 @@ priv fn draw_mid(mut v: ui.View<Msg>, look: Signs, s: State, c: Chart, sheet: Sh
     let w = m.w - pad * 2.0
     let path = match c.start { .Folder(p) | .File(p) => p.clone(), _ => "" }
     let up = codeblood.patch.dir_of(path)
-    at_place(mut v, "mid", m.x + pad, m.y + s.z(6.0), w, s.mid_head(c) - s.z(8.0)) { v => v.col("t", ui.Box { h: .Fill }) { v =>
-        if !path.is_empty() { v.row("way", ui.Box { h: px(s.z(WAY_H)), align: .Center }) { v =>
+    let way = if path.is_empty() { 0.0 } else { s.z(WAY_H) }
+    // The letters begin where those of the name do, and not the buttons around them.
+    if !path.is_empty() { at_place(mut v, "way", m.x + pad - s.z(3.0), m.y + s.z(6.0), w, way) { v => v.row("r", ui.Box { h: .Fill, align: .Center }) { v =>
             // From the one that it lies in and outward, as many as there is room for.
             let parts: Vec<str> = []
             while !up.is_empty() {
@@ -217,17 +221,18 @@ priv fn draw_mid(mut v: ui.View<Msg>, look: Signs, s: State, c: Chart, sheet: Sh
                 word(mut v, "s$n", "/", st)
             }
             if parts.is_empty() && !path.is_empty() { way_to(mut v, s, 0, codeblood.patch.name_of(s.home(c.root)), .ChartStart { base: c.base.clone(), at: "/" }, "The top folder") }
-        } }
+    } } }
+    at_place(mut v, "mid", m.x + pad, m.y + s.z(6.0) + way, w, s.mid_head(c) - s.z(8.0) - way) { v => v.col("t", ui.Box { h: .Fill }) { v =>
         let big = type_of(s, 16.0, HALF, TEXT)
-        line(mut v, "n", short_of(mut v, s.start_name(c, c.start), big.font, w), .Fill, big)
+        line(mut v, "n", if c.start is .Change { "Changes" } else { short_of(mut v, s.start_name(c, c.start), big.font, w) }, .Fill, big)
         let n = c.near.files.len()
         let more = if !(c.start is .Change) || c.graph.others == 0 { "" } else if c.graph.others == 1 { ", and 1 that isn't code" } else { ", and ${c.graph.others} that aren't code" }
-        line(mut v, "c", if c.start is .Change { "${count(n, "changed file")}$more" } else if c.start is .File(_) { if c.near.users.is_empty() && c.near.used.is_empty() { "Nothing to do with the rest" } else { "" } } else { count(n, "file") }, .Fill, type_of(s, 12.0, REGULAR, DIM))
+        line(mut v, "c", if c.start is .Change { "In ${s.base_title(Goal { root: c.root.clone(), base: c.base.clone() })}  ·  ${count(n, "file")}$more" } else if c.start is .File(_) { if c.near.users.is_empty() && c.near.used.is_empty() { "Nothing to do with the rest" } else { "" } } else { count(n, "file") }, .Fill, type_of(s, 12.0, REGULAR, DIM))
     } }
     for p in sheet.plates {
         let r = c.near.rooms[p.room]
         let code = codeblood.graph.Start.Folder(r.path.clone()).code()
-        at_place(mut v, "room $code", m.x + pad - s.z(6.0), p.y, w, s.z(24.0)) { v => v.row("r", ui.Box { h: .Fill }) { v =>
+        at_place(mut v, "room $code", m.x + pad - s.z(9.0), p.y, w, s.z(24.0)) { v => v.row("r", ui.Box { h: .Fill }) { v =>
             signed(mut v, look, s, "b", .Folder, short_of(mut v, if r.path.is_empty() { "Top folder" } else { folder_name(r.path) }, font_of(s, 12.0, MEDIUM), w - s.z(40.0)), .ChartStart { base: c.base.clone(), at: code.clone() }, Look_ { quiet: true })
             hinted(mut v, s, "Start here")
         } }

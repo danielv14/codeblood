@@ -140,7 +140,7 @@ test "the letters of the code get thicker with a press in the settings" {
         r.tell(.SettingsPage(.Fonts))
         r.show()
         r.s.dress = false
-        let at = ui.key("window").child("settings").child("panel").child("in").child("page").child("two").child("code").child("weight")
+        let at = ui.key("window").child("settings").child("panel").child("in").child("page").child("two").child("code").child("weight").child("all")
         for w in [codeblood.look.Weight.Medium, codeblood.look.Weight.Half, codeblood.look.Weight.Regular] {
             let b = r.w.rect_of(at.child(w.label())) ?? ui.Rect.zero()
             r.turn(.Down { x: b.x + 10.0, y: b.y + 10.0 })
@@ -191,7 +191,7 @@ test "light, dark or as the Mac is chosen with a press, and only the last one fo
         let r = rig("${t.path()}/own")
         r.tell(.SettingsPage(.Theme))
         r.show()
-        let at = ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("mode").child("in").child("all")
+        let at = ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("mode").child("all")
         for (m, want, then) in [(codeblood.look.Mode.Light, codeblood.look.Theme.Latte, codeblood.look.Theme.Latte), (.Dark, .Own, .Own), (.Mac, .Own, .Latte)] {
             r.tell(.MacDark(true))
             let b = r.w.rect_of(at.child(m.label())) ?? ui.Rect.zero()

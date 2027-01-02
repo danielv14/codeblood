@@ -132,6 +132,8 @@ priv fn State.lay_start(s: State, mut out: Sheet, c: Chart, x: f32, top: f32, w:
     let pad = s.z(CARD_PAD)
     let y = top + s.mid_head(c)
     let named = n.files.len() <= NAMED_MOST
+    // The name of a folder has air of its own over it.
+    if !(c.start is .File(_)) && !n.rooms.is_empty() && !c.has_plate(0) { y += s.z(6.0) }
     for k in 0..n.rooms.len() {
         let r = n.rooms[k]
         if k > 0 { y += s.z(8.0) }
@@ -139,7 +141,11 @@ priv fn State.lay_start(s: State, mut out: Sheet, c: Chart, x: f32, top: f32, w:
             out.plates.push(Plate { room: k, y })
             y += s.z(26.0)
         }
-        if named { for f in r.files {
+        if c.start is .File(_) {
+            // Its box is the name at the top, where the arrows go. Nothing stands under that when it has to do with others.
+            if !n.users.is_empty() || !n.used.is_empty() { y -= s.z(16.0) }
+            for f in r.files { out.cells.push(Cell { zone: .Start, file: f, x, y: top + s.z(6.0 + WAY_H), w, h: s.z(24.0), named: true, weight: 2 }) }
+        } else if named { for f in r.files {
             out.cells.push(Cell { zone: .Start, file: f, x: x + pad, y, w: w - pad * 2.0, h: s.z(NAME_ROW - 4.0), named: true, weight: 2 })
             y += s.z(NAME_ROW)
         } } else { y = s.lay_files(mut out, .Start, r.files, x + pad, y, w - pad * 2.0, { f => if n.users.any({ p => p.ends.contains(f) }) || n.used.any({ p => p.ends.contains(f) }) { 2 } else { 0 } }) + s.z(BOX_AIR) }

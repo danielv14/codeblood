@@ -38,7 +38,7 @@ fn State.begin_new_name(mut s: State) {
 fn misnamed(x: str, free: bool = false) -> str {
     if can_be_name(x) { if !free && KEPT.contains(" $x ") { "$x is a word of the language" } else { "" } } else if x.contains(" ") { "A name has no spaces" } else if x.byte(0) >= '0' && x.byte(0) <= '9' { "A name can't begin with a number" } else { "Only letters, numbers, _ and $$ can be in a name" }
 }
-fn State.new_name_text(mut s: State, text: str) { if std.mem.replace(mut s.new_name, .None) is .Some(c) { s.new_name = .Some(if c.busy { c } else { NewName { text: text.clone(), wrong: if text.trim().is_empty() { "" } else { misnamed(text.trim(), c.free) }, ..c } }) } }
+fn State.new_name_text(mut s: State, text: str) { if std.mem.replace(mut s.new_name, .None) is .Some(c) { s.new_name = .Some(if c.busy || !c.never.is_empty() { c } else { NewName { text: text.clone(), wrong: if text.trim().is_empty() { "" } else { misnamed(text.trim(), c.free) }, ..c } }) } }
 fn State.give_new_name(mut s: State) {
     let c = s.new_name.clone() ?? return
     let to = c.text.trim()

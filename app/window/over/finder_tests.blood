@@ -201,7 +201,7 @@ test "the pointer chooses a row in the palette when it moves, and not when rows 
         r.turn(.Move { x: x + 3.0, y })
         assert r.list().at == 3
         // The last one in sight is chosen where it is.
-        let (_, end) = in_room(r.list().all, 3, true, 32.0, 26.0, 416.0)
+        let (_, end) = in_room(r.list().all, 3, true, 32.0, 34.0, 416.0)
         let (_, low) = r.row_at(end - 1)
         r.turn(.Move { x, y: low })
         assert r.list().at == end - 1 && r.row_at(end - 1).1 == low

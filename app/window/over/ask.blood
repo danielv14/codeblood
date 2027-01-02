@@ -135,7 +135,7 @@ fn State.leave(mut s: State, again: bool, sure: u64 = 0) {
         let one = files.len() == 1
         s.put(Ask {
             name: if one { "Save ${files[0]}?" } else { "Save ${files.len()} files?" }
-            more: "${if one { "" } else { "${std.text.join(files, ", ")}. " }}${if again { "It has to be saved before the restart." } else { "What you changed is lost if you don't." }}"
+            more: "${if one { "" } else { "${std.text.join(files, ", ")}. " }}${if again { "It has to be saved before the restart." } else { "Your changes are lost if you don't save." }}"
             yes: if again { "" } else { "Don't save" }
             save: true
             what: .Leave(1)
@@ -193,7 +193,7 @@ fn State.close_tab(mut s: State, id: u64) {
         return
     }
     let v = s.views[i]
-    s.put(if v.goal.topic() is .Some(n) { Ask { name: "Throw away your comment on #$n?", more: "It hasn't been sent.", yes: "Throw it away", what: .Tab(id) } } else { Ask { name: "Save ${codeblood.patch.name_of(v.goal.path)}?", more: "What you changed is lost if you don't.", yes: "Don't save", save: true, what: .Tab(id) } })
+    s.put(if v.goal.topic() is .Some(n) { Ask { name: "Throw away your comment on #$n?", more: "It hasn't been sent.", yes: "Throw it away", what: .Tab(id) } } else { Ask { name: "Save ${codeblood.patch.name_of(v.goal.path)}?", more: "Your changes are lost if you don't save.", yes: "Don't save", save: true, what: .Tab(id) } })
 }
 /// Closes the box that is being written in. The words are there again when it is opened at the same place.
 fn State.drop_draft(mut s: State) {

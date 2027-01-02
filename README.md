@@ -84,7 +84,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⌘.` | Quick fixes for the line |
 | `F2` | Rename a name everywhere |
 | `F12` / `⇧F12` | Definition / references. `F4` goes through them |
-| `⌃Space` / `⌘I`, `⇧⌘Space` | What could be written here / what the call takes. `↑` / `↓` choose, `Enter` or `Tab` takes it and `Esc` closes |
+| `⌃Space` / `⌘I`, `⇧⌘Space` | What could be written here / parameter hints. `↑` / `↓` choose, `Enter` or `Tab` takes it and `Esc` closes |
 | `⌘Enter` | Open the panel for commits, and commit in it. Or finish the review of a pull request |
 | `⇧⌘Enter` | Commit and push, in that panel |
 | `⌥←` / `⌥→`, `⌘←` / `⌘→` | To the next word, to the edge of the line. `⌘↑` / `⌘↓` go to the ends of the file, and with `⇧` what lies between is chosen |

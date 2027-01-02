@@ -12,11 +12,15 @@ priv const GROUP_PAD: f32 = 4.0
 fn in_group(s: State, w: f32) -> f32 { w - s.z(GROUP_PAD) * 2.0 }
 fn group_style(mut v: ui.View<Msg>, s: State) -> ui.StyleId { v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.veil(0.07)), border_w: 1.0, border: .Some(s.veil(0.16)) }) }
 /// How high a group is without what stands in it.
-fn group_h(mut v: ui.View<Msg>, s: State, about: str, w: f32) -> f32 { s.z(NAME_H + GROUP_PAD * 2.0) + (if about.is_empty() { 0.0 } else { s.z(24.0) + more_h(mut v, s, about, w - s.z(8.0)) }) }
+fn group_h(mut v: ui.View<Msg>, s: State, about: str, w: f32) -> f32 { s.z(NAME_H + GROUP_PAD * 2.0) + (if about.is_empty() { 0.0 } else { s.z(24.0) + more_h(mut v, s, about, w) }) }
+/// The name of a group, and what is said of all in it.
+fn group_head(mut v: ui.View<Msg>, s: State, name: str, about: str) {
+    v.row("name", ui.Box { h: px(s.z(NAME_H)) }) { v => line(mut v, "t", name, .Fill, type_of(s, 13.0, HALF, TEXT)) }
+    if !about.is_empty() { v.col("about", ui.Box { pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: s.z(6.0) } }) { v => v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM))) } }
+}
 fn group(mut v: ui.View<Msg>, s: State, key: str, name: str, about: str, rows: (mut ui.View<Msg>) -> ()) {
     v.col(key, ui.Box {}) { v =>
-        v.row("name", ui.Box { h: px(s.z(NAME_H)), pad: insets(s.z(4.0)) }) { v => line(mut v, "t", name, .Fill, type_of(s, 13.0, HALF, TEXT)) }
-        if !about.is_empty() { v.col("about", ui.Box { pad: ui.Insets { left: s.z(4.0), top: 0.0, right: s.z(4.0), bottom: s.z(6.0) } }) { v => v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM))) } }
+        group_head(mut v, s, name, about)
         v.col("in", ui.Box { pad: insets(s.z(GROUP_PAD), s.z(GROUP_PAD)), style: group_style(mut v, s) }) { v => rows(mut v) }
     }
 }
@@ -42,14 +46,17 @@ fn draw_switch(mut v: ui.View<Msg>, look: Signs, s: State, x: (str, str, bool, M
     let (name, about, on, msg) = x
     v.row(name, ui.Box { gap: s.z(12.0), align: .Center, pad: insets(s.z(8.0), s.z(5.0)), style: row_style(mut v, s, false) }) { v =>
         v.on_click(msg.clone())
-        sign(mut v, look, s, "c", if on { .Boxed } else { .Box }, 18.0, 16.0, if on { ACCENT } else { DIM })
-        v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
-            line(mut v, "t", name, .Fill, type_of(s, 13.0, MEDIUM, TEXT))
-            v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM)))
-            if under { if picture is .Some(p) {
-                gap(mut v, "air", s.z(4.0))
-                draw_help(mut v, s, p, on)
-            } }
+        // The box belongs to the name, however many lines the words under it take.
+        v.row("said", ui.Box { gap: s.z(12.0), align: .Start }) { v =>
+            sign(mut v, look, s, "c", if on { .Boxed } else { .Box }, 18.0, 16.0, if on { ACCENT } else { DIM })
+            v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
+                line(mut v, "t", name, .Fill, type_of(s, 13.0, MEDIUM, TEXT))
+                v.text("a", about, v.style(type_of(s, 12.0, REGULAR, DIM)))
+                if under { if picture is .Some(p) {
+                    gap(mut v, "air", s.z(4.0))
+                    draw_help(mut v, s, p, on)
+                } }
+            }
         }
         if !under { if picture is .Some(p) { draw_help(mut v, s, p, on) } }
     }

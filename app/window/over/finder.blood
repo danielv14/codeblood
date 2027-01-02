@@ -116,7 +116,8 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
                     }
                 }
                 f.all = sure
-                f.all.append_move(move weak)
+                // Two letters are somewhere in almost every path.
+                if f.all.is_empty() || has.trim().len() > 2 { f.all.append_move(move weak) }
                 f.all.push(Item { label: "Search the project for “$text”", right: key("⇧F"), group: "Search", msg: .Search(.For(text.clone())) })
             }
         }
@@ -249,7 +250,7 @@ fn State.actions(s: State) -> Vec<Item> {
             act(mut out, "Comment or uncomment the lines", key("/"), .Comment)
             if v.text.is_some() {
                 act(mut out, "Show suggestions", key("I"), .Suggest)
-                act(mut out, "Show what the call takes", key("⇧Space"), .Params)
+                act(mut out, "Show parameter hints", key("⇧Space"), .Params)
                 act(mut out, "Select all occurrences", key("⇧L"), .Type(.Every))
                 act(mut out, "Select next occurrence", key("D"), .Type(.Next))
                 act(mut out, "Add a caret above", either("⌥⌘↑", "Ctrl Alt ↑"), .Type(.Stack(false)))
@@ -280,7 +281,7 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, "Rename everywhere", "F2", .NewName)
         act(mut out, "Show quick fixes", key("."), .Fixes)
         act(mut out, "Go to the next error", "F8", .NextFault(true))
-        act(mut out, "Go to the error before", "⇧F8", .NextFault(false))
+        act(mut out, "Go to the previous error", "⇧F8", .NextFault(false))
         act(mut out, "Show type and documentation", "", .Tell)
         act(mut out, "Copy notes for Claude", key("⇧C"), .CopyNotes)
         act(mut out, "Split right", key("\\"), .Split(.Right))

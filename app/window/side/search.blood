@@ -533,5 +533,5 @@ fn State.search_nothing(s: State) -> Empty {
     let far = !x.where_.only.trim().is_empty() || !x.where_.not.trim().is_empty()
     if far { deeds.push(Deed { label: "Search all folders", msg: .Search(.Anywhere) }) }
     if !x.where_.built { deeds.push(Deed { label: TOO_BUILT.clone(), msg: .Search(.Built) }) }
-    Empty { what: .Some(.Search), name: "No matches for \u{201c}${x.text}\u{201d}", more: if far { "Only some folders were searched." } else { "" }, deeds }
+    Empty { name: "No matches for \u{201c}${x.text}\u{201d}", more: if far { "Only some folders were searched." } else { "" }, deeds }
 }

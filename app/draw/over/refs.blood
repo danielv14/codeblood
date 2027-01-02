@@ -25,8 +25,8 @@ fn draw_refs(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
             v.col("over", ui.Box { w: px(b.w), h: px(b.h), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
                 draw_refs_head(mut v, look, s, r)
                 if s.refs_cares(r) {
-                    v.row("care", ui.Box { h: px(s.refs_care_h() - s.z(8.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(18.0)) }) { v => draw_refs_care(mut v, look, s, r) }
-                    v.spacer("apart", px(1.0), px(s.z(8.0)))
+                    v.row("care", ui.Box { h: px(s.refs_care_h() - s.z(14.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(16.0)) }) { v => draw_refs_care(mut v, look, s, r) }
+                    v.spacer("apart", px(1.0), px(s.z(14.0)))
                 }
                 if s.refs_narrow() {
                     draw_refs_list(mut v, look, s, r, list)
@@ -55,10 +55,12 @@ priv fn draw_refs_file(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f
 }
 
 priv fn draw_refs_head(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
-    v.row("head", ui.Box { h: px(s.z(48.0)), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(18.0), top: 0.0, right: s.z(12.0), bottom: 0.0 } }) { v =>
+    v.row("head", ui.Box { h: px(s.z(48.0)), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(16.0), top: 0.0, right: s.z(12.0), bottom: 0.0 } }) { v =>
         let st = type_of(s, 15.0, HALF, TEXT)
-        word(mut v, "t", "References to", type_of(s, 15.0, REGULAR, DIM))
-        word(mut v, "name", short_of(mut v, r.word.name, st.font, s.refs_box().w * 0.3), st)
+        v.row("of", ui.Box { w: .Hug, gap: s.z(3.0) }) { v =>
+            word(mut v, "t", "References to", type_of(s, 15.0, REGULAR, DIM))
+            word(mut v, "name", short_of(mut v, r.word.name, st.font, s.refs_box().w * 0.3), st)
+        }
         v.spacer("apart", px(s.z(4.0)), px(1.0))
         let (uses, files) = r.uses()
         line(mut v, "n", if uses == 0 { "No uses" } else { "${count(uses, "use")} in ${count(files, "file")}" }, .Fill, type_of(s, 13.0, REGULAR, DIM))
@@ -70,11 +72,11 @@ priv fn draw_refs_head(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
 /// Without a server it is only the same letters, which may be another thing of that name.
 priv fn draw_refs_care(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
     sign(mut v, look, s, "care", .Warning, 14.0, 13.0, AMBER)
-    let (words, st) = (if r.lacks.is_empty() { "Found by name only" } else { "Found by name only, because ${r.lacks}" }, type_of(s, 12.0, REGULAR, DIM))
+    let (words, st) = (if r.lacks.is_empty() { "Found by name only" } else if r.lacks.starts_with("the packages") { "Found by name only, since packages are missing" } else { "Found by name only, because ${r.lacks}" }, type_of(s, 12.0, REGULAR, DIM))
     if s.refs_cares(r) { line(mut v, "how", words, .Fill, st) } else { word(mut v, "how", words, st) }
     // With what the project itself is installed with, as Problems has it.
-    let cure = if s.report(r.goal.root) is .Some(c) { if c.report is .Some(p) { p.cure.clone() } else { "" } } else { "" }
-    if r.lacks.starts_with("the packages") && !cure.is_empty() { button(mut v, s, "npm", "Run $cure in the terminal", .InTerminal(cure)) }
+    let cure = s.cure_of(r.goal.root)
+    if r.lacks.starts_with("the packages") && !cure.is_empty() { signed(mut v, look, s, "npm", .Terminal, "Run $cure in the terminal", .InTerminal(cure)) }
 }
 
 /// Over the code: what file it is, the way through its places, and the way to it.
@@ -88,12 +90,14 @@ priv fn draw_refs_bar(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f3
         line(mut v, "d", if w > s.z(440.0) { codeblood.patch.dir_of(p.path) } else { "" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
         if w > s.z(540.0) { word(mut v, "where", ref_told(r), type_of(s, 12.0, REGULAR, DIM)) }
         if r.all.len() > 1 { v.row("through", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center }) { v =>
-            if r.at > 0 { icon(mut v, look, s, "up", .Up, "Previous reference", .RefsAt(-1), 12.0, 24.0, "⇧F4") } else { resting(mut v, look, s, "up", .Up, "This is the first reference", 12.0) }
-            if r.at + 1 < r.all.len() { icon(mut v, look, s, "down", .Down, "Next reference", .RefsAt(1), 12.0, 24.0, "F4") } else { resting(mut v, look, s, "down", .Down, "This is the last reference", 12.0) }
+            if r.at > 0 { icon(mut v, look, s, "up", .Up, next_told("Previous reference", p.path, r.all[r.at - 1].path), .RefsAt(-1), 12.0, 24.0, "⇧F4") } else { resting(mut v, look, s, "up", .Up, "This is the first reference", 12.0) }
+            if r.at + 1 < r.all.len() { icon(mut v, look, s, "down", .Down, next_told("Next reference", p.path, r.all[r.at + 1].path), .RefsAt(1), 12.0, 24.0, "F4") } else { resting(mut v, look, s, "down", .Down, "This is the last reference", 12.0) }
         } }
         signed(mut v, look, s, "open", .After, "Open file", .RefsOpen { line: 0 }, Look_ { main: true }, "Enter")
     }
 }
+/// The one in another file is told with its name.
+priv fn next_told(what: str, here: str, there: str) -> str { if here == there { what } else { "$what, in ${codeblood.patch.name_of(there)}" } }
 /// What the chosen place is, or which of the uses in its file.
 fn ref_told(r: Refs) -> str {
     let p = r.all[r.at]
@@ -101,6 +105,7 @@ fn ref_told(r: Refs) -> str {
     if p.import { return "Import" }
     let (first, end) = r.file_of(r.at)
     let all = [k for k in first..end if is_use(r.all[k])]
+    if all.len() == 1 { return "The only use in this file" }
     "${(all.find_index({ k => k == r.at }) ?? 0) + 1} of ${all.len()} in this file"
 }
 

@@ -306,3 +306,9 @@ test "a long menu is rolled to the row that is chosen" {
     hear(mut s, .MenuRoll(1))
     if s.menu is .Some(m) { assert m.at == .Some(0) && m.from == 1 } else { assert false }
 }
+
+test "a box that offers a command goes away when it is written in the terminal" {
+    let s = State { project: "/r", new_name: .Some(NewName { view: 1, root: "/r", word: Word { name: "a", path: "a.ts", line: 1 }, text: "a", print: 0, never: "It can't be renamed, since the packages of this worktree are missing" }) }
+    hear(mut s, .InTerminal("npm install"))
+    assert s.new_name.is_none() && s.command == "npm install" && s.held is .Term
+}

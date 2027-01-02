@@ -5,18 +5,22 @@ fn draw_new_name(mut v: ui.View<Msg>, look: Signs, s: State, c: NewName) {
     let i = s.view_at(c.view) ?? return
     let w = std.f32.min(s.z(400.0), s.w - 16.0)
     let (told, bad) = c.told()
-    let st = type_of(s, 12.0, REGULAR, if bad { GONE } else { DIM })
-    let lines = lines_in(mut v, told, st.font, w - s.z(24.0))
+    let never = !c.never.is_empty()
+    let st = type_of(s, 12.0, REGULAR, if never { TEXT } else if bad { GONE } else { DIM })
+    // What is missing can be fetched from here.
+    let cure = if c.never.contains("the packages") { s.cure_of(c.root) } else { "" }
+    let lines = lines_in(mut v, if cure.is_empty() { told } else { "Install the packages to rename it" }, st.font, w - s.z(if never { 46.0 } else { 24.0 }))
     let high = s.z(30.0)
     let step = std.f32.ceil(st.font.size_pt * 1.5)
-    let h = high + s.z(24.0) + lines.len().to_f32() * step
+    let h = high + s.z(24.0) + lines.len().to_f32() * step + (if cure.is_empty() { 0.0 } else { s.z(34.0) })
     let (left, top, below) = s.new_name_spot(i, c)
     let y = if below + h + 8.0 > s.h { std.f32.max(top - h - 4.0, 8.0) } else { below + 4.0 }
     float(mut v, s, "new-name", std.f32.clamp(left, 8.0, std.f32.max(s.w - w - 8.0, 8.0)), y, w, h) { v =>
         v.col("in", ui.Box { h: .Fill, pad: insets(s.z(12.0), s.z(9.0)), gap: s.z(6.0) }) { v =>
             v.row("ask", ui.Box { h: px(high), gap: s.z(8.0), align: .Center }) { v =>
-                v.row("edge", ui.Box { h: px(high), pad: insets(s.z(4.0)), style: v.style(ui.Style { radius: s.z(6.0), border_w: 1.0, border: .Some(if c.wrong.is_empty() { s.ink(ACCENT) } else { s.ink(GONE) }) }) }) { v =>
-                    v.field("f", "New name for ${c.word.name}", c.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, c.text.is_empty()) }) { move t => .NewNameText(t) }
+                v.row("edge", ui.Box { h: px(high), align: .Center, pad: insets(s.z(4.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if never { s.veil(0.1) } else { clear() }), border_w: 1.0, border: .Some(if never { clear() } else if c.wrong.is_empty() { s.ink(ACCENT) } else { s.ink(GONE) }) }) }) { v =>
+                    // It keeps the keyboard, so that Escape closes the box.
+                    v.field("f", "New name for ${c.word.name}", if never { "" } else { c.text.clone() }, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, never || c.text.is_empty()) }) { move t => .NewNameText(t) }
                     v.on_key(.Enter, ui.Mods {}, .NewNameDone)
                     v.on_key(.Escape, ui.Mods {}, .NewNameEnd)
                 }
@@ -25,7 +29,11 @@ fn draw_new_name(mut v: ui.View<Msg>, look: Signs, s: State, c: NewName) {
                     button(mut v, s, "yes", "Rename", .NewNameDone, Look_ { main: true, off: c.is_stuck() })
                 }
             }
-            v.col("told", ui.Box {}) { v => told_in(mut v, lines, st) }
+            v.row("why", ui.Box { gap: s.z(8.0), align: .Start }) { v =>
+                if never { v.row("i", ui.Box { w: .Hug, h: px(step), align: .Center }) { v => sign(mut v, look, s, "care", .Warning, 14.0, 13.0, AMBER) } }
+                v.col("told", ui.Box {}) { v => told_in(mut v, lines, st) }
+            }
+            if !cure.is_empty() { v.row("cure", ui.Box { h: px(s.z(28.0)), align: .Center }) { v => signed(mut v, look, s, "run", .Terminal, "Run $cure in the terminal", .InTerminal(cure.clone())) } }
         }
     }
 }

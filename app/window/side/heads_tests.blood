@@ -318,7 +318,7 @@ test "the branch in the bar is pressed, and another one is chosen from the list"
         let all = r.s.head_items()
         assert all[0].label == "main" && all[0].right == "You are here"
         // The server was asked as well.
-        assert [x.right.clone() for x in all if x.label == "fix"] == ["Go there"] && all[all.len() - 1].label == "far" && all[all.len() - 1].group == "Only on GitHub" && r.s.heads_loose == 1
+        assert [x.right.clone() for x in all if x.label == "fix"] == [""] && all[all.len() - 1].label == "far" && all[all.len() - 1].group == "Only on GitHub" && r.s.heads_loose == 1
 
         r.type_("othe")
         r.hit(.Enter)

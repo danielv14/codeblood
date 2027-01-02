@@ -70,7 +70,9 @@ pub fn State.stage(s: State) -> codeblood.panes.Rect {
     codeblood.panes.Rect { x, y: s.top_h(), w: std.f32.max(s.w - x, 200.0), h: std.f32.max(s.h - s.top_h() - s.offer_h() - (if s.term && !s.term_docked() && !s.term_tall { s.term_room().h } else { 0.0 }), 120.0) }
 }
 /// The row that tells of a new version. It has a place of its own under the panes, so that it covers nothing.
-pub fn State.offer_h(s: State) -> f32 { if s.offer is .Some(o) { if o.shown { s.z(44.0) } else { 0.0 } } else { 0.0 } }
+/// The page about it says the same, with the same buttons.
+pub fn State.tells_offer(s: State) -> bool { s.settings is .Some(.Updates) }
+pub fn State.offer_h(s: State) -> f32 { if s.offer is .Some(o) { if o.shown && !s.tells_offer() { s.z(44.0) } else { 0.0 } } else { 0.0 } }
 /// The room for the terminal, with the line over it. In a tab there is none, and it leaves room to take the edges of its pane.
 pub fn State.term_room(s: State) -> codeblood.panes.Rect {
     if s.term_docked() { for (p, r) in s.layout.areas(s.stage()) { if p.tabs.contains(TERM_TAB) { return codeblood.panes.Rect { x: r.x + 4.0, y: r.y + s.tabs_h(), w: r.w - 8.0, h: std.f32.max(r.h - s.tabs_h() - 4.0, 40.0) } } } }

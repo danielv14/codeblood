@@ -32,14 +32,18 @@ priv fn sign_for(m: Msg) -> Sign {
         .Side(.Branches) => .Branch
         .NewFile { folder, .. } => if folder { .FolderPlus } else { .FilePlus }
         .Side(.Search) | .Search(_) => .Search
-        .Side(.Files) | .Write | .WritePlain | .WriteFormatted | .NextFile(_) => .File
+        .Side(.Files) | .Write | .WritePlain | .WriteFormatted => .File
         .Side(.Commits) | .Sending => .Commits
         .Side(.Changes) | .Visit { .. } => .Changes
-        .NextChange(true) => .Down
-        .NextChange(_) => .Up
+        .NextChange(true) | .NextFile(true) | .NextFault(true) => .Down
+        .NextChange(_) | .NextFile(_) | .NextFault(_) => .Up
         .Side(.Problems) | .Refer | .Define => .Right
         .Term | .TermHide | .TermMove | .AskReview => .Terminal
-        .Settings => .Gear
+        .Settings | .SetLook(_) => .Gear
+        .Fixes | .Suggest => .Bulb
+        .NewName => .Pen
+        .ToggleSince => .Sift
+        .Preview => .Picture
         .SettingsPage(.Fonts) => .Letters
         .SettingsPage(.Theme) => .Paint
         .SettingsPage(.Editor) => .Pen
@@ -83,6 +87,8 @@ fn State.finder_told(s: State, f: Finder) -> str {
         .Make => if f.text.trim().is_empty() { "Type its name. It begins where you are" } else { "There is a branch with that name already" }
         .Heads | .Repos if s.heads.is_empty() => "Reading…"
         .Changes if f.text.is_empty() => "Type to search the lines that are added or removed"
+        .Starts if s.chart_here().is_none() => "Reading the project…"
+        .Starts if f.text.trim().is_empty() => "There are no files to start from"
         _ => "Nothing matches “${f.text}”"
     }
 }
@@ -107,8 +113,9 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
     let fits = std.num.clamp(((s.h - y - ask - turns - s.z(60.0)) / row).to_u64(), 3, ROWS_MOST)
     // Files and actions have the name of their group over them, and lines of code that of their file.
     let code = f.kind is .Project | .Changes
-    let grouped = code || f.kind is .All | .Symbols | .Heads | .Starts
-    let head = s.z(if code { 30.0 } else if low { 34.0 } else { 26.0 })
+    let alone = f.all.len() == 1 && f.all[0].msg is .Search(.For(_))
+    let grouped = !alone && (code || f.kind is .All | .Symbols | .Heads | .Starts)
+    let head = s.z(if code { 30.0 } else { 34.0 })
     let row = if code { s.z(24.0) } else { row }
     let (first, end) = in_room(f.all, f.at, grouped, row, head, fits.to_f32() * s.z(32.0), f.from, if f.held { 0 } else { 3 })
     let shown = end - first
@@ -197,7 +204,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                                 return
                             }
                             let what: Option<Sign> = if x.sign is .Some(a) { .Some(a) } else if x.group == "Actions" { .Some(sign_for(x.msg)) } else if x.group == "Search" { .Some(.Search) } else if x.group == "GitHub" { .Some(.Pull) } else if x.group.is_empty() { .None } else { .Some(.File) }
-                            if what is .Some(a) { sign(mut v, look, s, "i", a, 14.0, 13.0, if a is .Check { ACCENT } else { s.tint(a, DIM) }) }
+                            if what is .Some(a) { sign(mut v, look, s, "i", a, 14.0, 13.0, if a is .Check && x.sign.is_some() { ACCENT } else { s.tint(a, DIM) }) }
                             // The name of a branch can be longer than there is room.
                             if low { line(mut v, "l", x.label, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, TEXT)) } else {
                                 let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, TEXT)

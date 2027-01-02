@@ -85,7 +85,7 @@ test "several are moved to the trash with one question" {
         r.tell(.MenuOn { x: 9.0, y: 9.0, on: .File("src/a.ts") })
         assert in_menu(r.s) == ["Cut 2 items", "Copy 2 items", "Duplicate", "Move 2 items to Trash", "Copy paths"]
         r.tell(.MenuTake(3))
-        assert asks(r.s).starts_with("Move 2 items to the Trash? a.ts, lib. 2 files in the folders go along.")
+        assert asks(r.s).starts_with("Move 2 items to the Trash? a.ts, lib. The 2 files in the folders are moved too.")
         r.tell(.Answer(.Yes))
         assert r.s.jobs.len() == 1 && (if r.s.jobs[0] is .Trash { all, .. } { all == ["src/a.ts", "lib"] } else { false })
         t.close()?

@@ -352,7 +352,7 @@ test "a renamed file keeps its tab and what isn't saved, and one in the trash is
         assert codeblood.repo.rename("$top/fix", "code/b.ts", "code/B.ts") == "" && codeblood.repo.rename("$top/fix", "code/B.ts", "../b.ts") != ""
 
         r.tell(.Trash("code"))
-        assert if r.s.ask is .Some(a) { a.name == "Move code to the Trash?" && a.more.starts_with("4 files in it go along") } else { false }
+        assert if r.s.ask is .Some(a) { a.name == "Move the folder code to the Trash?" && a.more.starts_with("The 4 files in it are moved too.") } else { false }
         r.tell(.Answer(.No))
         assert r.s.jobs.is_empty()
         r.tell(.Trash("code"))
