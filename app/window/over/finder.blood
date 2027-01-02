@@ -199,25 +199,25 @@ fn State.actions(s: State) -> Vec<Item> {
             act(mut out, "Previous file", "P", .NextFile(false))
         } else if !v.goal.is_talk() {
             act(mut out, "Save", key("S"), .Write)
-            act(mut out, "Go to line", if std.os.macos() { "⌃G" } else { "" }, .ToNumber)
+            act(mut out, "Go to line", either("⌃G", ""), .ToNumber)
             act(mut out, "Comment or uncomment the lines", key("/"), .Comment)
             if v.text.is_some() {
                 act(mut out, "Select all occurrences", key("⇧L"), .Type(.Every))
                 act(mut out, "Select next occurrence", key("D"), .Type(.Next))
-                act(mut out, "Add a caret above", if std.os.macos() { "⌥⌘↑" } else { "Ctrl Alt ↑" }, .Type(.Stack(false)))
-                act(mut out, "Add a caret below", if std.os.macos() { "⌥⌘↓" } else { "Ctrl Alt ↓" }, .Type(.Stack(true)))
+                act(mut out, "Add a caret above", either("⌥⌘↑", "Ctrl Alt ↑"), .Type(.Stack(false)))
+                act(mut out, "Add a caret below", either("⌥⌘↓", "Ctrl Alt ↓"), .Type(.Stack(true)))
                 act(mut out, "Add a caret at the end of each chosen line", "", .Type(.Ends))
                 act(mut out, "Take back the last move of the carets", key("U"), .Type(.Before))
-                act(mut out, "Choose what is around", if std.os.macos() { "⌃⇧⌘→" } else { "Alt ⇧→" }, .Type(.Wider(true)))
-                act(mut out, "Choose less again", if std.os.macos() { "⌃⇧⌘←" } else { "Alt ⇧←" }, .Type(.Wider(false)))
+                act(mut out, "Choose what is around", either("⌃⇧⌘→", "Alt ⇧→"), .Type(.Wider(true)))
+                act(mut out, "Choose less again", either("⌃⇧⌘←", "Alt ⇧←"), .Type(.Wider(false)))
                 act(mut out, "Go to the other bracket", "", .Type(.Partner))
-                act(mut out, "Duplicate the lines", if std.os.macos() { "⌥⇧↓" } else { "Alt ⇧↓" }, .Type(.Twice(true)))
+                act(mut out, "Duplicate the lines", either("⌥⇧↓", "Alt ⇧↓"), .Type(.Twice(true)))
                 act(mut out, "Delete the lines", key("⇧K"), .Type(.Drop))
-                act(mut out, "Move the lines up", if std.os.macos() { "⌥↑" } else { "Alt ↑" }, .Type(.Move(false)))
-                act(mut out, "Move the lines down", if std.os.macos() { "⌥↓" } else { "Alt ↓" }, .Type(.Move(true)))
+                act(mut out, "Move the lines up", either("⌥↑", "Alt ↑"), .Type(.Move(false)))
+                act(mut out, "Move the lines down", either("⌥↓", "Alt ↓"), .Type(.Move(true)))
                 act(mut out, "New line below", "", .Type(.Open(true)))
                 act(mut out, "New line above", "", .Type(.Open(false)))
-                act(mut out, "Join with the next line", if std.os.macos() { "⌃J" } else { "" }, .Type(.Join))
+                act(mut out, "Join with the next line", either("⌃J", ""), .Type(.Join))
             }
         }
         act(mut out, "Search on this page", key("F"), .Seek)
@@ -290,8 +290,10 @@ fn State.actions(s: State) -> Vec<Item> {
 }
 /// A letter as a key, where it isn't written instead.
 priv fn View.letter(v: View, k: str) -> str { if v.text.is_some() { "" } else { k.clone() } }
+/// What stands on a Mac, and elsewhere.
+fn either(mac: str, other: str) -> str { if std.os.macos() { mac.clone() } else { other.clone() } }
 /// A key with the one that commands are given with on this computer.
-pub fn key(k: str) -> str { if std.os.macos() { "⌘$k" } else { "Ctrl $k" } }
+pub fn key(k: str) -> str { either("⌘$k", "Ctrl $k") }
 
 /// Lines of the changes that hold `text`, in a review; in a file by itself all of its lines. Capitals count when there are any in it.
 priv fn State.changes_with(s: State, text: str) -> Vec<Item> {

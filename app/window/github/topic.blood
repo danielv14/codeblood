@@ -101,10 +101,10 @@ fn State.see_topic(mut s: State, number: u64) {
 }
 /// A link of our own to a line: it leads there, and not to the browser.
 priv fn to_line(t: codeblood.github.Thread) -> str { "line:${if t.old { "-" } else { "+" }}${t.line}:${t.path}" }
-/// All of it as one text to read: what it is about, how it stands, and then what was said, in order.
-/// `open`: the solved threads that are shown all the same.
 /// How long ago, as one says it.
 fn ago_in(age: str) -> str { if age == "now" { "just now" } else if age.is_empty() { "" } else { "$age ago" } }
+/// All of it as one text to read: what it is about, how it stands, and then what was said, in order.
+/// `open`: the solved threads that are shown all the same.
 fn paper_of(t: codeblood.github.Topic, open: std.Set<str> = std.Set.new()) -> Vec<codeblood.paper.Part> {
     let out: Vec<codeblood.paper.Part> = []
     if !t.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: t.off.words(), how: codeblood.paper.How {} }] }] }

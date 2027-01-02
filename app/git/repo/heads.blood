@@ -40,9 +40,9 @@ pub fn loose(root: str) -> u64 needs { std.sys.Process, std.sys.Env, std.sys.Fs 
 @derive(Eq, Show)
 pub struct Switched { pub left: str, pub loose: u64 = 0, pub problem: str = "" }
 
-/// Puts the worktree on another branch. `from`: what it begins at when it isn't here yet, or "".
 /// As `from`: a new branch that begins where one is.
 pub const HERE: str = "HEAD"
+/// Puts the worktree on another branch. `from`: what it begins at when it isn't here yet, or "".
 pub fn switch_to(root: str, name: str, from: str) -> Switched needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let left = branch_of(root)
     // On no branch nothing else would lead back to these.

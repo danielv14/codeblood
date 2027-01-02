@@ -14,7 +14,7 @@ priv fn draw_term(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms,
                     // The buttons come first in a narrow one.
                     if r.w >= s.z(260.0) { word(mut v, "t", "Terminal", type_of(s, 12.0, MEDIUM, if s.held is .Term { TEXT } else { DIM })) }
                     line(mut v, "r", if r.w >= s.z(330.0) { "in ${s.branch(s.project)}" } else { "" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
-                    icon(mut v, look, s, "c", .Erase, "Clear the terminal", .TermClear, 13.0, 22.0, if std.os.macos() { "⌘K" } else { "Ctrl ⇧K" })
+                    icon(mut v, look, s, "c", .Erase, "Clear the terminal", .TermClear, 13.0, 22.0, either("⌘K", "Ctrl ⇧K"))
                     icon(mut v, look, s, "h", .Tall, if s.term_tall { "Make the terminal smaller" } else { "Make the terminal larger" }, .TermTall, 13.0, 22.0)
                     icon(mut v, look, s, "m", .Window, "Move the terminal to a tab", .TermMove, 13.0, 22.0)
                     icon(mut v, look, s, "x", .Close, "Hide the terminal", .TermHide, 11.0, 22.0, key("J"))

@@ -48,7 +48,6 @@ pub fn State.here(s: State) -> Option<u64> {
     for o in s.layout.panes() { if s.view_at(o.shown() ?? continue) is .Some(i) { return .Some(i) } }
     .None
 }
-/// Whether a tab is the one in front of its pane.
 /// Whether something is waited for in sight, so that the spinner has to turn.
 pub fn State.waits(s: State) -> bool {
     if s.pulls_in() { return true }
@@ -60,6 +59,7 @@ pub fn State.waits(s: State) -> bool {
     } } }
     false
 }
+/// Whether a tab is the one in front of its pane.
 pub fn State.in_sight(s: State, id: u64) -> bool { s.layout.panes().any({ p => p.shown() == .Some(id) }) }
 pub fn State.view_at(s: State, id: u64) -> Option<u64> { s.views.find_index({ v => v.id == id }) }
 /// What a tab shows, also one of a worktree that isn't in front.

@@ -17,8 +17,7 @@ fn draw_run_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, id: u64) {
 }
 fn draw_run(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, id: u64) {
     let x = s.views[i]
-    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
-        unseen(mut v, s, "keys", s.title(x), .Front(x.id))
+    draw_leaf(mut v, s, x, s.title(x)) { v =>
         if x.paper.is_empty() {
             draw_wait(mut v, look, s, "Asking GitHub…", "", x.w)
             return
@@ -27,6 +26,6 @@ fn draw_run(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, id: u64) {
             draw_trouble(mut v, look, s, p.off, x.w)
             return
         } }
-        draw_sheet(mut v, look, s, x, std.f32.min(s.z(PAPER_W), x.w - s.z(56.0)))
+        draw_sheet(mut v, look, s, x)
     }
 }

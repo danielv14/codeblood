@@ -158,7 +158,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         .Check { root, paths, sign, rest, asked } => .Some(.Checked { root: root.clone(), sign, report: codeblood.checks.look(root, paths, home, rest, asked) })
         .Fix { root, paths } => .Some(.Fixed { root: root.clone(), problem: codeblood.checks.fix(root, paths) })
         .Browse(what) => {
-            if what.starts_with("https://") || what.starts_with("http://") || what.starts_with("vscode://") { let _ = codeblood.tools.run(if std.os.macos() { "open" } else { "xdg-open" }, "/", [what.clone()], codeblood.tools.How { seconds: 10 }) }
+            if what.starts_with("https://") || what.starts_with("http://") || what.starts_with("vscode://") { let _ = codeblood.tools.run(either("open", "xdg-open"), "/", [what.clone()], codeblood.tools.How { seconds: 10 }) }
             .None
         }
         .Update => {

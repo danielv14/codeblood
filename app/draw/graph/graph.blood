@@ -3,9 +3,7 @@ namespace codeblood
 
 fn draw_chart(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     let x = s.views[i]
-    let id = x.id
-    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
-        unseen(mut v, s, "keys", "Graph", .Front(id))
+    draw_leaf(mut v, s, x, "Graph") { v =>
         v.col("over", ui.Box { h: .Fill }) { v =>
             let c = s.charts[s.chart_of(x.goal) ?? {
                 draw_wait(mut v, look, s, "Reading who uses whom…", "", x.w)

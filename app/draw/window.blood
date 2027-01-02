@@ -104,7 +104,7 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             }
             v.space()
             if shown == .Some(TERM_TAB) {
-                icon(mut v, look, s, "clear", .Erase, "Clear the terminal", .TermClear, 14.0, 24.0, if std.os.macos() { "⌘K" } else { "Ctrl ⇧K" })
+                icon(mut v, look, s, "clear", .Erase, "Clear the terminal", .TermClear, 14.0, 24.0, either("⌘K", "Ctrl ⇧K"))
                 icon(mut v, look, s, "under", .Under, "Move the terminal under the code", .TermMove)
             } else if shown.is_some() && front { icon(mut v, look, s, "split", .SplitRight, "Split right", .Split(.Right), 14.0, 24.0, key("\\")) }
             v.spacer("end", px(s.z(EDGE - TAB_GAP)), px(1.0))

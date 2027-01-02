@@ -24,6 +24,7 @@ pub enum Thing {
 @derive(Copy, Eq)
 pub enum MenuPart { Other, Clip, Same, Lines, Names, Note, File, New, Change }
 
+fn open_item(path: str) -> Item { Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } } }
 pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
     match t {
         .Tab(id) => s.on_tab(id)
@@ -33,7 +34,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             if f >= x.list.len() { return [] }
             let (path, gone) = (x.list[f].path.clone(), x.list[f].status is .Deleted)
             let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }]
-            if !gone { out.push(Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }) }
+            if !gone { out.push(open_item(path)) }
             if !x.goal.is_part() { out.push(if s.memory.reading(s.place(x.goal), x.list[f]) is .Read { Item { label: "Mark as unread", sign: .Some(.Box), msg: .Read { view: x.id, file: f } } } else { Item { label: "Mark as read", sign: .Some(.Boxed), msg: .Read { view: x.id, file: f } } }) }
             if s.works_here() { out.append_move(turned(path, s.turns_of(path))) }
             out.append_move(s.about_path(path, gone || !x.goal.is_here()))
@@ -46,13 +47,13 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             if at >= all.len() { return [] }
             let (path, gone) = (all[at].path.clone(), all[at].sign == "D")
             let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .Part { path: path.clone(), staged } }]
-            if !gone { out.push(Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }) }
+            if !gone { out.push(open_item(path)) }
             out.append_move(turned(path, s.turns_in(path, staged)))
             out.append_move(s.about_path(path, gone))
             out
         }
         .File(path) => {
-            let out: Vec<Item> = [Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }]
+            let out: Vec<Item> = [open_item(path)]
             if s.review_here() is .Some(i) { if s.views[i].list.any({ f => f.path == path }) { out.push(Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }) } }
             out.push(graph_from(path))
             out.append_move(new_in(codeblood.patch.dir_of(path)))

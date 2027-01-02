@@ -2,7 +2,6 @@
 namespace codeblood
 
 pub fn View.is_dirty(v: View) -> bool { if v.text is .Some(t) { t.changed() } else { false } }
-/// Whether the one can take the tab of the other. What is said about a pull request and its code are two sides of one page.
 /// What a tab is about, when it has more than one side: the changes of a worktree, or a pull request with what is said about it.
 priv fn Goal.page(g: Goal) -> str {
     match g.what() {

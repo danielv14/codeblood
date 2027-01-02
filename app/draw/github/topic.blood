@@ -52,8 +52,7 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
     let text = if x.text is .Some(t) { t.clone() } else { empty }
     let here = s.layout.focused().shown() == .Some(id) && !s.drafting()
     let held = here && s.says_in(id)
-    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
-        unseen(mut v, s, "keys", s.title(x), .Front(id))
+    draw_leaf(mut v, s, x, s.title(x)) { v =>
         v.on_input { move e => talk_keys(e, id, x.h * 0.8) }
         if x.paper.is_empty() {
             draw_nothing(mut v, look, s, x)
@@ -64,9 +63,9 @@ fn draw_topic(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
             return
         } }
         v.col("over", ui.Box { h: .Fill }) { v =>
-            let w = std.f32.min(s.z(PAPER_W), x.w - s.z(56.0))
+            let w = paper_w(s, x)
             v.stack("page", ui.Box { h: .Fill }) { v =>
-                draw_sheet(mut v, look, s, x, w)
+                draw_sheet(mut v, look, s, x)
                 // The words fade out over the box, or the last line would be cut in half.
                 v.col("fade", ui.Box { h: .Fill, justify: .End, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
                     v.rect("g", ui.Box { h: px(s.z(36.0)), style: v.style(ui.Style { gradient: .Some(ui.Gradient { from: s.ink(BACK, 0.0), to: s.ink(BACK), vertical: true }) }) })

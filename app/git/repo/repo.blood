@@ -87,7 +87,6 @@ pub fn root_of(dir: str) -> Option<(str, str)> needs { std.sys.Process, std.sys.
     .Some((out[0].clone(), if out.len() > 1 { out[1].clone() } else { "" }))
 }
 
-/// The two parts of what isn't committed show a moved file as two, as `standing` lists them.
 /// The changes against `base`, ready to be drawn, in the order of the tree. None when they still have the sign `known`: that is
 /// found out before the slow part, so it is cheap to ask again and again.
 /// `only`: these files and no others, which takes much less time.
@@ -119,6 +118,7 @@ pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Optio
             (if fork.is_empty() { EMPTY_TREE.clone() } else { fork }, what, on.replace("origin/", ""))
         }
     }
+    // The two parts of what isn't committed show a moved file as two, as `standing` lists them.
     let args: Vec<str> = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", if base is .Staged | .Unstaged { "--no-renames" } else { "--find-renames" }, "--unified=3", "--src-prefix=a/", "--dst-prefix=b/"]
     if to == INDEX { args.push("--cached") }
     args.push("--end-of-options")
@@ -213,10 +213,9 @@ pub fn text_as_read(root: str, base: Base, path: str, was: str, print: u64) -> O
     .None
 }
 
-/// All worktrees of the repository, the main one first, with how much each has changed on its branch.
 /// How many new files the lines are counted in.
 const NEW_MOST: u64 = 200
-/// The same with what it has changed. In a large repository this takes a while for each.
+/// The same worktree with how much it has changed on its branch. In a large repository this takes a while for each.
 pub fn Worktree.count(w: Worktree) -> Worktree needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let fork = fork_from(w.root, main_branch(w.root))
     let from = if fork.is_empty() { last_commit(w.root) } else { fork }
@@ -233,6 +232,7 @@ pub fn Worktree.count(w: Worktree) -> Worktree needs { std.sys.Process, std.sys.
     Worktree { files: files + new, loose, added, gone, clashes: !(git(w.root, ["ls-files", "--unmerged"]) ?? "").is_empty(), counted: true, ..w.clone() }
 }
 
+/// All worktrees of the repository, the main one first. What each has changed isn't `counted` yet.
 pub fn worktrees(root: str) -> Vec<Worktree> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let out: Vec<Worktree> = []
     for l in (git(root, ["worktree", "list", "--porcelain"]) ?? "").split("\n") {

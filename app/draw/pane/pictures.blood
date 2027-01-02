@@ -23,11 +23,9 @@ fn draw_hung(mut v: ui.View<Msg>, s: State, key: str, k: u64, x: Hung, label: st
 /// A file that is a picture, as large as it is or as there is room for.
 fn draw_picture(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     let x = s.views[i]
-    let id = x.id
     let path = x.goal.path
     let known = s.picture(x.goal.picture())
-    v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
-        unseen(mut v, s, "keys", s.title(x), .Front(id))
+    draw_leaf(mut v, s, x, s.title(x)) { v =>
         v.col("over", ui.Box { h: .Fill }) { v =>
             let k = known ?? return
             if !k.why.is_empty() {

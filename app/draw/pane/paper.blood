@@ -4,21 +4,24 @@ namespace codeblood
 /// Lines longer than this are hard to read.
 pub const PAPER_W: f32 = 760.0
 
-fn draw_paper(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
-    let x = s.views[i]
-    let id = x.id
+/// What a page that isn't code lies on. The keyboard has its place here as well.
+fn draw_leaf(mut v: ui.View<Msg>, s: State, x: View, label: str, body: (mut ui.View<Msg>) -> ()) {
     v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
-        // The keyboard has its place here as well.
-        unseen(mut v, s, "keys", s.title(x), .Front(id))
-        if x.gone { draw_nothing(mut v, look, s, x) }
-        if x.list.is_empty() || x.paper.is_empty() { return }
-        v.col("over", ui.Box { h: .Fill }) { v =>
-            let w = std.f32.min(s.z(PAPER_W), x.w - s.z(56.0))
-            draw_sheet(mut v, look, s, x, w)
-        }
+        unseen(mut v, s, "keys", label, .Front(x.id))
+        body(mut v)
     }
 }
-fn draw_sheet(mut v: ui.View<Msg>, look: Signs, s: State, x: View, w: f32) {
+fn draw_paper(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
+    let x = s.views[i]
+    draw_leaf(mut v, s, x, s.title(x)) { v =>
+        if x.gone { draw_nothing(mut v, look, s, x) }
+        if x.list.is_empty() || x.paper.is_empty() { return }
+        v.col("over", ui.Box { h: .Fill }) { v => draw_sheet(mut v, look, s, x) }
+    }
+}
+fn paper_w(s: State, x: View) -> f32 { std.f32.min(s.z(PAPER_W), x.w - s.z(56.0)) }
+fn draw_sheet(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    let w = paper_w(s, x)
     v.scroll("page", ui.Box { h: .Fill, pad: insets(std.f32.floor((x.w - w) * 0.5)) }) { v =>
         v.col("sheet", ui.Box { w: px(w), gap: s.z(4.0) }) { v =>
             gap(mut v, "top", s.z(if x.goal.is_talk() { 4.0 } else { 20.0 }))

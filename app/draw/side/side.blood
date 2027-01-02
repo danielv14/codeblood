@@ -112,6 +112,15 @@ fn status_sign(f: codeblood.patch.FileDiff) -> (Sign, codeblood.look.Hue, str) {
     if f.conflict || f.clashes { return (.Warning, AMBER, "conflict") }
     match f.status { .Added => (.Came, ADDED, "new"), .Deleted => (.Went, GONE, "deleted"), .Renamed(from) => (.Moved, ACCENT, "was $from"), .Modified => (.Edited, FAINT, "changed") }
 }
+/// That sign, and the one of the file. What is read steps back.
+fn draw_what(mut v: ui.View<Msg>, look: Signs, s: State, f: codeblood.patch.FileDiff, read: bool) {
+    let (what, rgb, _) = status_sign(f)
+    sign(mut v, look, s, "what", what, 14.0, 13.0, if read { FAINT } else { rgb })
+    if read { sign(mut v, look, s, "i", file_sign(f.path), 14.0, 13.0, FAINT) } else { file_icon(mut v, look, s, "i", f.path) }
+}
+/// The letters of its name. `on`: it is the one that is shown.
+fn changed_type(s: State, f: codeblood.patch.FileDiff, on: bool, reading: codeblood.memory.Reading) -> ui.Style { type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if reading is .Read { FAINT } else if f.status is .Deleted { DIM } else { TEXT }) }
+fn read_told(r: codeblood.memory.Reading) -> str { match r { .Read => ", read", .ChangedSince => ", changed since you read it", .Unread => "" } }
 
 /// A list that goes on fades out, so that no row is cut off at the end. It lies over the side bar, or the letters would be over it.
 fn draw_side_end(mut v: ui.View<Msg>, s: State) {
@@ -338,10 +347,8 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 let known = s.problems(x.goal, f.path)
                 let wrong = known.any({ p => p.grave is .Wrong })
                 let careful = known.any({ p => p.grave is .Careful })
-                let (what, rgb, _) = status_sign(f)
-                sign(mut v, look, s, "what", what, 14.0, 13.0, if read { FAINT } else { rgb })
-                if read { sign(mut v, look, s, "i", file_sign(f.path), 14.0, 13.0, FAINT) } else { file_icon(mut v, look, s, "i", f.path) }
-                let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if read { FAINT } else if f.status is .Deleted { DIM } else { TEXT })
+                draw_what(mut v, look, s, f, read)
+                let st = changed_type(s, f, on, reading)
                 // The name is worth more than the way to it, which gets what is left.
                 let turns = if s.works_here() { s.turns_of(f.path) } else { Turns {} }
                 // The numbers stand under each other at the edge, and so do the buttons before them. A file without buttons has their place for its folder.
@@ -360,7 +367,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 v.row("tally", ui.Box { w: px(end), h: px(row), gap: gap_, align: .Center, justify: .End }) { v => if read { sign(mut v, look, s, "r", .Check, 14.0, 12.0, ADDED) } else { counts(mut v, s, f.added, f.gone) } }
             }
             let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }
-            let about = "${f.path}, ${status_sign(f).2}${if staged && loose { ", partly staged" } else if staged { ", staged" } else if loose { ", not staged" } else { "" }}${match reading { .Read => ", read", .ChangedSince => ", changed since you read it", .Unread => "" }}"
+            let about = "${f.path}, ${status_sign(f).2}${if staged && loose { ", partly staged" } else if staged { ", staged" } else if loose { ", not staged" } else { "" }}${read_told(reading)}"
             v.describe_label(about)
             hinted(mut v, s, about, "", .Some(.Changed(file)))
         }

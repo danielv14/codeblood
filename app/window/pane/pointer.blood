@@ -230,7 +230,7 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
         let n = if s.views[i].text is .Some(t) { t.count_rows() } else { 1 }
         let what = if n > 1 { "$n lines" } else { "the line" }
         all.push(Item { label: "Comment or uncomment", right: key("/"), part: .Lines, sign: .Some(.Slashes), msg: .Comment })
-        all.push(Item { label: "Duplicate $what", right: if std.os.macos() { "⌥⇧↓" } else { "Alt ⇧↓" }, part: .Lines, sign: .Some(.Twice), msg: .Type(.Twice(true)) })
+        all.push(Item { label: "Duplicate $what", right: either("⌥⇧↓", "Alt ⇧↓"), part: .Lines, sign: .Some(.Twice), msg: .Type(.Twice(true)) })
         all.push(Item { label: "Delete $what", right: key("⇧K"), part: .Lines, sign: .Some(.Bin), msg: .Type(.Drop) })
     }
     if named {

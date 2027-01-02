@@ -171,12 +171,12 @@ pub fn State.under_line(s: State, x: View, d: Draft) -> Option<u64> {
     }
     .Some(row)
 }
-/// How many rows the box for a note takes, and how wide and high it is.
 /// From where to where what belongs to a line goes, from the left of the pane. Side by side that is one half.
 fn State.talk_span(s: State, x: View, right: bool) -> (f32, f32) {
     let k = s.columns(x)
     if k.half == 0.0 { (k.code, x.w - s.z(14.0)) } else if right { (k.half + k.code, x.w - s.z(14.0)) } else { (k.code, k.half - s.z(8.0)) }
 }
+/// How many rows the box for a note takes, and how wide and high it is.
 fn State.draft_w(s: State, x: View) -> f32 {
     if s.is_split(x) { return std.f32.min(s.z(620.0), s.columns(x).room) }
     std.f32.max(std.f32.min(s.z(620.0), x.w - s.columns(x).code - 24.0), std.f32.min(s.z(260.0), x.w - 16.0))

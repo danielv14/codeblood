@@ -126,28 +126,20 @@ fn signed(mut v: ui.View<Msg>, look: Signs, s: State, key: str, what: Sign, labe
     if !keys.is_empty() { hinted(mut v, s, "", keys) }
 }
 priv fn pill(mut v: ui.View<Msg>, s: State, key: str, label: str, move msg: Msg, how: Look_, before: (mut ui.View<Msg>, codeblood.look.Hue) -> ()) {
-    if how.off {
-        v.row(key, ui.Box { w: .Hug, h: px(s.z(if how.tall { BUTTON_H } else { 24.0 })), gap: s.z(5.0), align: .Center, justify: .Center, pad: insets(s.z(if how.tall { 12.0 } else { 9.0 })), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(if how.quiet { clear() } else { s.veil(0.1) }) }) }) { v =>
-            before(mut v, OUT)
-            word(mut v, "t", label, type_of(s, if how.tall { 13.0 } else { 12.0 }, MEDIUM, OUT))
-        }
-        v.describe_label("$label, can't be pressed now")
-        return
-    }
     let fill = if how.bad { GONE } else { ACCENT }
-    let fg = if how.main || how.bad { ON_ACCENT } else if how.on { TEXT } else { how.rgb }
-    let st = v.style(ringed(s, ui.Style {
+    let fg = if how.off { OUT } else if how.main || how.bad { ON_ACCENT } else if how.on { TEXT } else { how.rgb }
+    let st = if how.off { ui.Style { radius: s.z(6.0), bg: .Some(if how.quiet { clear() } else { s.veil(0.1) }) } } else { ringed(s, ui.Style {
         radius: s.z(6.0)
         bg: .Some(if how.main || how.bad { s.ink(fill) } else if how.on { s.veil(0.26) } else if how.quiet { clear() } else { s.veil(0.18) })
         hover_bg: .Some(if how.bad { s.ink(.GoneOver) } else if how.main { s.ink(.AccentOver) } else { s.veil(if how.on { 0.3 } else { codeblood.look.ROW_BOTH }) })
         pressed_bg: .Some(if how.bad { s.ink(.GoneDown) } else if how.main { s.ink(.AccentDown) } else { s.veil(if how.on { 0.36 } else { ROW_OVER }) })
-    }, if how.main || how.bad { TEXT } else { ACCENT }))
-    v.row(key, ui.Box { w: .Hug, h: px(s.z(if how.tall { BUTTON_H } else { 24.0 })), gap: s.z(5.0), align: .Center, justify: .Center, pad: insets(s.z(if how.tall { 12.0 } else { 9.0 })), style: st }) { v =>
-        v.on_click(msg)
+    }, if how.main || how.bad { TEXT } else { ACCENT }) }
+    v.row(key, ui.Box { w: .Hug, h: px(s.z(if how.tall { BUTTON_H } else { 24.0 })), gap: s.z(5.0), align: .Center, justify: .Center, pad: insets(s.z(if how.tall { 12.0 } else { 9.0 })), style: v.style(st) }) { v =>
+        if !how.off { v.on_click(msg) }
         before(mut v, fg)
         word(mut v, "t", label, type_of(s, if how.tall { 13.0 } else { 12.0 }, MEDIUM, fg))
     }
-    v.describe_label(label)
+    v.describe_label(if how.off { "$label, can't be pressed now" } else { label.clone() })
 }
 
 /// Tells what the part before it is when the pointer rests there, and which keys do the same. Without `words` only these: the part says itself what it is.

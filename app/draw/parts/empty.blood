@@ -25,9 +25,10 @@ fn draw_empty(mut v: ui.View<Msg>, look: Signs, s: State, what: Option<Sign>, na
         // Under each other where they have no room beside each other.
         let long: f32 = 0.0
         for d in deeds { long += wide(mut v, d.label, font_of(s, 12.0, MEDIUM)) + s.z(26.0) }
-        if long - s.z(8.0) > w { v.col("do", ui.Box { w: .Hug, gap: s.z(8.0), align: .Center }) { v => for d in deeds { button(mut v, s, d.label, d.label, d.msg.clone(), Look_ { main: d.main }) } } } else { v.row("do", ui.Box { w: .Hug, h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v => for d in deeds { button(mut v, s, d.label, d.label, d.msg.clone(), Look_ { main: d.main }) } } }
+        if long - s.z(8.0) > w { v.col("do", ui.Box { w: .Hug, gap: s.z(8.0), align: .Center }) { v => draw_deeds(mut v, s, deeds) } } else { v.row("do", ui.Box { w: .Hug, h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v => draw_deeds(mut v, s, deeds) } }
     }
 }
+priv fn draw_deeds(mut v: ui.View<Msg>, s: State, deeds: Vec<Deed>) { for d in deeds { button(mut v, s, d.label, d.label, d.msg.clone(), Look_ { main: d.main }) } }
 
 const NAME_LINES: u64 = 3
 /// The last one takes what is left, so that what one searched for begins in it.
