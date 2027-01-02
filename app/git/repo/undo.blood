@@ -131,11 +131,15 @@ priv fn hunk_of(diff: str, b: Block) -> Option<str> {
     }
     .None
 }
-/// The change that begins with this line of a diff.
-pub fn block_at(f: codeblood.patch.FileDiff, line: u64) -> Option<Block> {
+/// The hunk that holds this line of a diff, if a change begins there.
+pub fn begins_at(f: codeblood.patch.FileDiff, line: u64) -> Option<u64> {
     if f.lines[line].kind is .Same || !(f.status is .Modified) || f.binary || f.conflict { return .None }
     let h = f.hunks.find_index({ h => line >= h.from && line < h.to }) ?? return .None
-    if line > f.hunks[h].from && !(f.lines[line - 1].kind is .Same) { return .None }
+    if line > f.hunks[h].from && !(f.lines[line - 1].kind is .Same) { .None } else { .Some(h) }
+}
+/// The change that begins with this line of a diff.
+pub fn block_at(f: codeblood.patch.FileDiff, line: u64) -> Option<Block> {
+    let h = begins_at(f, line) ?? return .None
     let b = Block { path: f.path.clone(), old: 0, gone: 0, new: 0, added: 0, words: [] }
     for i in line..f.hunks[h].to {
         let l = f.lines[i]

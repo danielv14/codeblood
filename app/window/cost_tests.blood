@@ -1,0 +1,44 @@
+/// What may not take longer in a large change than in a small one. It is counted in what is copied, which is the same on every computer.
+namespace codeblood
+
+/// A review of one file with `n` lines, in front: of the work on a branch, or of a commit with something written about it.
+priv fn long_review(n: u64, commit: bool = false) -> State {
+    let s = State { project: "/r" }
+    let body = ""
+    for k in 0..n { body.push("+a line that is too long to lie in the text itself, $k\n") }
+    let base: codeblood.repo.Base = if commit { .Commit("abc") } else { .Branch }
+    hear(mut s, .Visit { goal: Goal { root: "/r", base: base.clone() }, keep: true })
+    hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base, against: "main", files: codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1,$n @@\n$body"), order: [(0, .Code)], tip: "h", about: if commit { .Some(codeblood.repo.About { who: "a", age: "b", at: "c", words: "why" }) } else { .None } })))
+    s
+}
+priv fn copied_by(mut s: State, run: (mut State) -> ()) -> u64 {
+    let was = std.perf.heap_bytes()
+    run(mut s)
+    std.perf.heap_bytes() - was
+}
+
+test "a picture, a tab and the palette copy no more when a change is long" {
+    provide { pty.PtySys, std.os.Libc } {
+        for commit in [false, true] {
+            let drawn: Vec<u64> = []
+            for n in [2_000u64, 20_000] {
+                let r = rig("")
+                r.s = long_review(n, commit)
+                r.show()
+                let was = std.perf.heap_bytes()
+                r.show()
+                drawn.push(std.perf.heap_bytes() - was)
+            }
+            assert drawn[1] < drawn[0] + 100_000
+        }
+    }
+    let (few, many) = (long_review(2_000), long_review(20_000))
+    let id = few.views[0].id
+    assert copied_by(mut many, { mut s => s.front(id) }) < copied_by(mut few, { mut s => s.front(id) }) + 100_000
+    assert copied_by(mut many, { mut s => s.open_finder(.All, "a") }) < copied_by(mut few, { mut s => s.open_finder(.All, "a") }) + 100_000
+    // As while the window is made narrower, when as many letters still fit on a row.
+    assert copied_by(mut many, { mut s =>
+        s.w -= 1.0
+        s.arrange()
+    }) < 100_000
+}

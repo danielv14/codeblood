@@ -116,15 +116,21 @@ priv fn State.deeds(s: State, text: str) -> Vec<Item> {
     [x.clone() for x in s.actions() if words.all({ w => std.text.ascii_lower_str(x.label).contains(w) })]
 }
 
-/// The files of a review in the order they are read, also those that are read when the page leaves them out.
-priv fn State.all_changed(s: State, i: u64) -> Vec<codeblood.patch.FileDiff> { if s.views[i].since && s.views[i].review is .Some(r) { if s.look.smart { [r.files[k].clone() for (k, _) in r.order if k < r.files.len()] } else { r.files.clone() } } else { s.views[i].list.clone() } }
+/// Goes through the files of a review in the order they are read, also those that are read when the page leaves them out, until `f`
+/// has had enough. They aren't copied, since there may be a great many lines in them.
+priv fn State.through_changed(s: State, i: u64, f: codeblood.patch.FileDiff -> bool) {
+    if s.views[i].since && s.views[i].review is .Some(r) {
+        if s.look.smart { for (k, _) in r.order { if k < r.files.len() && !f(r.files[k]) { return } } } else { for x in r.files { if !f(x) { return } } }
+    } else { for x in s.views[i].list { if !f(x) { return } } }
+}
 /// The changed files, for these are what one is here for, and all others.
 priv fn State.file_items(s: State) -> (Vec<Item>, Vec<Item>) {
     let (out, rest): (Vec<Item>, Vec<Item>) = ([], [])
     let seen: std.Set<str> = std.Set.new()
-    if s.review_here() is .Some(i) { for f in s.all_changed(i) {
+    if s.review_here() is .Some(i) { s.through_changed(i) { f =>
         let _ = seen.insert(f.path.clone())
         out.push(Item { label: codeblood.patch.name_of(f.path), detail: codeblood.patch.dir_of(f.path), tally: .Some((f.added, f.gone)), group: "Changed files", sign: .Some(file_sign(f.path)), msg: .ToFile(f.path.clone()) })
+        true
     } }
     if s.names_of == s.root() { for p in s.names { if !seen.contains(p) && !p.ends_with("/") { rest.push(Item { label: codeblood.patch.name_of(p), detail: codeblood.patch.dir_of(p), group: "Files", sign: .Some(file_sign(p)), msg: .OpenNow { path: p.clone(), line: 1, col: 1 } }) } } }
     (out, rest)
@@ -294,11 +300,14 @@ priv fn State.changes_with(s: State, text: str) -> Vec<Item> {
     let low = std.text.ascii_lower_str(text)
     let exact = low != text
     let own = !s.views[i].goal.path.is_empty()
-    for f in s.all_changed(i) { for l in f.lines { if !own && l.kind is .Same { continue } else if (if exact { l.text.contains(text) } else { std.text.ascii_lower_str(l.text).contains(low) }) {
-        let (old, line) = codeblood.page.place_of(l)
-        out.push(Item { label: l.text.trim(), detail: "$line", right: if own { "" } else if old { "−" } else { "+" }, group: f.path.clone(), code: true, msg: if own { .Open { path: f.path.clone(), line, col: 1 } } else { .ToLine { path: f.path.clone(), old, line } } })
-        if out.len() >= SHOWN_MOST { return out }
-    } } }
+    s.through_changed(i) { f =>
+        for l in f.lines { if !own && l.kind is .Same { continue } else if (if exact { l.text.contains(text) } else { std.text.ascii_lower_str(l.text).contains(low) }) {
+            let (old, line) = codeblood.page.place_of(l)
+            out.push(Item { label: l.text.trim(), detail: "$line", right: if own { "" } else if old { "−" } else { "+" }, group: f.path.clone(), code: true, msg: if own { .Open { path: f.path.clone(), line, col: 1 } } else { .ToLine { path: f.path.clone(), old, line } } })
+            if out.len() >= SHOWN_MOST { break }
+        } }
+        out.len() < SHOWN_MOST
+    }
     out
 }
 

@@ -115,22 +115,24 @@ pub const AIR: f32 = 4.0
 /// A file by itself has only one side, and two don't fit into a narrow pane.
 pub fn State.is_split(s: State, v: View) -> bool { s.look.split && v.goal.path.is_empty() && v.w > s.cell * SPLIT_COLS }
 pub const SPLIT_COLS: f32 = 90.0
-/// How many rows what was written about a commit takes, with its title first, and whether there is more than that.
-pub fn State.about_lines(s: State, v: View) -> (Vec<str>, bool) {
+/// How many rows what was written about a commit takes, with its title first, and whether there is more than that. `w`: how wide the
+/// view is, or is about to be.
+pub fn State.about_lines(s: State, v: View, w: f32) -> (Vec<str>, bool) {
     let none: Vec<str> = []
-    let r = v.review ?? return (none, false)
+    // `??` would copy all of the files, and this is asked for in every picture.
+    let .Some(r) = v.review else { return (none, false) }
     let a = r.about ?? return (none, false)
     // No letter is wider than this on the whole, so what is broken here fits.
     let (title, rest) = if (try a.words.find("\n")).ok() is .Some(k) { (a.words[..k].clone(), a.words[k..].trim()) } else { (a.words.clone(), "") }
-    let all = broken(if rest.is_empty() { title } else { "$title\n$rest" }, std.num.max(((v.w - s.z(60.0)) / s.z(6.9)).to_u64(), 20))
+    let all = broken(if rest.is_empty() { title } else { "$title\n$rest" }, std.num.max(((w - s.z(60.0)) / s.z(6.9)).to_u64(), 20))
     // For a few more there is no need to press anything.
     if all.len() <= ABOUT_MOST + 5 || v.turned.contains(ABOUT) { return (all, all.len() > ABOUT_MOST + 5) }
     ([all[k].clone() for k in 0..ABOUT_MOST], true)
 }
 const ABOUT_MOST: u64 = 6
 pub const ABOUT: str = "about the commit"
-pub fn State.about_h(s: State, v: View) -> f32 {
-    let (rows, more) = s.about_lines(v)
+pub fn State.about_h(s: State, v: View, w: f32) -> f32 {
+    let (rows, more) = s.about_lines(v, w)
     if rows.is_empty() { return 0.0 }
     s.z(52.0) + (if rows.len() > 1 { s.z(12.0) + (rows.len() - 1).to_f32() * s.z(18.0) } else { 0.0 }) + (if more { s.z(28.0) } else { 0.0 }) + s.z(18.0)
 }

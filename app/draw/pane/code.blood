@@ -104,7 +104,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             // What can be done with one change stands at the right of its first row.
             if !turns || !(r.kind is .Line) || r.part > 0 || y < cover || y + row > x.h || clashes(x, r) { continue }
             let l = r.line(false) ?? continue
-            if s.block_at(i, r.file, l).is_some() { draw_block_turns(mut v, look, s, x, r.file, l, n, y) }
+            if s.has_block(i, r.file, l) { draw_block_turns(mut v, look, s, x, r.file, l, n, y) }
         }
         draw_talk_deeds(mut v, look, s, x, cover)
         if x.goal.is_here() && x.list.any({ f => f.clashes }) { draw_sides(mut v, s, x, cover) }

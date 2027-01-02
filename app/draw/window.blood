@@ -221,10 +221,12 @@ priv fn draw_hold(mut v: ui.View<Msg>, s: State, h: Hold) {
 
 /// Over the changes of a commit: all that was written about it, who made it and when.
 priv fn draw_about(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
-    let (rows, more) = s.about_lines(x)
+    let (rows, more) = s.about_lines(x, x.w)
     if rows.is_empty() { return }
-    let a = (x.review ?? return).about ?? return
-    v.col("about", ui.Box { h: px(s.about_h(x)), pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE + INSET), bottom: s.z(18.0) }, style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+    // Not with `??`, which would copy all of the files.
+    let .Some(r) = x.review else { return }
+    let a = r.about ?? return
+    v.col("about", ui.Box { h: px(s.about_h(x, x.w)), pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE + INSET), bottom: s.z(18.0) }, style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         v.row("t", ui.Box { h: px(s.z(26.0)), align: .Center }) { v => line(mut v, "t", rows[0], .Fill, type_of(s, 16.0, HALF, TEXT)) }
         v.row("w", ui.Box { h: px(s.z(26.0)), gap: s.z(8.0), align: .Center }) { v =>
             draw_face(mut v, s, a.who)

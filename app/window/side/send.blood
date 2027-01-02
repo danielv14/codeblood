@@ -122,10 +122,12 @@ fn State.stage_files(mut s: State, path: str, on: bool) {
     s.sending = .Some(Sending { problem: "", turns: x.turns + 1, waits: x.waits + 1, ..x })
 }
 /// The change in a review that begins with a line, as long as its files are those on the disk.
-pub fn State.block_at(s: State, i: u64, file: u64, line: u64) -> Option<codeblood.repo.Block> {
+pub fn State.block_at(s: State, i: u64, file: u64, line: u64) -> Option<codeblood.repo.Block> { if s.has_block(i, file, line) { codeblood.repo.block_at(s.views[i].list[file], line) } else { .None } }
+/// Whether there is one. Each picture asks this, and a change may be thousands of lines long.
+pub fn State.has_block(s: State, i: u64, file: u64, line: u64) -> bool {
     let v = s.views[i]
-    if !v.goal.path.is_empty() || !v.goal.is_here() || file >= v.list.len() || line >= v.list[file].lines.len() || s.only_new(v, file) { return .None }
-    codeblood.repo.block_at(v.list[file], line)
+    if !v.goal.path.is_empty() || !v.goal.is_here() || file >= v.list.len() || line >= v.list[file].lines.len() || s.only_new(v, file) { return false }
+    codeblood.repo.begins_at(v.list[file], line).is_some()
 }
 fn State.stage_block(mut s: State, view: u64, file: u64, line: u64, on: bool) {
     let i = s.view_at(view) ?? return

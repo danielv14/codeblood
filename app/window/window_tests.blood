@@ -398,10 +398,10 @@ test "all that was written about a commit is there, and the rows are broken to f
     let long = "title\n\n${std.text.join(["row $k" for k in 0..20], "\n")}"
     hear(mut s, .Visit { goal: Goal { root: "/r", base: .Commit("abc") }, keep: true })
     hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Commit("abc"), against: "x", files: [], about: .Some(codeblood.repo.About { who: "a", age: "b", at: "c", words: long }) })))
-    let (some, more) = s.about_lines(s.views[0])
+    let (some, more) = s.about_lines(s.views[0], s.views[0].w)
     assert more && some.len() < 10 && some[0] == "title" && some[1] == "row 0"
     hear(mut s, .MoreAbout(s.views[0].id))
-    let (all, _) = s.about_lines(s.views[0])
+    let (all, _) = s.about_lines(s.views[0], s.views[0].w)
     assert all.len() == 21
 }
 
