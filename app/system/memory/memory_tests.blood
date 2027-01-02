@@ -59,6 +59,23 @@ test "what was read in a worktree that is gone is forgotten, but no note and no 
     assert m.slots().len() == 3 && m.slots().contains(slot("/r/main", "a.ts")) && !m.slots().contains(slot("/r/gone", "a.ts"))
 }
 
+test "repositories with a star stand first and are never pushed out, and one that is taken off is gone" {
+    let m = empty()
+    for x in ["/a", "/b", "/c"] { let _ = m.was_in(x) }
+    assert m.repos() == ["/c", "/b", "/a"]
+    m.set_star("/a", true)
+    m.set_star("/b", true)
+    assert m.repos() == ["/a", "/b", "/c"] && m.was_in("/b") && m.repos() == ["/a", "/b", "/c"]
+    for n in 0..20 { let _ = m.was_in("/n$n") }
+    let again = Memory.from_text(m.text())
+    assert again.repos().len() == 14 && again.repos()[0..3].to_vec() == ["/a", "/b", "/n19"]
+    again.set_star("/a", false)
+    assert !again.has_star("/a") && again.repos().contains("/a")
+    again.forget_repo("/b")
+    assert !again.has_star("/b") && !again.repos().contains("/b")
+    assert Memory.from_text("{\"repos\":[\"/x\"]}").repos() == ["/x"]
+}
+
 test "the doubt about a branch stays with it when its worktree goes to another one" {
     let m = empty()
     m.switched("/r", "/r", "main", "far", true)

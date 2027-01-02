@@ -76,6 +76,8 @@ pub enum Sign {
     Spin(u8)
     SplitDown
     SplitRight
+    Star
+    Starred
     Swap
     Sync(u8)
     Talk
@@ -121,6 +123,8 @@ priv fn Sign.lines(x: Sign) -> str {
         .Search => "<circle cx='7' cy='7' r='4.6'/><path d='M10.4 10.4L14 14'/>"
         .SplitDown => "<rect x='1.8' y='2.8' width='12.4' height='10.4' rx='1.8'/><path d='M1.8 9h12.4'/>"
         .SplitRight => "<rect x='1.8' y='2.8' width='12.4' height='10.4' rx='1.8'/><path d='M8 2.8v10.4'/>"
+        .Star => "<path d='M8 2l1.85 3.75 4.15.6-3 2.92.7 4.13L8 11.45 4.3 13.4l.7-4.13-3-2.92 4.15-.6z'/>"
+        .Starred => "<path fill='#fff' d='M8 2l1.85 3.75 4.15.6-3 2.92.7 4.13L8 11.45 4.3 13.4l.7-4.13-3-2.92 4.15-.6z'/>"
         .Gear => "<circle cx='8' cy='8' r='4.5'/><circle cx='8' cy='8' r='1.7'/><path stroke-width='2.1' stroke-linecap='butt' d='M8 3.5V1.5M8 12.5v2M3.5 8h-2M12.5 8h2M4.82 4.82L3.4 3.4M11.18 11.18l1.42 1.42M4.82 11.18L3.4 12.6M11.18 4.82L12.6 3.4'/>"
         .Letters => "<path d='M3 4.8V3h10v1.8M8 3v10M6.2 13h3.6'/>"
         .Fetch => "<path d='M8 2.4v7.8M4.8 7.2L8 10.4l3.2-3.2M2.8 13.4h10.4'/>"

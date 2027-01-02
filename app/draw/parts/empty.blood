@@ -128,11 +128,11 @@ fn draw_start(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
         v.col("in", ui.Box { w: px(long), gap: s.z(2.0) }) { v =>
             if repos.is_empty() { return }
             gap(mut v, "g2", s.z(10.0))
-            v.row("recent", ui.Box { h: px(s.z(24.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => line(mut v, "t", "Recent", .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
+            v.row("recent", ui.Box { h: px(s.z(24.0)), align: .Center, pad: insets(s.z(10.0)) }) { v => line(mut v, "t", "Repositories", .Fill, type_of(s, 12.0, MEDIUM, FAINT)) }
             for k in 0..std.num.min(repos.len(), 6) {
                 v.row_ix(k, ui.Box { h: px(s.z(30.0)), gap: s.z(8.0), align: .Center, pad: insets(s.z(10.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), hover_bg: .Some(s.veil(ROW_OVER)) })) }) { v =>
                     v.on_click(.Project(s.last_in(repos[k])))
-                    sign(mut v, look, s, "i", .Branch, 16.0, 13.0, FAINT)
+                    if s.memory.has_star(repos[k]) { sign(mut v, look, s, "i", .Starred, 16.0, 13.0, AMBER) } else { sign(mut v, look, s, "i", .Branch, 16.0, 13.0, FAINT) }
                     word(mut v, "n", codeblood.patch.name_of(repos[k]), type_of(s, 13.0, MEDIUM, TEXT))
                     line(mut v, "d", codeblood.patch.dir_of(repos[k]), .Fill, type_of(s, 12.0, REGULAR, FAINT))
                 }

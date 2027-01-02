@@ -132,6 +132,9 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "ask" => .FinderText(with)
         "down" => .FinderMove(x.to_i64())
         "take" => .FinderTake(.None)
+        // `star=shop-api`: by its name.
+        "star" => .StarRepo(s.memory.repos().find({ r => codeblood.patch.name_of(r) == with }) ?? "")
+        "forget" => .ForgetRepo(s.memory.repos().find({ r => codeblood.patch.name_of(r) == with }) ?? "")
         "seek" => .Seek
         "words" => .SeekText(with)
         "next" => .SeekNext(true)

@@ -116,7 +116,7 @@ pub fn Msg.after(m: Msg) -> After {
         .MenuTake(_) | .MenuMove(_) | .MenuRoll(_) | .MenuOver(_) | .NewNameText(_) | .NewNameDone | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Stays
         .SuggestMove(_) | .SuggestRoll(_) | .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) => .Stays
         .SeekText(_) | .SeekHow(_) | .SeekWith(_) | .SeekPut(_) | .SeekOnly | .RefsRoll { .. } | .HubFind(_) | .HubMove(_) => .Stays
-        .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) => .Stays
+        .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) | .StarRepo(_) | .ForgetRepo(_) => .Stays
         .SettingsPage(_) | .SetLook(_) | .Strength(_) | .MacDark(_) => .Stays
 
         .Project(_) | .Front(_) | .Pin(_) | .Keep(_) | .NextTab(_) | .NextPane | .Grab { .. } => .Itself

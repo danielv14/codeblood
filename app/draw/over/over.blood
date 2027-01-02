@@ -214,6 +214,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                             }
                             if !x.right.is_empty() { word(mut v, "r", x.right, type_of(s, 12.0, REGULAR, FAINT)) }
                             if x.tally is .Some((a, g)) { counts(mut v, s, a, g) }
+                            if f.kind is .Repos && x.msg is .Project(_) { draw_keep(mut v, look, s, x) }
                         }
                         v.on_input { move e => if e.kind is .Move { .Send(.FinderOver { at: k, from: first, x: e.rect.x + e.x, y: e.rect.y + e.y }) } else { .Pass } }
                         v.describe_label(x.label)
@@ -231,6 +232,15 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
             let y = ask + turns + t.at
             v.col("more", ui.Box { w: px(w - s.z(3.0)), h: px(y + t.long), pad: corner(w - s.z(7.0), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(t.long), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
         }
+    }
+}
+
+/// What can be done with a repository in the list of them: have it stand first, and take it off.
+priv fn draw_keep(mut v: ui.View<Msg>, look: Signs, s: State, x: Item) {
+    let star = s.memory.has_star(x.detail)
+    v.row("keep", ui.Box { w: .Hug, h: px(s.z(24.0)) }) { v =>
+        icon(mut v, look, s, "star", if star { .Starred } else { .Star }, if star { "Take the star from ${x.label}" } else { "Put ${x.label} first in the list" }, .StarRepo(x.detail.clone()), 13.0, 24.0, "", if star { AMBER } else { FAINT })
+        if x.right.is_empty() { icon(mut v, look, s, "forget", .Close, "Take ${x.label} off the list. Its folder stays", .ForgetRepo(x.detail.clone()), 12.0, 24.0, "", FAINT) } else { resting(mut v, look, s, "forget", .Close, "${x.label} is open, so it stays in the list", 12.0) }
     }
 }
 

@@ -33,9 +33,11 @@ pub struct Memory {
     @std.Json(default: true) priv theirs: Vec<str>
     /// Repositories that were open, the latest first.
     @std.Json(default: true) priv repos: Vec<str>
+    /// Those of them with a star, the first that got one first.
+    @std.Json(default: true) priv stars: Vec<str>
 }
 
-pub fn empty() -> Memory { Memory { places: [], strange: [], wary: false, known: [], theirs: [], repos: [] } }
+pub fn empty() -> Memory { Memory { places: [], strange: [], wary: false, known: [], theirs: [], repos: [], stars: [] } }
 /// Reads what `text` wrote. Something else gives a memory that is empty and trusts nobody.
 pub fn Memory.from_text(s: str) -> Memory { if s.trim().is_empty() { empty() } else { std.json.decode<Memory>(s) ?? Memory { wary: true, ..empty() } } }
 /// Whether something was written there that can't be read.
@@ -78,12 +80,34 @@ pub fn Memory.switched(mut m: Memory, home: str, root: str, left: str, now: str,
 }
 
 const REPOS_MOST: u64 = 12
-pub fn Memory.repos(m: Memory) -> Vec<str> { m.repos.clone() }
+/// Those with a star first. They keep their places, whichever was open last.
+pub fn Memory.repos(m: Memory) -> Vec<str> {
+    let out = m.stars.clone()
+    for x in m.repos { if !m.stars.contains(x) { out.push(x.clone()) } }
+    out
+}
+pub fn Memory.has_star(m: Memory, root: str) -> bool { m.stars.contains(root) }
+pub fn Memory.set_star(mut m: Memory, root: str, yes: bool) {
+    m.stars = [x.clone() for x in m.stars if x != root]
+    if yes { m.stars.push(root.clone()) }
+}
+/// Takes a repository off the list, and its star. What was read and noted in it stays.
+pub fn Memory.forget_repo(mut m: Memory, root: str) {
+    m.repos = [x.clone() for x in m.repos if x != root]
+    m.set_star(root, false)
+}
 /// Whether that is news.
 pub fn Memory.was_in(mut m: Memory, root: str) -> bool {
     if m.repos.len() > 0 && m.repos[0] == root { return false }
     let all: Vec<str> = [root.clone()]
-    for x in m.repos { if x != root && all.len() < REPOS_MOST { all.push(x.clone()) } }
+    let others: u64 = 1
+    for x in m.repos { if x != root {
+        // One with a star never makes way for others.
+        if m.has_star(x) { all.push(x.clone()) } else if others < REPOS_MOST {
+            others += 1
+            all.push(x.clone())
+        }
+    } }
     m.repos = all
     true
 }

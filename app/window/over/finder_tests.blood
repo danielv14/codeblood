@@ -233,6 +233,44 @@ test "the cross in the palette takes the words away and leaves the keyboard in t
     }
 }
 
+test "a repository gets a star and goes first, and another is taken off the list, with the pointer" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        for x in ["/r/one", "/r/two", "/r/three"] { let _ = r.s.memory.was_in(x) }
+        r.open("$top/main", [])
+        r.cmd('o')
+        assert [x.label.clone() for x in r.list().all] == ["main", "three", "two", "one", "Open another folder"]
+        r.press_keep(2, "star")
+        assert [x.label.clone() for x in r.list().all] == ["two", "main", "three", "one", "Open another folder"]
+        assert r.w.focused() == finder_id() && r.s.root() == "$top/main"
+        // One that isn't the chosen one leaves that alone.
+        r.press_keep(3, "forget")
+        assert [x.label.clone() for x in r.list().all] == ["two", "main", "three", "Open another folder"]
+        assert r.w.focused() == finder_id() && r.s.toast.starts_with("one is off the list")
+        // The one that is open stays.
+        r.press_keep(1, "forget")
+        assert r.list().all.len() == 4 && r.s.finder.is_some()
+        // It is kept for the next time.
+        let kept = codeblood.memory.Memory.from_text(r.s.memory.text())
+        assert kept.repos() == ["/r/two", r.s.home("$top/main"), "/r/three"] && kept.has_star("/r/two")
+        r.press_keep(0, "star")
+        assert r.list().all[0].label == "main"
+        std.r#test.TempDir.close(move t)?
+    }
+}
+/// Goes to a button in row `k` of the repositories with the pointer, and presses it.
+priv fn Rig.press_keep(mut r: Rig, k: u64, button: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let at = r.w.rect_of(ui.key("window").child("finder").child("panel").child("in").child("list").index(k).child("keep").child(button)) ?? ui.Rect.zero()
+    assert at.w > 0.0
+    r.turn(.Move { x: at.x + 4.0, y: at.y + 8.0 })
+    r.turn(.Move { x: at.x + 6.0, y: at.y + 9.0 })
+    assert r.list().at == k
+    r.press(at)
+}
+
 test "a long line is cut between words, and no more than it takes to see what was searched for" {
     let line = "one two three four five six seven eight neither the plan nor the rest of what is said here"
     assert around_hit("the plan", codeblood.seek.Sought.of("plan", codeblood.seek.How {}), 20) == "the plan"

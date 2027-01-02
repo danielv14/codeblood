@@ -331,6 +331,8 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .FinderTurn(ahead) => s.finder_turn(ahead, mut c)
         .FinderMove(d) => s.finder_move(d)
         .FinderTake(k) => s.finder_take(k, mut c)
+        .StarRepo(home) => s.star_repo(home, mut c)
+        .ForgetRepo(home) => s.forget_repo(home, mut c)
 
         .NoteHere => if s.hover is .Some((view, row)) { if s.view_at(view) is .Some(i) { s.begin_note(i, row, true, mut c) } } else { s.say("Click a line number to write a note there") }
         .NoteAt { view, row, right } => if s.view_at(view) is .Some(i) { s.begin_note(i, row, right, mut c) }

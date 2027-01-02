@@ -276,6 +276,10 @@ pub enum Msg {
     /// To the next of the palette's lists.
     FinderTurn(bool)
     FinderTake(Option<u64>)
+    /// Gives a repository a star in the list of them, or takes it away.
+    StarRepo(str)
+    /// Takes it off that list. Nothing happens to its folder.
+    ForgetRepo(str)
 
     NoteHere
     /// On a row of the page; `right`: on what it is now, where both stand there.

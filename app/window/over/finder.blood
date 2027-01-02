@@ -393,6 +393,30 @@ fn State.finder_text(mut s: State, t: str, mut c: ui.Cmds<Msg>) {
         s.open_finder(kind, t)
     }
 }
+/// The row goes to its new place, and stays the one that is chosen.
+fn State.star_repo(mut s: State, home: str, mut c: ui.Cmds<Msg>) {
+    s.memory.set_star(home, !s.memory.has_star(home))
+    s.save()
+    if s.finder is .Some(f) { s.reopen_finder(f.text.clone()) }
+    c.focus(finder_id())
+}
+/// The one that is open can't go: it would be back as soon as its worktrees are read.
+fn State.forget_repo(mut s: State, home: str, mut c: ui.Cmds<Msg>) {
+    if !s.project.is_empty() && s.home(s.project) == home { return }
+    s.memory.forget_repo(home)
+    s.save()
+    s.say("${codeblood.patch.name_of(home)} is off the list. Its folder is still there")
+    if s.finder.clone() is .Some(old) {
+        let gone = old.at < old.all.len() && old.all[old.at].detail == home
+        s.reopen_finder(old.text)
+        // The next one takes its place, also as the one that is chosen.
+        if gone { if s.finder is .Some(f) {
+            let at = std.num.min(old.at, std.num.max(f.all.len(), 1) - 1)
+            s.finder = .Some(Finder { at, from: std.num.min(old.from, at), held: old.held, ..f.clone() })
+        } }
+    }
+    c.focus(finder_id())
+}
 fn State.finder_turn(mut s: State, ahead: bool, mut c: ui.Cmds<Msg>) {
     if s.finder is .Some(f) {
         let (kind, text) = (f.kind, f.text.clone())
