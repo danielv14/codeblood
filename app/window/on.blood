@@ -268,13 +268,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Define => s.ask_places(true)
         .Refer => s.ask_places(false)
         .RefsAt(d) => s.next_ref(d)
+        .RefsFile(d) => s.next_ref_file(d)
         .RefsRoll { dy, code } => s.roll_refs(dy, code)
         .RefsTake(k) => {
             s.choose_ref(k)
-            s.type_into(mut c)
-        }
-        .RefsFold(k) => {
-            s.fold_ref(k)
             s.type_into(mut c)
         }
         .RefsHold => s.type_into(mut c)

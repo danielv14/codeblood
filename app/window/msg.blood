@@ -180,11 +180,11 @@ pub enum Msg {
     Define
     Refer
     RefsAt(i64)
+    /// As many files on or back in the list of them.
+    RefsFile(i64)
     /// The list of the references, or the code beside it.
     RefsRoll { dy: f32, code: bool }
     RefsTake(u64)
-    /// Folds the places of a file together, or out again. By the number of its first place.
-    RefsFold(u64)
     /// The keys go to the box again.
     RefsHold
     /// The box with them again.

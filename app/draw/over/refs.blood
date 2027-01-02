@@ -1,4 +1,4 @@
-/// The box with the references of a name: the files that have them at the left, and the code at the chosen one at the right.
+/// The box with the references of a name: the files that have them at the left, and the code of the chosen one at the right.
 namespace codeblood
 
 fn draw_refs(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
@@ -10,10 +10,10 @@ fn draw_refs(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
             unseen(mut v, s, "keys", "References to ${r.word.name}", .Nothing)
             v.on_input { move e => match e.kind {
                 .Key { key, .. } if !e.mods.cmd && !e.mods.ctrl => match key {
-                    .Up => .Send(.RefsAt(-1))
-                    .Down => .Send(.RefsAt(1))
-                    .PageUp => .Send(.RefsAt(-10))
-                    .PageDown => .Send(.RefsAt(10))
+                    .Up => .Send(.RefsFile(-1))
+                    .Down => .Send(.RefsFile(1))
+                    .PageUp => .Send(.RefsFile(-10))
+                    .PageDown => .Send(.RefsFile(10))
                     .Enter => .Send(.RefsOpen { line: 0 })
                     .Escape => .Send(.Close)
                     _ => .Pass
@@ -50,7 +50,7 @@ fn draw_refs(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
 
 priv fn draw_refs_file(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f32) {
     v.col("file", ui.Box { w: px(w), h: .Fill, style: v.style(ui.Style { bg: .Some(s.ink(BACK)) }) }) { v =>
-        draw_refs_bar(mut v, look, s, r)
+        draw_refs_bar(mut v, look, s, r, w)
         draw_refs_code(mut v, s, r, w)
     }
 }
@@ -61,7 +61,8 @@ priv fn draw_refs_head(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
         word(mut v, "t", "References to", type_of(s, 15.0, REGULAR, DIM))
         word(mut v, "name", short_of(mut v, r.word.name, st.font, s.refs_box().w * 0.3), st)
         v.spacer("apart", px(s.z(4.0)), px(1.0))
-        line(mut v, "n", "${count(r.all.len(), "place")} in ${count(r.files(), "file")}", .Fill, type_of(s, 13.0, REGULAR, DIM))
+        let (uses, files) = r.uses()
+        line(mut v, "n", if uses == 0 { "No uses" } else { "${count(uses, "use")} in ${count(files, "file")}" }, .Fill, type_of(s, 13.0, REGULAR, DIM))
         if !r.served && !s.refs_cares(r) { draw_refs_care(mut v, look, s, r) }
         icon(mut v, look, s, "x", .Close, "Close", .Close, 12.0, 24.0, "Esc")
     }
@@ -77,16 +78,31 @@ priv fn draw_refs_care(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
     if r.lacks.starts_with("the packages") && !cure.is_empty() { button(mut v, s, "npm", "Run $cure in the terminal", .InTerminal(cure)) }
 }
 
-/// Over the code: what file it is, and the way to it.
-priv fn draw_refs_bar(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
+/// Over the code: what file it is, the way through its places, and the way to it.
+priv fn draw_refs_bar(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f32) {
     v.row("bar", ui.Box { h: px(s.refs_bar_h()), gap: s.z(8.0), align: .Center, pad: insets(s.z(14.0)) }) { v =>
         if r.at >= r.all.len() { return }
         let p = r.all[r.at]
         file_icon(mut v, look, s, "i", p.path)
-        word(mut v, "f", codeblood.patch.name_of(p.path), type_of(s, 13.0, HALF, TEXT))
-        line(mut v, "d", codeblood.patch.dir_of(p.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
+        let st = type_of(s, 13.0, HALF, TEXT)
+        word(mut v, "f", short_of(mut v, codeblood.patch.name_of(p.path), st.font, std.f32.max(w - s.z(260.0), s.z(80.0))), st)
+        line(mut v, "d", if w > s.z(440.0) { codeblood.patch.dir_of(p.path) } else { "" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+        if w > s.z(540.0) { word(mut v, "where", ref_told(r), type_of(s, 12.0, REGULAR, DIM)) }
+        if r.all.len() > 1 { v.row("through", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center }) { v =>
+            if r.at > 0 { icon(mut v, look, s, "up", .Up, "Previous reference", .RefsAt(-1), 12.0, 24.0, "⇧F4") } else { resting(mut v, look, s, "up", .Up, "This is the first reference", 12.0) }
+            if r.at + 1 < r.all.len() { icon(mut v, look, s, "down", .Down, "Next reference", .RefsAt(1), 12.0, 24.0, "F4") } else { resting(mut v, look, s, "down", .Down, "This is the last reference", 12.0) }
+        } }
         signed(mut v, look, s, "open", .After, "Open file", .RefsOpen { line: 0 }, Look_ { main: true }, "Enter")
     }
+}
+/// What the chosen place is, or which of the uses in its file.
+fn ref_told(r: Refs) -> str {
+    let p = r.all[r.at]
+    if p.makes { return "Definition" }
+    if p.import { return "Import" }
+    let (first, end) = r.file_of(r.at)
+    let all = [k for k in first..end if is_use(r.all[k])]
+    "${(all.find_index({ k => k == r.at }) ?? 0) + 1} of ${all.len()} in this file"
 }
 
 priv fn draw_refs_code(mut v: ui.View<Msg>, s: State, r: Refs, w: f32) {
@@ -134,30 +150,16 @@ priv fn draw_refs_list(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f
         first += 1
     }
     let end = std.num.min(first + (room / row).to_u64() + 2, r.rows.len())
-    let mono = font_of(s, 12.0, MONO)
-    let cell = v.measure_text("0000000000", mono) / 10.0
     v.list("list", ui.Box { w: px(w), h: px(room), pad: insets(s.z(8.0)) }, ui.ListAt { first, end, anchor: first, top: y - top, sticky: .None, count: r.rows.len() }) { v =>
         for n in first..end {
-            match r.rows[n] {
-                .File { first: k, count: many } => {
-                    let p = r.all[k]
-                    let (shut, over) = (r.shut.contains(p.path), s.refs_gap(r, n))
-                    v.col_ix(n, ui.Box { h: px(over + row), pad: corner(0.0, over) }) { v =>
-                        v.row("f", ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false) }) { v =>
-                            v.on_click(.RefsFold(k))
-                            sign(mut v, look, s, "i", if shut { .Right } else { .Down }, 14.0, 11.0, FAINT)
-                            file_icon(mut v, look, s, "k", p.path)
-                            let st = type_of(s, 13.0, MEDIUM, TEXT)
-                            word(mut v, "f", short_of(mut v, codeblood.patch.name_of(p.path), st.font, w * 0.55), st)
-                            line(mut v, "d", codeblood.patch.dir_of(p.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
-                            // How many there are is seen already where they are.
-                            if shut { word(mut v, "n", "$many", type_of(s, 12.0, REGULAR, FAINT)) }
-                        }
-                        v.describe_label("${if shut { "Show" } else { "Hide" }} the ${count(many, "place")} in ${p.path}")
-                    }
+            let over = s.refs_gap(r, n)
+            v.col_ix(n, ui.Box { h: px(over + row), pad: corner(0.0, over) }) { v => match r.rows[n] {
+                .Folder(k) => {
+                    let (dir, st) = (codeblood.patch.dir_of(r.all[k].path), type_of(s, 12.0, REGULAR, FAINT))
+                    v.row("d", ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "d", if dir.is_empty() { "Top folder" } else { short_of(mut v, dir, st.font, w - s.z(32.0)) }, .Fill, st) }
                 }
-                .Place(k) => draw_ref(mut v, s, r, n, k, w, cell, mono)
-            }
+                .File { first: k, end } => draw_ref_file(mut v, look, s, r, k, end, w)
+            } }
         }
     }
     v.on_input { move e => match e.kind {
@@ -166,53 +168,26 @@ priv fn draw_refs_list(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f
         _ => .Pass
     } }
 }
-/// One place, with its line cut so that the name is always in sight. The code begins under the name of its file, and an import is
-/// fainter than what uses the name.
-priv fn draw_ref(mut v: ui.View<Msg>, s: State, r: Refs, n: u64, k: u64, w: f32, cell: f32, mono: ui.Font) {
+/// A file, with how many uses it has. Where the name is made, and where it is only brought in, it says that instead.
+priv fn draw_ref_file(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, k: u64, end: u64, w: f32) {
     let p = r.all[k]
-    let (on, row, left) = (k == r.at, s.side_row(), s.z(28.0))
-    let small = type_of(s, 12.0, REGULAR, if on { TEXT } else { FAINT })
-    let made = type_of(s, 12.0, REGULAR, ACCENT)
-    let side = wide(mut v, "${p.line}", small.font) + s.z(12.0) + (if p.makes { wide(mut v, "Definition", made.font) + s.z(12.0) } else { 0.0 })
-    v.row_ix(n, ui.Box { h: px(row), gap: s.z(12.0), align: .Center, pad: ui.Insets { left, top: 0.0, right: s.z(8.0), bottom: 0.0 }, style: row_style(mut v, s, on) }) { v =>
-        let fits = (std.f32.max(w - s.z(24.0) - left - side, cell) / cell).to_u64()
-        let hits = codeblood.find.all_in(p.code, r.word.name)
-        let (code, hit) = around(p.code, if hits.is_empty() { 0 } else { hits[0] }, r.word.name.len(), fits)
-        let long = codeblood.patch.width(r.word.name)
-        v.stack("c", ui.Box { h: px(row), style: v.style(ui.Style { clip_children: true, blocks_input: false }) }) { v =>
-            // The name can stand there more than once.
-            let seen = if hits.is_empty() { [] } else { [hit + codeblood.patch.between_cols(p.code, hits[0], a) for a in hits] }
-            if on { for x in seen { box(mut v, x.to_f32() * cell - 1.0, s.z(4.0), long.to_f32() * cell + 2.0, row - s.z(8.0), s.ink(ACCENT, 0.32), 3.0) } }
-            v.row("l", ui.Box { h: px(row), align: .Center }) { v => line(mut v, "l", code, .Fill, ui.Style { color: .Some(s.ink(if on { TEXT } else { FAINT })), font: mono }) }
-            // It stands out by its colour alone, as all rows have the same name. Where the line is cut there is the sign for that.
-            if !on { for i in 0..seen.len() { if seen[i] + long < fits || codeblood.patch.width(code) <= fits {
-                v.row_ix(i, ui.Box { h: px(row), align: .Center, pad: corner(seen[i].to_f32() * cell, 0.0) }) { v => word(mut v, "n", r.word.name, ui.Style { color: .Some(s.ink(if p.import { DIM } else { TEXT })), font: mono }) }
-            } } }
-        }
-        if p.makes { word(mut v, "m", "Definition", made) }
-        word(mut v, "n", "${p.line}", small)
+    let on = r.at >= k && r.at < end
+    let uses = [1u64 for n in k..end if is_use(r.all[n])].len()
+    let makes = [n for n in k..end].any({ n => r.all[n].makes })
+    let (small, made) = (type_of(s, 12.0, REGULAR, DIM), type_of(s, 12.0, REGULAR, ACCENT))
+    let many = if uses > 0 { "$uses" } else if makes { "" } else { "Import" }
+    let right = (if makes { wide(mut v, "Definition", made.font) + s.z(8.0) } else { 0.0 }) + (if many.is_empty() { 0.0 } else { wide(mut v, many, small.font) + s.z(8.0) })
+    v.row("f", ui.Box { h: px(s.side_row()), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on) }) { v =>
+        file_icon(mut v, look, s, "k", p.path)
+        let st = type_of(s, 13.0, MEDIUM, TEXT)
+        line(mut v, "f", short_of(mut v, codeblood.patch.name_of(p.path), st.font, w - s.z(62.0) - right), .Fill, st)
+        if makes { word(mut v, "m", "Definition", made) }
+        if !many.is_empty() { word(mut v, "n", many, small) }
     }
     v.on_input { move e => match e.kind {
         .Down { button: .Left, clicks } => .Send(if clicks == 2 { .RefsOpen { line: 0 } } else { .RefsTake(k) })
         _ => .Pass
     } }
-    v.describe_label("${if p.makes { "Definition" } else if p.import { "Import" } else { "Use" }} in ${p.path}, line ${p.line}")
+    v.describe_label("${p.path}, ${if makes { "definition" } else if uses == 0 { "import" } else { "" }}${if makes && uses > 0 { " and " } else { "" }}${if uses > 0 { count(uses, "use") } else { "" }}")
     if on { v.describe(ui.SELECTED, "") }
-}
-
-/// A line cut so that what stands at `at` is seen in `fits` letters, and the column where that is then.
-fn around(code: str, at: u64, long: u64, fits: u64) -> (str, u64) {
-    let col = codeblood.patch.between_cols(code, 0, at)
-    // The sign that the line goes on takes the place of a letter too.
-    if col + long < fits || codeblood.patch.width(code) <= fits { return (code.clone(), col) }
-    let from = code.floor_char_boundary(at - std.num.min(at, std.num.max(fits, long + 5) - long - 4))
-    ("…${code[from..]}", codeblood.patch.between_cols(code, from, at) + 1)
-}
-
-test "a line of the references is cut before the name, and not at it" {
-    assert around("let a = name(b)", 8, 4, 40) == ("let a = name(b)", 8)
-    // The name just fits, but not with what comes after it.
-    assert around("import { name, other }", 9, 4, 13).1 < 9 && around("import { name", 9, 4, 13).1 == 9
-    let (code, at) = around("import { one, two, three, name } from 'x'", 26, 4, 14)
-    assert code.starts_with("…") && code[("…".len() + at - 1)..].starts_with("name") && at + 4 <= 14
 }

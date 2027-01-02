@@ -101,6 +101,25 @@ priv fn is_import(code: str) -> bool {
     code.contains(" = require(") || (code.starts_with("}") && code.contains(" from "))
 }
 
+/// A line that is only a name in some list, which its own words don't say of what: `name,` or `name as other`.
+pub fn is_item(p: Place) -> bool { !p.makes && !p.import && is_named(p.code) }
+priv fn is_named(code: str) -> bool {
+    for i in 0..code.len() { if !is_part(code.byte(i)) && code.byte(i) != ' ' && !(code.byte(i) == ',' && i + 1 == code.len()) { return false } }
+    !code.is_empty()
+}
+/// Whether the list that such a line stands in is that of an import, which begins over it.
+pub fn is_brought(lines: Vec<str>, line: u64) -> bool {
+    let n = line - std.num.min(line, 1)
+    while n > 0 {
+        n -= 1
+        if n >= lines.len() { return false }
+        let code = lines[n].trim()
+        if (code.ends_with("{") || code.ends_with("(")) && is_import(code) { return true }
+        if !code.is_empty() && !code.starts_with("//") && !code.starts_with("#") && !is_named(code) { return false }
+    }
+    false
+}
+
 /// The words that stand right before a name that is being made.
 const MAKERS: [str; 27] = ["function", "function*", "class", "interface", "type", "enum", "const", "let", "var", "def", "fn", "func", "struct", "trait", "impl", "mod", "module", "namespace", "service", "layer", "macro", "object", "protocol", "union", "val", "static", "record"]
 

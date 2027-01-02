@@ -116,11 +116,11 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
                 if made is .Spots(first) { if !first.is_empty() {
                     let found = first.clone()
                     if !go { if servers.ask(root, word.path, word.line, word.col, .Used, []) is .Spots(uses) { for x in uses { if !found.any({ y => y.path == x.path && y.line == x.line }) { found.push(x.clone()) } } } }
-                    return .Some(.Places { view, word: word.clone(), all: codeblood.find.sorted(lined(root, found, first, word.name), word.path), go, served: true, lacks })
+                    return .Some(.Places { view, word: word.clone(), all: settled(root, at, codeblood.find.sorted(lined(root, found, first, word.name), word.path), word.path), go, served: true, lacks })
                 } }
                 if made is .Nobody(what) { lacks = what.clone() }
             }
-            .Some(.Places { view, word: word.clone(), all: codeblood.find.places(root, at, word.name, word.path), go, served: false, lacks })
+            .Some(.Places { view, word: word.clone(), all: settled(root, at, codeblood.find.places(root, at, word.name, word.path), word.path), go, served: false, lacks })
         }
         .About { root, word, changed } => {
             let words: str = if servers.ask(root, word.path, word.line, word.col, .About, changed) is .Words(x) { x.clone() } else { "" }
@@ -276,6 +276,21 @@ fn text_of(root: str, at: str, path: str) -> Option<str> needs { std.sys.Process
     codeblood.repo.text_at(root, at, path)
 }
 
+/// No more files than this are read to tell what the lists in them are of.
+priv const LISTS_MOST: u64 = 100
+/// The places with those that stand in an import of several lines known as such.
+priv fn settled(root: str, at: str, all: Vec<codeblood.find.Place>, from: str) -> Vec<codeblood.find.Place> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let files: Map<str, Vec<str>> = Map.new()
+    let out: Vec<codeblood.find.Place> = []
+    for p in all {
+        if codeblood.find.is_item(p) && (files.contains(p.path) || files.len() < LISTS_MOST) {
+            if !files.contains(p.path) { files.insert(p.path.clone(), (text_of(root, at, p.path) ?? "").split("\n")) }
+            let brought = if files.get_view(p.path) is .Some(lines) { codeblood.find.is_brought(lines, p.line) } else { false }
+            out.push(codeblood.find.Place { import: brought, ..p.clone() })
+        } else { out.push(p.clone()) }
+    }
+    codeblood.find.sorted(out, from)
+}
 /// The places of a language server, with their lines. `first`: where it is made.
 priv fn lined(root: str, all: Vec<codeblood.talk.Spot>, first: Vec<codeblood.talk.Spot>, name: str) -> Vec<codeblood.find.Place> needs { std.sys.Fs } {
     let out: Vec<codeblood.find.Place> = []

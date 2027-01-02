@@ -24,3 +24,10 @@ test "a name in the list of an import isn't made there" {
     assert place("a.ts", 2, "  type Container,", "Container").import && !place("a.ts", 2, "  type Container,", "Container").makes
     assert place("a.ts", 2, "type Container = {", "Container").makes && place("a.ts", 2, "type Container<T> = {", "Container").makes
 }
+
+test "a name on a line of its own belongs to the import over it, but not to another list" {
+    let all: Vec<str> = ["import {", "  one,", "  // Words.", "  type Two,", "  two as three,", "} from \"./x\";", "", "const list = [", "  one,", "];", "call(", "  one,", ");", "from x import (", "    one,", ")"]
+    for n in [2u64, 5, 15] { assert is_item(place("a.ts", n, all[n - 1], "one")) && is_brought(all, n) }
+    for n in [9u64, 12] { assert is_item(place("a.ts", n, all[n - 1], "one")) && !is_brought(all, n) }
+    assert !is_item(place("a.ts", 1, "one(runner),", "one")) && !is_brought(all, 0) && !is_brought(all, 99)
+}

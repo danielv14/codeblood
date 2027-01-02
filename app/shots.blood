@@ -112,7 +112,8 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "define" => .Define
         "refer" => .Refer
         "ref" => .RefsTake(x.to_u64())
-        "ref-fold" => .RefsFold(x.to_u64())
+        "ref-next" => .RefsAt(x.to_i64())
+        "ref-file" => .RefsFile(x.to_i64())
         "refs-again" => .RefsAgain
         "ref-open" => .RefsOpen { line: x.to_u64() }
         "back" => .Back

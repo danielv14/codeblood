@@ -18,14 +18,16 @@ test "a name is followed to where it is made, and back" {
             assert false
             return
         }
-        assert f.all.len() == 5 && f.files() == 4 && f.all[0].path == "src/a.ts" && f.all[0].makes && f.all[2].import && f.all[3].path == f.all[2].path
+        // `src/b.ts` brings it in and uses it, which is one use.
+        assert f.all.len() == 4 && f.brought.len() == 1 && f.uses() == (3, 3) && f.all[0].path == "src/a.ts" && f.all[0].makes && !f.all.any({ p => p.import })
+        assert f.rows.len() == 5 && f.rows[0] is .Folder(0)
         // The box lies over the code, shows where the name is made, and leaves it to be opened.
         assert f.open && f.at == 0 && r.front().goal.path == "src/c.ts"
         // With more of them than there is room for, the wheel rolls the list, also where a row is under the pointer.
         let many = f.clone()
         for _ in 0..60 {
             many.all.push(f.all[1].clone())
-            many.rows.push(.Place(many.all.len() - 1))
+            many.rows.push(.File { first: many.all.len() - 1, end: many.all.len() })
         }
         r.s.refs = .Some(many)
         r.show()
@@ -40,8 +42,8 @@ test "a name is followed to where it is made, and back" {
         // `F4` goes on from there, and a double click in the list opens as well.
         r.hit(.F { n: 4 })
         assert r.front().goal.path == f.all[2].path
-        // The caret is at the name, in `import { lane }`.
-        assert (if r.front().text is .Some(t) { t.caret.at == 9 } else { false })
+        // The caret is at the name.
+        assert (if r.front().text is .Some(t) { codeblood.find.all_in(f.all[2].code, "lane").contains(t.caret.at) } else { false })
         // The list is still there, with the one that is open chosen.
         r.tell(.RefsAgain)
         r.settle()
@@ -54,25 +56,21 @@ test "a name is followed to where it is made, and back" {
         assert (if r.s.refs is .Some(x) { x.open && x.at == 0 } else { false })
         r.hit(.Down)
         assert (if r.s.refs is .Some(x) { x.at == 1 } else { false })
-        let fold = b.y + r.s.refs_head_h(f) + r.s.refs_y(f, 4) + r.s.refs_gap(f, 4) + row * 0.5
-        // A file stands apart from what is over it, but not the first one.
-        assert r.s.refs_gap(f, 0) == 0.0 && r.s.refs_gap(f, 4) > 0.0 && r.s.refs_y(f, 2) == row * 2.0 && r.s.refs_y(f, 3) > row * 3.0
-        // Its file is folded together and out again, and the keys go past it meanwhile.
-        r.turn(.Down { x: b.x + 120.0, y: fold })
-        r.turn(.Up { x: b.x + 120.0, y: fold })
-        assert (if r.s.refs is .Some(x) { x.shut.contains("src/b.ts") && x.rows.len() == f.rows.len() - 2 } else { false })
-        r.hit(.Down)
-        assert (if r.s.refs is .Some(x) { x.at == 4 } else { false })
-        r.turn(.Down { x: b.x + 120.0, y: fold })
-        r.turn(.Up { x: b.x + 120.0, y: fold })
-        assert (if r.s.refs is .Some(x) { x.shut.is_empty() } else { false })
+        // The arrows over the code go through the places.
+        assert r.s.refs_gap(f, 0) == 0.0 && r.s.refs_y(f, 2) == row * 2.0
+        let through = ui.key("window").child("refs").child("panel").child("in").child("over").child("body").child("file").child("bar").child("through")
+        r.press(r.w.rect_of(through.child("down")) ?? ui.Rect.zero())
+        assert (if r.s.refs is .Some(x) { x.open && x.at == 2 } else { false })
+        r.press(r.w.rect_of(through.child("up")) ?? ui.Rect.zero())
+        assert (if r.s.refs is .Some(x) { x.at == 1 } else { false })
+        r.hit(.PageDown)
         // A press on nothing leaves the keys with the box: under the list, on the code, and over both.
         for (x, y) in [(b.x + 120.0, b.y + b.h - 20.0), (b.x + b.w - 60.0, b.y + b.h - 20.0), (b.x + b.w * 0.6, b.y + 20.0)] {
             r.turn(.Down { x, y })
             r.turn(.Up { x, y })
             r.hit(.Up)
         }
-        assert (if r.s.refs is .Some(x) { x.at == 1 } else { false })
+        assert (if r.s.refs is .Some(x) { x.at == 0 } else { false })
         r.turn(.Down { x: b.x + 120.0, y: b.y + b.h - 20.0 })
         // Closed again it is as easy to come back to.
         r.hit(.Escape)
