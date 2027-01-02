@@ -321,7 +321,8 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, "Settings", key(","), .Settings)
     act(mut out, "Settings: theme", "", .SettingsPage(.Theme))
     act(mut out, "Settings: fonts and sizes", "", .SettingsPage(.Fonts))
-    for t in codeblood.look.THEMES { if t != s.look.theme { act(mut out, "Theme: ${t.label()}", "", .SetLook(codeblood.look.Look { theme: t, ..s.look.clone() })) } }
+    for m in codeblood.look.MODES { if m != s.look.mode { act(mut out, "Appearance: ${m.label()}", "", .SetLook(s.look.turn(m, s.mac_dark))) } }
+    for t in codeblood.look.THEMES { if t != s.look.theme { act(mut out, "Theme: ${t.label()}", "", .SetLook(s.look.wear(t, s.mac_dark))) } }
     if !s.version.is_empty() {
         act(mut out, "Check for updates of ${codeblood.look.NAME}", "", .LookForUpdate)
         act(mut out, "Restart ${codeblood.look.NAME}", "", .Restart)

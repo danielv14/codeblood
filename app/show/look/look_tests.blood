@@ -22,3 +22,26 @@ test "lines stand closer or further apart at every size" {
         assert rows[0] < rows[1] && rows[1] < rows[2]
     }
 }
+
+test "a theme that is chosen stays on whatever the Mac is, and is remembered for its kind" {
+    let l = Look {}.wear(.Mocha, false)
+    assert l.theme == .Mocha && l.mode == .Dark && l.dark == .Mocha
+    l = l.turn(.Light, true)
+    assert l.theme == .Latte && l.dark == .Mocha
+    assert l.turn(.Dark, false).theme == .Mocha
+    for dark in [true, false] { assert l.turn(.Mac, dark).theme == (if dark { Theme.Mocha } else { .Latte }) }
+}
+
+test "the look goes on following the Mac only when the chosen theme is of the kind that the Mac has" {
+    let l = Look {}.turn(.Mac, true)
+    assert l.wear(.Frappe, true).mode == .Mac && l.wear(.Frappe, true).dark == .Frappe
+    let other = l.wear(.Latte, true)
+    assert other.mode == .Light && other.theme == .Latte
+}
+
+test "the theme that an older codeblood kept is still on, and is the one for its kind" {
+    let (light, dark) = (from_text("{\"theme\":\"Latte\"}"), from_text("{\"theme\":\"Mocha\"}"))
+    assert light == Look {}.wear(.Latte, true) && light.mode == .Light
+    assert dark == Look {}.wear(.Mocha, true) && dark.mode == .Dark
+    for m in MODES { for d in [true, false] { assert from_text(Look {}.turn(m, d).text()) == Look {}.turn(m, d) } }
+}

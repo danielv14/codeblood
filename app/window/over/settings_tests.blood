@@ -114,12 +114,32 @@ test "a theme is chosen with a press in the settings, and the window and what is
         r.tell(.SettingsPage(.Theme))
         r.show()
         // The rows begin at the same height whichever theme is on.
-        let (x, y) = (r.s.w * 0.5, std.f32.clamp(r.s.h * 0.12, 16.0, 110.0) + 56.0)
+        let (x, y) = (r.s.w * 0.5, std.f32.clamp(r.s.h * 0.12, 16.0, 110.0) + 56.0 + 62.0)
         for (k, want) in [(1u64, codeblood.look.Theme.Latte), (4, .Mocha), (0, .Own)] {
             let at = y + (k.to_f32() + 0.5) * 84.0
             r.turn(.Down { x, y: at })
             r.turn(.Up { x, y: at })
             assert r.s.look.theme == want && r.s.settings == .Some(.Theme)
+        }
+        t.close()?
+    }
+}
+
+test "light, dark or as the Mac is chosen with a press, and only the last one follows the Mac" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = rig("${t.path()}/own")
+        r.tell(.SettingsPage(.Theme))
+        r.show()
+        let at = ui.key("window").child("settings").child("panel").child("in").child("page").child("all").child("mode").child("which")
+        for (m, want, then) in [(codeblood.look.Mode.Light, codeblood.look.Theme.Latte, codeblood.look.Theme.Latte), (.Dark, .Own, .Own), (.Mac, .Own, .Latte)] {
+            r.tell(.MacDark(true))
+            let b = r.w.rect_of(at.child(m.label())) ?? ui.Rect.zero()
+            r.turn(.Down { x: b.x + 10.0, y: b.y + 10.0 })
+            r.turn(.Up { x: b.x + 10.0, y: b.y + 10.0 })
+            assert r.s.look.mode == m && r.s.look.theme == want
+            r.tell(.MacDark(false))
+            assert r.s.look.mode == m && r.s.look.theme == then && r.s.settings == .Some(.Theme)
         }
         t.close()?
     }

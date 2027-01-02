@@ -42,7 +42,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along. In a call, what it takes is shown over the line.
 - **Saving:** a file is formatted with the project's own Prettier when you save it, unless you turn that off in the settings.
 - **Problems:** type errors under the code as you write, and the project's own type check, ESLint and Prettier, run on what changed.
-- **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal.
+- **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal. Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.
 
 The tools and Git hooks of a project can run any code. So they are off in the branches of others that you switch to from GitHub, until you turn them on. A branch that you checked out in another way counts as your own.

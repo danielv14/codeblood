@@ -7,11 +7,14 @@ shareable extern service Bell {
 }
 /// A Mac moves the window by its whole top. So it may not while the pointer is on something there. `compact`: that top is made low.
 /// `side`: the next press on a button at the side of the mouse, as `State.side_button` takes it, or 0.
+/// `dark`: whether the Mac itself is dark. `wear`: makes all that the Mac draws for this program light or dark, whatever it is itself.
 /// `room`: how large a window can be on the main screen, the width above the lower 32 bits, or 0 when that isn't known.
 extern service Top {
     fn movable(on: u64) -> u64 = "codeblood_movable"
     fn compact() -> u64 = "codeblood_compact"
     fn side(host: u64, tick: u64) -> u64 = "codeblood_side"
+    fn dark() -> u64 = "codeblood_dark"
+    fn wear(dark: u64) -> u64 = "codeblood_wear"
     fn room() -> u64 = "codeblood_room"
 }
 
@@ -126,6 +129,9 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
     let watched = ""
     let s = State { w: how.size.w, h: how.size.h, lights: if std.os.macos() { LIGHTS_W } else { 0.0 } }
     s.look = codeblood.look.from_text(codeblood.own.read(home, .Look))
+    if real { s.mac_dark = Top.dark() == 1 }
+    if s.look.mode is .Mac { s.look = s.look.turn(.Mac, s.mac_dark) }
+    let worn: Option<bool> = .None
     let app = codeblood.updates.app_of(std.sys.Process.self_path() ?? "")
     if real { s.size = .Some(how.size) }
     // Read now, since a newer one may lie there later.
@@ -207,6 +213,15 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
         // It is told again where the pointer is, or the row that was under it would stay lit.
         if std.mem.replace(mut s.rolled, .None) is .Some(at) { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, (at.0 * PLACE).to_i32(), (at.1 * PLACE).to_i32()) } }
 
+        if real {
+            let dark = Top.dark() == 1
+            if dark != s.mac_dark { tell(mut r, mut s, .MacDark(dark)) }
+            let wears = !s.look.theme.is_light()
+            if worn != .Some(wears) {
+                worn = .Some(wears)
+                let _ = Top.wear(if wears { 1 } else { 0 })
+            }
+        }
         if real { loop {
             let n = Top.side(window, ui.engine.EV_TICK.to_u64())
             if n == 0 { break }

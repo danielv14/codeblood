@@ -192,6 +192,8 @@ pub struct State {
     pub asked_for: Vec<u64> = []
 
     pub look: codeblood.look.Look = codeblood.look.Look {}
+    /// Whether the Mac itself is dark now.
+    pub mac_dark: bool = true
     /// The window has to load the fonts of `look`.
     pub dress: bool = true
     /// The page of the settings that is open.

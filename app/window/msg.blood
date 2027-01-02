@@ -385,5 +385,7 @@ pub enum Msg {
     /// Which of the usual fonts are on this computer.
     Fonts { app: Vec<str>, code: Vec<str> }
     SetLook(codeblood.look.Look)
+    /// The Mac turned dark, or light.
+    MacDark(bool)
     Close
 }

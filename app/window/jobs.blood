@@ -97,8 +97,8 @@ pub enum Job {
     Latest { asked: bool }
     /// What `codeblood` was asked for in a terminal: a folder, a file with or without its line, a worktree, or a pull request.
     Enter { cwd: str, words: Vec<str> }
-    /// Asks for a folder in the way of the system.
-    Choose
+    /// Asks for a folder in the way of the system, in a box that is light or dark as the window is.
+    Choose { light: bool }
 }
 pub enum News {
     Read(codeblood.repo.Review)

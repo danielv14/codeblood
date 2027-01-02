@@ -142,7 +142,9 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "drop" => .Drop
         "preview" => .Preview
         "settings" => .SettingsPage(match with { "updates" => .Updates, "fonts" => .Fonts, "theme" => .Theme, _ => .General })
-        "theme" => .SetLook(codeblood.look.Look { theme: match with { "latte" => .Latte, "frappe" => .Frappe, "macchiato" => .Macchiato, "mocha" => .Mocha, _ => .Own }, ..s.look.clone() })
+        "theme" => .SetLook(s.look.wear(match with { "latte" => .Latte, "frappe" => .Frappe, "macchiato" => .Macchiato, "mocha" => .Mocha, _ => .Own }, s.mac_dark))
+        "mode" => .SetLook(s.look.turn(match with { "light" => .Light, "mac" => .Mac, _ => .Dark }, s.mac_dark))
+        "mac" => .MacDark(with != "light")
         "font" => .SetLook(codeblood.look.Look { code_font: with, ..s.look.clone() })
         "size" => .SetLook(codeblood.look.Look { app_size: x.to_u64(), code_size: y.to_u64(), ..s.look.clone() })
         "air" => .SetLook(codeblood.look.Look { code_air: match with { "compact" => .Compact, "relaxed" => .Relaxed, _ => .Normal }, ..s.look.clone() })

@@ -21,7 +21,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     // What one asks to see isn't left under a terminal that has all the room.
     let (shows, heard, front) = (goes || m is .Front(_), m is .Heard(_), s.here_id())
     // A button in the settings takes the keyboard, and the box takes it back.
-    let set = s.settings.is_some() && !(m is .SettingsPage(_) | .SetLook(_))
+    let set = s.settings.is_some() && !(m is .SettingsPage(_) | .SetLook(_) | .MacDark(_))
     let had = s.menu.is_some()
     let (told, beside) = (s.offer_h(), s.side_w())
     // What is pressed elsewhere has nothing to do with the name that was begun.
@@ -111,7 +111,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .AskReview => s.type_command("claude '/code-review'", mut c)
         .InTerminal(command) => s.type_command(command, mut c)
         .SignIn => s.type_command("gh auth login", mut c)
-        .Choose => s.jobs.push(.Choose)
+        .Choose => s.jobs.push(.Choose { light: s.look.theme.is_light() })
         .Again(id) => if s.view_at(id) is .Some(i) {
             s.views[i].review = .None
             s.load(i)
@@ -144,6 +144,10 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .ToggleOrder => s.set_look(codeblood.look.Look { smart: !s.look.smart, ..s.look.clone() })
         .ToggleTree => s.set_look(codeblood.look.Look { tree: !s.look.tree, ..s.look.clone() })
         .SetLook(l) => s.set_look(l)
+        .MacDark(dark) => {
+            s.mac_dark = dark
+            if s.look.mode is .Mac { s.set_look(s.look.turn(.Mac, dark)) }
+        }
         .ToggleSince => s.turn_since()
         .Folder(path) => {
             turn(mut s.folders, path)

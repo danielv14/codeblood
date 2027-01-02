@@ -64,7 +64,23 @@ uint64_t codeblood_room(void) {
     Rect r = ((Rect (*)(id, SEL))objc_msgSend)(screen, sel_registerName("visibleFrame"));
     return (uint64_t)r.w << 32 | (uint64_t)r.h;
 }
+static id text(const char *s) { return ((id (*)(Class, SEL, const char *))objc_msgSend)(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), s); }
+// Whether the Mac is set to dark now, also when it changes by itself during the day. The setting is there only when it is dark. What the
+// windows say of themselves is no answer, since they wear what the person chose here.
+uint64_t codeblood_dark(void) {
+    id all = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSUserDefaults"), sel_registerName("standardUserDefaults"));
+    return ((id (*)(id, SEL, id))objc_msgSend)(all, sel_registerName("stringForKey:"), text("AppleInterfaceStyle")) ? 1 : 0;
+}
+// The toolkit does this for its window. Menus and boxes of the program's own would still be as the Mac is.
+uint64_t codeblood_wear(uint64_t dark) {
+    id app = ((id (*)(Class, SEL))objc_msgSend)(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
+    id how = ((id (*)(Class, SEL, id))objc_msgSend)(objc_getClass("NSAppearance"), sel_registerName("appearanceNamed:"), text(dark ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua"));
+    ((void (*)(id, SEL, id))objc_msgSend)(app, sel_registerName("setAppearance:"), how);
+    return 1;
+}
 #else
+uint64_t codeblood_dark(void) { return 1; }
+uint64_t codeblood_wear(uint64_t dark) { return dark & 0; }
 uint64_t codeblood_movable(uint64_t on) { return on; }
 uint64_t codeblood_compact(void) { return 0; }
 uint64_t codeblood_side(uint64_t host, uint64_t tick) { return (host | tick) & 0; }

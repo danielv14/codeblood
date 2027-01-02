@@ -24,7 +24,7 @@ pub fn Job.lane(j: Job) -> Lane {
         // What is said on GitHub doesn't wait for a fetch.
         .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
         .Branches { fetch, .. } | .Heads { fetch, .. } | .Lag { fetch, .. } => if fetch { .Net } else { .Front }
-        .Send { .. } | .PullIn { .. } | .Choose | .Update => .Net
+        .Send { .. } | .PullIn { .. } | .Choose { .. } | .Update => .Net
         .Shifts { .. } => .Front
         // Many large ones take their time, and what is said on GitHub shouldn't wait for them.
         .Picture { place, .. } => if place is .Web(_) { .Web } else { .Pictures }

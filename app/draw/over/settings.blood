@@ -21,7 +21,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
     let room = w - pages - s.z(PAGE_X) * 2.0
     let inner = match page {
         .General => general_h(mut v, s, room)
-        .Theme => codeblood.look.THEMES.len().to_f32() * s.z(THEME_H)
+        .Theme => mode_h(mut v, s, room) + codeblood.look.THEMES.len().to_f32() * s.z(THEME_H)
         .Fonts => if beside(s, room) { std.f32.max(app_h(s), code_h(s)) } else { app_h(s) + s.z(24.0) + code_h(s) }
         .Updates => updates_h(mut v, s, room)
     }
@@ -56,7 +56,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Signs, s: State, page: SettingsPage)
                 }
                 match page {
                     .General => draw_general(mut v, look, s, rolls)
-                    .Theme => draw_themes(mut v, look, s, rolls)
+                    .Theme => draw_themes(mut v, look, s, room, rolls)
                     .Fonts => draw_fonts(mut v, look, s, room)
                     .Updates => draw_updates(mut v, look, s)
                 }
@@ -138,17 +138,28 @@ priv fn draw_switch(mut v: ui.View<Msg>, look: Signs, s: State, x: (str, str, bo
 priv const THEME_H: f32 = 84.0
 priv const PEEK_W: f32 = 116.0
 priv const PEEK_H: f32 = 68.0
-/// Each theme with the window small in its own colours. A press puts it on at once.
-priv fn draw_themes(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool) {
+priv fn mode_about(s: State) -> str { if s.look.mode is .Mac { "The theme changes when the Mac turns light or dark" } else { "It stays like this, whatever the Mac is set to" } }
+priv fn mode_h(mut v: ui.View<Msg>, s: State, w: f32) -> f32 { s.z(28.0 + 2.0 + 18.0 + 14.0) + more_h(mut v, s, mode_about(s), w - s.z(16.0)) }
+/// What is said of a theme. With the Mac there are two that are in use, and only one of them is on.
+priv fn about_theme(s: State, t: codeblood.look.Theme) -> str {
+    let what = match t { .Own => "Dark and quiet, as it comes", .Latte => "Light", .Frappe => "Dark, with the lightest ground", .Macchiato => "Dark, in between", .Mocha => "Dark, with the darkest ground" }
+    if s.look.mode is .Mac && t != s.look.theme && (t == s.look.light || t == s.look.dark) { "$what  ·  on when the Mac is ${if t.is_light() { "light" } else { "dark" }}" } else { what }
+}
+/// Light, dark or as the Mac is, and then each theme with the window small in its own colours. A press puts it on at once.
+priv fn draw_themes(mut v: ui.View<Msg>, look: Signs, s: State, room: f32, rolls: bool) {
     v.scroll("all", ui.Box { h: .Fill }) { v =>
+        v.col("mode", ui.Box { h: px(mode_h(mut v, s, room)), gap: s.z(2.0), pad: insets(s.z(8.0), 0.0) }) { v =>
+            one_of(mut v, s, "which", "Appearance", [(m.label(), m == s.look.mode, Msg.SetLook(s.look.turn(m, s.mac_dark))) for m in codeblood.look.MODES])
+            v.text("a", mode_about(s), v.style(type_of(s, 12.0, REGULAR, DIM)))
+        }
         for t in codeblood.look.THEMES {
             let on = t == s.look.theme
             v.row(t.label(), ui.Box { h: px(s.z(THEME_H)), gap: s.z(14.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on) }) { v =>
-                v.on_click(.SetLook(codeblood.look.Look { theme: t, ..s.look.clone() }))
+                v.on_click(.SetLook(s.look.wear(t, s.mac_dark)))
                 v.stack("peek", ui.Box { w: px(s.z(PEEK_W)), h: px(s.z(PEEK_H)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(of_theme(t, .Back)), border_w: 1.0, border: .Some(s.veil(0.4)), clip_children: true }) }) { v => draw_peek(mut v, s, t) }
                 v.col("words", ui.Box { gap: s.z(2.0) }) { v =>
                     line(mut v, "t", t.label(), .Fill, type_of(s, 13.0, MEDIUM, TEXT))
-                    line(mut v, "a", match t { .Own => "Dark and quiet, as it comes", .Latte => "Light", .Frappe => "Dark, with the lightest ground", .Macchiato => "Dark, in between", .Mocha => "Dark, with the darkest ground" }, .Fill, type_of(s, 12.0, REGULAR, DIM))
+                    line(mut v, "a", about_theme(s, t), .Fill, type_of(s, 12.0, REGULAR, DIM))
                 }
                 if on { sign(mut v, look, s, "c", .Check, 18.0, 14.0, ACCENT) }
             }
