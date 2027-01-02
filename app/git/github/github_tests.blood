@@ -62,6 +62,20 @@ test "the closed ones are asked for with the same question" {
     assert of_closed(ASK_PULLS).contains("states: [CLOSED, MERGED],") && of_closed(ASK_ISSUES).contains("states: CLOSED,")
     assert !of_closed(ASK_PULLS).contains("states: OPEN") && !of_closed(ASK_ISSUES).contains("states: OPEN")
 }
+test "the closed ones are asked for without what only the open ones show" {
+    for x in ["statusCheckRollup", "reviewRequests", "reviewDecision"] { assert ASK_PULLS.contains(x) && !of_closed(ASK_PULLS).contains(x) }
+    for x in ["additions deletions", "comments { totalCount }", "headRefOid"] { assert of_closed(ASK_PULLS).contains(x) }
+    assert of_closed(ASK_PULLS).split("{").len() == of_closed(ASK_PULLS).split("}").len()
+    let q = ask_find()
+    let light = q.split(" fragment Q on PullRequest")
+    assert q.contains("closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...Q ...I }") && q.contains("first: 50) { nodes { __typename ...P ...I }")
+    assert light.len() == 2 && light[0].contains("reviewDecision") && !light[1].contains("reviewDecision") && light[1].contains("number title") && q.split("{").len() == q.split("}").len()
+}
+test "fewer are asked for when GitHub couldn't manage all" {
+    for q in [ASK_PULLS.clone(), of_closed(ASK_PULLS), ASK_ISSUES.clone(), of_closed(ASK_ISSUES)] { assert of_fewer(q).contains("(first: 25, after: $$after") && !of_fewer(q).contains("first: 100") }
+    assert too_much("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)") && too_much("gh: Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.")
+    assert !too_much("gh: HTTP 401: Bad credentials") && !too_much("error connecting to api.github.com")
+}
 test "what is found is both open and closed" {
     let (pulls, issues) = found_in(Json { raw: "{\"data\":{\"open\":{\"nodes\":[{\"__typename\":\"Issue\",\"number\":1,\"state\":\"OPEN\"}]},\"closed\":{\"nodes\":[{\"__typename\":\"PullRequest\",\"number\":2,\"pullState\":\"MERGED\"}]}}}" }, 0)
     assert issues.len() == 1 && issues[0].stand is .Open && pulls.len() == 1 && pulls[0].stand is .Merged

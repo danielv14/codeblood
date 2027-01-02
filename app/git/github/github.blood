@@ -113,15 +113,44 @@ priv const ASK_TOPIC: str = "query($$owner: String!, $$name: String!, $$number: 
 priv const ASK_RESOLVE: str = "mutation($$thread: ID!) { resolveReviewThread(input: {threadId: $$thread}) { thread { isResolved } } }"
 priv const ASK_UNRESOLVE: str = "mutation($$thread: ID!) { unresolveReviewThread(input: {threadId: $$thread}) { thread { isResolved } } }"
 
+/// What only an open pull request shows. GitHub has to work these out for each, and gives up after ten seconds: a hundred closed ones of
+/// a large repository took longer, and take one or two without them.
+priv const OPEN_ONLY: [str; 3] = [" reviewDecision", " reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }", " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"]
 /// The same question about those that are closed. A merged pull request is closed too.
-fn of_closed(query: str) -> str { query.replace("pullRequests(first: 100, after: $$after, states: OPEN", "pullRequests(first: 100, after: $$after, states: [CLOSED, MERGED]").replace("issues(first: 100, after: $$after, states: OPEN", "issues(first: 100, after: $$after, states: CLOSED") }
+fn of_closed(query: str) -> str {
+    lighter(query.replace("pullRequests(first: 100, after: $$after, states: OPEN", "pullRequests(first: 100, after: $$after, states: [CLOSED, MERGED]").replace("issues(first: 100, after: $$after, states: OPEN", "issues(first: 100, after: $$after, states: CLOSED"))
+}
+priv fn lighter(query: str) -> str {
+    let out = query.clone()
+    for x in OPEN_ONLY { out = out.replace(x, "") }
+    out
+}
+/// The search, where the closed ones are asked for as lightly as in their list.
+fn ask_find() -> str {
+    let at = ASK_FIND.find(" fragment P on PullRequest") ?? return ASK_FIND.clone()
+    let end = ASK_FIND.find(" fragment I on Issue") ?? return ASK_FIND.clone()
+    let own = ASK_FIND[at..end].clone()
+    let light = lighter(own).replace("fragment P on", "fragment Q on")
+    "${ASK_FIND.replace("closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...P", "closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...Q")}$light"
+}
+/// The same question about fewer at a time.
+fn of_fewer(query: str) -> str { query.replace("(first: 100, after:", "(first: 25, after:") }
+/// Whether GitHub may have given up since too much was asked for at once.
+fn too_much(why: str) -> bool { reason(why) == DOWN || why.contains("result of a timeout") }
+/// A page of a list: a shorter one when GitHub can't manage all of it.
+priv fn asked_page(root: str, query: str, more: Vec<str>, after: str) -> codeblood.tools.Answer needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let on = codeblood.repo.on_github(root)
+    let said = asked(root, query, on, more, after)
+    if said is .Failed(why) && too_much(why) { return asked(root, of_fewer(query), on, more, after) }
+    said
+}
 
 /// The open ones, a hundred at a time: first those that wait for the person's review, then the latest. Or the closed ones, the latest
 /// first. `now`: as for `topic`.
 pub fn pulls(root: str, after: str, closed: bool, now: u64) -> Pulls needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let on = codeblood.repo.on_github(root) ?? ""
     let first = after.is_empty() && !on.is_empty() && !closed
-    match asked(root, if closed { of_closed(ASK_PULLS) } else { ASK_PULLS.clone() }, codeblood.repo.on_github(root), ["-F", "first=$first", "-f", "wanted=repo:$on is:pr is:open review-requested:@me"], after) {
+    match asked_page(root, if closed { of_closed(ASK_PULLS) } else { ASK_PULLS.clone() }, ["-F", "first=$first", "-f", "wanted=repo:$on is:pr is:open review-requested:@me"], after) {
         .Done(raw) => pulls_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
         .Failed(why) => Pulls { off: reason(why) }
         .Missing => Pulls { off: NO_GH.clone() }
@@ -129,7 +158,7 @@ pub fn pulls(root: str, after: str, closed: bool, now: u64) -> Pulls needs { std
 }
 /// The open ones, a hundred at a time: first those that are the person's to solve, then the latest. Or the closed ones, the latest first.
 pub fn issues(root: str, after: str, closed: bool, now: u64) -> Issues needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    match asked(root, if closed { of_closed(ASK_ISSUES) } else { ASK_ISSUES.clone() }, codeblood.repo.on_github(root), [], after) {
+    match asked_page(root, if closed { of_closed(ASK_ISSUES) } else { ASK_ISSUES.clone() }, [], after) {
         .Done(raw) => issues_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
         .Failed(why) => Issues { off: reason(why) }
         .Missing => Issues { off: NO_GH.clone() }
@@ -139,7 +168,7 @@ pub const FOUND_MOST: u64 = 50
 /// The fifty best with these words of those that are open, and of those that are closed. GitHub's own signs work in them, as `label:bug`.
 pub fn find(root: str, words: str, now: u64) -> (Vec<Pull>, Vec<Issue>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let on = codeblood.repo.on_github(root) ?? return ([], [])
-    let said = codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=$ASK_FIND", "-f", "open=repo:$on is:open $words", "-f", "closed=repo:$on is:closed $words"], codeblood.tools.How { seconds: 30 }).text() ?? return ([], [])
+    let said = codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${ask_find()}", "-f", "open=repo:$on is:open $words", "-f", "closed=repo:$on is:closed $words"], codeblood.tools.How { seconds: 30 }).text() ?? return ([], [])
     found_in(Json { raw: said }, now)
 }
 /// `now`: seconds since 1970, for how long ago things were said.
