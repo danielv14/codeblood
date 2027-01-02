@@ -1,0 +1,123 @@
+/// What goes between the window and the threads beside it: work on its way there, and what was found on its way back.
+namespace codeblood
+
+/// Which thread does it. What one looks at right now goes before the rest, and nothing waits for the network or for a language
+/// server that starts. What goes to the disk goes there in order, and is done also when the window is closed.
+@derive(Copy, Eq, Show)
+pub enum Lane { Front, Disk, Back, Checks, Words, Net, Pull, Hub, Pictures, Web }
+
+pub fn Job.lane(j: Job) -> Lane {
+    match j {
+        // A push may take ten minutes with its hooks. A pull request can be read meanwhile.
+        .Read { pull, .. } => if pull == 0 { .Front } else { .Pull }
+        // The browser is only told, and one waits for it.
+        .Browse(_) => .Front
+        .Text { .. } | .Fill { .. } | .Names { .. } | .Grep { .. } | .Enter { .. } | .Standing { .. } => .Front
+        // Git lets only one at a time change the index.
+        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Switch { .. } | .DropTree { .. } => .Disk
+        .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
+        .Places { served, .. } => if served { .Words } else { .Front }
+        .About { .. } | .Hush { .. } => .Words
+        .Check { .. } | .Fix { .. } => .Checks
+        // What is said on GitHub doesn't wait for a fetch.
+        .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
+        .Branches { fetch, .. } | .Heads { fetch, .. } | .Lag { fetch, .. } => if fetch { .Net } else { .Front }
+        .Send { .. } | .PullIn { .. } | .Choose | .Update => .Net
+        .Shifts { .. } => .Front
+        // Many large ones take their time, and what is said on GitHub shouldn't wait for them.
+        .Picture { place, .. } => if place is .Web(_) { .Web } else { .Pictures }
+        .Trees { .. } | .Chart { .. } | .Count(_) | .Commits { .. } => .Back
+    }
+}
+/// Whether `next`, which came later in the same lane, makes `j` needless.
+pub fn Job.outdone(j: Job, next: Job) -> bool {
+    match j {
+        .Read { early, .. } => early && (if next is .Read { pull, .. } { pull != 0 } else { false })
+        .Grep { .. } => next is .Grep { .. }
+        .About { .. } => next is .About { .. }
+        .Names { root } => if next is .Names { root: r } { r == root } else { false }
+        .Trees { root, .. } => if next is .Trees { root: r, .. } { r == root } else { false }
+        .Count(t) => if next is .Count(n) { n.root == t.root } else { false }
+        .Link { root } => if next is .Link { root: r } { r == root } else { false }
+        .Shifts { root, head, .. } => if next is .Shifts { root: r, head: h, .. } { r == root && h == head } else { false }
+        .Topic { root, number } => if next is .Topic { root: r, number: n } { r == root && n == number } else { false }
+        .Runs { root, page } => if next is .Runs { root: r, page: p } { r == root && p == page } else { false }
+        .Run { root, id, .. } => if next is .Run { root: r, id: n, .. } { r == root && n == id } else { false }
+        .Heads { root, fetch } => if next is .Heads { root: r, fetch: f } { r == root && f == fetch } else { false }
+        .Lag { root, fetch } => if next is .Lag { root: r, fetch: f } { r == root && f == fetch } else { false }
+        .Save { .. } => next is .Save { .. }
+        .SaveDesk(_) => next is .SaveDesk(_)
+        .SaveSize(_) => next is .SaveSize(_)
+        .SaveLook(_) => next is .SaveLook(_)
+        .Check { root, .. } => if next is .Check { root: r, .. } { r == root } else { false }
+        _ => false
+    }
+}
+
+priv const LANES: [Lane; 10] = [.Front, .Disk, .Back, .Checks, .Words, .Net, .Pull, .Hub, .Pictures, .Web]
+priv fn place_in(l: Lane) -> u64 { LANES.find_index({ x => x == l }) ?? 0 }
+
+pub struct Post {
+    /// In the order they came. What a later one makes needless is taken out before a thread gets to it.
+    priv jobs: Vec<Job> = []
+    priv news: Vec<News> = []
+    /// How many a thread is at.
+    priv doing: u64 = 0
+    priv closed: Vec<Lane> = []
+}
+/// What the window and the threads have in common. It is made in two parts, since Blood lets no thread see a lock inside of something else.
+@derive(Copy)
+pub struct Lanes { post: view std.sync.Mutex<Post>, bells: view Vec<std.sync.Semaphore> }
+/// A bell for each lane, which has rung as often as something was put there.
+pub fn bells() -> Vec<std.sync.Semaphore> {
+    let out: Vec<std.sync.Semaphore> = []
+    for _ in 0..LANES.len() { out.push(std.sync.Semaphore.new(0)) }
+    out
+}
+pub fn Lanes.put(x: Lanes, j: Job) {
+    let lane = j.lane()
+    x.post.with { mut p =>
+        p.jobs = [k.clone() for k in p.jobs if k.lane() != lane || !k.outdone(j)]
+        p.jobs.push(j.clone())
+    }
+    x.bells[place_in(lane)].release(1)
+}
+/// The next one of a lane, as soon as there is one. None when the lane is closed and nothing is left in it. Each has to be answered
+/// with `done`.
+pub fn Lanes.take(x: Lanes, lane: Lane) -> Option<Job> {
+    let bell = place_in(lane)
+    loop {
+        x.bells[bell].acquire(1)
+        let (got, closed) = x.post.with { mut p =>
+            let got: Option<Job> = .None
+            if p.jobs.find_index({ k => k.lane() == lane }) is .Some(i) {
+                got = (try p.jobs.remove(i)).ok()
+                p.doing += 1
+            }
+            (move got, p.closed.contains(lane))
+        }
+        if got is .Some(j) { return .Some(j.clone()) }
+        // The others who wait here are to know it too.
+        if closed {
+            x.bells[bell].release(1)
+            return .None
+        }
+        // It rang for one that was taken out since.
+    }
+}
+pub fn Lanes.done(x: Lanes, move n: Option<News>) {
+    x.post.with { mut p =>
+        p.doing -= 1
+        if n is .Some(y) { p.news.push(y.clone()) }
+    }
+}
+/// What was found since it was asked last.
+pub fn Lanes.news(x: Lanes) -> Vec<News> { x.post.with { mut p => std.mem.replace(mut p.news, []) } }
+/// Nothing is on its way, in either direction.
+pub fn Lanes.is_still(x: Lanes) -> bool { x.post.with { mut p => p.jobs.is_empty() && p.doing == 0 && p.news.is_empty() } }
+/// What is in it is still done.
+pub fn Lanes.close(x: Lanes, lane: Lane) {
+    x.post.with { mut p => p.closed.push(lane) }
+    x.bells[place_in(lane)].release(1)
+}
+pub fn Lanes.close_all(x: Lanes) { for l in LANES { x.close(l) } }

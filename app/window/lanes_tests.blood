@@ -1,0 +1,69 @@
+namespace codeblood
+
+priv fn grep(text: str) -> Job { .Grep { root: "/r", at: "", text: text.clone(), how: Match {} } }
+/// What a thread of this lane would do, until nothing is left.
+priv fn taken(x: Lanes, lane: Lane) -> Vec<str> {
+    let out: Vec<str> = []
+    x.close(lane)
+    while x.take(lane) is .Some(j) {
+        out.push(match j { .Grep { text, .. } => text.clone(), .Names { root } => root.clone(), .SaveLook(t) => t.clone(), .Shifts { head, .. } => head.clone(), _ => "?" })
+        x.done(.None)
+    }
+    out
+}
+
+test "while one types only the last search is left, and the rest keeps its turn" {
+    let (post, all) = (std.sync.Mutex.new(Post {}), bells())
+    defer { let _ = std.sync.Mutex.into_inner(move post) }
+    let x = Lanes { post, bells: all }
+    for j in [grep("l"), .Names { root: "/r" }, grep("la"), .SaveLook("disk"), grep("lan"), .Names { root: "/other" }] { x.put(j) }
+    assert taken(x, .Front) == ["/r", "lan", "/other"]
+    assert !x.is_still()
+    assert taken(x, .Disk) == ["disk"]
+    assert x.is_still()
+}
+
+test "where lines went is asked for each commit" {
+    let (post, all) = (std.sync.Mutex.new(Post {}), bells())
+    defer { let _ = std.sync.Mutex.into_inner(move post) }
+    let x = Lanes { post, bells: all }
+    for head in ["a", "b", "a"] { x.put(.Shifts { root: "/r", head: head.clone(), paths: [] }) }
+    assert taken(x, .Front) == ["b", "a"]
+}
+
+test "what was found stands there until the window takes it" {
+    let (post, all) = (std.sync.Mutex.new(Post {}), bells())
+    defer { let _ = std.sync.Mutex.into_inner(move post) }
+    let x = Lanes { post, bells: all }
+    x.put(grep("lane"))
+    assert x.take(.Front).is_some() && x.news().is_empty() && !x.is_still()
+    x.done(.Some(.Fixed("")))
+    assert !x.is_still()
+    assert x.news().len() == 1 && x.news().is_empty() && x.is_still()
+}
+
+priv fn taken_by_one(x: Lanes) -> u64 {
+    let n: u64 = 0
+    while x.take(.Front).is_some() {
+        n += 1
+        x.done(.None)
+    }
+    n
+}
+
+test "all threads of a lane do what is in it and end when it is closed" {
+    provide { std.tasks.PoolTasks } {
+        let (post, all) = (std.sync.Mutex.new(Post {}), bells())
+        defer { let _ = std.sync.Mutex.into_inner(move post) }
+        let x = Lanes { post, bells: all }
+        scope {
+            let a = fork { taken_by_one(x) }
+            let b = fork { taken_by_one(x) }
+            for n in 0..50 { x.put(.Names { root: "/$n" }) }
+            x.close_all()
+            let (m, k) = (a.join_ok(), b.join_ok())
+            assert m + k == 50
+        }
+        assert x.is_still()
+    }
+}

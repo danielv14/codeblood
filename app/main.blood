@@ -38,26 +38,17 @@ fn start_of(args: Vec<str>) -> Start {
 /// Turns that the window takes before all is drawn: fonts and signs come after the first ones.
 priv const WARM: u64 = 8
 
-/// One thread beside the window. It ends when its inbox is closed. `shares`: another one takes from the same inbox, so this one
-/// takes only what it does next.
-fn work_on(shares: bool, jobs: std.sync.Channel<Job>, news: std.sync.Channel<Option<News>>, home: str, window: std.sync.Mutex<u64>) needs { Bell, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+/// Wakes the window, if there is one, to see what came.
+priv fn ring(window: std.sync.Mutex<u64>) needs { Bell } {
+    let w = window.with { mut w => w }
+    if w != 0 { let _ = Bell.ring(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+}
+/// One thread beside the window. It ends when its lane is closed.
+fn work_on(lane: Lane, lanes: Lanes, home: str, window: std.sync.Mutex<u64>) needs { Bell, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } {
     let servers = codeblood.talk.Servers.new()
-    let next: Vec<Job> = []
-    loop {
-        if next.is_empty() {
-            let .Some(j) = (try jobs.recv()).ok() else { break }
-            next.push(j)
-        }
-        loop {
-            if shares { break }
-            let .Some(j) = std.Result.ok(jobs.try_recv()) else { break }
-            next.push(j)
-        }
-        let .Some(j) = (try next.remove(0)).ok() else { continue }
-        let done: Option<News> = if next.any({ k => j.outdone(k) }) { .None } else { work(j, home, mut servers) }
-        let _ = news.try_send(move done)
-        let w = window.with { mut w => w }
-        if w != 0 { let _ = Bell.ring(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+    while lanes.take(lane) is .Some(j) {
+        lanes.done(work(j, home, mut servers))
+        ring(window)
     }
     servers.close()
 }
@@ -75,28 +66,9 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
     let first = asks_shell && known.is_empty()
     if first { known = keep_path(home) }
     if !known.is_empty() { env = (try std.sys.EnvMap.set(env.clone(), "PATH", "${env.get("PATH") ?? ""}:$known")).ok() ?? env }
-    let front: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move front)
-    let back: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move back)
-    let disk: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move disk)
-    let checks: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move checks)
-    let words: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move words)
-    let net: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move net)
-    let pull: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move pull)
-    let hub: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move hub)
-    let pictures: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    let web: std.sync.Channel<Job> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move pictures)
-    defer std.sync.Channel.release(move web)
-    let news: std.sync.Channel<Option<News>> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move news)
+    let (post, bells) = (std.sync.Mutex.new(Post {}), bells())
+    defer { let _ = std.sync.Mutex.into_inner(move post) }
+    let lanes = Lanes { post, bells }
     let eyes: std.sync.Channel<Vec<i32>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move eyes)
     let roots: std.sync.Channel<str> = std.sync.Channel.unbounded()
@@ -110,56 +82,39 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
     defer { let _ = std.sync.Mutex.into_inner(move window) }
     let out: u8 = 0
     scope {
-        let a = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(true, front, news, home, window) } }
-        let b = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(true, front, news, home, window) } }
-        let c = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, back, news, home, window) } }
-        let d = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, checks, news, home, window) } }
-        let e = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, words, news, home, window) } }
-        let f = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, net, news, home, window) } }
-        let g = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, disk, news, home, window) } }
-        let h = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, hub, news, home, window) } }
-        let p = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, pull, news, home, window) } }
-        let q = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, pictures, news, home, window) } }
-        let u = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(false, web, news, home, window) } }
+        let disk = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Disk, lanes, home, window) } }
+        let hands = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        // What one looks at has two.
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Front, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Front, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Back, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Checks, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Words, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Net, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Pull, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Hub, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Pictures, lanes, home, window) } })
+        hands.push_linear(fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Web, lanes, home, window) } })
         let i = fork { while codeblood.term.watch(eyes) {
             spoke.with { mut x => x = true }
-            let w = window.with { mut w => w }
-            if w != 0 { let _ = Bell.ring(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+            ring(window)
         } }
         let k = fork { provide { std.sys.Env.Fixed(env.clone()) } { codeblood.stir.watch(roots) { x =>
             let _ = stirs.try_send(x.clone())
-            let w = window.with { mut w => w }
-            if w != 0 { let _ = Bell.ring(w, ui.engine.EV_TICK.to_u64(), 0, 0, 0) }
+            ring(window)
         } } }
         // For the next time: where programs are changes, as when `node` gets a new version.
         // It is asked without the places from the last time, or those would never go.
         let y = fork { provide { std.sys.Env.Fixed(bare.clone()) } { if asks_shell && !first { let _ = keep_path(home) } } }
-        out = window_loop(how, home, front, disk, back, checks, words, net, pull, hub, pictures, web, news, window, eyes, spoke, roots, stirs)
+        out = window_loop(how, home, lanes, window, eyes, spoke, roots, stirs)
         window.with { mut w => w = 0 }
         // Nothing that was marked or written is lost. The rest would only be thrown away, and may take minutes: until then a new
         // window couldn't open.
-        std.sync.Channel.close(disk)
-        let _ = g.join()
+        lanes.close(.Disk)
+        let _ = disk.join()
         if !how.shots { std.sys.Process.exit(out) }
-        std.sync.Channel.close(front)
-        std.sync.Channel.close(back)
-        std.sync.Channel.close(checks)
-        std.sync.Channel.close(words)
-        std.sync.Channel.close(net)
-        std.sync.Channel.close(pull)
-        std.sync.Channel.close(hub)
-        std.sync.Channel.close(pictures)
-        std.sync.Channel.close(web)
-        let _ = a.join()
-        let _ = b.join()
-        let _ = c.join()
-        let _ = d.join()
-        let _ = e.join()
-        let _ = f.join()
-        let _ = h.join()
-        let _ = p.join()
-        let _ = q.join()
-        let _ = u.join()
+        lanes.close_all()
+        hands.drain_with { move h => let _ = h.join() }
         std.sync.Channel.close(eyes)
         let _ = i.join()
         std.sync.Channel.close(roots)
@@ -169,7 +124,7 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
     out
 }
 
-fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sync.Channel<Job>, back: std.sync.Channel<Job>, checks: std.sync.Channel<Job>, words: std.sync.Channel<Job>, net: std.sync.Channel<Job>, pull: std.sync.Channel<Job>, hub: std.sync.Channel<Job>, pictures: std.sync.Channel<Job>, web: std.sync.Channel<Job>, news: std.sync.Channel<Option<News>>, shared: std.sync.Mutex<u64>, eyes: std.sync.Channel<Vec<i32>>, spoke: std.sync.Mutex<bool>, roots: std.sync.Channel<str>, stirs: std.sync.Channel<codeblood.stir.Stir>) -> u8 needs { ui.WindowHost, Top, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>, eyes: std.sync.Channel<Vec<i32>>, spoke: std.sync.Mutex<bool>, roots: std.sync.Channel<str>, stirs: std.sync.Channel<codeblood.stir.Stir>) -> u8 needs { ui.WindowHost, Top, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
     let real = !how.shots
     let r = if real { ui.app.Runner.open<ui.app.Main, Msg>() } else { ui.app.Runner.open_headless<ui.app.Main, Msg>() }
     defer r.close()
@@ -203,7 +158,7 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
     let rolls: u64 = 0
     let tabs: u64 = 0
     let focus = ui.Id.none()
-    let (turns, quiet, waiting) = (0u64, 0u64, 0u64)
+    let (turns, quiet) = (0u64, 0u64)
     if real { codeblood.agent.clear(home) }
     s.moves = real
     let ears = codeblood.agent.Ears.new(home)
@@ -246,7 +201,7 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
             },
         )
         if s.ending || !on_ {
-            for j in s.jobs { if j.lane() is .Disk { let _ = disk.try_send(j.clone()) } }
+            for j in s.jobs { if j.lane() is .Disk { lanes.put(j) } }
             break
         }
         if !r.is_open(ui.app.MAIN) { return 2 }
@@ -338,27 +293,9 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
         loop { tell(mut r, mut s, .Stir(std.Result.ok(stirs.try_recv()) ?? break)) }
         if !s.copied.is_empty() { let _ = ui.engine.host_clipboard_write(window, std.mem.replace(mut s.copied, "")) }
         if std.mem.replace(mut s.paste, false) { if ui.engine.host_clipboard_read(window) is .Some(x) { tell(mut r, mut s, .Pasted(x)) } }
-        loop {
-            let .Some(n) = std.Result.ok(news.try_recv()) else { break }
-            waiting -= 1
-            if n is .Some(x) { tell(mut r, mut s, .Heard(x)) }
-        }
+        for n in lanes.news() { tell(mut r, mut s, .Heard(n.clone())) }
         if real { if codeblood.own.left(home) is .Some(a) { s.jobs.push(.Enter { cwd: a.cwd.clone(), words: a.words.clone() }) } }
-        for j in std.mem.replace(mut s.jobs, []) {
-            waiting += 1
-            match j.lane() {
-                .Front => { let _ = front.try_send(j.clone()) }
-                .Disk => { let _ = disk.try_send(j.clone()) }
-                .Back => { let _ = back.try_send(j.clone()) }
-                .Checks => { let _ = checks.try_send(j.clone()) }
-                .Words => { let _ = words.try_send(j.clone()) }
-                .Net => { let _ = net.try_send(j.clone()) }
-                .Pull => { let _ = pull.try_send(j.clone()) }
-                .Hub => { let _ = hub.try_send(j.clone()) }
-                .Pictures => { let _ = pictures.try_send(j.clone()) }
-                .Web => { let _ = web.try_send(j.clone()) }
-            }
-        }
+        for j in std.mem.replace(mut s.jobs, []) { lanes.put(j) }
 
         let (pixels, dropped) = (std.mem.replace(mut s.pixels, []), std.mem.replace(mut s.dropped, []))
         if !pixels.is_empty() {
@@ -400,7 +337,7 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
             if look.fill(mut w) { turns = std.num.min(turns, WARM - 2) }
         }
         if turns < WARM { r.invalidate(ui.app.MAIN) }
-        if real || turns < WARM || waiting > 0 { continue }
+        if real || turns < WARM || !lanes.is_still() { continue }
         if rolls > 0 {
             rolls -= 1
             let t = std.time.Timer.start()
@@ -448,8 +385,8 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
         turns = 2
         r.invalidate(ui.app.MAIN)
     }
-    if real { let _ = disk.try_send(.SaveDesk(s.desk_text())) }
-    if s.new_size() is .Some(x) { let _ = disk.try_send(.SaveSize(x.text())) }
+    if real { lanes.put(.SaveDesk(s.desk_text())) }
+    if s.new_size() is .Some(x) { lanes.put(.SaveSize(x.text())) }
     if real && s.again && !app.is_empty() { codeblood.updates.open_again(app, std.sys.Process.pid().to_u64()) }
     0
 }
