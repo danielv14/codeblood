@@ -216,7 +216,7 @@ test "without changes the sign at the left opens no tab, and with some it goes t
         r.settle()
         r.tell(.Side(.Changes))
         r.settle()
-        assert r.front().goal == Goal { root: "$top/main" } && r.front().list[0].path == "new.ts"
+        assert r.front().goal.is_chart() && r.listed().contains("new.ts")
         t.close()?
     }
 }

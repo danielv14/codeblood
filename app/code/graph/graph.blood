@@ -1,5 +1,4 @@
-/// Which files of a repository use which, now and before a change. From that `plan` makes a picture of how the code is built:
-/// folders in rows, each above those that it uses, so that what goes the other way stands out.
+/// Which files of a repository use which, now and before a change. From that `near` tells what lies around a place in the code.
 ///
 /// What a file uses is read from its imports. Blood has none, so there the names tell.
 namespace codeblood.graph
@@ -14,11 +13,7 @@ pub struct File { pub path: str, pub is_test: bool = false, pub stand: Stand = .
 
 /// The file `from` uses the file `to`, both by their places in `Graph.files`, and says so first on `line`.
 @derive(Copy, Eq, Show)
-pub struct Link { pub from: u64, pub to: u64, pub line: u64, pub stand: Stand = .Same, pub by: By = .Way }
-/// How an import names its file: by the way there from its own, by a name that says where the file lies wherever it is used, by a package and the place in that,
-/// whose folder has a path of so many bytes, or by what the file calls itself, which says nothing of where it lies.
-@derive(Copy, Eq, Show)
-pub enum By { Way, Name, Pack(u64), Own }
+pub struct Link { pub from: u64, pub to: u64, pub line: u64, pub stand: Stand = .Same }
 
 @derive(Eq)
 pub struct Graph {
@@ -30,8 +25,8 @@ pub struct Graph {
     /// How many imports of its own files couldn't be followed, and what the first of them says.
     pub lost: u64 = 0
     pub lost_as: str = ""
-    /// The new links that go against the flow, at whichever level that is.
-    pub slips: Vec<Slip> = []
+    /// The folders that are packages of their own, when there are several.
+    pub packs: Vec<str> = []
     /// Of a commit: its words.
     pub about: str = ""
     /// What it is compared with, as `Review.against`, and that review's `sign`.
@@ -80,7 +75,7 @@ pub fn read(root: str, base: codeblood.repo.Base, known: u64 = 0) -> Option<Grap
         .Modified => Change { path: f.path.clone(), stand: .Edited }
         .Renamed(old) => Change { path: f.path.clone(), stand: .Moved, old: old.clone() }
     } for f in r.files]
-    if r.to.is_empty() { changes = paired(changes, r.files) }
+    if !commit { changes = paired(changes, r.files) }
     let old = [if f.old.is_empty() { f.path.clone() } else { f.old.clone() } for f in changes if !(f.stand is .Came)]
     let rows = rows_of(root, r.to, [], now)
     let changed: std.Set<str> = std.Set.new()
@@ -92,7 +87,6 @@ pub fn read(root: str, base: codeblood.repo.Base, known: u64 = 0) -> Option<Grap
     out.against = r.against.clone()
     out.sign = r.sign
     if base is .Commit(id) { out.about = (codeblood.repo.listed(root, ["log", "-1", "--format=%s%x00", id.clone()]).get_cloned(0) ?? "").trim() }
-    out.slips = slips(out)
     .Some(out)
 }
 
@@ -195,6 +189,7 @@ pub fn of_rows(now: Vec<str>, rows: Vec<Row>, was: Vec<Row>, changes: Vec<Change
     let others: Map<str, u64> = Map.new()
     for p in now { if !is_code(p) { others.insert(p.clone(), 0) } }
     out.links = linked(rows, known, others, mut lost)
+    out.packs = packs_in(now)
     out.lost = lost.n
     out.lost_as = lost.such.clone()
     if changes.is_empty() { return out }
@@ -211,6 +206,16 @@ pub fn of_rows(now: Vec<str>, rows: Vec<Row>, was: Vec<Row>, changes: Vec<Change
     for l in old { if !here.contains(l.from * (NONE + 1) + l.to) { out.links.push(Link { stand: .Went, ..l }) } }
     out
 }
+/// The folders with a file that says that they are a package. The one at the top is all of it, so it isn't told.
+fn packs_in(names: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in names { if PACK_FILES.any({ x => x == codeblood.patch.name_of(p) }) && !p.starts_with(".") && !p.contains("/.") && !"/$p".contains("/node_modules/") {
+        let dir = codeblood.patch.dir_of(p)
+        if !dir.is_empty() && !out.contains(dir) { out.push(dir) }
+    } }
+    out
+}
+const PACK_FILES: [str; 4] = ["package.json", "pyproject.toml", "setup.py", "package.blood"]
 /// What lies in a folder such as `.github` serves the tools around the code.
 fn is_code(path: str) -> bool { tongue(path).is_some() && !path.starts_with(".") && !path.contains("/.") && !codeblood.patch.is_generated(path) && !path.ends_with(".d.ts") && !path.ends_with(".min.js") }
 
@@ -233,11 +238,11 @@ priv fn linked(rows: Vec<Row>, known: Map<str, u64>, others: Map<str, u64>, mut 
         let from = known.lookup(r.path) ?? continue
         let found = match tongue(r.path) ?? continue {
             .Script => told_script(r, known, others, packs, stems, shorts, mut lost)
-            .Python => [(i, if r.code.trim().starts_with("from .") { By.Way } else { By.Name }) for i in told_python(r, known)]
+            .Python => told_python(r, known)
             .C => told_c(r, known)
-            .Blood => [(i, By.Own) for i in names.told(r, kin)]
+            .Blood => names.told(r, kin)
         }
-        for (to, by) in found { if to != from && seen.insert(from * (NONE + 1) + to) { out.push(Link { from, to, line: r.line, by }) } }
+        for to in found { if to != from && seen.insert(from * (NONE + 1) + to) { out.push(Link { from, to, line: r.line }) } }
     }
     out
 }

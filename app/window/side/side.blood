@@ -54,8 +54,8 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
     if root.is_empty() { return out }
     match s.side {
         .Branches => return s.branch_list()
-        // Their rows aren't equally high: see `hub_rows` and `chart_rows`.
-        .Hub | .Graph => {}
+        // Their rows aren't equally high: see `hub_rows`.
+        .Hub => {}
         .Changes => {
             if s.lists_parts() { return s.send_list() }
             let i = s.review_here() ?? {
@@ -193,7 +193,6 @@ pub fn State.sift_h(s: State) -> f32 {
     match s.side {
         .Commits => s.z(40.0)
         .Hub => s.hub_head()
-        .Graph => if s.chart_here() is .Some(k) { s.beside_head(s.charts[k]) } else { 0.0 }
         _ => 0.0
     }
 }
@@ -239,7 +238,7 @@ priv fn pulls_under(mut out: Vec<SideRow>, name: str, all: Vec<u64>) {
 pub fn State.shows_trees(s: State) -> bool { s.side_shown && s.side is .Branches }
 /// The head of the panel: what it shows, and what can be done with all of it.
 pub fn State.side_head_h(s: State) -> f32 { s.z(40.0) }
-pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => "Commits", .Problems => "Problems", .Graph => "Graph", .Hub => "GitHub" } }
+pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => "Commits", .Problems => "Problems", .Hub => "GitHub" } }
 /// Whose changes these are, when they aren't those of the worktree.
 pub fn State.changes_of(s: State) -> str {
     let i = s.review_here() ?? return ""
@@ -250,25 +249,22 @@ pub fn State.changes_of(s: State) -> str {
 pub fn State.side_most(s: State) -> f32 {
     match s.side {
         .Hub => s.hub_most()
-        .Graph => if s.chart_here() is .Some(k) { std.f32.max(s.chart_long(s.charts[k]) - s.side_room(), 0.0) } else { 0.0 }
         _ => {
             let all = s.side_list()
             std.f32.max(s.side_y(all, all.len()) - s.side_room(), 0.0)
         }
     }
 }
-/// How far it is. The hub and each graph keep a place of their own, so that `side_top` is still that of the code when one comes back.
+/// How far it is. The hub keeps a place of its own, so that `side_top` is still that of the code when one comes back.
 pub fn State.side_at(s: State) -> f32 {
     match s.side {
         .Hub => s.hub.top
-        .Graph => if s.chart_here() is .Some(k) { s.charts[k].list_top } else { 0.0 }
         _ => s.side_top
     }
 }
 fn State.roll_side(mut s: State, to: f32) {
     match s.side {
         .Hub => s.hub_roll(to)
-        .Graph => if s.chart_here() is .Some(k) { s.charts[k].list_top = std.f32.clamp(to, 0.0, s.side_most()) }
         _ => {
             s.side_top = std.f32.clamp(to, 0.0, s.side_most())
             s.more_side()
@@ -325,7 +321,7 @@ fn State.roll_to_row(mut s: State, k: u64) {
     s.side_top = std.f32.clamp(seen_at(s.side_y(all, k), s.side_row_h(all[k]), s.side_top, s.side_room() - s.side_row()), 0.0, s.side_most())
 }
 /// Keeps rows in sight when they take less room.
-fn State.hold_side(mut s: State) { if s.side_top > 0.0 && !(s.side is .Hub | .Graph) { s.side_top = std.f32.min(s.side_top, s.side_most()) } }
+fn State.hold_side(mut s: State) { if s.side_top > 0.0 && !(s.side is .Hub) { s.side_top = std.f32.min(s.side_top, s.side_most()) } }
 
 /// How wide words are in the font of the program. It is known without a window, so that the height of a row is too.
 pub fn State.long(s: State, words: str, size: f32) -> f32 {
@@ -429,7 +425,7 @@ fn State.show_side(mut s: State, t: Tab, mut c: ui.Cmds<Msg>) {
         s.side = t
         s.sift_for("")
     }
-    if !(t is .Graph | .Hub) { s.side_top = 0.0 }
+    if !(t is .Hub) { s.side_top = 0.0 }
     s.unfold_here()
     if s.sifts() { c.focus(sift_id()) } else if t is .Hub { c.focus(hub_id()) } else { s.type_into(mut c) }
     if !s.side_shown {

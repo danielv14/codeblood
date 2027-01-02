@@ -36,6 +36,7 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     v.pinned = keep
     v.goal.line = goal.line
     v.goal.col = goal.col
+    if !goal.folder.is_empty() { v.goal.folder = goal.folder.clone() }
     v.goal.spot = goal.spot.clone()
     v.laid = .None
     let id = v.id
@@ -104,7 +105,7 @@ fn State.front(mut s: State, id: u64) {
     } }
     // Of a worktree that was come back to only the tabs in sight are read at first.
     if s.view_at(id) is .Some(i) { if s.views[i].list.is_empty() && s.views[i].review.is_none() && !s.views[i].loading { s.load(i) } }
-    if was != s.layout.focus && !(s.side is .Graph | .Hub) { s.side_top = std.f32.min(s.side_top, s.side_most()) }
+    if was != s.layout.focus && !(s.side is .Hub) { s.side_top = std.f32.min(s.side_top, s.side_most()) }
     s.unfold_here()
 }
 /// The same again beside it.

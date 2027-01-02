@@ -116,12 +116,9 @@ fn State.turn_preview(mut s: State) {
     g.line = 0
     s.go(g, false, s.views[i].pull.clone())
 }
+pub fn State.can_back(s: State) -> bool { !s.back.is_empty() }
 fn State.go_back(mut s: State, mut c: ui.Cmds<Msg>) {
-    if s.chart_past() is .Some(view) {
-        s.chart_undo(view, false)
-        if !s.can_back() { s.leave_arrow() }
-        s.type_into(mut c)
-    } else if (try s.back.pop()).ok() is .Some(g) {
+    if (try s.back.pop()).ok() is .Some(g) {
         if s.spot() is .Some(now) { s.ahead.push(now) }
         s.visit(g, false, .None)
         if !s.can_back() { s.leave_arrow() }

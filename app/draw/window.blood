@@ -273,7 +273,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             let none = !x.since && !s.has_read(x)
             right.push(Tool { key: "since", label: "Only unread", what: .Some(.Sift), msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since, off: none }, rank: 1, tip: if none { "Nothing is marked as read" } else if x.since { "Show all of it" } else { "Hide what is marked as read" } })
         }
-        right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "Where in the code these changes are" })
+        right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" })
         right.push(Tool { key: "up", what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 4 })
         right.push(Tool { key: "down", what: .Some(.Down), msg: .NextChange(true), tip: "Next change", keys: "J", rank: 4 })
         let fits = x.w > s.cell * SPLIT_COLS

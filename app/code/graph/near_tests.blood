@@ -1,0 +1,74 @@
+namespace codeblood.graph
+
+priv fn wired(files: Vec<str>, links: Vec<(str, str)>, packs: Vec<str> = []) -> Graph {
+    let g = Graph { packs: packs.clone() }
+    for p in files { g.files.push(File { path: p.clone(), is_test: p.contains("test/") }) }
+    for (a, b) in links { g.links.push(Link { from: g.files.find_index({ f => f.path == a }) ?? 999, to: g.files.find_index({ f => f.path == b }) ?? 999, line: 1 }) }
+    g
+}
+priv fn named(g: Graph, all: Vec<u64>) -> Vec<str> { [codeblood.patch.name_of(g.files[f].path) for f in all] }
+/// Each folder with the files in it that count, and of how many.
+priv fn said(g: Graph, all: Vec<Party>) -> Vec<str> { ["${p.path}${if p.own { "/" } else { "" }}: ${std.text.join(named(g, p.direct), " ")}${if p.far.is_empty() { "" } else { " (${std.text.join(named(g, p.far), " ")})" }} of ${p.files.len()}" for p in all] }
+/// `web` uses `core`, which uses `util` and one of its own folders, and one of `util` uses `core`.
+priv fn shop(packs: Vec<str> = []) -> Graph {
+    wired(["pack/core/src/a.ts", "pack/core/src/b.ts", "pack/core/src/deep/c.ts", "pack/core/test/t.ts", "pack/util/src/log.ts", "pack/util/src/time.ts", "pack/web/src/app.ts", "pack/web/src/page.ts", "pack/web/src/side.ts"]
+        [("pack/core/src/a.ts", "pack/core/src/deep/c.ts"), ("pack/core/src/b.ts", "pack/util/src/log.ts"), ("pack/core/test/t.ts", "pack/core/src/a.ts"), ("pack/util/src/time.ts", "pack/core/src/b.ts"), ("pack/web/src/page.ts", "pack/core/src/a.ts"), ("pack/web/src/app.ts", "pack/web/src/page.ts"), ("pack/web/src/app.ts", "pack/core/src/a.ts")]
+        packs)
+}
+
+test "a start is kept in the address of a tab" {
+    for x in [Start.Nowhere, .Change, .Folder("src/a"), .Folder(""), .File("src/a.ts")] { assert start_of(x.code()) == x }
+}
+
+test "another package stands as one, and a folder of the same package by itself" {
+    let g = shop(["pack/core", "pack/util", "pack/web"])
+    let n = near(g, .Folder("pack/core"), Reach {})
+    assert n.base == "pack/core/src" && [(r.path.clone(), r.own) for r in n.rooms] == [("pack/core/src", true), ("pack/core/src/deep", false)]
+    assert said(g, n.users) == ["pack/web: app.ts page.ts of 3", "pack/util: time.ts of 2"]
+    assert said(g, n.used) == ["pack/util: log.ts of 2"]
+    assert n.is_mutual(n.used[0]) && !n.is_mutual(n.users[0]) && total(n.users) == 3
+    // From one file its own folder is a neighbour too.
+    let n = near(g, .File("pack/core/src/a.ts"), Reach { tests: true })
+    assert said(g, n.users) == ["pack/web: app.ts page.ts of 3", "pack/core/test: t.ts of 1"]
+    assert said(g, n.used) == ["pack/core/src/deep: c.ts of 1"]
+}
+
+test "without packages it is the folder where the ways part" {
+    let g = wired(["main.ts", "src/a/x.ts", "src/a/y.ts", "src/b/deep/z.ts", "src/w.ts"], [("main.ts", "src/a/x.ts"), ("src/a/y.ts", "src/a/x.ts"), ("src/b/deep/z.ts", "src/a/x.ts"), ("src/w.ts", "src/a/x.ts")])
+    assert [(p.path.clone(), p.own) for p in near(g, .File("src/a/x.ts"), Reach {}).users] == [("", true), ("src", true), ("src/a", true), ("src/b", false)]
+}
+
+test "all the way: those that reach it through others, by the shortest way" {
+    let g = wired(["a/x.ts", "b/one.ts", "b/two.ts", "c/three.ts"], [("b/one.ts", "a/x.ts"), ("b/two.ts", "b/one.ts"), ("c/three.ts", "b/two.ts"), ("c/three.ts", "b/one.ts"), ("b/one.ts", "c/three.ts")])
+    let n = near(g, .Folder("a"), Reach { all: true })
+    assert said(g, n.users) == ["b: one.ts (two.ts) of 2", "c:  (three.ts) of 1"]
+    assert [(g.files[a].path.clone(), g.files[b].path.clone()) for (a, b) in ties_of(g, n, 3).ties] == [("c/three.ts", "b/one.ts"), ("b/one.ts", "a/x.ts")]
+    assert total(near(g, .Folder("a"), Reach {}).users) == 1
+}
+
+test "a change is where its files are, without what is gone" {
+    let g = shop()
+    g.files[1].stand = .Edited
+    g.files[5].stand = .Came
+    g.files[8].stand = .Went
+    let n = near(g, .Change, Reach {})
+    assert named(g, n.files) == ["b.ts", "time.ts"] && n.rooms.len() == 2 && n.rooms[1].path == "pack/util"
+    assert said(g, n.users).is_empty() && said(g, n.used) == ["pack/util: log.ts of 1"]
+    // And one of tests only is not told as none.
+    let g = shop()
+    g.files[3].stand = .Edited
+    assert near(g, .Change, Reach {}).files == [3]
+}
+
+test "what a file and a folder have to do with the start" {
+    let g = shop(["pack/core", "pack/util", "pack/web"])
+    let n = near(g, .Folder("pack/core"), Reach {})
+    let t = ties_of(g, n, 0)
+    assert t.ties.len() == 3 && t.kin == [2, 3, 7, 6]
+    assert ties_with(g, n, n.users[0], false).ties == [(7, 0), (6, 0)] && ties_with(g, n, n.users[0], false).kin == [0]
+    assert beside(g, 0, false).0 == [7, 6] && beside(g, 0, true).0 == [3, 7, 6] && beside(g, 1, false).1 == [4]
+}
+
+test "a folder that says that it is a package is one" {
+    assert packs_in(["package.json", "packages/a/package.json", "packages/a/src/x.ts", "node_modules/b/package.json", ".tools/package.json", "lib/py/pyproject.toml"]) == ["packages/a", "lib/py"]
+}

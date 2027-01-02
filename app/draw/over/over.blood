@@ -98,7 +98,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
     let fits = std.num.clamp(((s.h - y - ask - turns - s.z(60.0)) / row).to_u64(), 3, ROWS_MOST)
     // Files and actions have the name of their group over them, and lines of code that of their file.
     let code = f.kind is .Project | .Changes
-    let grouped = code || f.kind is .All | .Heads
+    let grouped = code || f.kind is .All | .Heads | .Starts
     let head = s.z(if code { 30.0 } else if low { 34.0 } else { 26.0 })
     let row = if code { s.z(24.0) } else { row }
     let (first, end) = in_room(f.all, f.at, grouped, row, head, fits.to_f32() * s.z(32.0), f.from, if f.held { 0 } else { 3 })

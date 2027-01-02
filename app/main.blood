@@ -6,14 +6,12 @@ shareable extern service Bell {
     fn ring(host: u64, kind: u64, mods: u64, a: i64, b: i64) -> u64 = "blood_ui_post_event"
 }
 /// A Mac moves the window by its whole top. So it may not while the pointer is on something there. `compact`: that top is made low.
-/// `pinch`: how much two fingers on the trackpad spread since it was asked last, in thousandths and with 2^32 added.
 /// `side`: the next press on a button at the side of the mouse, as `State.side_button` takes it, or 0.
 /// `room`: how large a window can be on the main screen, the width above the lower 32 bits, or 0 when that isn't known.
 extern service Top {
     fn movable(on: u64) -> u64 = "codeblood_movable"
     fn compact() -> u64 = "codeblood_compact"
     fn side(host: u64, tick: u64) -> u64 = "codeblood_side"
-    fn pinch() -> u64 = "codeblood_pinch"
     fn room() -> u64 = "codeblood_room"
 }
 
@@ -160,7 +158,6 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
     let focus = ui.Id.none()
     let (turns, quiet) = (0u64, 0u64)
     if real { codeblood.agent.clear(home) }
-    s.moves = real
     let ears = codeblood.agent.Ears.new(home)
     let listens: u64 = 0
     let (dressed, still, low, shot, told) = (false, false, false, "", "")
@@ -184,8 +181,6 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                 }
                 if s.rest is .Some(x) { sh.at("rest", x.due, .Rested) }
                 if s.pulled is .Some(x) { sh.at("roll", x.due, .Roll) }
-                if s.glide is .Some(x) { sh.at("glide", x.due, .ChartGlide) }
-                if s.drag_due() is .Some(at) { sh.at("tug", at, .ChartTug) }
                 if s.hint is .Some(x) { if !x.shown && !x.spent { sh.at("hint", x.due, .Pointed) } }
                 if s.synced { sh.at("synced", s.synced_due, .Synced) }
                 if !s.toast.is_empty() { sh.at("toast", s.toast_due, .Quiet) }
@@ -219,10 +214,6 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
             if n == 0 { break }
             if s.side_button(n) is .Some(m) { tell(mut r, mut s, m) }
         } }
-        if real {
-            let by = (Top.pinch().to_f64() - 4294967296.0) / 1000.0
-            if by != 0.0 { if s.pinched(std.f32.exp(by.to_f32())) is .Some(m) { tell(mut r, mut s, m) } }
-        }
         if s.dress {
             s.dress = false
             let l = s.look.clone()
@@ -341,7 +332,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
         if rolls > 0 {
             rolls -= 1
             let t = std.time.Timer.start()
-            if s.here() is .Some(i) { tell(mut r, mut s, if s.views[i].goal.is_chart() { .ChartPan { view: s.views[i].id, dx: 7.0, dy: 3.0 } } else { .Scroll { view: s.views[i].id, dy: 311.0 } }) }
+            if s.here() is .Some(i) { tell(mut r, mut s, .Scroll { view: s.views[i].id, dy: 311.0 }) }
             let done = t.elapsed_ns()
             if rolls == 0 && took.with({ mut x => !x.is_empty() }) {
                 let all = took.with { mut x => std.mem.replace(mut x, []) }

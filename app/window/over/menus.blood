@@ -49,6 +49,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
         .File(path) => {
             let out: Vec<Item> = [Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }]
             if s.review_here() is .Some(i) { if s.views[i].list.any({ f => f.path == path }) { out.push(Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }) } }
+            out.push(graph_from(path))
             out.append_move(new_in(codeblood.patch.dir_of(path)))
             out.append_move(other_for(path))
             out.append_move(s.about_path(path, false))
@@ -61,6 +62,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             let files = s.side is .Files && path.starts_with("+")
             let dir = if files { path[1..].clone() } else { path.clone() }
             if files {
+                out.push(graph_from("$dir/"))
                 out.append_move(new_in(dir))
                 out.append_move(other_for(dir))
             }
@@ -117,6 +119,8 @@ fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
         _ => .None
     }
 }
+/// `at`: as `Start.code` has it.
+priv fn graph_from(at: str) -> Item { Item { label: "Show in the graph", sign: .Some(.Graph), msg: .ChartStart { base: .Branch, at: at.clone() } } }
 priv fn new_in(dir: str) -> Vec<Item> { [Item { label: "New file", group: "new", sign: .Some(.FilePlus), msg: .NewFile { dir: dir.clone(), folder: false } }, Item { label: "New folder", group: "new", sign: .Some(.FolderPlus), msg: .NewFile { dir: dir.clone(), folder: true } }] }
 priv fn other_for(path: str) -> Vec<Item> { [Item { label: "Rename", group: "one", sign: .Some(.Pen), msg: .Rename(path.clone()) }, Item { label: "Move to Trash", group: "one", sign: .Some(.Bin), msg: .Trash(path.clone()) }] }
 /// Stage it or not, and take it back, which for a `new` file is to throw it away. `parts`: as `parts_of` has them.

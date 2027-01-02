@@ -240,52 +240,19 @@ pub enum Msg {
     /// Opens the first that was found.
     SiftTake
     SiftEnd
-    /// How the code is built, with the changes of this review in it.
+    /// What lies around what is in front: the file, or the changes of this review.
     Chart(codeblood.repo.Base)
-    /// Opens a folder of it where it stands, or closes it.
-    ChartOpen { view: u64, path: str }
-    /// Opens the way to a file or a folder, and chooses it.
-    ChartShow { view: u64, path: str }
-    /// Opens the way to all that was changed.
-    ChartChanges(u64)
-    ChartShut(u64)
-    /// What its files and folders are looked through for, and the first that was found.
-    ChartFind { view: u64, words: str }
-    ChartTake(u64)
-    /// Moves the folder that is chosen to another layer, or puts the layers of a folder back as the imports tell them.
-    ChartMove { view: u64, up: bool }
-    ChartGuess { view: u64, at: str }
-    ChartAcross
+    /// The same from a place in the code, as `Start.code` has it.
+    ChartStart { base: codeblood.repo.Base, at: str }
     ChartPick { view: u64, pick: Pick }
-    /// The pointer on it, from the corner of the pane.
-    ChartPress { view: u64, x: f32, y: f32, clicks: u32 }
+    /// The pointer on it, from the corner of the sheet.
+    ChartPress { view: u64, x: f32, y: f32 }
     ChartOver { view: u64, x: f32, y: f32 }
-    /// `at`: what stays where it is, as a place on the page, or else the middle does.
-    ChartZoom { view: u64, by: f32, at: Option<(f32, f32)> }
-    ChartPan { view: u64, dx: f32, dy: f32 }
-    ChartGlide
-    ChartGrab { view: u64, x: f32, y: f32, clicks: u32 }
-    ChartDrop { view: u64, press: bool }
-    /// To a place on the small map.
-    ChartGo { view: u64, x: f32, y: f32 }
-    /// To a new link against the flow, where its two ends part.
-    ChartSlip { view: u64, at: str, from: u64, to: u64 }
-    /// To what was changed in a file.
-    ChartChange { view: u64, file: u64 }
-    /// Tells all of a part of the list.
-    ChartMore { view: u64, part: Part }
-    ChartFar(u64)
-    ChartFace { view: u64, side: Facing }
-    /// All of it in sight, or as large as is good to read.
-    ChartFit(u64)
-    /// Shows the tests in it too, or the changes, or hides them.
+    /// Tells those that use it through others too, or only those that do themselves.
+    ChartAll { view: u64, all: bool }
+    /// All folders on one side.
+    ChartMore { view: u64, used: bool }
     ChartTests(u64)
-    ChartMarks(u64)
-    /// Puts a file or a folder into another folder, only in the graph, and takes the last one back, or all.
-    ChartPut { view: u64, path: str, dir: str }
-    ChartBack { view: u64, all: bool }
-    /// A moment later with something in the hand.
-    ChartTug
     HubTurn(HubKind)
     /// Shows those that are closed, or those that are open.
     HubClosed(bool)

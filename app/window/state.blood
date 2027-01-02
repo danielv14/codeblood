@@ -3,9 +3,9 @@
 namespace codeblood
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Branches, Changes, Files, Commits, Problems, Graph, Hub }
+pub enum Tab { Branches, Changes, Files, Commits, Problems, Hub }
 @derive(Copy, Eq, Show)
-pub enum FinderKind { All, Actions, Changes, Project, Trees, Repos, Heads, Make }
+pub enum FinderKind { All, Actions, Changes, Project, Trees, Repos, Heads, Make, Starts }
 
 /// A name in the code: all places in sight where it stands are lit. `col` from 1, in UTF-16 units; 0 when no server can be asked. A line
 /// that is gone has only the number `old`.
@@ -295,9 +295,6 @@ pub struct State {
     pub sweep: Option<(u64, bool)> = .None
     /// The pointer is held beyond the edge of the code, and it rolls until the button is let go.
     pub pulled: Option<Pulled> = .None
-    /// The map of the code is on its way to another scale. `moves`: there is a window where that can be seen.
-    pub glide: Option<Glide> = .None
-    pub moves: bool = false
     /// Where the box began that is pulled up over the lines of a file, as a line and a column.
     pub frame: Option<(u64, u64)> = .None
     /// What is chosen in a file was pressed on: where, and how far it is pulled.

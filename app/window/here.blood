@@ -16,16 +16,15 @@ pub fn State.types_in(s: State, view: u64) -> bool { s.layout.focused().shown() 
 /// Whether the pointer is on something in that bar, or the palette lies over it. Then a Mac may not take a press for the window.
 pub fn State.on_top(s: State) -> bool { s.finder.is_some() || s.clock < s.arrow_until || if s.hint is .Some(h) { h.at.y < s.top_h() } else { false } }
 pub fn State.here_id(s: State) -> u64 { if s.here() is .Some(i) { s.views[i].id } else { 0 } }
-/// The list that the page in front brings with it: that of the graph, or beside a conversation the one it was chosen from. Code has none
-/// of its own.
+/// The list that the page in front brings with it: beside a conversation the one it was chosen from. Code has none of its own, and nor has the graph.
 pub fn State.page_side(s: State) -> Option<Tab> {
     let g = s.views[s.here() ?? return .None].goal
-    if g.is_chart() { .Some(.Graph) } else if g.topic().is_some() || g.run().is_some() { .Some(.Hub) } else { .None }
+    if g.topic().is_some() || g.run().is_some() { .Some(.Hub) } else { .None }
 }
 /// The panel stays where it is whatever comes in front, so that nothing beside it moves. Only its list changes, and only when one goes from
 /// code to such a page or back: a list that was chosen there stays as long as one stays. `again`: also without that.
 fn State.suit_side(mut s: State, again: bool = false) {
-    if !(s.side is .Graph | .Hub) { s.side_code = s.side }
+    if !(s.side is .Hub) { s.side_code = s.side }
     // The changes of a pull request are the other side of its conversation, so the list it was chosen from stays beside them.
     let side_of = if s.here() is .Some(i) { s.views[i].goal.base is .Ref { .. } && s.views[i].goal.path.is_empty() && s.side_by is .Some(.Hub) } else { false }
     let by = if side_of { s.side_by } else { s.page_side() }

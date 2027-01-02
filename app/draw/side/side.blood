@@ -34,7 +34,6 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
         }
         match s.side {
             .Hub => draw_hub(mut v, look, s)
-            .Graph => draw_beside(mut v, look, s)
             _ => draw_side_rows(mut v, look, s)
         }
         v.on_input { move e => match e.kind {

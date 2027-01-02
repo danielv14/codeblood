@@ -47,7 +47,7 @@ test "the panel keeps its place beside every page, and only its list changes" {
         let (code, wide, x) = (r.front().id, r.s.side_w(), r.front().x)
         assert wide > 0.0 && x == r.s.left_w()
         r.cmd('1')
-        for (page, list) in [(Msg.Chart(.Branch), Tab.Graph), (.Topic { number: 12 }, .Hub), (.Visit { goal: Goal { root: r.s.root(), base: .Ref { name: "origin/x", onto: "" } }, keep: false }, .Files), (.Visit { goal: Goal { root: r.s.root(), base: .Commit("HEAD") }, keep: false }, .Files)] {
+        for (page, list) in [(Msg.Chart(.Branch), Tab.Files), (.Topic { number: 12 }, .Hub), (.Visit { goal: Goal { root: r.s.root(), base: .Ref { name: "origin/x", onto: "" } }, keep: false }, .Files), (.Visit { goal: Goal { root: r.s.root(), base: .Commit("HEAD") }, keep: false }, .Files)] {
             r.tell(page.clone())
             r.settle()
             r.show()
@@ -66,12 +66,10 @@ test "the panel keeps its place beside every page, and only its list changes" {
         r.cmd('1')
         r.show()
         assert r.front().goal.is_chart() && r.s.side is .Files && r.front().x == x
-        r.tell(.Side(.Graph))
-        assert r.s.side is .Graph
-        // From there the changes are those of the branch.
+        // And so do the changes: one can have both in sight.
         r.cmd('2')
         r.settle()
-        assert r.front().id == code && r.s.side is .Changes
+        assert r.front().goal.is_chart() && r.s.side is .Changes
         // A message is written in it, and then the page has its own again.
         r.tell(.Topic { number: 12 })
         r.tell(.Sending)

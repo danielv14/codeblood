@@ -19,32 +19,18 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
             .Nothing
         }
         "wait" => .Nothing
-        "side" => .Side(match with { "branches" => .Branches, "files" => .Files, "problems" => .Problems, "commits" => .Commits, "hub" => .Hub, "graph" => .Graph, _ => .Changes })
+        "side" => .Side(match with { "branches" => .Branches, "files" => .Files, "problems" => .Problems, "commits" => .Commits, "hub" => .Hub, _ => .Changes })
         "graph" => .Chart(match with { "uncommitted" => .Uncommitted, "commit" => .Commit("HEAD"), _ => if with.is_empty() { .Branch } else { .Commit(with) } })
-        "graph-open" => .ChartOpen { view, path: with }
-        "graph-show" => .ChartShow { view, path: with }
-        "graph-changes" => .ChartChanges(view)
-        "graph-shut" => .ChartShut(view)
-        "graph-find" => .ChartFind { view, words: with }
-        "graph-across" => .ChartAcross
-        "graph-move" => .ChartMove { view, up: with == "up" }
-        // `graph-put=src/a.ts src/core`, and by hand with `graph-grab=x,y`, `graph-over=x,y` and `graph-drop`.
-        "graph-put" => .ChartPut { view, path: with.split(" ")[0].clone(), dir: if with.split(" ").len() > 1 { with.split(" ")[1].clone() } else { "" } }
-        "graph-back" => .ChartBack { view, all: with == "all" }
-        "graph-grab" => .ChartGrab { view, x, y, clicks: 1 }
-        "graph-drop" => .ChartDrop { view, press: true }
-        "graph-press" => .ChartPress { view, x, y, clicks: 1 }
+        // `graph-from=src/a.ts`, or a folder with "/" after it, or `#change`.
+        "graph-from" => .ChartStart { base: .Branch, at: with }
         "graph-over" => .ChartOver { view, x, y }
-        // `graph-zoom=3` in the middle, and `graph-zoom=3,400,300` at a place.
-        "graph-zoom" => .ChartZoom { view, by: x, at: if with.split(",").len() == 3 { .Some(pair(with[(with.find(",") ?? 0) + 1..])) } else { .None } }
-        "graph-pan" => .ChartPan { view, dx: x, dy: y }
-        "graph-fit" => .ChartFit(view)
-        "graph-far" => .ChartFar(view)
-        "graph-face" => .ChartFace { view, side: if with == "out" { .Out } else if with == "in" { .In } else { .Both } }
+        "graph-press" => .ChartPress { view, x, y }
+        // `graph-file=src/b.ts`: what is chosen in it.
+        "graph-file" => .ChartPick { view, pick: if s.chart_here() is .Some(k) { if s.charts[k].graph.files.find_index({ f => f.path == with }) is .Some(f) { .File(f) } else { .Nothing } } else { .Nothing } }
+        "graph-beside" => .ChartPick { view, pick: .Party { used: with == "used", at: 0 } }
+        "graph-all" => .ChartAll { view, all: with != "no" }
         "graph-tests" => .ChartTests(view)
-        "graph-marks" => .ChartMarks(view)
-        // `graph-file=src/a.ts`, and `graph-file=src/core src/lane` for what leads from one to the other.
-        "graph-file" => .ChartPick { view, pick: if s.here() is .Some(i) { s.pick_named(s.views[i].goal, with) } else { .Nothing } }
+        "graph-more" => .ChartMore { view, used: with == "used" }
         "see-pull" => .SeePull(x.to_u64())
         "hub-kind" => .HubTurn(match with { "issues" => .Issues, "branches" => .Branches, "actions" => .Runs, _ => .Pulls })
         "hub-failed" => .HubFailed(with != "no")
@@ -101,7 +87,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "tree" => .ToggleTree
         "tree-roll" => .RollTree { view, dy: x }
         "since" => .ToggleSince
-        "find" => .Finder(match with { "project" => .Project, "changes" => .Changes, "trees" => .Trees, "repos" => .Repos, "branches" => .Heads, "make" => .Make, "actions" => .Actions, _ => .All })
+        "find" => .Finder(match with { "project" => .Project, "changes" => .Changes, "trees" => .Trees, "repos" => .Repos, "branches" => .Heads, "make" => .Make, "actions" => .Actions, "starts" => .Starts, _ => .All })
         "ask" => .FinderText(with)
         "down" => .FinderMove(x.to_i64())
         "take" => .FinderTake(.None)

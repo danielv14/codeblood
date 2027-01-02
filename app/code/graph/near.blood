@@ -1,0 +1,238 @@
+/// What lies around a place in the code: who uses it, and what it uses, folder by folder.
+namespace codeblood.graph
+
+/// Where one looks from. `Nowhere`: nobody has said yet.
+@derive(Eq, Show)
+pub enum Start { Nowhere, Change, Folder(str), File(str) }
+/// As it is kept in the address of a tab: a folder ends with "/", and the one at the top is only that.
+pub fn Start.code(x: Start) -> str {
+    match x {
+        .Nowhere => ""
+        .Change => "#change"
+        .Folder(p) => "$p/"
+        .File(p) => p.clone()
+    }
+}
+pub fn start_of(code: str) -> Start { if code.is_empty() { .Nowhere } else if code == "#change" { .Change } else if code.ends_with("/") { .Folder(code[..code.len() - 1].clone()) } else { .File(code.clone()) } }
+
+/// A folder beside the start. `own`: only the files right in it. `files`: all of it, as far as they are to be seen, `direct`: those that have to do with the start
+/// themselves, and `far`: those that reach it through others. `ends`: the files of the start that `direct` have to do with, and `links`: how many times.
+@derive(Eq, Show)
+pub struct Party { pub path: str, pub own: bool = false, pub files: Vec<u64> = [], pub direct: Vec<u64> = [], pub far: Vec<u64> = [], pub ends: Vec<u64> = [], pub links: u64 = 0 }
+/// Files of the start that lie in the same folder. `own`: as of a `Party`.
+@derive(Eq, Show)
+pub struct Room { pub path: str, pub own: bool = false, pub files: Vec<u64> = [] }
+
+/// `files`: those of the start, in `base` or deeper. `via`: of each file that reaches the start, the next one on the way there, or itself when it uses the start.
+pub struct Near {
+    pub files: Vec<u64> = []
+    pub base: str = ""
+    pub rooms: Vec<Room> = []
+    pub users: Vec<Party> = []
+    pub used: Vec<Party> = []
+    pub via: Vec<u64> = []
+    pub mine: Vec<bool> = []
+}
+pub fn Near.has(n: Near, file: u64) -> bool { file < n.mine.len() && n.mine[file] }
+/// How many files use the start, or are used by it.
+pub fn total(all: Vec<Party>) -> u64 {
+    let n: u64 = 0
+    for p in all { n += p.direct.len() + p.far.len() }
+    n
+}
+/// Whether the same folder uses the start and is used by it.
+pub fn Near.is_mutual(n: Near, p: Party) -> bool {
+    let same = n.users.any({ x => x.path == p.path && x.own == p.own && !x.direct.is_empty() })
+    same && n.used.any({ x => x.path == p.path && x.own == p.own })
+}
+
+/// Whether a path lies in a folder; all do in "".
+pub fn is_in(path: str, dir: str) -> bool { dir.is_empty() || path.len() > dir.len() && path.starts_with(dir) && path.byte(dir.len()) == '/' }
+/// The files that a start stands for. What is gone uses nothing any more.
+pub fn files_of(g: Graph, at: Start, tests: bool) -> Vec<u64> {
+    let all = [i for i in 0..g.files.len() if !(g.files[i].stand is .Went)]
+    match at {
+        .Nowhere => []
+        .File(p) => [i for i in all if g.files[i].path == p]
+        .Change => {
+            let out = [i for i in all if !(g.files[i].stand is .Same)]
+            let code = [i for i in out if tests || !g.files[i].is_test]
+            // A change to nothing but tests is one all the same.
+            if code.is_empty() { out } else { code }
+        }
+        .Folder(p) => {
+            let out = [i for i in all if is_in(g.files[i].path, p)]
+            let code = [i for i in out if tests || !g.files[i].is_test]
+            if code.is_empty() { out } else { code }
+        }
+    }
+}
+/// The deepest folder that has all of these files.
+priv fn common(g: Graph, files: Vec<u64>) -> str {
+    if files.is_empty() { return "" }
+    let out = codeblood.patch.dir_of(g.files[files[0]].path)
+    for f in files { while !is_in(g.files[f].path, out) { out = codeblood.patch.dir_of(out) } }
+    out
+}
+/// The package that a folder is in: the nearest one. "" when it is in none.
+priv fn pack_of(dir: str, packs: std.Set<str>) -> str {
+    let at = dir.clone()
+    while !at.is_empty() && !packs.contains(at) { at = codeblood.patch.dir_of(at) }
+    at
+}
+/// The folder that a file is told under beside what is in `base`: that of its package when that is another one, or else the one where its way parts from that of
+/// `base`. With it whether the file lies right in it, while others are deeper.
+priv fn told_under(path: str, base: str, packs: std.Set<str>) -> (str, bool) {
+    let dir = codeblood.patch.dir_of(path)
+    let pack = pack_of(dir, packs)
+    if !pack.is_empty() && pack != base && !is_in(base, pack) { return (pack, false) }
+    let at = base.clone()
+    while !is_in(path, at) { at = codeblood.patch.dir_of(at) }
+    if at == dir { return (at, true) }
+    let from = if at.is_empty() { 0 } else { at.len() + 1 }
+    (dir[..dir.find_from("/", from) ?? dir.len()].clone(), false)
+}
+
+/// `all`: those that use the start through others are told too. `tests`: they count.
+@derive(Copy)
+pub struct Reach { pub all: bool = false, pub tests: bool = false }
+pub fn near(g: Graph, at: Start, reach: Reach) -> Near {
+    let (all, tests) = (reach.all, reach.tests)
+    let n = g.files.len()
+    let out = Near { files: files_of(g, at, tests), via: Vec.filled(n, NONE), mine: Vec.filled(n, false) }
+    if out.files.is_empty() { return out }
+    for f in out.files { out.mine[f] = true }
+    out.base = common(g, out.files)
+    let packs: std.Set<str> = std.Set.new()
+    for p in g.packs { let _ = packs.insert(p.clone()) }
+    for f in out.files {
+        let (path, own) = told_under(g.files[f].path, out.base, packs)
+        let k = out.rooms.find_index({ r => r.path == path && r.own == own }) ?? {
+            out.rooms.push(Room { path, own })
+            out.rooms.len() - 1
+        }
+        out.rooms[k].files.push(f)
+    }
+    out.rooms.sort_by { a, b => if a.own != b.own { if a.own { .Less } else { .Greater } } else { std.Ord.cmp(a.path, b.path) } }
+    let shown = [!(f.stand is .Went) && (tests || !f.is_test) for f in g.files]
+    let (to_it, from_it): (Vec<(u64, u64)>, Vec<(u64, u64)>) = ([], [])
+    let ins: Vec<Vec<u64>> = if all { [[] for _ in 0..n] } else { [] }
+    for l in g.links {
+        if l.stand is .Went { continue }
+        if out.mine[l.to] && !out.mine[l.from] && shown[l.from] { to_it.push((l.from, l.to)) }
+        if out.mine[l.from] && !out.mine[l.to] && shown[l.to] { from_it.push((l.to, l.from)) }
+        if all && shown[l.from] && !out.mine[l.from] { ins[l.to].push(l.from) }
+    }
+    for (f, _) in to_it { out.via[f] = f }
+    let far: Vec<u64> = []
+    if all {
+        let edge: Vec<u64> = []
+        for (f, _) in to_it { if !edge.contains(f) { edge.push(f) } }
+        // From the nearest outward, so that each is told by its shortest way.
+        let k: u64 = 0
+        while k < edge.len() {
+            let here = edge[k]
+            k += 1
+            for f in ins[here] { if out.via[f] == NONE {
+                out.via[f] = here
+                far.push(f)
+                edge.push(f)
+            } }
+        }
+    }
+    out.users = parties(g, out, to_it, far, packs, shown)
+    out.used = parties(g, out, from_it, [], packs, shown)
+    out
+}
+/// `links`: each from a file outside the start to one in it, whichever of them uses the other.
+priv fn parties(g: Graph, n: Near, links: Vec<(u64, u64)>, far: Vec<u64>, packs: std.Set<str>, shown: Vec<bool>) -> Vec<Party> {
+    let out: Vec<Party> = []
+    let place: Map<str, u64> = Map.new()
+    let role: Vec<u64> = Vec.filled(g.files.len(), 0)
+    for (f, end) in links {
+        let k = party_for(mut out, mut place, told_under(g.files[f].path, n.base, packs))
+        if role[f] == 0 { out[k].direct.push(f) }
+        role[f] = 1
+        if !out[k].ends.contains(end) { out[k].ends.push(end) }
+        out[k].links += 1
+    }
+    for f in far {
+        let k = party_for(mut out, mut place, told_under(g.files[f].path, n.base, packs))
+        out[k].far.push(f)
+    }
+    for f in 0..g.files.len() {
+        if !shown[f] || n.mine[f] { continue }
+        let (path, own) = told_under(g.files[f].path, n.base, packs)
+        if place.lookup(if own { "$path/" } else { path.clone() }) is .Some(k) { out[k].files.push(f) }
+    }
+    for p in mut out {
+        p.direct.sort()
+        p.far.sort()
+    }
+    out.sort_by { a, b => if a.direct.is_empty() != b.direct.is_empty() { if b.direct.is_empty() { .Less } else { .Greater } } else {
+        let (x, y) = (a.direct.len() + a.far.len(), b.direct.len() + b.far.len())
+        if x != y { std.Ord.cmp(y, x) } else if a.links != b.links { std.Ord.cmp(b.links, a.links) } else { std.Ord.cmp(a.path, b.path) }
+    } }
+    out
+}
+priv fn party_for(mut out: Vec<Party>, mut place: Map<str, u64>, at: (str, bool)) -> u64 {
+    let key = if at.1 { "${at.0}/" } else { at.0.clone() }
+    if place.lookup(key) is .Some(k) { return k }
+    place.insert(key, out.len())
+    out.push(Party { path: at.0.clone(), own: at.1 })
+    out.len() - 1
+}
+
+/// What one file, or several, have to do with the start: `ties`, each from the one that uses to the one that is used, and all the files at their ends. Those through others
+/// have neither end in the start.
+pub struct Ties { pub ties: Vec<(u64, u64)> = [], pub kin: Vec<u64> = [] }
+/// Of a file: one in the start with all that it has to do with, and one outside with the way from it into the start.
+pub fn ties_of(g: Graph, n: Near, file: u64) -> Ties {
+    let out = Ties {}
+    if n.has(file) {
+        for l in g.links { if !(l.stand is .Went) && (l.from == file || l.to == file) {
+            out.kin.push(if l.from == file { l.to } else { l.from })
+            if n.has(l.from) != n.has(l.to) { out.ties.push((l.from, l.to)) }
+        } }
+        return out
+    }
+    let at = file
+    while at < n.via.len() && n.via[at] != NONE && n.via[at] != at {
+        out.ties.push((at, n.via[at]))
+        at = n.via[at]
+        out.kin.push(at)
+    }
+    for l in g.links { if !(l.stand is .Went) {
+        if l.from == at && n.has(l.to) {
+            out.kin.push(l.to)
+            out.ties.push((at, l.to))
+        }
+        if l.to == file && n.has(l.from) {
+            out.kin.push(l.from)
+            out.ties.push((l.from, file))
+        }
+    } }
+    out
+}
+/// Of a folder beside the start, on one side of it.
+pub fn ties_with(g: Graph, n: Near, p: Party, used: bool) -> Ties {
+    let out = Ties {}
+    for l in g.links { if !(l.stand is .Went) {
+        let (outside, inside) = if used { (l.to, l.from) } else { (l.from, l.to) }
+        if n.has(inside) && p.direct.contains(outside) {
+            out.ties.push((l.from, l.to))
+            if !out.kin.contains(inside) { out.kin.push(inside) }
+        }
+    } }
+    out
+}
+/// Who uses a file, and what it uses.
+pub fn beside(g: Graph, file: u64, tests: bool) -> (Vec<u64>, Vec<u64>) {
+    let (users, used): (Vec<u64>, Vec<u64>) = ([], [])
+    for l in g.links {
+        if l.stand is .Went { continue }
+        if l.to == file && (tests || !g.files[l.from].is_test) && !users.contains(l.from) { users.push(l.from) }
+        if l.from == file && (tests || !g.files[l.to].is_test) && !used.contains(l.to) { used.push(l.to) }
+    }
+    (users, used)
+}

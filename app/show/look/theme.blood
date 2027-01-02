@@ -79,8 +79,6 @@ pub enum Hue {
     Clay
     /// Greys for shapes in the graph, from 0, close to the ground, to 9, close to the words.
     Grey(u8)
-    /// A file in the graph that others lead to.
-    Far
 }
 
 /// The colour as 0xRRGGBB.
@@ -185,7 +183,6 @@ priv fn own(h: Hue) -> u32 {
         .Pink => 0xd08ae0
         .Clay => 0xe8937a
         .Grey(k) => OWN_GREYS[std.num.min(k.to_u64(), 9)]
-        .Far => 0x6c7390
     }
 }
 priv const OWN_GREYS: [u32; 10] = [0x2a2f37, 0x2d3138, 0x3c4047, 0x454a52, 0x4a515c, 0x5c626c, 0x7d838e, 0x959ba6, 0xaab0ba, 0xc4c9d2]
@@ -279,7 +276,6 @@ priv fn Flavour.dark(f: Flavour, h: Hue) -> u32 {
         .Operator | .Sky => f.sky
         .Pink => f.pink
         .Grey(k) => mix(f.base, f.text, GREYS[std.num.min(k.to_u64(), 9)])
-        .Far => mix(f.base, f.lavender, 0.5)
     }
 }
 /// Frappé has the lightest of the dark grounds, so there the words are a step lighter, and what lies over the rest a little darker.

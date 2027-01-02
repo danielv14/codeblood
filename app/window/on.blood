@@ -280,42 +280,14 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             turn(mut s.views[i].turned, thread)
             if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { s.views[i].paper = paper_of(t, s.views[i].turned) } } else if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) { s.views[i].paper = paper_of_run(p, s.views[i].turned) } } else { s.lay(i) }
         }
-        .Chart(base) => s.go(chart_goal(s.root(), base), true, .None)
-        .ChartOpen { view, path } => {
-            if s.chart_in(view) is .Some(at) { s.chart_keep(at.1) }
-            s.chart_open(view, path)
-        }
-        .ChartShow { view, path } => s.chart_show(view, path)
-        .ChartChanges(view) => s.chart_changes(view)
-        .ChartShut(view) => s.chart_shut(view)
-        .ChartFind { view, words } => s.chart_find(view, words)
-        .ChartTake(view) => s.chart_take(view)
-        .ChartMove { view, up } => s.chart_move(view, up)
-        .ChartGuess { view, at } => s.chart_guess(view, at)
-        .ChartAcross => s.chart_across()
-        .ChartSlip { view, at, from, to } => s.chart_slip(view, at, from, to)
-        .ChartChange { view, file } => s.chart_change(view, file)
-        .ChartMore { view, part } => s.chart_more(view, part)
-        .ChartFar(view) => s.chart_far(view)
-        .ChartFace { view, side } => s.chart_face(view, side)
-        .ChartFit(view) => s.chart_fit(view)
+        .Chart(base) => s.show_chart(base)
+        .ChartStart { base, at } => s.chart_start(base, at)
         .ChartPick { view, pick } => s.chart_pick(view, pick)
-        .ChartPress { view, x, y, clicks } => if s.chart_press(view, x, y, clicks) is .Some(next) { on(mut s, next, mut c) }
-        .ChartOver { view, x, y } => if s.chart_over(view, x, y) is .Some(next) { on(mut s, next, mut c) }
-        .ChartZoom { view, by, at } => if at.is_none() { s.chart_step(view, by) } else {
-            s.glide = .None
-            s.chart_zoom(view, by, at)
-        }
-        .ChartGlide => s.chart_glide()
-        .ChartPan { view, dx, dy } => s.chart_pan(view, dx, dy)
-        .ChartGrab { view, x, y, clicks } => s.chart_grab(view, x, y, clicks)
-        .ChartDrop { view, press } => if s.chart_drop(view, press) is .Some(next) { on(mut s, next, mut c) }
-        .ChartGo { view, x, y } => s.chart_go(view, x, y)
-        .ChartTests(view) => s.chart_turn(view, true)
-        .ChartMarks(view) => s.chart_turn(view, false)
-        .ChartPut { view, path, dir } => s.chart_put(view, path, dir)
-        .ChartBack { view, all } => s.chart_back(view, all)
-        .ChartTug => s.drag_tug()
+        .ChartPress { view, x, y } => s.chart_press(view, x, y)
+        .ChartOver { view, x, y } => s.chart_over(view, x, y)
+        .ChartAll { view, all } => s.chart_all(view, all)
+        .ChartMore { view, used } => s.chart_more(view, used)
+        .ChartTests(view) => s.chart_tests(view)
         .HubTurn(k) => {
             s.hub_turn(k)
             c.focus(hub_id())

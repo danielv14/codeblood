@@ -15,7 +15,7 @@ pub struct Goal {
     /// Where a review was left: what stood at the top. Files may come above it meanwhile.
     @std.Json(omit_empty)
     pub spot: Option<codeblood.page.Anchor> = .None
-    /// In the graph: the folder that is looked into.
+    /// In the graph: where it starts, as `Start.code` has it.
     @std.Json(omit_empty)
     pub folder: str = ""
 }

@@ -27,12 +27,8 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
                 let asked = s.asked_of_me()
                 draw_stop(mut v, look, s, s.panel(.Files, "Files", .File, key("1"), 0, DIM))
                 draw_stop(mut v, look, s, s.panel(.Changes, "Changes", .Changes, key("2"), changed, DIM, if changed > 0 { count(changed, "changed file") } else { "" }))
-                // The list that is shown is lit, and without the panel what the page is of.
-                let graphs = s.side_shown && s.side is .Graph || !s.side_shown && s.page_side() == .Some(.Graph)
-                // That of the branch is there already, so that only its list may be lacking.
-                let listed = s.side_shown && s.side is .Graph
-                let here = if s.here() is .Some(i) { s.views[i].goal.same(chart_goal(s.root(), .Branch)) } else { false }
-                draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: if !here { .Chart(.Branch) } else if listed { .ToggleSide } else { .Side(.Graph) }, keys: "", tip: if !here { "Graph  ·  How the code is built, and where the changes are in it" } else if listed { "Hide the list of the graph" } else { "Show the list of the graph" }, open: graphs, front: graphs && s.settings.is_none() })
+                let graph = if s.here() is .Some(i) { s.views[i].goal.is_chart() } else { false }
+                draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: .Chart(.Branch), keys: "", tip: "Graph  ·  What uses the file or the changes in front, and what they use", open: graph, front: graph && !s.side_shown && s.settings.is_none() })
                 gap(mut v, "apart", s.z(APART))
                 draw_stop(mut v, look, s, s.panel(.Branches, "Branches", .Branch, key("3"), asked, ACCENT, if asked == 1 { "1 waits for your review" } else if asked > 1 { "$asked wait for your review" } else { "" }))
                 let talks = !s.side_shown && s.page_side() == .Some(.Hub)

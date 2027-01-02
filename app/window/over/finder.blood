@@ -19,10 +19,10 @@ pub fn hub_id() -> ui.Id { ui.key("window").child("side").child("find").child("i
 /// The lists that Tab goes through.
 pub const KINDS: [FinderKind; 5] = [.All, .Project, .Changes, .Actions, .Trees]
 /// Whether Tab goes to it.
-pub fn FinderKind.is_turned(k: FinderKind) -> bool { !(k is .Repos | .Heads | .Make) }
+pub fn FinderKind.is_turned(k: FinderKind) -> bool { !(k is .Repos | .Heads | .Make | .Starts) }
 /// The same where there is little room, for those that stand beside each other.
 pub fn FinderKind.brief(k: FinderKind) -> str { match k { .All => "Files", .Project => "Project", .Changes => "Changes", _ => k.label() } }
-pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and actions", .Project => "Search project", .Changes => "Search changes", .Actions => "Actions", .Trees => "Worktrees", .Repos => "Repositories", .Heads => "Find a branch, or name a new one", .Make => "Name of the new branch" } }
+pub fn FinderKind.label(k: FinderKind) -> str { match k { .All => "Files and actions", .Project => "Search project", .Changes => "Search changes", .Actions => "Actions", .Trees => "Worktrees", .Repos => "Repositories", .Heads => "Find a branch, or name a new one", .Make => "Name of the new branch", .Starts => "Find a folder or a file to start from" } }
 
 const SHOWN_MOST: u64 = 400
 
@@ -71,6 +71,7 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
         }
         .Heads => f.all = s.heads_with(text, SHOWN_MOST)
         .Make => f.all = s.new_heads(text)
+        .Starts => f.all = s.start_items(text, SHOWN_MOST)
         .Actions => f.all = ranked(text, s.deeds(text), SHOWN_MOST)
         .All => {
             if s.names_of != root && !root.is_empty() { s.jobs.push(.Names { root: root.clone() }) }
@@ -242,6 +243,7 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, "Show files", key("1"), .Side(.Files))
     act(mut out, "Show changes", key("2"), .Side(.Changes))
     act(mut out, "Show the graph of the code", "", .Chart(if s.review_here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }))
+    if s.chart_here().is_some() { act(mut out, "Choose where the graph starts", "", .Finder(.Starts)) }
     act(mut out, "Show pull requests, issues, branches and actions", key("4"), .Side(.Hub))
     act(mut out, "Show commits", key("5"), .Side(.Commits))
     act(mut out, "Show problems", key("6"), .Side(.Problems))

@@ -16,9 +16,6 @@ pub fn Weight.file(w: Weight) -> str { match w { .Regular => "regular", .Medium 
 /// What the window calls it, for a family of the computer.
 pub fn Weight.step(w: Weight) -> u8 { match w { .Regular => 0, .Medium => 1, .Half => 2 } }
 
-/// The layers of one folder of a project, from the first to the last, each with the paths of what is in it.
-@derive(Eq, Show, std.Json)
-pub struct Layers { pub root: str, pub at: str, pub rows: Vec<Vec<str>> }
 @derive(Eq, Show, std.Json)
 pub struct Look {
     pub theme: Theme = .Own
@@ -49,10 +46,6 @@ pub struct Look {
     pub keep_files: bool = false
     pub keep_commits: bool = true
     pub keep_pulls: bool = true
-    /// The graph goes from left to right, and not from the top down.
-    pub graph_across: bool = false
-    /// The layers in it that the person has put in another order, by project.
-    pub layers: Vec<Layers> = []
     /// How wide the side bar is, before it grows with the letters.
     pub side: u64 = SIDE
 }

@@ -52,7 +52,7 @@ priv fn State.title_now(s: State, v: View) -> str {
     s.base_title(v.goal)
 }
 /// What a review is of.
-priv fn State.base_title(s: State, g: Goal) -> str {
+fn State.base_title(s: State, g: Goal) -> str {
     match g.base {
         .Branch | .Uncommitted => s.branch(g.root)
         .Staged => "Staged"

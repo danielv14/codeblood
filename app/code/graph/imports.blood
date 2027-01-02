@@ -279,8 +279,8 @@ priv fn Shorts.is_own(x: Shorts, what: str) -> bool {
 }
 /// Whether what is imported is no code, such as a picture or a style.
 priv fn is_thing(path: str) -> bool { [".css", ".scss", ".sass", ".less", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".json", ".html", ".md", ".mdx", ".txt", ".graphql", ".gql", ".wasm", ".woff", ".woff2", ".mp3", ".mp4", ".node", ".d.ts"].any({ e => path.ends_with(e) }) }
-priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: Map<str, Pack>, stems: Map<str, u64>, shorts: Shorts, mut lost: Lost) -> Vec<(u64, By)> {
-    let out: Vec<(u64, By)> = []
+priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: Map<str, Pack>, stems: Map<str, u64>, shorts: Shorts, mut lost: Lost) -> Vec<u64> {
+    let out: Vec<u64> = []
     let code = r.code.trim()
     if code.starts_with("//") || code.starts_with("*") || code.starts_with("/*") { return out }
     for said in quoted(code) {
@@ -291,12 +291,12 @@ priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: 
         let dir = codeblood.patch.dir_of(r.path)
         if what.starts_with(".") {
             let at = joined(dir, what) ?? continue
-            if script_file(at, known) is .Some(i) { out.push((i, .Way)) } else if !is_thing(at) && !(codeblood.order.kind_by(r.path) is .Tests) && script_file(at, others).is_none() && !["$at.d.ts", "$at/index.d.ts", if at.ends_with(".js") { "${at[..at.len() - 3]}.d.ts" } else { at.clone() }].any({ x => others.contains(x) }) { lost.take(said) }
+            if script_file(at, known) is .Some(i) { out.push(i) } else if !is_thing(at) && !(codeblood.order.kind_by(r.path) is .Tests) && script_file(at, others).is_none() && !["$at.d.ts", "$at/index.d.ts", if at.ends_with(".js") { "${at[..at.len() - 3]}.d.ts" } else { at.clone() }].any({ x => others.contains(x) }) { lost.take(said) }
             continue
         }
         let (named, missing) = shorts.leads(dir, what, known)
         if named is .Some(i) {
-            out.push((i, .Name))
+            out.push(i)
             continue
         }
         let short = ["@/", "~/", "#/"].any({ x => what.starts_with(x) })
@@ -305,7 +305,7 @@ priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: 
             let hit: Option<u64> = .None
             for a in above(dir) { for more in ["src", "", "app"] { if hit.is_none() && (short || more != "app") { hit = script_file(in_dir(a, in_dir(more, rest)), known) } } }
             if hit is .Some(i) {
-                out.push((i, .Name))
+                out.push(i)
                 continue
             }
         }
@@ -314,7 +314,7 @@ priv fn told_script(r: Row, known: Map<str, u64>, others: Map<str, u64>, packs: 
         if p.len() >= n { if packs.get_view(std.text.join([p[k].clone() for k in 0..n], "/")) is .Some(home) {
             let inner = std.text.join([p[k].clone() for k in n..p.len()], "/")
             if home.leads(inner, known, stems) is .Some(i) {
-                out.push((i, .Pack(home.dir.len())))
+                out.push(i)
                 continue
             }
             // One from elsewhere can have the name of one in here that gives nothing.
@@ -380,10 +380,10 @@ priv fn told_python(r: Row, known: Map<str, u64>) -> Vec<u64> {
     }
     out
 }
-priv fn told_c(r: Row, known: Map<str, u64>) -> Vec<(u64, By)> {
+priv fn told_c(r: Row, known: Map<str, u64>) -> Vec<u64> {
     let p = r.code.split("\"")
     if p.len() < 2 { return [] }
     let dir = codeblood.patch.dir_of(r.path)
-    for a in above(dir) { for more in ["", "include", "src"] { if known.lookup(joined(in_dir(a, more), p[1]) ?? continue) is .Some(i) { return [(i, if more.is_empty() && a == dir { By.Way } else { By.Name })] } } }
+    for a in above(dir) { for more in ["", "include", "src"] { if known.lookup(joined(in_dir(a, more), p[1]) ?? continue) is .Some(i) { return [i] } } }
     []
 }

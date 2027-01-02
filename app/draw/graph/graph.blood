@@ -1,4 +1,4 @@
-/// The graph of the code: folders in layers, those that are open with what is in them, lines for who uses whom, and in the panel what is worth a look.
+/// The graph of the code: a place in it between those that use it and what it uses. Each file is a small box, and an arrow points at the one that is used.
 namespace codeblood
 
 fn draw_chart(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
@@ -12,334 +12,289 @@ fn draw_chart(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                 return
             }]
             draw_chart_head(mut v, look, s, x, c)
-            if c.plan.groups.is_empty() {
+            let choose: Vec<Deed> = [Deed { label: "Choose a folder or a file", msg: .Finder(.Starts), main: true }]
+            if c.graph.files.is_empty() {
                 draw_empty(mut v, look, s, .Some(.Graph), "No code to show here", "It reads the imports of TypeScript, JavaScript, Python, C and Blood.", x.w, [])
-                return
+            } else if c.start is .Nowhere {
+                draw_empty(mut v, look, s, .Some(.Graph), "Where should the graph start?", "You see what uses it on one side, and what it uses on the other.", x.w, choose)
+            } else if c.near.files.is_empty() {
+                draw_empty(mut v, look, s, .Some(.Graph), if c.start is .Change { "No code is changed here" } else { "${s.start_name(c, c.start)} is no longer there" }, "", x.w, choose)
+            } else {
+                // Another start begins at its top, and one that is gone back to where it was.
+                v.scroll("from ${c.start.code()}", ui.Box { w: px(x.w), h: px(s.chart_room(c, x)) }) { v => draw_around(mut v, look, s, x, c) }
+                if !(c.pick is .Nothing) { draw_choice(mut v, look, s, x, c) }
             }
-            draw_field(mut v, s, x, c)
         }
     }
 }
 
-/// The map, a small one in its corner when it is zoomed, and what its colours mean under it.
-priv fn draw_field(mut v: ui.View<Msg>, s: State, x: View, c: Chart) {
-    let (w, high) = s.chart_room(x)
-    v.col("field", ui.Box { w: px(w), h: px(high + s.chart_foot(x)) }) { v =>
-        v.stack("in", ui.Box { w: px(w), h: px(high) }) { v =>
-            draw_stalls(mut v, s, x, c)
-            if s.has_small(c, x) { draw_small(mut v, s, x, c, w, high) }
-        }
-        draw_key(mut v, s, x, c, w)
-    }
-}
-
-/// What is chosen, which way it goes, how large it is, and what is shown.
+/// Where it starts, which is pressed to choose another place, and those where one was.
 priv fn draw_chart_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Chart) {
-    let (id, tiny) = (x.id, x.w < s.z(560.0))
-    let quiet = Look_ { quiet: true }
     let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
-    // What the rest gave way for, and the way back to all of it.
-    if s.picked_name(c) is .Some(name) { left.push(Tool { key: "free", label: short_of(mut v, name, font_of(s, 13.0, MEDIUM), s.z(if tiny { 64.0 } else { 260.0 })), what: .Some(.Close), msg: .ChartPick { view: id, pick: .Nothing }, how: Look_ { on: true }, keys: "esc", rank: 9 }) } else if !tiny { left.push(Tool { key: "name", label: short_of(mut v, codeblood.patch.name_of(s.home(c.root)), font_of(s, 13.0, MEDIUM), s.z(260.0)), how: Look_ { rgb: TEXT }, rank: 1 }) }
-    if !c.plan.groups.is_empty() {
-        let across = s.look.graph_across
-        if c.open.len() > c.opens_first().len() { right.push(Tool { key: "shut", label: "Close all folders", what: .Some(.FoldAll), msg: .ChartShut(id), how: quiet, rank: 4 }) }
-        right.push(Tool { key: "turn", label: if across { "Turn to top down" } else { "Turn to left to right" }, what: .Some(if across { .Below } else { .After }), msg: .ChartAcross, how: quiet, rank: 2 })
-        if s.can_fit(c, x) { right.push(Tool { key: "fit", label: "Whole map", what: .Some(.Full), msg: .ChartFit(id), how: quiet, rank: 5 }) }
-        let whole = s.whole_sheet(c, x)
-        let z = s.scale_of(c, x, whole)
-        let (out, in_) = (z > s.fits_at(c, x, whole) * 1.001, z < ZOOM_MOST)
-        right.push(Tool { key: "out", what: .Some(.Minus), msg: .ChartZoom { view: id, by: 1.0 / ZOOM_STEP, at: .None }, tip: if out { "Zoom out" } else { "All of it is in sight" }, keys: "⌘ and scroll, or pinch", how: Look_ { off: !out }, rank: 6 })
-        right.push(Tool { key: "in", what: .Some(.Plus), msg: .ChartZoom { view: id, by: ZOOM_STEP, at: .None }, tip: if in_ { "Zoom in" } else { "It can't be larger" }, keys: "⌘ and scroll, or pinch", how: Look_ { off: !in_ }, rank: 6 })
+    let font = font_of(s, 12.0, MEDIUM)
+    if !c.graph.files.is_empty() {
+        left.push(Tool { key: "start", label: short_of(mut v, s.start_name(c, c.start), font, std.f32.min(x.w * 0.4, s.z(300.0))), what: .Some(start_sign(c.start)), whole: true, msg: .Finder(.Starts), how: Look_ { on: true }, tip: "Choose another place to start", rank: CHOICE })
+        for k in 0..c.recent.len() { if c.recent[k] != c.start { left.push(Tool { key: "was$k", label: short_of(mut v, s.start_name(c, c.recent[k]), font, s.z(160.0)), msg: .ChartStart { base: c.base.clone(), at: c.recent[k].code() }, how: Look_ { quiet: true }, tip: match c.recent[k] { .File(p) | .Folder(p) => p.clone(), _ => "" }, rank: 1 }) } }
+        right.push(Tool { key: "tests", label: "Tests", what: .Some(if c.tests { .Boxed } else { .Box }), whole: true, msg: .ChartTests(x.id), how: Look_ { quiet: true, rgb: if c.tests { TEXT } else { DIM } }, tip: if c.tests { "Leave out the tests" } else { "Count the tests too" }, rank: 7 })
     }
-    if c.changed() { right.push(Tool { key: "marks", label: "Changes", what: .Some(if c.marks { .Boxed } else { .Box }), whole: true, msg: .ChartMarks(id), how: Look_ { quiet: true, rgb: if c.marks { TEXT } else { DIM } }, rank: 8 }) }
-    right.push(Tool { key: "tests", label: "Tests", what: .Some(if c.tests { .Boxed } else { .Box }), whole: true, msg: .ChartTests(id), how: Look_ { quiet: true, rgb: if c.tests { TEXT } else { DIM } }, rank: 7 })
     draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
 }
 
-/// What was moved. Blue is for what is chosen and its flow.
-const SHIFTED: codeblood.look.Hue = .Shifted
-priv fn rgb_of(t: Tell) -> codeblood.look.Hue { match t { .Plain => DIM, .Odd => AMBER, .New => ADDED, .Old => GONE, .Moved => SHIFTED } }
-priv fn stand_rgb(x: codeblood.graph.Stand) -> codeblood.look.Hue { match x { .Same => .Grey(4), .Came => ADDED, .Went => GONE, .Edited => TEXT, .Moved => SHIFTED } }
+/// Something at a place of the sheet.
+priv fn at_place(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: (mut ui.View<Msg>) -> ()) {
+    v.col(key, ui.Box { w: px(x + w), h: px(y + h), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.stack("in", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { blocks_input: false }) }) { v => body(mut v) } }
+}
+priv fn put_words(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, font: ui.Font, rgb: codeblood.look.Hue, part: f32 = 1.0) { let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y, w, h: std.f32.ceil(font.size_pt * 1.42) }, color: s.faded(rgb, part), font }) }
 
-priv fn draw_stalls(mut v: ui.View<Msg>, s: State, x: View, c: Chart) {
+priv fn draw_around(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Chart) {
     let sheet = s.sheet(c, x)
-    let (id, head) = (x.id, s.chart_head())
-    let (wide_, high) = s.chart_room(x)
-    let near = lit(c)
-    let (left, top) = s.corner(c, x, sheet)
-    v.stack("sheet", ui.Box { w: px(wide_), h: px(high), style: v.style(ui.Style { clip_children: true }) }) { v =>
-        v.describe_label("Graph of ${count(c.plan.groups.len(), "folder")}")
-        // Folder by folder from the outside in, so that what is in one lies over it, and a line goes under the boxes that stand beside it.
-        // Each line has its own canvas, since one takes only so many pieces of a curve.
-        let all = s.ways(c, sheet.scaled(1.0 / sheet.scale))
-        let deepest: u64 = 0
-        for g in c.plan.groups { deepest = std.num.max(deepest, g.deep) }
-        for deep in 0..=deepest {
-            v.stack("layers$deep", ui.Box { w: px(wide_), h: px(high), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => for b in sheet.bands {
-                let of = c.plan.levels[b.level].of
-                if (if of == codeblood.graph.NONE { 0 } else { c.plan.groups[of].deep + 1 }) == deep { draw_band(mut v, s, c, sheet, Band { x: b.x - left, y: b.y - top, ..b }, wide_, high, near.is_some()) }
-            } }
-            for i in 0..all.len() {
-                if all[i].deep != deep { continue }
-                let w = all[i].placed(sheet.scale, left, top)
-                // And only as large as the line is on the page, since each takes memory of its own.
-                let b = w.bounds()
-                let (x0, y0, x1, y1) = (std.f32.floor(std.f32.max(b.0, 0.0)), std.f32.floor(std.f32.max(b.1, 0.0)), std.f32.ceil(std.f32.min(b.2, wide_)), std.f32.ceil(std.f32.min(b.3, high)))
-                if x1 - x0 < 1.0 || y1 - y0 < 1.0 { continue }
-                let here = w.placed(1.0, x0, y0)
-                v.col("line$i", ui.Box { w: px(x1), h: px(y1), pad: corner(x0, y0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.canvas_static("way", ui.Size { w: x1 - x0, h: y1 - y0 }) { mut k => bow(mut k, s, here) } }
-            }
-            v.stack("stalls$deep", ui.Box { w: px(wide_), h: px(high), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => 
-                for t in sheet.stalls { if t.deep == deep { draw_stall(mut v, s, c, sheet, Stall { x: t.x - left, y: t.y - top, ..t }, wide_, high, near) } }
-            }
+    let id = x.id
+    let all = s.wires(c, sheet)
+    v.stack("sheet", ui.Box { w: px(sheet.w), h: px(std.f32.max(sheet.h, s.chart_room(c, x))) }) { v =>
+        v.describe_label("What uses ${s.start_name(c, c.start)}, and what it uses")
+        draw_boxes(mut v, s, c, sheet)
+        // Each has its own canvas, since one takes only so many pieces of a curve, and only as large as it is, since that takes memory.
+        for k in 0..all.len() {
+            let w = all[k]
+            let air = s.z(8.0)
+            let out = if w.round { s.z(44.0) } else { 0.0 }
+            let (x0, y0, x1, y1) = (std.f32.max(std.f32.floor(std.f32.min(w.x0, w.x1) - air), 0.0), std.f32.max(std.f32.floor(std.f32.min(w.y0, w.y1) - air), 0.0), std.f32.ceil(std.f32.max(w.x0, w.x1) + air + out), std.f32.ceil(std.f32.max(w.y0, w.y1) + air))
+            v.col("wire$k", ui.Box { w: px(x1), h: px(y1), pad: corner(x0, y0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.canvas_static("way", ui.Size { w: x1 - x0, h: y1 - y0 }) { mut k => bow(mut k, s, Wire { x0: w.x0 - x0, y0: w.y0 - y0, x1: w.x1 - x0, y1: w.y1 - y0, ..w }) } }
         }
-        // Names of open folders whose beginning is out of sight stay at the edge.
-        v.stack("names", ui.Box { w: px(wide_), h: px(high), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => for u in c.stuck(sheet, left, top, wide_) {
-            let t = sheet.stalls[sheet.stall(u.group) ?? continue]
-            draw_name(mut v, s, c, sheet, Stall { x: t.x - left, y: t.y - top, ..t }, wide_, near, u.name)
-        } }
-        // In here, since the page no longer hears that the button is let go when something new comes to stand beside this.
-        if c.drag is .Some(d) { draw_drag(mut v, s, c, sheet, d, left, top, wide_, high) }
+        for f in sheet.flanks { draw_flank(mut v, s, id, c, sheet, f) }
+        draw_mid(mut v, look, s, c, sheet)
+        for k in sheet.cards { draw_card(mut v, look, s, id, c, k) }
+        if c.over is .Some(f) { draw_box_name(mut v, s, c, sheet, f) }
     }
-    // It hears what happens on the one that was closed last.
     v.on_input { move e => match e.kind {
-        // What is pressed is known when it is let go, since the map can also be pulled by any place on it.
-        .Down { button: .Left, clicks } => .Send(.ChartGrab { view: id, x: e.x, y: e.y + head, clicks })
-        .Up { button: .Left } => .Send(.ChartDrop { view: id, press: true })
-        .Cancel => .Send(.ChartDrop { view: id, press: false })
-        .Move => .Send(.ChartOver { view: id, x: e.x, y: e.y + head })
+        .Down { button: .Left, .. } => .Send(.ChartPress { view: id, x: e.x, y: e.y })
+        .Move => .Send(.ChartOver { view: id, x: e.x, y: e.y })
         .Leave => .Send(.ChartOver { view: id, x: -1.0, y: -1.0 })
-        // A wheel zooms, and so do two fingers with ⌘. Without it they move the map.
-        .Wheel { dx, dy, precise } => if !precise || e.mods.cmd || e.mods.ctrl { .Send(.ChartZoom { view: id, by: std.f32.exp(std.f32.clamp(-dy * (if precise { 0.008 } else { 0.01 }), -0.4, 0.4)), at: .Some((e.x, e.y + head)) }) } else { .Send(.ChartPan { view: id, dx, dy }) }
         _ => .Pass
     } }
-    if !(c.over is .Nothing) { v.cursor(.Pointer) }
-}
-/// What is in the hand, beside the pointer with what letting go of it does, and where it would go lit.
-priv fn draw_drag(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet, d: Drag, left: f32, top: f32, w: f32, high: f32) {
-    v.stack("drag", ui.Box { w: px(w), h: px(high), style: v.style(ui.Style { overlay: true, blocks_input: false, clip_children: true }) }) { v =>
-        let round = s.z(7.0) * std.f32.min(sheet.scale, 1.0)
-        // Where it is now it is only a shade.
-        if d.file is .Some(f) { if s.spot_of(c, sheet, f) is .Some(p) { if sheet.stall(c.plan.of[f]) is .Some(n) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: p.0 - left - sheet.stalls[n].cell * 0.5, y: p.1 - top - sheet.cell_h * 0.5, w: sheet.stalls[n].cell, h: sheet.cell_h }, fill: s.ink(RAISED, 0.7) }) } } } else if c.plan.find(d.path, false) is .Some(g) { if sheet.stall(g) is .Some(n) {
-            let t = sheet.stalls[n]
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: t.x - left, y: t.y - top, w: t.w, h: t.h }, fill: s.ink(BACK, 0.65), radius: round })
-        } }
-        if s.top_place(d, high) is .Some(p) {
-            let (font, on) = (font_of(s, 12.0, MEDIUM), d.goes == (Goes.Into("")))
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: p.0, y: p.1, w: p.2, h: p.3 }, fill: s.ink(RAISED), radius: s.z(7.0), border_w: if on { 2.0 } else { 1.0 }, border_color: if on { s.ink(ACCENT) } else { s.veil(0.5) } })
-            put_words(mut v, s, "Top folder", p.0 + (p.2 - wide(mut v, "Top folder", font)) * 0.5, p.1 + p.3 * 0.5 - font.size_pt * 0.71, p.2, font, if on { TEXT } else { DIM })
-        }
-        match d.goes {
-            .Into(dir) => if !dir.is_empty() {
-                let shut = if c.plan.find(dir, false) is .Some(n) { c.plan.groups[n].shut() } else { false }
-                let g = c.plan.find(dir, false) ?? (c.plan.find(dir, true) ?? codeblood.graph.NONE)
-                let at = if g == codeblood.graph.NONE { ui.Rect { x: -left, y: -top, w: sheet.w, h: sheet.h } } else {
-                    let t = sheet.stalls[sheet.stall(g) ?? 0]
-                    ui.Rect { x: t.x - left, y: t.y - top, w: t.w, h: t.h }
-                }
-                let _ = v.paint_rect(ui.PaintRect { at, fill: s.ink(ACCENT, if shut { 0.14 } else { 0.03 }), radius: round, border_w: 2.0, border_color: s.ink(ACCENT) })
-            }
-            .Layer { level, row, new } => {
-                let bands = [b for b in sheet.bands if b.level == level]
-                if !new { if row < bands.len() { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: bands[row].x - left, y: bands[row].y - top, w: bands[row].w, h: bands[row].h }, fill: s.ink(ACCENT, 0.07), radius: round, border_w: 2.0, border_color: s.ink(ACCENT) }) } } else if !bands.is_empty() {
-                    // A line in the middle between the two.
-                    let (b, gap) = (bands[std.num.min(row, bands.len() - 1)], s.z(12.0) * sheet.scale)
-                    let (x, y) = if row < bands.len() { (b.x - gap, b.y - gap) } else { (b.x + b.w + gap, b.y + b.h + gap) }
-                    if sheet.across { box(mut v, x - left - 1.5, b.y - top, 3.0, b.h, s.ink(ACCENT), 1.5) } else { box(mut v, b.x - left, y - top - 1.5, b.w, 3.0, s.ink(ACCENT), 1.5) }
-                }
-            }
-            _ => {}
-        }
-        let (font, less) = (font_of(s, 13.0, MEDIUM), font_of(s, 11.5))
-        let (name, words) = (codeblood.patch.name_of(d.path), c.goes_said(d.goes))
-        let long = std.f32.max(wide(mut v, name, font), wide(mut v, words, less)) + s.z(20.0)
-        let tall = if words.is_empty() { s.z(30.0) } else { s.z(46.0) }
-        let (x, y) = (std.f32.clamp(d.x + s.z(12.0), 0.0, std.f32.max(w - long, 0.0)), std.f32.clamp(d.y - s.chart_head() + s.z(12.0), 0.0, std.f32.max(high - tall, 0.0)))
-        let sure = !(d.goes is .Nowhere(_))
-        v.col("hand", ui.Box { w: px(x + long), h: px(y + tall), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.stack("card", ui.Box { w: px(long), h: px(tall) }) { v =>
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w: long, h: tall }, fill: s.ink(RAISED), radius: s.z(7.0), border_w: 1.5, border_color: if sure { s.ink(ACCENT) } else { s.veil(0.5) } })
-            put_words(mut v, s, name, s.z(10.0), s.z(6.0), long, font, TEXT)
-            if !words.is_empty() { put_words(mut v, s, words, s.z(10.0), s.z(25.0), long, less, if sure { ACCENT } else { DIM }) }
-        } }
-    }
+    if c.over.is_some() { v.cursor(.Pointer) }
 }
 
-/// The files that what is chosen has to do with. All count when nothing is chosen.
-priv fn lit(c: Chart) -> Option<std.Set<u64>> {
-    if c.pick is .Nothing { return .None }
-    let out: std.Set<u64> = std.Set.new()
-    match c.pick {
-        .File(f) => {
-            let _ = out.insert(f)
-            // Also those in its own folder.
-            for l in c.graph.links { if l.from == f && !(c.side is .In) || l.to == f && !(c.side is .Out) {
-                let _ = out.insert(l.from)
-                let _ = out.insert(l.to)
-            } }
-        }
-        .Group(g) => for f in c.plan.groups[g].files { let _ = out.insert(f) }
-        _ => {}
+/// The frames, and the boxes of all files in them.
+priv fn draw_boxes(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet) {
+    let round = s.z(8.0)
+    let m = sheet.mid
+    let _ = v.paint_rect(ui.PaintRect { at: m, fill: s.ink(SIDE), radius: round, border_w: 1.0, border_color: s.veil(0.55) })
+    for k in sheet.cards {
+        let on = c.pick == .Party { used: k.used, at: k.at }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: k.x, y: k.y, w: k.w, h: k.h }, fill: s.ink(RAISED), radius: round, border_w: 1.0, border_color: if on { s.ink(ACCENT) } else { s.veil(0.26) } })
     }
-    for o in c.own(c.pick) {
-        let _ = out.insert(c.graph.links[o.link].from)
-        let _ = out.insert(c.graph.links[o.link].to)
-    }
-    .Some(out)
-}
-
-/// All of the map, small, with what is in sight of it. A press there leads to it.
-priv fn draw_small(mut v: ui.View<Msg>, s: State, x: View, c: Chart, w: f32, high: f32) {
-    let all = s.whole_sheet(c, x)
-    let part = std.f32.min(s.z(SMALL_W) / all.w, s.z(SMALL_H) / all.h)
-    let (long, tall, air) = (all.w * part, all.h * part, s.z(10.0))
-    let (id, small) = (x.id, c.small)
-    let marks = c.marks && c.changed()
-    v.col("small", ui.Box { w: px(w), h: px(high), pad: corner(w - long - air, high - tall - air), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
-        v.stack("map", ui.Box { w: px(long), h: px(tall), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.ink(SIDE)), border_w: 1.0, border: .Some(s.veil(0.3)), clip_children: true, blocks_input: true }) }) { v =>
-            v.describe_label("The whole map")
-            for t in all.stalls {
-                let touched = marks && c.plan.groups[t.group].files.any({ f => !(c.graph.files[f].stand is .Same) })
-                box(mut v, t.x * part, t.y * part, t.w * part, std.f32.max(t.h * part, 2.0), s.ink(if c.pick == .Group(t.group) { ACCENT } else if c.plan.groups[t.group].holds() { .Grey(0) } else if touched { .Grey(9) } else { .Grey(4) }), 1.5)
-            }
-            let (x0, y0, x1, y1) = s.chart_part(c, x)
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x0 * part, y: y0 * part, w: std.f32.max((x1 - x0) * part, 5.0), h: std.f32.max((y1 - y0) * part, 5.0) }, fill: s.ink(ACCENT, 0.05), radius: 2.0, border_w: 1.5, border_color: s.ink(ACCENT) })
-        }
-        v.cursor(.Pointer)
-        v.on_input { move e => match e.kind {
-            .Down { button: .Left, .. } => .Send(.ChartGo { view: id, x: e.x / part, y: e.y / part })
-            .Up { button: .Left } | .Cancel => .Send(.ChartDrop { view: id, press: false })
-            .Move => if small { .Send(.ChartGo { view: id, x: e.x / part, y: e.y / part }) } else { .Send(.ChartOver { view: id, x: -1.0, y: -1.0 }) }
-            _ => .Pass
-        } }
-    }
-}
-
-priv fn Chart.has_any(c: Chart, x: codeblood.graph.Stand) -> bool { [f for f in 0..c.graph.files.len()].any({ f => c.graph.files[f].stand == x && c.plan.of[f] != codeblood.graph.NONE }) }
-/// Whether the name of such a file is in the picture.
-priv fn Chart.has_listed(c: Chart, x: codeblood.graph.Stand) -> bool { [f for f in 0..c.graph.files.len()].any({ f => c.graph.files[f].stand == x && c.plan.of[f] != codeblood.graph.NONE && c.plan.groups[c.plan.of[f]].lists() }) }
-/// What the colours mean, as far as they are in the picture. What there is no room for is left out from the end.
-priv fn draw_key(mut v: ui.View<Msg>, s: State, at: View, c: Chart, w: f32) {
-    let h = s.chart_foot(at)
-    let marks = c.marks && c.changed()
-    // `.1`: 0 is a file, 1 an arrow, and 2 one with gaps.
-    let all: Vec<(ui.Color, u64, str)> = []
-    if c.plan.levels.any({ l => l.rows.len() > 1 }) { all.push((s.ink(FAINT), 3, if s.look.graph_across { "each layer uses those to the right of it" } else { "each layer uses those below it" })) }
-    if marks && c.has_any(.Edited) { all.push((s.ink(TEXT), 0, "changed")) }
-    if marks && c.has_any(.Came) { all.push((s.ink(ADDED), 0, "new")) }
-    if marks && c.has_listed(.Moved) || !c.moves.is_empty() || !c.steps.is_empty() { all.push((s.ink(SHIFTED), 0, "moved")) }
-    if marks && c.has_listed(.Went) { all.push((s.ink(GONE), 0, "removed")) }
-    // What is drawn now, wherever the pointer is.
-    let still = c.clone()
-    still.over = .Nothing
-    let ways = s.ways(still, s.whole_sheet(still, at))
-    let odd = c.plan.flows.count({ f => f.against && f.n > 0 })
-    if ways.any({ y => y.kind is .Plain }) { all.push((s.ink(DIM), 1, "uses, wider with more links")) }
-    if ways.any({ y => y.kind is .Mine && y.over == 3 }) { all.push((s.ink(ACCENT), 1, "uses, wider with more links")) }
-    if ways.any({ y => y.kind is .Mine && y.over == 0 }) { all.push((s.faded(ACCENT, 0.45), 1, "through others")) }
-    if ways.any({ y => y.kind is .Odd && y.fresh }) { all.push((s.ink(AMBER), 1, "new against the flow")) }
-    if ways.any({ y => y.kind is .Odd && !y.fresh }) { all.push((s.faded(AMBER, if c.pick is .Nothing { OLD_ODD } else if c.marks { 0.6 } else { 0.9 }), 1, if c.pick is .Nothing && c.clear_odd().len() < odd { "against the flow, the heaviest ${c.clear_odd().len()} of $odd" } else { "against the flow" })) }
-    if ways.any({ y => y.kind is .New }) { all.push((s.ink(ADDED), 1, "new links")) }
-    if ways.any({ y => y.kind is .Gone }) { all.push((s.ink(GONE), 2, "no link left")) }
-    v.stack("key", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { clip_children: true }) }) { v =>
-        let font = font_of(s, 11.0)
-        let (x, mid) = (s.z(EDGE), s.z(15.0))
-        for (rgb, kind, words) in all {
-            let mark = if kind == 3 { -s.z(6.0) } else if kind == 0 { s.z(8.0) } else { s.z(20.0) }
-            let room = mark + s.z(6.0) + wide(mut v, words, font)
-            if x + room > w - s.z(8.0) {
-                x = s.z(EDGE)
-                mid += s.z(18.0)
-                if mid > h { break }
-            }
-            if kind == 3 {} else if kind == 0 { box(mut v, x, mid - s.z(4.0), mark, s.z(8.0), rgb, 1.0) } else if kind == 1 { box(mut v, x, mid - 1.0, mark, 2.0, rgb, 0.0) } else { for k in 0..3u64 { box(mut v, x + k.to_f32() * s.z(7.0), mid - 1.0, s.z(4.0), 2.0, rgb, 0.0) } }
-            put_words(mut v, s, words, x + mark + s.z(6.0), mid - s.z(8.0), room, font, FAINT)
-            x += room + s.z(18.0)
+    let (ties, own) = c.ties()
+    let light = !(c.lit() is .Nothing)
+    let (now, kin): (std.Set<u64>, std.Set<u64>) = (std.Set.new(), std.Set.new())
+    for f in own { let _ = now.insert(f) }
+    for f in ties.kin { let _ = kin.insert(f) }
+    let font = font_of(s, 12.5)
+    for b in sheet.cells {
+        let (is_now, is_kin) = (now.contains(b.file), kin.contains(b.file))
+        // What has nothing to do with the one in the light steps back.
+        let part: f32 = if light && !is_now && !is_kin { 0.4 } else { 1.0 }
+        let fill = if is_now { s.ink(ACCENT) } else if is_kin { s.faded(ACCENT, 0.6) } else if b.named { s.faded(.Grey(2), part) } else { s.faded(.Grey(if b.weight == 2 { 6 } else if b.weight == 1 { 4 } else { 1 }), part) }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: b.x, y: b.y, w: b.w, h: b.h }, fill, radius: s.z(3.5) })
+        if b.named {
+            let name = short_of(mut v, codeblood.patch.name_of(c.graph.files[b.file].path), font, b.w - s.z(18.0))
+            put_words(mut v, s, name, b.x + s.z(9.0), b.y + (b.h - std.f32.ceil(font.size_pt * 1.42)) * 0.5, b.w, font, if is_now || is_kin { ON_ACCENT } else { TEXT }, if is_now || is_kin { 1.0 } else { part })
         }
     }
 }
 
-/// One layer, as a quiet step behind what stands in it. Those at the top have a number, and those that are no layer say why.
-priv fn draw_band(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet, b: Band, wide_: f32, high: f32, quiet: bool) {
-    if b.y > high || b.y + b.h < 0.0 || b.x > wide_ || b.x + b.w < 0.0 { return }
-    let l = c.plan.levels[b.level]
-    if l.rows.len() < 2 { return }
-    let (common, apart) = (l.common == .Some(b.row), l.apart && b.row + 1 == l.rows.len())
-    if !common && !apart { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: b.x, y: b.y, w: b.w, h: b.h }, fill: s.veil(0.16), radius: s.z(8.0) * std.f32.min(sheet.scale, 1.0) }) }
-    if sheet.scale < 0.45 { return }
-    let rgb: codeblood.look.Hue = if quiet { .Grey(2) } else { FAINT }
-    let font = font_of(s, 11.0, MEDIUM)
-    if common || apart { put_words(mut v, s, if common { "Used by most" } else if sheet.across { if c.graph.lost > 0 { "No links found" } else { "No links" } } else if c.graph.lost > 0 { "No links found to each other" } else { "No links to each other" }, b.x + s.z(8.0), b.y + s.z(2.0) - (if sheet.across { 0.0 } else { std.f32.max(s.z(17.0) * sheet.scale, s.z(16.0)) }), s.z(200.0), font, rgb) } else { put_words(mut v, s, "${b.row + 1}", b.x + s.z(7.0) * std.f32.min(sheet.scale, 1.0), b.y + s.z(5.0) * sheet.scale, s.z(24.0), font_of(s, 11.0 * std.f32.min(words_at(sheet.scale), 1.0), MEDIUM), rgb) }
-}
-
-priv fn Way.point(y: Way, x: f32, down: f32) -> ui.canvas.Pt {
-    let p = y.at(x, down)
-    ui.canvas.Pt.new(p.0, p.1)
-}
-/// A line of the picture, with its head.
-priv fn bow(mut k: ui.canvas.Ctx, s: State, y: Way) {
-    let (legs, x, end, down) = y.legs()
-    // Not let through, or many faint ones on top of each other would be a strong one.
-    let rgb = s.faded(way_rgb(y.kind), y.strong)
-    let st = ui.canvas.StrokeStyle { width: y.w, ink: rgb, dash_period: 0.0, dash_duty: 1.0 }
-    if y.kind is .Gone { for (x0, y0, x1, y1) in y.dashes() { k.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), st) } } else { for l in legs {
-        let (from, to) = (y.point(l.x0, l.y0), y.point(l.x1, l.y1))
-        if l.bent { k.cubic_bezier(from, y.point(l.x0, l.c0), y.point(l.x1, l.c1), to, st) } else { k.line(from, to, st) }
-    } }
-    let ahead: f32 = if down { 1.0 } else { -1.0 }
-    if y.head() > 0.0 { tip(mut k, y.point(x, end), if y.across { ahead } else { 0.0 }, if y.across { 0.0 } else { ahead }, rgb, y.head()) }
-}
-priv fn way_rgb(k: WayKind) -> codeblood.look.Hue { match k { .Plain => .Grey(7), .Mine => ACCENT, .Odd => AMBER, .New => ADDED, .Gone => GONE } }
-/// The head of an arrow that points along `dx`, `dy`.
-priv fn tip(mut k: ui.canvas.Ctx, at: ui.canvas.Pt, dx: f32, dy: f32, rgb: ui.Color, size: f32) { k.tri_solid(at, ui.canvas.Pt.new(at.x - dx * size * 1.5 - dy * size * 0.8, at.y - dy * size * 1.5 + dx * size * 0.8), ui.canvas.Pt.new(at.x - dx * size * 1.5 + dy * size * 0.8, at.y - dy * size * 1.5 - dx * size * 0.8), rgb, 0) }
-
-/// The list of the graph in front, in the panel.
-fn draw_beside(mut v: ui.View<Msg>, look: Signs, s: State) {
-    let w = s.side_w()
-    let c = s.charts[s.chart_here() ?? {
-        draw_wait(mut v, look, s, "Reading…", "", w)
+/// An arrow with its head.
+priv fn bow(mut k: ui.canvas.Ctx, s: State, w: Wire) {
+    let rgb = if w.hot { s.ink(ACCENT) } else { s.ink(.Grey(5)) }
+    let st = ui.canvas.StrokeStyle { width: if w.hot { 1.5 } else { 1.0 }, ink: rgb, dash_period: 0.0, dash_duty: 1.0 }
+    let size = s.z(3.6)
+    let (from, to) = (ui.canvas.Pt.new(w.x0, w.y0), ui.canvas.Pt.new(w.x1, w.y1))
+    if w.down {
+        let m = std.f32.max((w.y1 - w.y0) * 0.5, s.z(10.0))
+        if w.x0 == w.x1 { k.line(from, ui.canvas.Pt.new(w.x1, w.y1 - size), st) } else { k.cubic_bezier(from, ui.canvas.Pt.new(w.x0, w.y0 + m), ui.canvas.Pt.new(w.x1, w.y1 - size - m), ui.canvas.Pt.new(w.x1, w.y1 - size), st) }
+        k.tri_solid(to, ui.canvas.Pt.new(w.x1 - size, w.y1 - size * 1.7), ui.canvas.Pt.new(w.x1 + size, w.y1 - size * 1.7), rgb, 0)
         return
-    }]
-    let (id, room, high) = (s.here_id(), s.side_room(), s.z(30.0))
-    v.col("seek", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
-        v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
-            sign(mut v, look, s, "i", .Search, 16.0, 13.0, FAINT)
-            v.field("f", "Find a file or a folder", c.words, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, c.words.is_empty()) }) { move t => .ChartFind { view: id, words: t } }
-            v.on_key(.Enter, ui.Mods {}, .ChartTake(id))
-            v.on_key(.Escape, ui.Mods {}, .Close)
-            if !c.words.is_empty() { icon(mut v, look, s, "x", .Close, "Clear the search", .ChartFind { view: id, words: "" }, 10.0, 20.0) }
+    }
+    let ahead: f32 = if w.round { -1.0 } else { 1.0 }
+    let near_ = w.x1 - size * ahead
+    let m = if w.round { s.z(44.0) } else { std.f32.max((w.x1 - w.x0) * 0.5, s.z(20.0)) }
+    k.cubic_bezier(from, ui.canvas.Pt.new(w.x0 + m, w.y0), ui.canvas.Pt.new(near_ - m * ahead, w.y1), ui.canvas.Pt.new(near_, w.y1), st)
+    k.tri_solid(to, ui.canvas.Pt.new(w.x1 - size * 1.7 * ahead, w.y1 - size), ui.canvas.Pt.new(w.x1 - size * 1.7 * ahead, w.y1 + size), rgb, 0)
+}
+
+/// The name of a side, how much there is on it, and a way to the rest.
+priv fn draw_flank(mut v: ui.View<Msg>, s: State, id: u64, c: Chart, sheet: Sheet, f: Flank) {
+    let all = if f.used { c.near.used.clone() } else { c.near.users.clone() }
+    let n = codeblood.graph.total(all)
+    let side = if f.used { "used" } else { "users" }
+    at_place(mut v, side, f.x, f.y, sheet.side, s.z(FLANK_HEAD)) { v => v.row("r", ui.Box { h: px(s.z(40.0)), align: .Start }) { v =>
+        v.col("t", ui.Box {}) { v =>
+            line(mut v, "n", if f.used { "Uses" } else { "Used by" }, .Fill, type_of(s, 14.0, HALF, TEXT))
+            if n > 0 { line(mut v, "c", "${count(n, "file")}${if !f.used && c.all { ", all the way" } else { "" }}", .Fill, type_of(s, 12.0, REGULAR, DIM)) }
         }
-    }
-    let back = s.beside_head(c) - s.z(40.0)
-    if back > 0.0 { v.row("back", ui.Box { h: px(back), align: .Center, pad: insets(s.z(EDGE)) }) { v => signed(mut v, look, s, "b", .Before, "Overview", .ChartPick { view: id, pick: .Nothing }, Look_ { quiet: true }) } }
-    let all = s.chart_rows(c, id)
-    let (first, top) = (0u64, -std.f32.min(c.list_top, s.side_most()))
-    while first < all.len() && top + s.chart_row_h(all[first]) <= 0.0 {
-        top += s.chart_row_h(all[first])
-        first += 1
-    }
-    let (end, low) = (first, top)
-    while end < all.len() && low < room {
-        low += s.chart_row_h(all[end])
-        end += 1
-    }
-    v.list("rows", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top, sticky: .None, count: all.len() }) { v => for k in first..end {
-        let row = s.chart_row_h(all[k])
-        match all[k] {
-        .Head(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, HALF, TEXT)) }
-        .Words(words) => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(8.0)) }) { v => line(mut v, "t", words, .Fill, type_of(s, 12.0, REGULAR, FAINT)) }
-        .Act { what, label, msg } => v.row_ix(k, ui.Box { h: px(row), align: .Center, pad: insets(s.z(4.0)) }) { v => signed(mut v, look, s, "a", what, label, msg.clone()) }
-        .More { n, msg } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
-            v.on_click(msg.clone())
-            line(mut v, "t", "Show $n more", .Fill, type_of(s, 12.0, MEDIUM, ACCENT))
+        if !f.used && n > 0 {
+            button(mut v, s, "direct", "Direct", .ChartAll { view: id, all: false }, Look_ { on: !c.all, quiet: c.all })
+            hinted(mut v, s, "Only the files that use it themselves")
+            button(mut v, s, "all", "All", .ChartAll { view: id, all: true }, Look_ { on: c.all, quiet: !c.all })
+            hinted(mut v, s, "Also those that use it through others")
         }
-        .Gap => v.row_ix(k, ui.Box { h: px(row) }) { _v => }
-        .Line { label, right, tell, msg } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
-            v.on_click(msg.clone())
-            let st = type_of(s, 12.0, REGULAR, rgb_of(tell))
-            let free = w - s.z(EDGE * 2.0 + 24.0) - (if right.is_empty() { 0.0 } else { wide(mut v, right, st.font) })
-            line(mut v, "t", ended(mut v, label, st.font, free), .Fill, st)
-            if !right.is_empty() { word(mut v, "r", right, type_of(s, 12.0, REGULAR, FAINT)) }
-        }
-    }
     } }
+    if all.is_empty() {
+        // What couldn't be followed is no proof that there is none.
+        let words = if c.graph.lost > 0 { if f.used { "Nothing that it uses was found." } else { "Nothing that uses it was found." } } else if f.used { "It uses nothing else here." } else { "Nothing else uses it." }
+        at_place(mut v, "no $side", f.x, f.y + s.z(FLANK_HEAD), sheet.side, s.z(24.0)) { v => line(mut v, "t", words, .Fill, type_of(s, 12.5, REGULAR, DIM)) }
+    }
+    if f.more > 0 { at_place(mut v, "more $side", f.x, f.more_y, sheet.side, s.z(24.0)) { v => v.row("r", ui.Box { h: .Fill }) { v => button(mut v, s, "b", "Show ${f.more} more", .ChartMore { view: id, used: f.used }, Look_ { quiet: true }) } } }
+}
+
+/// The head of a folder beside the start. Its name chooses it, and the sight starts there.
+priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart, k: Card) {
+    let p = if k.used { c.near.used[k.at].clone() } else { c.near.users[k.at].clone() }
+    let high = s.z(CARD_HEAD)
+    let both = !(c.start is .Change) && !p.direct.is_empty() && c.near.is_mutual(p)
+    let more = if both { "Each uses the other" } else if p.direct.is_empty() { "Through others" } else { "" }
+    let code = codeblood.graph.Start.Folder(p.path.clone()).code()
+    at_place(mut v, "${if k.used { "used" } else { "users" }} $code${if p.own { " own" } else { "" }}", k.x, k.y, k.w, high) { v => v.row("r", ui.Box { h: .Fill, align: .Center, pad: corner(0.0, 0.0) }) { v =>
+        let n = "${p.direct.len() + p.far.len()} of ${p.files.len()}"
+        let less = type_of(s, 12.0, REGULAR, DIM)
+        let row = ui.Box { h: .Fill, gap: s.z(7.0), align: .Center, pad: insets(s.z(CARD_PAD)), style: v.style(ringed(s, ui.Style { radius: s.z(8.0), bg: .Some(clear()), hover_bg: .Some(s.veil(0.14)) })) }
+        v.row("name", row) { v =>
+            v.on_click(.ChartPick { view: id, pick: .Party { used: k.used, at: k.at } })
+            sign(mut v, look, s, "i", .Folder, 14.0, 13.0, DIM)
+            let st = type_of(s, 13.0, MEDIUM, TEXT)
+            let room = k.w - s.z(CARD_PAD * 2.0 + 21.0 + 7.0 + 30.0) - wide(mut v, n, less.font)
+            v.col("t", ui.Box { justify: .Center }) { v =>
+                line(mut v, "n", short_of(mut v, s.party_name(c, p), st.font, room), .Fill, st)
+                if !more.is_empty() { line(mut v, "m", more, .Fill, type_of(s, 11.0, REGULAR, if both { AMBER } else { DIM })) }
+            }
+            word(mut v, "c", n, less)
+        }
+        v.describe_label("${s.party_name(c, p)}, $n files${if more.is_empty() { "" } else { ". $more" }}")
+        hinted(mut v, s, "${if p.path.is_empty() { "The top folder" } else { p.path }}${if p.own { ", only the files right in it" } else { "" }}")
+        icon(mut v, look, s, "go", .Aim, "Start here", .ChartStart { base: c.base.clone(), at: code.clone() }, 15.0, 28.0)
+    } }
+}
+
+/// The start itself: the way to it, its name, and the folders in it.
+priv fn draw_mid(mut v: ui.View<Msg>, look: Signs, s: State, c: Chart, sheet: Sheet) {
+    let (m, pad) = (sheet.mid, s.z(CARD_PAD))
+    let w = m.w - pad * 2.0
+    let path = match c.start { .Folder(p) | .File(p) => p.clone(), _ => "" }
+    let up = codeblood.patch.dir_of(path)
+    at_place(mut v, "mid", m.x + pad, m.y + s.z(6.0), w, s.mid_head(c) - s.z(8.0)) { v => v.col("t", ui.Box { h: .Fill }) { v =>
+        if !path.is_empty() { v.row("way", ui.Box { h: px(s.z(WAY_H)), align: .Center }) { v =>
+            // From the one that it lies in and outward, as many as there is room for.
+            let parts: Vec<str> = []
+            while !up.is_empty() {
+                parts.push(up.clone())
+                up = codeblood.patch.dir_of(up)
+            }
+            let st = type_of(s, 12.0, REGULAR, DIM)
+            let (from, room): (u64, f32) = (parts.len(), w - s.z(14.0))
+            for k in 0..parts.len() {
+                room -= wide(mut v, codeblood.patch.name_of(parts[k]), st.font) + s.z(14.0)
+                if room < 0.0 {
+                    from = k
+                    break
+                }
+            }
+            if from < parts.len() { word(mut v, "cut", "…", st) }
+            for n in 0..from {
+                let p = parts[from - 1 - n].clone()
+                way_to(mut v, s, n, codeblood.patch.name_of(p), .ChartStart { base: c.base.clone(), at: "$p/" }, p)
+                word(mut v, "s$n", "/", st)
+            }
+            if parts.is_empty() && !path.is_empty() { way_to(mut v, s, 0, codeblood.patch.name_of(s.home(c.root)), .ChartStart { base: c.base.clone(), at: "/" }, "The top folder") }
+        } }
+        let big = type_of(s, 16.0, HALF, TEXT)
+        line(mut v, "n", short_of(mut v, s.start_name(c, c.start), big.font, w), .Fill, big)
+        let n = c.near.files.len()
+        let more = if !(c.start is .Change) || c.graph.others == 0 { "" } else if c.graph.others == 1 { ", and 1 that isn't code" } else { ", and ${c.graph.others} that aren't code" }
+        line(mut v, "c", if c.start is .Change { "${count(n, "changed file")}$more" } else if c.start is .File(_) { if c.near.users.is_empty() && c.near.used.is_empty() { "Nothing to do with the rest" } else { "" } } else { count(n, "file") }, .Fill, type_of(s, 12.0, REGULAR, DIM))
+    } }
+    for p in sheet.plates {
+        let r = c.near.rooms[p.room]
+        let code = codeblood.graph.Start.Folder(r.path.clone()).code()
+        at_place(mut v, "room $code", m.x + pad - s.z(6.0), p.y, w, s.z(24.0)) { v => v.row("r", ui.Box { h: .Fill }) { v =>
+            signed(mut v, look, s, "b", .Folder, short_of(mut v, if r.path.is_empty() { "Top folder" } else { folder_name(r.path) }, font_of(s, 12.0, MEDIUM), w - s.z(40.0)), .ChartStart { base: c.base.clone(), at: code.clone() }, Look_ { quiet: true })
+            hinted(mut v, s, "Start here")
+        } }
+    }
+    if c.start is .File(_) { at_place(mut v, "open", m.x + pad, sheet.open_y, w, s.z(24.0)) { v => v.row("r", ui.Box { h: .Fill }) { v => signed(mut v, look, s, "b", .File, "Open file", chart_opens(c, c.near.files[0])) } } }
+}
+/// A folder on the way to the start, which one can go to.
+priv fn way_to(mut v: ui.View<Msg>, s: State, k: u64, name: str, move msg: Msg, tip: str) {
+    let st = type_of(s, 12.0, REGULAR, DIM)
+    v.row_ix(k, ui.Box { w: .Hug, h: px(s.z(20.0)), align: .Center, pad: insets(s.z(3.0)), style: v.style(ringed(s, ui.Style { radius: s.z(4.0), bg: .Some(clear()), hover_bg: .Some(s.veil(0.26)) })) }) { v =>
+        v.on_click(msg)
+        word(mut v, "t", name, st)
+    }
+    v.describe_label("Start at $name")
+    hinted(mut v, s, tip)
+}
+
+/// Which file the pointer is on. It comes at once, since one looks for a box by going over many.
+priv fn draw_box_name(mut v: ui.View<Msg>, s: State, c: Chart, sheet: Sheet, file: u64) {
+    let b = sheet.cells[sheet.cells.find_index({ b => b.file == file }) ?? return]
+    let (name, dir) = (codeblood.patch.name_of(c.graph.files[file].path), codeblood.patch.dir_of(c.graph.files[file].path))
+    if b.named { return }
+    let (font, less) = (font_of(s, 13.0, MEDIUM), font_of(s, 11.5))
+    let most = std.f32.min(s.z(340.0), sheet.w - s.z(16.0))
+    dir = short_of(mut v, dir, less, most - s.z(20.0))
+    let (w, h) = (std.f32.min(std.f32.max(wide(mut v, name, font), wide(mut v, dir, less)) + s.z(20.0), most), s.z(if dir.is_empty() { 28.0 } else { 44.0 }))
+    let x = std.f32.clamp(b.x + b.w * 0.5 - w * 0.5, s.z(8.0), sheet.w - w - s.z(8.0))
+    let y = if b.y - h - s.z(6.0) < 0.0 { b.y + b.h + s.z(6.0) } else { b.y - h - s.z(6.0) }
+    at_place(mut v, "tip", x, y, w, h) { v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w, h }, fill: s.ink(OVER), radius: s.z(6.0), border_w: 1.0, border_color: s.veil(0.4) })
+        put_words(mut v, s, short_of(mut v, name, font, w - s.z(20.0)), s.z(10.0), s.z(5.0), w, font, TEXT)
+        if !dir.is_empty() { put_words(mut v, s, dir, s.z(10.0), s.z(23.0), w, less, DIM) }
+    }
+}
+
+/// What is chosen, in words, with what can be done with it.
+priv fn draw_choice(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Chart) {
+    let id = x.id
+    let (name, where_, at) = match c.pick {
+        .Nothing => return
+        .File(f) => (codeblood.patch.name_of(c.graph.files[f].path), codeblood.patch.dir_of(c.graph.files[f].path), codeblood.graph.Start.File(c.graph.files[f].path.clone()))
+        .Party { .. } => {
+            let p = c.picked() ?? return
+            (s.party_name(c, p), p.path.clone(), codeblood.graph.Start.Folder(p.path.clone()))
+        }
+    }
+    v.col("told", ui.Box { w: px(x.w), h: px(s.told_h(c)), pad: insets(s.z(EDGE)), style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
+        v.row("head", ui.Box { h: px(s.z(54.0)), gap: s.z(6.0), align: .Center }) { v =>
+            let big = type_of(s, 14.0, HALF, TEXT)
+            let room = x.w - s.z(EDGE * 2.0 + 270.0)
+            v.col("t", ui.Box { justify: .Center }) { v =>
+                line(mut v, "n", short_of(mut v, name, big.font, std.f32.max(room, s.z(80.0))), .Fill, big)
+                if !where_.is_empty() { line(mut v, "w", where_, .Fill, type_of(s, 12.0, REGULAR, DIM)) }
+            }
+            if at != c.start { signed(mut v, look, s, "go", .Aim, "Start here", .ChartStart { base: c.base.clone(), at: at.code() }, Look_ { main: true }) }
+            if c.pick is .File(f) { signed(mut v, look, s, "open", .File, "Open file", chart_opens(c, f)) }
+            icon(mut v, look, s, "close", .Close, "Let go of it", .ChartPick { view: id, pick: c.pick }, 11.0, 24.0, "esc")
+        }
+        let all = c.told()
+        let st = type_of(s, 12.0, REGULAR, DIM)
+        let first: f32 = 0.0
+        for (what, _) in all { first = std.f32.max(first, wide(mut v, what, st.font)) }
+        for k in 0..all.len() {
+            let (what, files) = all[k].clone()
+            v.row_ix(k, ui.Box { h: px(s.z(26.0)), gap: s.z(2.0), align: .Center }) { v =>
+                line(mut v, "what", what, px(first + s.z(6.0)), st)
+                // As many as there is room for, and how many more there are.
+                let room = x.w - s.z(EDGE * 2.0 + 8.0) - first - wide(mut v, "and 9999 more", st.font)
+                let shown: u64 = 0
+                while shown < files.len() {
+                    let name = codeblood.patch.name_of(c.graph.files[files[shown]].path)
+                    room -= wide(mut v, name, font_of(s, 12.0, MEDIUM)) + s.z(20.0)
+                    if room < 0.0 && shown > 0 { break }
+                    button(mut v, s, "f$shown", name, .ChartPick { view: id, pick: .File(files[shown]) }, Look_ { quiet: true, rgb: TEXT })
+                    hinted(mut v, s, c.graph.files[files[shown]].path)
+                    shown += 1
+                }
+                if shown < files.len() { word(mut v, "more", "and ${files.len() - shown} more", st) }
+            }
+        }
+    }
 }

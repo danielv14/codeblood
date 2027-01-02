@@ -137,7 +137,10 @@ fn State.hold_head(mut s: State, i: u64, f: u64) {
 }
 /// To the place that a goal names, when it names one.
 fn State.go_in(mut s: State, i: u64, g: Goal) {
-    if g.is_chart() { return }
+    if g.is_chart() {
+        s.chart_enter(i, g.folder)
+        return
+    }
     if s.views[i].list.is_empty() { return }
     if g.path.is_empty() {
         if g.spot is .Some(a) { if s.views[i].page.find(s.views[i].list, a) is .Some(row) { s.scroll_to(i, row.to_f32() * s.row()) } }
