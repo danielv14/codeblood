@@ -57,7 +57,7 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     }
     let one: Vec<(u32, Msg)> = [('p', .Finder(.All)), ('t', .Finder(.Symbols)), ('k', .Finder(.All)), ('e', .Finder(.Trees)), ('f', .Seek), ('g', .SeekNext(true)), ('/', .Comment), ('o', .Finder(.Repos)), ('b', .ToggleSide), ('s', .Write), (',', .Settings), ('1', .Side(.Files)), ('2', .Side(.Changes)), ('3', .Side(.Branches)), ('4', .Side(.Hub)), ('5', .Side(.Commits)), ('6', .Side(.Problems)), ('[', .Back), (']', .Ahead), ('\\', .Split(.Right))]
     for (ch, m) in one { if !(theirs && (ch == 'f' || ch == 'k' || ch == '/')) { v.key(.Char { ch }, cmd, m.clone()) } }
-    let two: Vec<(u32, Msg)> = [('p', .Finder(.Actions)), ('f', .Finder(.Project)), ('g', .SeekNext(false)), ('o', .ToName), ('c', .CopyNotes), ('v', .Preview), ('\\', .Split(.Down)), ('t', .ReopenTab), ('e', .NextPane), ('[', .NextTab(false)), (']', .NextTab(true))]
+    let two: Vec<(u32, Msg)> = [('p', .Finder(.Actions)), ('f', .Search(.Open)), ('g', .SeekNext(false)), ('o', .ToName), ('c', .CopyNotes), ('v', .Preview), ('\\', .Split(.Down)), ('t', .ReopenTab), ('e', .NextPane), ('[', .NextTab(false)), (']', .NextTab(true))]
     for (ch, m) in two { v.key(.Char { ch }, more, m.clone()) }
     v.key(.Char { ch: '=' }, cmd, .SetLook(codeblood.look.Look { code_size: std.num.min(s.look.code_size + 1, codeblood.look.SIZE_MOST), ..s.look.clone() }))
     v.key(.Char { ch: '-' }, cmd, .SetLook(codeblood.look.Look { code_size: std.num.max(s.look.code_size - 1, codeblood.look.SIZE_LEAST), ..s.look.clone() }))
@@ -78,8 +78,10 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     v.key(.F { n: 3 }, ui.Mods { opt: true, shift: true }, .NextChange(false))
     v.key(.F { n: 8 }, ui.Mods {}, .NextFault(true))
     v.key(.F { n: 8 }, ui.Mods { shift: true }, .NextFault(false))
-    v.key(.F { n: 4 }, ui.Mods {}, .RefsAt(1))
-    v.key(.F { n: 4 }, ui.Mods { shift: true }, .RefsAt(-1))
+    // Through the places of a name while these are open, and else through what was found.
+    let found = s.refs.is_none() && s.search_here() && s.search.many().0 > 0
+    v.key(.F { n: 4 }, ui.Mods {}, if found { .Search(.Step { ahead: true, to: .Code }) } else { .RefsAt(1) })
+    v.key(.F { n: 4 }, ui.Mods { shift: true }, if found { .Search(.Step { ahead: false, to: .Code }) } else { .RefsAt(-1) })
 }
 
 // Panes
@@ -284,6 +286,13 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             left.push(Tool { key: "now", label: "Uncommitted", what: .Some(.Changes), msg: .Visit { goal: Goal { root, base: .Uncommitted }, keep: false }, how: Look_ { on: !main && !part, quiet: main || part }, rank: CHOICE })
             if part { left.push(Tool { key: "part", label: if x.goal.base is .Staged { "Staged" } else { "Not staged" }, msg: .Front(x.id), how: Look_ { on: true }, rank: CHOICE }) }
         }
+        .Swap => {
+            let (n, f) = s.search.many()
+            if n > 0 {
+                left.push(Tool { key: "what", label: "${count(n, "result")} in ${count(f, "file")}", what: .Some(.Swap), rank: 9 })
+                right.push(Tool { key: "put", label: if s.search.with.text.is_empty() { "Remove all" } else { "Replace all" }, msg: .Search(.Put(.All)), how: Look_ { main: true, off: !s.can_put_all() }, rank: 9 })
+            }
+        }
         .Since { id, path, was, to } => {
             let (root, now) = (x.goal.root.clone(), s.called(to))
             // Whatever else has no room, what one looks at is said.
@@ -322,7 +331,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             let none = !x.since && !s.has_read(x)
             right.push(Tool { key: "since", label: "Only unread", what: .Some(.Sift), msg: .ToggleSince, how: Look_ { on: x.since, quiet: !x.since, off: none }, rank: 1, tip: if none { "Nothing is marked as read" } else if x.since { "Show all of it" } else { "Hide what is marked as read" } })
         }
-        if !(x.goal.base is .Since { .. }) { right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" }) }
+        if !(x.goal.base is .Since { .. } | .Swap) { right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" }) }
         right.push(Tool { key: "up", what: .Some(.Up), msg: .NextChange(false), tip: "Previous change", keys: "K", rank: 4 })
         right.push(Tool { key: "down", what: .Some(.Down), msg: .NextChange(true), tip: "Next change", keys: "J", rank: 4 })
         let fits = x.w > s.cell * SPLIT_COLS
@@ -330,7 +339,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     }
     if s.number_of(x) is .Some(n) { right.append_cloned(talk_tools(s, n, x.number().is_none())) }
     if x.goal.base is .Ref { .. } { if tree_tool(s, x.pull) is .Some(y) { right.push(y) } }
-    if x.goal.is_here() && !(x.goal.base is .Branch) && !s.writes() && (all > 0 || x.goal.is_part() && s.has_turns()) { right.push(Tool { key: "send", label: "Commit", what: .Some(.Commits), msg: .Sending, how: Look_ { quiet: true }, rank: 6 }) }
+    if x.goal.is_here() && !(x.goal.base is .Branch | .Swap) && !s.writes() && (all > 0 || x.goal.is_part() && s.has_turns()) { right.push(Tool { key: "send", label: "Commit", what: .Some(.Commits), msg: .Sending, how: Look_ { quiet: true }, rank: 6 }) }
     if s.theirs(x) { right.push(Tool { key: "ask", label: "Review with Claude", what: .Some(.Terminal), msg: .AskReview, how: Look_ { quiet: true }, rank: 3 }) }
     if x.pull.is_some() && (if x.review is .Some(r) { r.problem.is_empty() || !r.files.is_empty() } else { false }) {
         let own = if x.pull is .Some(p) { p.mine } else { false }

@@ -28,6 +28,11 @@ pub enum SideRow {
     Pending { staged: bool, at: u64 }
     /// Why GitHub gave nothing, in words and with the way out of it.
     Trouble(codeblood.github.Off)
+    /// The fields of the search, where they roll with the list, what is wrong with it, a file with places in it and one of these.
+    Fields
+    Fault(str)
+    HitFile(u64)
+    Hit { file: u64, at: u64 }
     /// Something to press.
     Deed { label: str, msg: Msg }
 }
@@ -53,6 +58,7 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
         .Branches => return s.branch_list()
         // Their rows aren't equally high: see `hub_rows`.
         .Hub => {}
+        .Search => return s.search_list()
         .Changes => {
             if s.lists_parts() { return s.send_list() }
             let i = s.review_here() ?? return out
@@ -171,6 +177,7 @@ pub fn State.sift_h(s: State) -> f32 {
     match s.side {
         .Commits => s.z(40.0) + (if s.history().is_some() { s.z(FILE_H) } else { 0.0 })
         .Hub => s.hub_head()
+        .Search => if s.search_fits() { s.search_fields() } else { 0.0 }
         _ => 0.0
     }
 }
@@ -221,7 +228,7 @@ fn in_three(all: Vec<u64>, part: (u64) -> u64) -> (Vec<u64>, Vec<u64>, Vec<u64>)
 pub fn State.shows_trees(s: State) -> bool { s.side_shown && s.side is .Branches }
 /// The head of the panel: what it shows, and what can be done with all of it.
 pub fn State.side_head_h(s: State) -> f32 { s.z(40.0) }
-pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Commits => if s.history().is_some() { "File history" } else { "Commits" }, .Problems => "Problems", .Hub => "GitHub" } }
+pub fn State.side_name(s: State) -> str { match s.side { .Branches => "Branches", .Changes => "Changes", .Files => "Files", .Search => "Search", .Commits => if s.history().is_some() { "File history" } else { "Commits" }, .Problems => "Problems", .Hub => "GitHub" } }
 /// Whose changes these are, when they aren't those of the worktree.
 pub fn State.changes_of(s: State) -> str {
     let i = s.review_here() ?? return ""
@@ -266,6 +273,8 @@ pub fn State.side_row_h(s: State, r: SideRow) -> f32 {
         .Label(_) | .Pile { .. } => s.z(HEAD_H)
         .Problem(n) => s.side_row() + (s.problem_rows(n).len() - 1).to_f32() * s.z(LINE_MORE)
         .Trouble(off) => s.trouble_h(off)
+        .Fields => s.search_fields()
+        .Fault(why) => s.fault_rows(why).len().to_f32() * s.z(LINE_MORE) + s.z(8.0)
         .Misnamed { depth, why } => s.misnamed_rows(depth, why).len().to_f32() * s.z(LINE_MORE) + s.z(6.0)
         _ => s.side_row()
     }
@@ -326,6 +335,7 @@ pub fn State.broken(s: State, words: str, size: f32, w: f32, most: u64) -> Vec<s
     out.push(now)
     out
 }
+pub fn State.fault_rows(s: State, why: str) -> Vec<str> { s.broken(why, 12.0, s.side_w() - s.z(EDGE * 2.0 + 16.0), 4) }
 /// Under the field and as wide as it.
 pub fn State.misnamed_rows(s: State, depth: u64, why: str) -> Vec<str> { s.broken(why, 12.0, s.side_w() - s.z(EDGE * 2.0 + 52.0) - depth.to_f32() * s.z(12.0), 4) }
 /// What GitHub gave instead of a list, among the rows: why, and the buttons under each other where they have no room beside each other.
@@ -405,7 +415,7 @@ fn State.show_side(mut s: State, t: Tab, mut c: ui.Cmds<Msg>) {
     }
     if !(t is .Hub) { s.side_top = 0.0 }
     s.unfold_here()
-    if s.sifts() { c.focus(sift_id()) } else if t is .Hub { c.focus(hub_id()) } else { s.type_into(mut c) }
+    if s.sifts() { c.focus(sift_id()) } else if t is .Search { c.focus(s.search_id()) } else if t is .Hub { c.focus(hub_id()) } else { s.type_into(mut c) }
     if !s.side_shown {
         s.side_shown = true
         s.arrange()

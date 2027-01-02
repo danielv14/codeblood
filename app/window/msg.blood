@@ -44,6 +44,7 @@ pub enum Msg {
     PullEdge { edge: u64, x: f32, y: f32 }
 
     Side(Tab)
+    Search(Seeking)
     /// The code of a pull request, by its number. Nothing is checked out for it.
     SeePull(u64)
     ToggleSide
@@ -250,8 +251,6 @@ pub enum Msg {
     Back
     Ahead
     Finder(FinderKind)
-    /// Searches the project for the text in the list that is open.
-    FinderFor(str)
     /// The pointer moved over the row `at`, when `from` was the first one in sight.
     FinderOver { at: u64, from: u64, x: f32, y: f32 }
     FinderText(str)

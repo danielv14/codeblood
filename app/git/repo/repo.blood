@@ -21,6 +21,8 @@ pub enum Base {
     Commit(str)
     /// Something that isn't checked out: what `name` adds to `onto`, from where it left it.
     Ref { name: str, onto: str }
+    /// What a search would write in the files, which isn't done yet. Git knows nothing of it.
+    Swap
     /// One file on the disk, or in the commit `to`, against what it was in the commit `id`, where it was called `was`, however little is
     /// left of that.
     Since { id: str, path: str, was: str, to: str }
@@ -155,6 +157,7 @@ priv fn ends(root: str, base: Base) -> Ends needs { std.sys.Process, std.sys.Env
         .Uncommitted => (last_commit(root), "", "last commit")
         .Staged => (last_commit(root), INDEX.clone(), "last commit")
         .Unstaged => ("", "", "what is staged")
+        .Swap => ("", "", "")
         .Commit(id) => (parent_of(root, id), id.clone(), brief(id))
         .Since { id, to, .. } => (id.clone(), to.clone(), brief(id))
         .Ref { name, onto } => {
@@ -218,20 +221,20 @@ priv fn settle(root: str, to: str, mut files: Vec<codeblood.patch.FileDiff>) nee
 /// Between the texts, so that they can be told apart.
 const SEAM: str = "\u{1}codeblood-seam\u{1}"
 /// Many files of a commit with one start of Git. None for all when they can't be told apart for sure.
-priv fn texts_at(root: str, id: str, paths: Vec<str>) -> Vec<Option<str>> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn texts_at(root: str, id: str, paths: Vec<str>) -> Vec<Option<str>> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let none: Vec<Option<str>> = [.None for _ in paths]
     if paths.any({ p => p.contains("\n") }) { return none }
     let said = ask(root, ["cat-file", "--batch=$SEAM"], codeblood.tools.How { input: std.text.join(["$id:$p\n" for p in paths], "") }).text() ?? return none
     let parts = said.split("$SEAM\n")
     if parts.len() != paths.len() + 1 || !parts[0].is_empty() { return none }
-    [.Some(parts[k + 1].clone()) for k in 0..paths.len()]
+    [if parts[k + 1].contains("\0") { .None } else { .Some(parts[k + 1].clone()) } for k in 0..paths.len()]
 }
 
 /// The text of a changed file, but only if its diff still has this `print`: what is kept as read must be what was read. `was`: what
 /// a file that got another name was called, without which Git takes it for a new one.
 pub fn text_as_read(root: str, base: Base, path: str, was: str, print: u64) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let words = (match base {
-        .Branch | .Uncommitted | .Unstaged => text(root, path)
+        .Branch | .Uncommitted | .Unstaged | .Swap => text(root, path)
         .Since { to, .. } => if to.is_empty() { text(root, path) } else { text_at(root, to, path) }
         .Staged => text_at(root, INDEX, path)
         .Commit(id) => text_at(root, id, path)
@@ -500,6 +503,38 @@ pub fn grep(root: str, at: str, what: str, how: Vec<str>, places: Vec<str> = [])
     args.push("--")
     args.append_cloned(places)
     hits(ask(root, args, codeblood.tools.How { seconds: 20 }).text() ?? return [], at)
+}
+/// Where to look, as Git writes it, or everywhere without any. `every`: also in what Git ignores.
+pub struct Places { pub specs: Vec<str> = [], pub every: bool = false }
+/// The files of the worktree, of `INDEX` or of the commit `at` that have one of these words, or all of them without any, and why Git couldn't tell.
+/// `small`: capitals don't count. What isn't text is among them: Git goes by what the
+/// project says of a file, which is often only that nobody wants to see its changes.
+pub fn files_with(root: str, at: str, words: Vec<str>, small: bool, places: Places) -> (Vec<str>, str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let args: Vec<str> = ["grep", "-l", "-a", "-z", "-F", "--full-name", "--threads=4"]
+    if small { args.push("-i") }
+    if at.is_empty() {
+        args.push("--untracked")
+        if places.every { args.push("--no-exclude-standard") }
+    } else if at == INDEX { args.push("--cached") }
+    for w in words { args.append_move(["-e", w.clone()]) }
+    if words.is_empty() { args.append_move(["-e", ""]) }
+    if !at.is_empty() && at != INDEX { args.push(at.clone()) }
+    args.push("--")
+    args.append_cloned(places.specs)
+    match ask(root, args) {
+        .Done(raw) => ([if !at.is_empty() && p.starts_with("$at:") { p[at.len() + 1..].clone() } else { p.clone() } for p in std.text.from_utf8_lossy(raw.view_of()).split("\0") if !p.is_empty()], "")
+        // It says nothing when there is none.
+        .Failed(why) => ([], why.trim().split("\n")[0].clone())
+        .Missing => ([], "Git isn't installed")
+    }
+}
+/// The files of the worktree in these places.
+pub fn names_in(root: str, places: Places) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let args: Vec<str> = ["ls-files", "-z", "--cached", "--others", "--deduplicate"]
+    if !places.every { args.push("--exclude-standard") }
+    args.push("--")
+    args.append_cloned(places.specs)
+    [p.clone() for p in (ask(root, args).text() ?? return []).split("\0") if !p.is_empty()]
 }
 /// Each row is path, 0, line, 0, code, and the path of a file in a commit has that before it.
 pub fn hits(out: str, at: str) -> Vec<Hit> {

@@ -47,6 +47,8 @@ pub enum Job {
     Picture { place: codeblood.picture.Place, known: str }
     /// Fills in the lines before a hunk.
     Fill { view: u64, root: str, at: str, path: str, hunk: u64, print: u64 }
+    /// The same in what a search would write.
+    FillSwap { view: u64, hunk: u64, print: u64, root: str, text: str, how: codeblood.seek.How, with: codeblood.seek.With, pick: codeblood.seek.Pick }
     Places { view: u64, root: str, at: str, word: Word, go: bool, changed: Vec<str>, served: bool, drafts: Vec<codeblood.talk.Draft> = [] }
     About { root: str, word: Word, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> = [] }
     /// What could be written there. `before`: what stands in the line before the word. `sign`: what was written right before.
@@ -57,6 +59,11 @@ pub enum Job {
     /// What the call there takes. `again`: it was told of the one before.
     Call { at: Whence, sign: str, again: bool }
     Grep { root: str, at: str, text: str, how: codeblood.seek.How }
+    /// In all files of the worktree.
+    Search { ask: codeblood.seek.Ask, drafts: Vec<(str, str)> }
+    Swap(Swapping)
+    /// What that would do, as a review.
+    SeeSwap { root: str, text: str, how: codeblood.seek.How, with: codeblood.seek.With, picks: Vec<codeblood.seek.Pick> }
     /// The functions, classes and types of the project.
     Symbols { root: str, at: str }
     /// What could be committed, pushed and pulled.
@@ -144,6 +151,8 @@ pub enum News {
     Bring { view: u64, name: str, was: Vec<str>, edits: Option<Vec<codeblood.talk.Edit>> }
     Call { turn: u64, got: codeblood.talk.Call }
     Grep { root: str, text: str, all: Vec<codeblood.find.Place> }
+    Searched { ask: codeblood.seek.Ask, out: codeblood.seek.Outcome }
+    Swapped { ask: codeblood.seek.Ask, got: codeblood.seek.Swapped }
     Symbols { root: str, at: str, all: Vec<codeblood.find.Symbol> }
     /// `home`: the repository it was asked for in. Another one may be in front by now.
     Since { place: str, all: Vec<codeblood.patch.FileDiff> }
@@ -188,7 +197,7 @@ pub fn News.whose(n: News) -> Whose {
         .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } => .Any
-        .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
+        .Searched { .. } | .Swapped { .. } | .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
         .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }

@@ -3,7 +3,7 @@
 namespace codeblood
 
 @derive(Copy, Eq, Show)
-pub enum Tab { Branches, Changes, Files, Commits, Problems, Hub }
+pub enum Tab { Branches, Changes, Files, Search, Commits, Problems, Hub }
 @derive(Copy, Eq, Show)
 pub enum FinderKind { All, Symbols, Actions, Changes, Project, Trees, Repos, Heads, Make, Starts }
 
@@ -333,6 +333,9 @@ pub struct State {
     /// What was searched for last, also when that is closed.
     pub sought: str = ""
     pub instead: Instead = Instead {}
+    /// In the whole project, and the place there that is gone to.
+    pub search: Search = Search {}
+    pub chooses: Option<Chosen> = .None
     /// The view where all places were replaced just now, which the words at the bottom have a button to undo, or 0.
     pub undoes: u64 = 0
     /// How the search was last done, for the next one.

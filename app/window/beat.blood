@@ -50,8 +50,9 @@ fn State.beat(mut s: State) {
         asked.push(s.views[i].goal.clone())
         s.refresh(i)
     }
-    if !still {
+    if still { s.search_drafts() } else {
         for id in shown { if s.view_at(id) is .Some(i) { s.ask_past(i) } }
+        s.search_late()
         if s.shows_pending() { s.ask_standing() }
         // The number at the left is of the whole branch, whatever is shown.
         if !asked.any({ g => g.same(Goal { root: s.project.clone() }) }) {

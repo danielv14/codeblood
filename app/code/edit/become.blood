@@ -3,6 +3,8 @@ namespace codeblood.edit
 
 /// Makes it `now`, as one step that goes back at once. `eye`: a place that is looked at. Answers where that is after it.
 pub fn Text.become(mut t: Text, now: str, eye: Place) -> Place {
+    // Nobody is on a line that space was only put in for, and what others wrote stays as it is.
+    t.airy = []
     let crlf = has_crlf(now)
     let new = if crlf { now.replace("\r\n", "\n") } else { now.clone() }
     let near: Vec<Place> = [eye]

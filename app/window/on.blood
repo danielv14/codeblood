@@ -138,6 +138,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
 
         .Side(t) => s.show_side(t, mut c)
+        .Search(x) => s.search_do(move x, mut c)
         .SeePull(n) => s.see_pull(n, mut c)
         .ToggleSide => s.turn_side(mut c)
         .ToggleSplit => s.set_look(codeblood.look.Look { split: !s.look.split, ..s.look.clone() })
@@ -304,7 +305,6 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Ahead => s.go_ahead(mut c)
 
         .Finder(k) => s.show_finder(k, mut c)
-        .FinderFor(text) => s.finder_for(text, mut c)
         .FinderOver { at, from, x, y } => s.finder_over(at, from, x, y)
         .FinderText(t) => s.finder_text(t, mut c)
         .FinderTurn(ahead) => s.finder_turn(ahead, mut c)

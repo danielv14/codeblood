@@ -102,6 +102,7 @@ pub fn Msg.after(m: Msg) -> After {
         .CopyNotes | .CopyTopic | .CopyPlace | .CopyText(_) | .CopyTask(_) => .Page
         .LookForUpdate | .Update | .UpdateLater => .Page
 
+        .Search(x) => if x is .Go { .. } { .Goes } else if x is .Open | .Leave | .For(_) | .In(_) | .See | .Step { .. } | .Past { .. } | .Recall(_) | .Mark(.Drop) { .Itself } else { .Stays }
         .Drag { .. } | .Drop | .PullEdge { .. } | .SideGrow(_) | .RollSide { .. } | .HoldSide(_, _) | .PullSide(_) => .Stays
         .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .PeekRoll(_) | .Scroll { .. } | .Slide { .. } => .Stays
         .Naming(_) | .NamingDone | .Sift(_) => .Stays
@@ -119,7 +120,7 @@ pub fn Msg.after(m: Msg) -> After {
         .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermKeys(_) => .Itself
         .OpenFrom { .. } | .Press { .. } | .RollWith { .. } | .Plant { .. } | .Frame { .. } | .Menu { .. } | .PadAt { .. } => .Itself
         .Seek | .SeekNext(_) | .SeekSwap(_) | .ToNumber | .ToName | .Define | .NextFault(_) | .Refer | .Tell | .Back | .Ahead => .Itself
-        .Finder(_) | .FinderFor(_) | .FinderTake(_) | .Choose | .Settings => .Itself
+        .Finder(_) | .FinderTake(_) | .Choose | .Settings => .Itself
         .NoteHere | .NoteAt { .. } | .NoteEdit { .. } | .NoteNow | .Say | .Reply { .. } | .Answers { .. } | .Follow(_) => .Itself
         // The graph takes its keys wherever one pressed in it.
         .Chart(_) | .ChartStart { .. } | .ChartPick { .. } | .ChartPress { .. } | .ChartAll { .. } | .ChartMore { .. } | .ChartTests(_) => .Itself

@@ -20,6 +20,8 @@ pub enum Thing {
     Root
     /// By its place among those that are listed.
     Commit(u64)
+    /// A file in which something was found, and one place there.
+    Found(Found_)
 }
 
 /// What belongs together in a menu. A line goes between two parts.
@@ -74,6 +76,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             let files = view.is_none()
             let dir = if files { path[1..].clone() } else { path.clone() }
             if files {
+                out.push(Item { label: "Search in this folder", sign: .Some(.Search), msg: .Search(.In(dir.clone())) })
                 out.push(graph_from("$dir/"))
                 out.append_move(new_in(dir))
                 out.append_move(other_for(dir))
@@ -92,6 +95,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             if !t.main { out.push(Item { label: "Remove worktree", sign: .Some(.Bin), msg: .DropTree(t.root.clone()) }) }
             out
         }
+        .Found(what) => s.on_found(what)
         .Commit(k) => {
             if k >= s.commits.all.len() { return [] }
             let c = s.commits.all[k]
@@ -106,6 +110,23 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             out
         }
     }
+}
+priv fn State.on_found(s: State, what: Found_) -> Vec<Item> {
+    let (f, k) = match what { .All => (0u64, 0u64), .File(n) => (n, 0u64), .One { file, at } => (file, at) }
+    if f >= s.search.out.files.len() { return [] }
+    let path = s.search.out.files[f].path.clone()
+    let out: Vec<Item> = [if what is .File(_) { open_item(path) } else { Item { label: "Go there", sign: .Some(.File), msg: .Search(.Go { file: f, at: k }) } }]
+    if s.can_put() { out.push(Item { label: if what is .File(_) { "Replace in this file" } else { "Replace this one" }, sign: .Some(.Swap), msg: .Search(.Put(what)) }) }
+    out.push(Item { label: "Take out of the list", sign: .Some(.Close), msg: .Search(.Drop(what)) })
+    let dir = codeblood.patch.dir_of(path)
+    while dir.ends_with("/") { dir = dir[..dir.len() - 1].clone() }
+    out.push(Item { label: "Leave out this file", sign: .Some(.Folder), msg: .Search(.Out(path.clone())) })
+    if !dir.is_empty() {
+        out.push(Item { label: "Leave out this folder", sign: .Some(.Folder), msg: .Search(.Out(dir.clone())) })
+        out.push(Item { label: "Search in this folder", sign: .Some(.Search), msg: .Search(.In(dir)) })
+    }
+    out.append_move(s.about_path(path, false))
+    out
 }
 fn State.folder_in_side(s: State, path: str, open: bool) -> Thing { .Folder { path: path.clone(), open, view: if s.side is .Files { .None } else if s.review_here() is .Some(i) { .Some(s.views[i].id) } else { .None } } }
 /// What lies there and has a list of its own. While one is open nothing under it is told of the pointer.
@@ -131,6 +152,8 @@ fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
         .Changed { file, .. } => .Some(.Changed(file))
         .File { path, .. } => .Some(.File(path.clone()))
         .Commit(n) => .Some(.Commit(n))
+        .HitFile(n) => .Some(.Found(.File(n)))
+        .Hit { file, at } => .Some(.Found(.One { file, at }))
         .Pending { staged, at } => .Some(.Pending { staged, at })
         _ => .None
     }

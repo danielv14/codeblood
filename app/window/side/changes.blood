@@ -108,6 +108,8 @@ fn State.fill_side(mut s: State) {
             s.ask_standing()
         }
         .Branches => for i in s.trees_shown() { s.jobs.push(.Count(s.trees[i].clone())) }
+        // Of another worktree, or from before something was written.
+        .Search => if !s.search.touched || !s.search_here() { s.search_now() }
         .Changes | .Problems => {}
     }
 }

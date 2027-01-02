@@ -129,7 +129,7 @@ fn State.seek_again(mut s: State, ahead: bool, mut c: ui.Cmds<Msg>) {
 fn State.choose_whole(mut s: State, mut w: ui.Scene<Msg>) -> bool {
     if s.whole.is_none() || w.focused() != s.whole { return false }
     let at = std.mem.replace(mut s.whole, ui.Id.none())
-    let n = if at == finder_id() { if s.finder is .Some(f) { f.text.len() } else { 0 } } else if s.seek is .Some(k) { k.text.len() } else { 0 }
+    let n = if at == finder_id() { if s.finder is .Some(f) { f.text.len() } else { 0 } } else if at == s.search_id() { s.search.text.len() } else if s.seek is .Some(k) { k.text.len() } else { 0 }
     n > 0 && w.eph.select(at, 0, n.to_u32())
 }
 /// Where the search goes on from: where it began, as long as only its own hits are chosen after that, and else from the caret.

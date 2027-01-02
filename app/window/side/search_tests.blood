@@ -1,0 +1,368 @@
+namespace codeblood
+
+/// The rows under the fields, as they are read: "a.ts 2" for a file, and what stands around each place in it.
+priv fn Rig.hits(r: Rig) -> Vec<str> {
+    let (out, x): (Vec<str>, Search) = ([], r.s.search.clone())
+    for row in r.s.side_list() { match row {
+        .HitFile(n) => out.push("${x.out.files[n].path} ${x.out.files[n].seen()}")
+        .Hit { file, at } => out.push("${x.out.files[file].spots[at].before}|${x.out.files[file].spots[at].after}")
+        .Label(w) | .Fault(w) | .Word(w) => out.push(w.clone())
+        .Deed { label, .. } => out.push(label.clone())
+        _ => {}
+    } }
+    out
+}
+priv fn Rig.chosen(r: Rig) -> str { if r.front().text is .Some(t) { t.chosen() } else { "" } }
+priv fn Rig.rect(r: Rig, way: Vec<str>) -> ui.Rect {
+    let id = ui.key("window").child("side")
+    for x in way { id = if (try std.num.parse_u64(x)).ok() is .Some(n) { id.index(n) } else { id.child(x) } }
+    r.w.rect_of(id) ?? ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+test "the project is searched from the keyboard and gone through" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.cmd('f', true)
+        assert r.s.side is .Search && r.w.focused() == r.s.search_id() && r.s.side_nothing().name == "Search all files"
+        r.type_("lane")
+        r.settle()
+        assert r.hits() == ["5 results in 3 files", "src/a.ts 1", "export const | = 1;", "src/b.ts 2", "import { | } from \"./a\";", "| + 1;", "src/c.ts 1", "|;", "src/n.ts 1", "const n = |;"] || r.hits()[0] == "5 results in 4 files"
+        // The keyboard stays in the field, so that one goes on with Enter.
+        r.hit(.Enter)
+        r.settle()
+        assert r.front().goal.path == "src/a.ts" && r.chosen() == "lane" && r.w.focused() == r.s.search_id()
+        r.hit(.Enter)
+        r.hit(.Enter)
+        r.settle()
+        assert r.front().goal.path == "src/b.ts" && r.chosen() == "lane" && (if r.front().text is .Some(x) { x.caret.line } else { 9 }) == 2
+        r.hit(.Enter, ui.Mods { shift: true })
+        r.settle()
+        assert (if r.front().text is .Some(x) { x.caret.line } else { 9 }) == 0
+        // And by the pointer, which takes the keyboard to the code.
+        r.press(r.rect(["hits", "over", "list", "2"]))
+        r.settle()
+        assert r.front().goal.path == "src/a.ts" && r.chosen() == "lane" && r.w.focused() != r.s.search_id()
+        r.hit(.F { n: 4 })
+        r.settle()
+        assert r.front().goal.path == "src/b.ts"
+        // What is chosen in the code is what one searches for next.
+        r.tell(.Type(.To { place: codeblood.edit.Place { line: 0, at: 0 }, keep: false }))
+        r.tell(.Type(.To { place: codeblood.edit.Place { line: 0, at: 6 }, keep: true }))
+        r.cmd('f', true)
+        r.settle()
+        assert r.s.search.text == "import" && r.hits()[0] == "1 result in 1 file"
+        t.close()?
+    }
+}
+
+test "only some folders are searched, and a pattern that is wrong says so" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "mkdir docs && echo lane > docs/x.md && echo lane > yarn.lock")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Search(.For("lane")))
+        r.settle()
+        assert r.hits()[0] == "6 results in 5 files" && r.hits().contains("Search built and ignored files too")
+        r.press(r.rect(["search", "ways", "near"]))
+        r.type_("docs")
+        r.settle()
+        assert r.hits()[..3].to_vec() == ["1 result in 1 file", "docs/x.md 1", "|"]
+        r.tell(.Search(.Out("docs")))
+        r.settle()
+        assert r.hits().is_empty() && r.s.side_nothing().deeds[0].label == "Search all folders"
+        r.tell(.Search(.Anywhere))
+        r.tell(.Search(.In("src")))
+        r.settle()
+        assert r.hits()[0] == "5 results in 4 files" && r.s.search.where_.only == "./src"
+        r.tell(.Search(.How(codeblood.seek.How { pattern: true })))
+        r.tell(.Search(.Text("lane(")))
+        r.settle()
+        assert r.hits().len() == 1 && !r.s.search.out.wrong.is_empty() && !r.s.can_put()
+        t.close()?
+    }
+}
+
+test "what was found is replaced, one, a file or all, and goes back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Search(.For("lane")))
+        r.settle()
+        r.press(r.rect(["search", "ways", "swap"]))
+        r.type_("road")
+        r.settle()
+        // One in `b.ts` is left alone, and stays out of the list when the other one there is replaced.
+        r.tell(.Search(.Drop(.One { file: 1, at: 0 })))
+        r.tell(.Search(.Put(.One { file: 1, at: 1 })))
+        r.settle()
+        assert on_disk("$top/fix", "src/b.ts") == "import { lane } from \"./a\";\n\nroad + 1;\n" && r.s.toast == "Replaced 1 result in b.ts"
+        assert r.hits()[0] == "3 results in 3 files" && !r.hits().contains("src/b.ts 1")
+        // All of it is seen first, and asked about.
+        r.press(r.rect(["search", "puts", "see"]))
+        r.settle()
+        assert r.front().goal.base is .Swap && r.names().len() == 3
+        assert r.front().list[0].added == 1 && r.front().list[0].gone == 1
+        r.press(r.rect(["search", "puts", "all"]))
+        assert asks(r.s).starts_with("Replace 3 results in 3 files?") && on_disk("$top/fix", "src/c.ts") == "lane;\n"
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts") == "road;\n" && on_disk("$top/fix", "src/b.ts").starts_with("import { lane }")
+        assert r.hits().is_empty() && r.names().is_empty() && r.s.side_nothing().name == "Replaced 3 results in 3 files"
+        // The button in the panel takes it back, and the list is there again.
+        r.tell(.PutBack(r.s.swap_back() ?? 0))
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts") == "lane;\n" && on_disk("$top/fix", "src/n.ts") == "const n = lane;\n" && r.s.toast == "3 files are as they were"
+        // What was taken out of the list isn't in it.
+        assert r.hits()[0] == "3 results in 3 files"
+        t.close()?
+    }
+}
+
+test "a file that isn't saved is searched as it stands, and saved with what is replaced" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts"])
+        r.tell(.Type(.Put("one lane, ")))
+        r.tell(.Search(.For("lane")))
+        r.tell(.Search(.Swaps))
+        r.tell(.Search(.With(codeblood.seek.With { text: "road" })))
+        r.settle()
+        assert r.hits().contains("src/c.ts 2")
+        r.tell(.Search(.Put(.File(2))))
+        assert asks(r.s).starts_with("Replace 2 results in c.ts?") && asks(r.s).contains("c.ts isn't saved, and is saved with it")
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts") == "one road, road;\n" && !r.front().is_dirty() && (if r.front().text is .Some(x) { x.text() } else { "" }) == "one road, road;\n"
+        // It goes back in the file as if it had been written there, and from the panel for all files.
+        r.tell(.Type(.Undo))
+        assert (if r.front().text is .Some(x) { x.text() } else { "" }) == "one lane, lane;\n" && r.front().is_dirty()
+        r.tell(.Type(.Redo))
+        assert !r.front().is_dirty()
+        r.tell(.PutBack(r.s.regrets[0].id))
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts") == "one lane, lane;\n" && r.s.toast == "c.ts is as it was" && !r.front().is_dirty()
+        // One that somebody else has written in since is left alone.
+        sh("$top/fix", "echo 'more lane' > src/a.ts")
+        r.tell(.Search(.Put(.File(0))))
+        r.settle()
+        assert r.s.toast_bad && r.s.toast.starts_with("Nothing was replaced. a.ts has changed") && on_disk("$top/fix", "src/a.ts") == "more lane\n"
+        t.close()?
+    }
+}
+
+test "what was sorted out of the list stays out of it, and what is asked about is what is done" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Search(.For("lane")))
+        r.tell(.Search(.Swaps))
+        r.tell(.Search(.With(codeblood.seek.With { text: "lanes" })))
+        r.settle()
+        r.tell(.Search(.Drop(.One { file: 1, at: 0 })))
+        // Somebody writes in a file while the question is open: nothing moves under it.
+        r.tell(.Search(.Put(.All)))
+        sh("$top/fix", "echo lane > src/0.ts")
+        for _ in 0..6 { r.tell(.Beat) }
+        r.tell(.Stir(.Watched("$top/fix")))
+        r.settle()
+        assert r.s.search.many() == (4, 4)
+        r.tell(.Answer(.Yes))
+        r.settle()
+        assert on_disk("$top/fix", "src/b.ts") == "import { lane } from \"./a\";\n\nlanes + 1;\n" && on_disk("$top/fix", "src/0.ts") == "lane\n"
+        // What was put there has the same word in it, and isn't found by itself.
+        assert r.hits().is_empty()
+        r.tell(.PutBack(r.s.swap_back() ?? 0))
+        r.settle()
+        assert r.s.search.many() == (5, 5) && r.s.search.out.files[2].spots[0].hid
+        r.tell(.Search(.Again))
+        r.settle()
+        assert r.s.search.many() == (6, 5)
+        t.close()?
+    }
+}
+
+test "the list is gone through and sorted out from the keyboard" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.cmd('f', true)
+        r.type_("lane")
+        r.settle()
+        let list = ui.key("window").child("side").child("hits").child("keys")
+        r.hit(.Down)
+        r.settle()
+        assert r.front().goal.path == "src/a.ts" && r.w.focused() == list
+        r.hit(.Down)
+        r.hit(.Delete)
+        r.settle()
+        // One in `b.ts` is gone, and the next is marked.
+        assert r.hits()[0] == "4 results in 4 files" && r.chosen() == "lane" && (r.s.search.at ?? ("", 0, 0)) == ("src/b.ts", 2, 0) && r.w.focused() == list
+        r.hit(.Left)
+        assert r.s.search.shut.contains("src/b.ts")
+        r.hit(.Down)
+        r.hit(.Up)
+        r.settle()
+        assert r.s.search.shut.contains("src/b.ts") && (r.s.search.at ?? ("", 0, 0)).0 == "src/b.ts"
+        r.hit(.Right)
+        assert !r.s.search.shut.contains("src/b.ts")
+        r.tell(.Search(.Swaps))
+        r.tell(.Search(.With(codeblood.seek.With { text: "road" })))
+        r.turn(.Focus { id: list })
+        r.hit(.Enter, ui.Mods { cmd: true })
+        r.settle()
+        // The next is marked, so that one goes on with the same key.
+        assert on_disk("$top/fix", "src/b.ts").ends_with("\nroad + 1;\n") && r.w.focused() == list
+        assert (r.s.search.at ?? ("", 0, 0)).0 == "src/c.ts"
+        r.hit(.Up)
+        r.hit(.Up)
+        r.settle()
+        assert r.w.focused() == r.s.search_id()
+        t.close()?
+    }
+}
+
+test "a place in a line that is another one now is gone to without harm" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "mkdir m && echo 'x = lane + lane + lane' > m/z.ts && printf 'a\nlane;\nb\nlane;\nc\n' > m/y.ts")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Search(.For("lane")))
+        r.tell(.Search(.In("m")))
+        r.settle()
+        sh("$top/fix", "echo 'ååååååååååååååå' > m/z.ts")
+        r.tell(.Search(.Go { file: 1, at: 0 }))
+        r.settle()
+        r.tell(.Search(.Go { file: 1, at: 1 }))
+        r.settle()
+        assert r.front().goal.path == "m/z.ts" && r.chosen() != "lane"
+        // Of two that read the same the one that was taken out stays out, also when both have moved.
+        r.tell(.Search(.Drop(.One { file: 0, at: 1 })))
+        sh("$top/fix", "sed -i '1i new' m/y.ts")
+        r.s.search_now()
+        r.settle()
+        assert [x.hid for x in r.s.search.out.files[0].spots] == [false, true]
+        sh("$top/fix", "echo 'lane;' >> m/y.ts")
+        r.s.search_now()
+        r.settle()
+        assert [x.hid for x in r.s.search.out.files[0].spots] == [false, false, false]
+        t.close()?
+    }
+}
+
+test "the keyboard finds the fields where they roll with the list" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Resized { w: 640.0, h: 340.0, focused: true })
+        r.turn(.Resize { width: 640.0, height: 340.0 })
+        r.cmd('f', true)
+        r.tell(.Search(.Near))
+        r.show()
+        assert !r.s.search_fits()
+        r.press(r.rect(["hits", "over", "list", "0", "search", "ways", "swap"]))
+        r.type_("lane")
+        assert r.s.search.text == "lane"
+        // And where they have rolled away the list has it.
+        sh("$top/fix", "for i in 1 2 3 4 5 6 7 8 9; do echo lane >> src/a.ts; done")
+        r.tell(.Search(.Again))
+        r.settle()
+        r.hit(.Enter)
+        for _ in 0..5 { r.hit(.Down) }
+        r.settle()
+        for _ in 0..8 { if r.w.focused() != r.s.search_id() { r.hit(.Up) } }
+        r.settle()
+        r.type_("x")
+        assert r.s.search.text.contains("x")
+        t.close()?
+    }
+}
+
+test "what was searched for before comes back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.cmd('f', true)
+        for w in ["const", "lane"] {
+            r.type_(w)
+            r.settle()
+            r.hit(.Enter)
+            r.settle()
+            r.cmd('f', true)
+        }
+        r.tell(.Search(.Text("")))
+        r.hit(.Up)
+        assert r.s.search.text == "lane"
+        r.hit(.Up)
+        r.hit(.Up)
+        assert r.s.search.text == "const"
+        r.hit(.Down)
+        r.settle()
+        assert r.s.search.text == "lane" && r.hits()[0].starts_with("5 results")
+        r.tell(.Search(.Text("half a")))
+        r.hit(.Up)
+        r.hit(.Down)
+        r.settle()
+        assert r.s.search.text == "half a"
+        r.press(r.rect(["search", "find", "past"]))
+        assert [x.label.clone() for x in (r.s.menu.clone() ?? Menu { x: 0.0, y: 0.0, all: [] }).all] == ["lane", "const"]
+        // Several lines are looked for as they stand.
+        r.tell(.Close)
+        r.tell(.OpenNow { path: "src/b.ts", line: 1, col: 1 })
+        r.settle()
+        r.tell(.Type(.All))
+        r.tell(.Search(.Open))
+        r.settle()
+        assert r.s.search.how.pattern && r.hits()[0] == "1 result in 1 file"
+        r.tell(.Type(.To { place: codeblood.edit.Place { line: 0, at: 0 }, keep: false }))
+        r.tell(.Search(.Open))
+        r.settle()
+        assert r.hits()[0] == "1 result in 1 file"
+        r.tell(.Type(.To { place: codeblood.edit.Place { line: 0, at: 6 }, keep: true }))
+        r.tell(.Search(.Open))
+        assert !r.s.search.how.pattern && r.s.search.text == "import"
+        t.close()?
+    }
+}
+
+test "the fields roll with the list where there is no room for both" {
+    let s = State { project: "/r", w: 640.0, h: 420.0 }
+    s.side = .Search
+    s.side_shown = true
+    assert s.search_fits() && !s.side_list().any({ r => r is .Fields })
+    s.search.swaps = true
+    s.search.near = true
+    s.h = 320.0
+    assert !s.search_fits() && s.side_list()[0] is .Fields && s.sift_h() == 0.0
+    // And so do the words for why there is nothing.
+    s.search.text = "x"
+    s.search.of = .Some(s.search.ask("/r"))
+    assert s.side_list().any({ r => if r is .Word(w) { w.starts_with("No matches") } else { false } }) && s.side_list().any({ r => r is .Deed { .. } })
+}

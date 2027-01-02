@@ -23,6 +23,8 @@ pub enum Asks {
     Trash { root: str, path: str }
     /// Goes there, to what it has changed.
     Look(str)
+    /// Writes the other words in all that was found.
+    Swap(Swapping)
 }
 /// `bad`: something is lost with a yes. `yes`: the button for it; "" when there is no way on without saving. `save`: it can be saved first, and that is the button to press.
 pub struct Ask { pub name: str, pub more: str, pub yes: str, pub save: bool = false, pub bad: bool = true, pub what: Asks }
@@ -73,6 +75,7 @@ priv fn State.go_on(mut s: State, what: Asks) {
         .Branch { name, from } => s.switch_branch(name, from, true)
         .Tree(root) => s.drop_tree(root)
         .Trash { root, path } => s.jobs.push(.Trash { root: root.clone(), path: path.clone() })
+        .Swap(x) => s.put_found(x)
         .Look(root) => {
             s.go(Goal { root: root.clone(), base: .Uncommitted }, false, .None)
             s.side = .Changes

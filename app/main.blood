@@ -83,7 +83,7 @@ fn run(how: Start) -> u8 needs { ui.WindowHost, pty.PtySys, std.sys.Poll, Bell, 
     defer { let _ = std.sync.Mutex.into_inner(move window) }
     let out: u8 = 0
     // What one looks at has two.
-    let own: Vec<Lane> = [.Front, .Front, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web, .Past]
+    let own: Vec<Lane> = [.Front, .Front, .Search, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web, .Past]
     scope {
         let disk = fork { provide { std.sys.Env.Fixed(env.clone()) } { work_on(.Disk, lanes, home, window) } }
         let hands = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()

@@ -157,7 +157,8 @@ fn State.press(mut s: State, view: u64, x: f32, y: f32, clicks: u32, follow: boo
         let r = s.views[i].page.rows[row]
         if r.kind is .Fold {
             let g = s.views[i].goal.clone()
-            s.jobs.push(.Fill { view: v, root: g.root.clone(), at: g.at(), path: s.views[i].list[r.file].path.clone(), hunk: r.a, print: s.views[i].list[r.file].print })
+            let (path, print) = (s.views[i].list[r.file].path.clone(), s.views[i].list[r.file].print)
+            s.jobs.push(if g.base is .Swap { .FillSwap { view: v, hunk: r.a, print, root: g.root.clone(), text: s.search.text.clone(), how: s.search.how, with: s.search.with.clone(), pick: s.found_picks(.All).find({ p => p.path == path }) ?? codeblood.seek.Pick { path, print: 0, some: [] } } } else { .Fill { view: v, root: g.root.clone(), at: g.at(), path, hunk: r.a, print } })
             return
         }
         if r.kind is .Said {

@@ -55,6 +55,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         }
         .Picture { place, known } => .Some(.Picture { place: place.clone(), got: codeblood.picture.fetch(place, known) })
         .Fill { view, root, at, path, hunk, print } => .Some(.Fill { view, path: path.clone(), hunk, print, text: text_of(root, at, path) })
+        .FillSwap { view, hunk, print, root, text, how, with, pick } => .Some(.Fill { view, path: pick.path.clone(), hunk, print, text: codeblood.seek.swap_text(root, text, how, with, pick) })
         .Places { view, root, at, word, go, changed, served, drafts } => {
             let lacks: str = ""
             if served {
@@ -77,6 +78,14 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             .Some(.About { word: word.clone(), about: tip_parts(words), lacks })
         }
         .Faults { root, path, lint, print, changed, drafts } => .Some(.Faults { root: root.clone(), path: path.clone(), lint, print, all: if lint { servers.lint(root, path, changed, drafts) } else { servers.faults(root, path, changed, drafts).ok() } })
+        .Search { ask, drafts } => .Some(.Searched { ask: ask.clone(), out: codeblood.seek.search(ask, drafts) })
+        .Swap(x) => .Some(.Swapped { ask: x.ask.clone(), got: codeblood.seek.swap_in(x.ask.root, x.ask.text, x.ask.how, x.with, x.picks) })
+        .SeeSwap { root, text, how, with, picks } => {
+            let (files, missed) = codeblood.seek.swap_as_diff(root, text, how, with, picks)
+            let r = codeblood.repo.Review { root: root.clone(), base: .Swap, against: "", files, problem: if missed.is_empty() { "" } else { "${std.text.join([codeblood.patch.name_of(p) for p in missed], ", ")} changed since the search, or can't be written. Search again" } }
+            r.order = codeblood.order.reading(r.files)
+            .Some(.Read(r))
+        }
         .Symbols { root, at } => .Some(.Symbols { root: root.clone(), at: at.clone(), all: codeblood.find.symbols(root, at) })
         .Ideas { at, before, word, sign } => .Some(.Ideas { turn: at.turn, got: servers.ideas(at.root, at.path, at.line, at.col, before, word, sign, at.changed, at.drafts) })
         .More { at, raw } => .Some(.More { raw: raw.clone(), got: servers.more(at.root, at.path, at.line, at.col, raw, at.changed, at.drafts) })
@@ -85,7 +94,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             .Some(.Bring { view: at.view, name: name.clone(), was: was.clone(), edits: if got.heard { .Some(got.edits) } else { .None } })
         }
         .Call { at, sign, again } => .Some(.Call { turn: at.turn, got: servers.call(at.root, at.path, at.line, at.col, sign, again, at.changed, at.drafts) })
-        .Grep { root, at, text, how } => .Some(.Grep { root: root.clone(), text: text.clone(), all: codeblood.find.lines_with(root, at, text, how.capitals, how.whole) })
+        .Grep { root, at, text, how } => .Some(.Grep { root: root.clone(), text: text.clone(), all: if how.pattern { matched(root, at, text, how) } else { codeblood.find.lines_with(root, at, text, how.capitals, how.whole) } })
         .Standing { root, turns } => .Some(.Standing { root: root.clone(), turns, now: codeblood.repo.standing(root) })
         .Stage { root, paths, on } => {
             let problem = codeblood.repo.stage(root, paths, on)
@@ -178,6 +187,21 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             if said.trim().is_empty() { .None } else { .Some(entered(said.trim(), [])) }
         }
     }
+}
+
+/// The lines with a place of a pattern.
+priv fn matched(root: str, at: str, text: str, how: codeblood.seek.How) -> Vec<codeblood.find.Place> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let out: Vec<codeblood.find.Place> = []
+    for f in codeblood.seek.search(codeblood.seek.Ask { root: root.clone(), at: at.clone(), text: text.clone(), how }).files {
+        let last: Option<u64> = .None
+        for p in f.spots {
+            if last == .Some(p.line) { continue }
+            last = .Some(p.line)
+            out.push(codeblood.find.place(f.path, p.line + 1, "${p.before}${if p.parts.is_empty() { "" } else { p.parts[0].split("\n")[0] }}${p.after}", text))
+            if out.len() >= 400 { return out }
+        }
+    }
+    out
 }
 
 /// The system's dialog. It comes from a program of its own, which has to ask for the keyboard.

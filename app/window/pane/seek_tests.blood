@@ -87,10 +87,10 @@ test "a search begins with what is chosen in the file, and the first letter take
         let i = r.s.here() ?? 0
         if std.mem.replace(mut r.s.views[i].text, .None) is .Some(x) { r.s.views[i].text = .Some(codeblood.edit.Text { mark: codeblood.edit.Place { line: 0, at: 13 }, caret: codeblood.edit.Place { line: 0, at: 17 }, ..x }) }
         r.cmd('f', true)
-        assert if r.s.finder is .Some(f) { f.text == "lane" } else { false }
+        assert r.s.search.text == "lane"
         r.type_("o")
         r.type_("t")
-        assert if r.s.finder is .Some(f) { f.text == "ot" } else { false }
+        assert r.s.search.text == "ot"
         r.hit(.Escape)
         r.cmd('f')
         assert r.w.focused() == seek_id(r.front()) && (if r.s.seek is .Some(k) { k.text == "lane" } else { false })

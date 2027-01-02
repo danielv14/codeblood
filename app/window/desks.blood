@@ -146,7 +146,8 @@ priv fn without(l: codeblood.panes.Layout) -> codeblood.panes.Layout {
 priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout, row: f32, label: (View) -> Label) -> Vec<Kept> {
     let out: Vec<Kept> = []
     for v in all {
-        if tabs.pane_of(v.id).is_none() { continue }
+        // What was searched for isn't kept either.
+        if tabs.pane_of(v.id).is_none() || v.goal.base is .Swap { continue }
         let l = label(v)
         out.push(Kept { title: l.title.clone(), kind: l.kind, id: v.id, goal: v.left_at(row), pinned: v.pinned })
     }

@@ -19,7 +19,16 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
             .Nothing
         }
         "wait" => .Nothing
-        "side" => .Side(match with { "branches" => .Branches, "files" => .Files, "problems" => .Problems, "commits" => .Commits, "hub" => .Hub, _ => .Changes })
+        "side" => .Side(match with { "branches" => .Branches, "files" => .Files, "problems" => .Problems, "search" => .Search, "commits" => .Commits, "hub" => .Hub, _ => .Changes })
+        // `search=words`, `search-how=pattern whole`, `search-with=words`, and `search-do=swaps`.
+        "search" => .Search(if with.is_empty() { .Open } else { .Text(with) })
+        "search-how" => .Search(.How(codeblood.seek.How { capitals: with.contains("capitals"), whole: with.contains("whole"), pattern: with.contains("pattern") }))
+        "search-with" => .Search(.With(codeblood.seek.With { text: with }))
+        "search-only" => .Search(.Only(with))
+        "search-not" => .Search(.Not(with))
+        "search-drop" => .Search(.Drop(.One { file: x.to_u64(), at: y.to_u64() }))
+        "search-put" => .Search(.Put(if with.is_empty() { .All } else { .One { file: x.to_u64(), at: y.to_u64() } }))
+        "search-do" => .Search(match with { "swaps" => .Swaps, "near" => .Near, "see" => .See, "fold" => .FoldAll, "built" => .Built, "past" => .Past { older: true }, "next" => .Step { ahead: true, to: .Code }, "list" => .Step { ahead: true, to: .List }, _ => .Again })
         "graph" => .Chart(match with { "uncommitted" => .Uncommitted, "commit" => .Commit("HEAD"), _ => if with.is_empty() { .Branch } else { .Commit(with) } })
         // `graph-from=src/a.ts`, or a folder with "/" after it, or `#change`.
         "graph-from" => .ChartStart { base: .Branch, at: with }

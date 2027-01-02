@@ -84,7 +84,7 @@ pub fn State.term_room(s: State) -> codeblood.panes.Rect {
 }
 pub fn State.term_head(s: State) -> f32 { if s.term_docked() { 0.0 } else { s.z(30.0) } }
 /// Whether what can be done with one change stands beside it. In a very narrow pane the code needs the room.
-pub fn State.has_block_turns(s: State, v: View) -> bool { v.goal.path.is_empty() && v.goal.is_here() && v.w >= s.z(330.0) }
+pub fn State.has_block_turns(s: State, v: View) -> bool { v.goal.path.is_empty() && v.goal.is_here() && !(v.goal.base is .Swap) && v.w >= s.z(330.0) }
 /// Where the columns of the code are, from the left of the pane. Side by side the right half is `half` further in. `room`: for the
 /// code of one side, in points. `turns`: what is kept free beside it for the buttons of a change, or for
 /// the map of a file.

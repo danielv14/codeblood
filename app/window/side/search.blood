@@ -1,0 +1,537 @@
+/// The search in the whole project, in the panel: what is asked, what was found, and other words in the place of that.
+namespace codeblood
+
+/// `at`: the place that one went to last. `done`: what was replaced, when nothing is left of it. `near`: the fields for folders are in sight.
+/// `touched`: something was replaced, and another search could find it again. `fresh`: what was taken out of the list comes back with the next
+/// search. `past`: what was searched for, the latest first, and `past_at` the one of these that stands in the field instead of what was `typed`. `lined`: it is a pattern only since lines were chosen. `drafts`: what wasn't saved
+/// when it searched.
+pub struct Search {
+    pub text: str = ""
+    pub how: codeblood.seek.How = codeblood.seek.How {}
+    pub with: codeblood.seek.With = codeblood.seek.With {}
+    pub swaps: bool = false
+    pub where_: codeblood.seek.Where = codeblood.seek.Where {}
+    pub near: bool = false
+    /// What was found, and for what. Another search may be on its way already.
+    pub out: codeblood.seek.Outcome = codeblood.seek.Outcome {}
+    pub of: Option<codeblood.seek.Ask> = .None
+    pub busy: Option<codeblood.seek.Ask> = .None
+    pub swapping: bool = false
+    pub shut: std.Set<str> = std.Set.new()
+    pub at: Option<(str, u64, u64)> = .None
+    pub done: str = ""
+    pub touched: bool = false
+    pub fresh: bool = false
+    pub past: Vec<Asked_> = []
+    pub past_at: Option<u64> = .None
+    pub typed: Asked_ = Asked_ {}
+    /// It goes on to the next place when this one is replaced.
+    pub walks: bool = false
+    pub lined: bool = false
+    pub drafts: u64 = 0
+    pub beat: u64 = 0
+}
+/// Something that was searched for, and how.
+pub struct Asked_ { pub text: str = "", pub how: codeblood.seek.How = codeblood.seek.How {} }
+/// What is to be replaced, by the places in the list.
+@derive(Copy, Eq, Show)
+pub enum Found_ { All, File(u64), One { file: u64, at: u64 } }
+/// What has the keyboard while one goes through the results.
+@derive(Copy, Eq, Show)
+pub enum Asker { Field, List, Code }
+@derive(Copy, Eq, Show)
+pub enum Marked { Drop, Put, Fold, Unfold }
+/// All that is done in it.
+pub enum Seeking {
+    /// Opens it, with the words that are chosen in the code.
+    Open
+    /// The keyboard goes back to the code.
+    Leave
+    /// Opens it for these words.
+    For(str)
+    /// Opens it for what lies in this folder.
+    In(str)
+    /// The same words, but not in this folder or file.
+    Out(str)
+    Text(str)
+    How(codeblood.seek.How)
+    With(codeblood.seek.With)
+    Swaps
+    Near
+    Only(str)
+    Not(str)
+    /// In all folders again.
+    Anywhere
+    Built
+    /// With all that was taken out of the list.
+    Again
+    /// To what was searched for before, or back again.
+    Past { older: bool }
+    Recall(u64)
+    /// Shows or hides the places of a file, or of all of them.
+    Fold(u64)
+    FoldAll
+    Go { file: u64, at: u64 }
+    /// To the next one or the one before, and then the keyboard is there.
+    Step { ahead: bool, to: Asker }
+    /// What is done from the keyboard with the place, or the closed file, that is marked in the list.
+    Mark(Marked)
+    /// Takes a file or a place out of the list.
+    Drop(Found_)
+    Put(Found_)
+    /// What would be replaced, as a review.
+    See
+}
+
+pub fn State.search_id(s: State) -> ui.Id { s.search_part().child("find").child("f") }
+/// The fields are a row of the list where they roll with it.
+priv fn State.search_part(s: State) -> ui.Id { (if s.search_fits() { ui.key("window").child("side") } else { hits_id().child("over").child("list").index(0) }).child("search") }
+priv fn hits_id() -> ui.Id { ui.key("window").child("side").child("hits") }
+
+pub fn Search.ask(x: Search, root: str) -> codeblood.seek.Ask { codeblood.seek.Ask { root: root.clone(), text: x.text.clone(), how: x.how, where_: x.where_.clone() } }
+/// Whether what was found is of this worktree.
+pub fn State.search_here(s: State) -> bool { if s.search.of is .Some(a) { a.root == s.root() } else { false } }
+/// How many places are in the list, and in how many files.
+pub fn Search.many(x: Search) -> (u64, u64) {
+    let (n, f) = (0u64, 0u64)
+    for i in x.out.files {
+        let k = i.seen()
+        n += k
+        if k > 0 { f += 1 }
+    }
+    (n, f)
+}
+pub fn codeblood.seek.InFile.seen(f: codeblood.seek.InFile) -> u64 { [1u64 for p in f.spots if !p.hid].len() }
+/// What can be replaced: nothing of it while another search is on its way, or when not all was found.
+pub fn State.can_put(s: State) -> bool {
+    let x = s.search
+    x.swaps && !x.swapping && x.many().0 > 0 && x.busy.is_none() && (if x.of is .Some(a) { a == x.ask(s.root()) } else { false })
+}
+pub fn State.can_put_all(s: State) -> bool { s.can_put() && s.search.out.wrong.is_empty() }
+
+/// Another one as soon as somebody writes in a file.
+priv fn State.drafts_sign(s: State) -> u64 {
+    let n: u64 = 0
+    for v in s.views { if v.is_dirty() { if v.text is .Some(t) { n = std.hash.xxh64(std.bytes.of_str(t.text()), n + 1) } } }
+    n
+}
+/// Looks for what is asked now. One at a time: the next begins when this one is back.
+fn State.search_now(mut s: State) {
+    let root = s.root()
+    if root.is_empty() || s.search.busy.is_some() || s.search.swapping { return }
+    s.search.done = ""
+    s.search.touched = false
+    s.search.beat = s.beats
+    s.search.drafts = s.drafts_sign()
+    let a = s.search.ask(root)
+    if a.text.is_empty() {
+        s.search.out = codeblood.seek.Outcome {}
+        s.search.of = .None
+        s.see_swaps()
+        return
+    }
+    s.search.busy = .Some(a.clone())
+    s.jobs.push(.Search { ask: a, drafts: [(d.path.clone(), d.text.clone()) for d in s.drafts_in(root)] })
+}
+fn State.searched(mut s: State, a: codeblood.seek.Ask, move out: codeblood.seek.Outcome) {
+    s.search.busy = .None
+    let now = s.search.ask(s.root())
+    if a.root != now.root || now.text.is_empty() {
+        s.search_now()
+        return
+    }
+    // Files are opened and closed by their names, so those stay as they were. For other words the list begins at its top.
+    let same = s.search.of == .Some(a.clone())
+    if !same {
+        if s.side is .Search { s.side_top = 0.0 }
+        s.search.at = .None
+    }
+    if same && !s.search.fresh { keep_hidden(s.search.out.files, mut out.files) }
+    s.search.fresh = false
+    s.search.out = move out
+    s.search.of = .Some(a.clone())
+    s.list_is_new()
+    if a != now { s.search_now() } else { s.see_swaps() }
+    s.hold_side()
+}
+/// What was taken out of the list stays out of it. Places that read the same are told apart by their order, and all come back when there are
+/// more or fewer of them than before: one too many in the list is better than the wrong one.
+priv fn keep_hidden(old: Vec<codeblood.seek.InFile>, mut new: Vec<codeblood.seek.InFile>) {
+    let at: std.Map<str, u64> = std.Map.new()
+    for k in 0..new.len() { let _ = at.insert(new[k].path.clone(), k) }
+    for f in old {
+        if !f.spots.any({ p => p.hid }) { continue }
+        if at.lookup(f.path) is .Some(k) {
+            let (was, now) = (alike(f), alike(new[k]))
+            for words in was.keys_view() {
+                let (a, b) = (was.lookup(words) ?? [], now.lookup(words) ?? [])
+                if a.len() == b.len() { for n in 0..a.len() { if f.spots[a[n]].hid { new[k].spots[b[n]].hid = true } } }
+            }
+        }
+    }
+}
+/// The places of a file by what stands in their lines.
+priv fn alike(f: codeblood.seek.InFile) -> std.Map<str, Vec<u64>> {
+    let out: std.Map<str, Vec<u64>> = std.Map.new()
+    for k in 0..f.spots.len() {
+        let p = f.spots[k]
+        let words = "${p.before}\0${if p.parts.is_empty() { "" } else { p.parts[0] }}\0${p.after}"
+        let all = out.lookup(words) ?? []
+        all.push(k)
+        let _ = out.insert(words, all)
+    }
+    out
+}
+/// What lay over the list was about a row of the one before.
+fn State.list_is_new(mut s: State) { if s.menu is .Some(m) { if m.on is .Some(.Found(_)) { s.menu = .None } } }
+/// The files have changed, on the disk or where somebody writes. Nothing moves while a question or a menu is open.
+fn State.search_late(mut s: State) { if s.side_shown && s.side is .Search && s.search.of.is_some() && !s.search.touched && s.menu.is_none() && s.ask.is_none() && s.search.out.files.len() < 2_000 && s.beats >= s.search.beat + 4 { s.search_now() } }
+fn State.search_drafts(mut s: State) { if s.search.drafts != s.drafts_sign() { s.search_late() } }
+
+fn State.search_do(mut s: State, move x: Seeking, mut c: ui.Cmds<Msg>) {
+    match move x {
+        .Open => {
+            if s.here() is .Some(i) { if s.views[i].text is .Some(t) {
+                let words = t.chosen()
+                // Lines are a pattern, but what one looks for after them isn't.
+                let lines = words.contains("\n")
+                if lines && !s.search.how.pattern || !lines && !words.is_empty() && s.search.lined {
+                    s.search.how.pattern = lines
+                    s.search.lined = lines
+                }
+                if !words.is_empty() { s.search.text = if s.search.how.pattern { codeblood.seek.as_it_is(words).replace("\n", "\\n") } else { words } }
+            } }
+            s.open_search(mut c)
+        }
+        .Leave => s.type_into(mut c)
+        .For(text) => {
+            s.search.text = move text
+            s.search.past_at = .None
+            s.search.how = s.match_
+            s.open_search(mut c)
+        }
+        .In(dir) => {
+            s.search.where_.only = "./${codeblood.seek.as_named(dir)}"
+            s.search.near = true
+            s.open_search(mut c)
+        }
+        .Out(path) => {
+            let (not, this) = (s.search.where_.not.trim(), "./${codeblood.seek.as_named(path)}")
+            s.search.where_.not = if not.is_empty() { this } else { "$not, $this" }
+            s.search.near = true
+            s.search_now()
+        }
+        .Text(t) => {
+            s.search.text = move t
+            s.search.past_at = .None
+            if !s.search.text.contains("\\n") && s.search.lined {
+                s.search.how.pattern = false
+                s.search.lined = false
+            }
+            s.search_now()
+        }
+        .How(how) => {
+            s.search.how = how
+            s.search.lined = false
+            s.search_now()
+        }
+        .With(w) => {
+            s.search.with = move w
+            s.see_swaps()
+        }
+        .Swaps => {
+            s.search.swaps = !s.search.swaps
+            c.focus(if s.search.swaps && !s.search.text.is_empty() { s.search_part().child("with").child("f") } else { s.search_id() })
+            s.hold_side()
+        }
+        .Near => {
+            s.search.near = !s.search.near
+            c.focus(if s.search.near { s.search_part().child("only").child("f") } else { s.search_id() })
+            s.hold_side()
+        }
+        .Only(t) => {
+            s.search.where_.only = move t
+            s.search_now()
+        }
+        .Not(t) => {
+            s.search.where_.not = move t
+            s.search_now()
+        }
+        .Anywhere => {
+            s.search.where_ = codeblood.seek.Where { built: s.search.where_.built }
+            s.search.near = false
+            s.search_now()
+        }
+        .Built => {
+            s.search.where_.built = !s.search.where_.built
+            // Where one sees that it is on, and turns it off.
+            if s.search.where_.built { s.search.near = true }
+            s.search_now()
+        }
+        .Again => {
+            s.search.fresh = true
+            s.search_now()
+        }
+        .Past { older } => {
+            let all = s.search.past.clone()
+            let next: Option<u64> = if s.search.past_at is .Some(k) { if older { .Some(std.num.min(k + 1, all.len() - 1)) } else if k > 0 { .Some(k - 1) } else { .None } } else if older && !all.is_empty() {
+                s.search.typed = Asked_ { text: s.search.text.clone(), how: s.search.how }
+                // What stands there already isn't before it.
+                .Some(if all[0].text == s.search.text && all.len() > 1 { 1 } else { 0 })
+            } else {
+                // Nothing came after it, so it goes on into the list.
+                if !older && s.search_here() && s.search.many().0 > 0 { s.walk(true, .List, mut c) }
+                return
+            }
+            s.search.past_at = next
+            s.recall(if next is .Some(k) { all[k].clone() } else { s.search.typed.clone() })
+        }
+        .Recall(k) => if k < s.search.past.len() {
+            s.search.past_at = .Some(k)
+            s.search.typed = Asked_ { text: s.search.text.clone(), how: s.search.how }
+            s.recall(s.search.past[k].clone())
+            s.to_field(mut c)
+        }
+        .Fold(f) => if f < s.search.out.files.len() {
+            let path = s.search.out.files[f].path.clone()
+            if !s.search.shut.remove(path) { let _ = s.search.shut.insert(path) }
+            s.hold_side()
+        }
+        .FoldAll => {
+            let open = s.search.out.files.any({ f => !s.search.shut.contains(f.path) })
+            s.search.shut = std.Set.new()
+            if open { for f in s.search.out.files { let _ = s.search.shut.insert(f.path.clone()) } }
+            s.hold_side()
+        }
+        .Go { file, at } => if s.search_here() { s.to_found(file, at, mut c) }
+        .Step { ahead, to } => s.walk(ahead, to, mut c)
+        .Mark(how) => {
+            let last = s.search.at.clone() ?? return
+            let file = s.search.out.files.find_index({ f => f.path == last.0 }) ?? return
+            let shut = s.search.shut.contains(last.0)
+            match how {
+                .Fold => { let _ = s.search.shut.insert(last.0) }
+                .Unfold => { let _ = s.search.shut.remove(last.0) }
+                .Drop | .Put => {
+                    let at = s.search.out.files[file].spots.find_index({ p => p.line == last.1 && p.at == last.2 && !p.hid })
+                    let what: Found_ = if shut { .File(file) } else { .One { file, at: at ?? return } }
+                    if how is .Put {
+                        s.search.walks = true
+                        s.ask_put(what)
+                        return
+                    }
+                    s.search.hide(what)
+                    s.see_swaps()
+                    // On to the next, as long as there is one.
+                    if s.search.many().0 > 0 { s.walk(true, .List, mut c) } else { s.to_field(mut c) }
+                }
+            }
+            s.hold_side()
+        }
+        .Drop(what) => {
+            s.search.hide(what)
+            s.see_swaps()
+            s.hold_side()
+        }
+        .Put(what) => s.ask_put(what)
+        .See => {
+            s.search.remember()
+            s.go(Goal { root: s.root(), base: .Swap }, false, .None)
+            s.type_into(mut c)
+        }
+    }
+}
+priv fn State.recall(mut s: State, x: Asked_) {
+    s.search.text = x.text.clone()
+    s.search.how = x.how
+    s.search.lined = false
+    s.whole = s.search_id()
+    s.search_now()
+}
+/// The keyboard goes to the first field, which may have rolled out of sight.
+priv fn State.to_field(mut s: State, mut c: ui.Cmds<Msg>) {
+    if !s.search_fits() { s.side_top = 0.0 }
+    c.focus(s.search_id())
+}
+priv fn State.open_search(mut s: State, mut c: ui.Cmds<Msg>) {
+    s.finder = .None
+    s.settings = .None
+    s.show_side(.Search, mut c)
+    s.whole = if s.search.text.is_empty() { ui.Id.none() } else { s.search_id() }
+    s.search_now()
+}
+/// What somebody made use of can be searched for again.
+fn Search.remember(mut x: Search) {
+    if x.text.trim().is_empty() || (if x.past.is_empty() { false } else { x.past[0].text == x.text && x.past[0].how == x.how }) { return }
+    let text = x.text.clone()
+    x.past.retain({ w => w.text != text })
+    let out: Vec<Asked_> = [Asked_ { text, how: x.how }]
+    for w in x.past { if out.len() < PAST_MOST { out.push(w.clone()) } }
+    x.past = out
+    x.past_at = .None
+}
+const PAST_MOST: u64 = 20
+priv fn short_words(w: str) -> str { if w.len() > 60 { "${w[..w.floor_char_boundary(60)]}…" } else { w.clone() } }
+/// Under the first field, which may have rolled.
+pub fn State.past_menu(s: State) -> Menu {
+    let top = s.h - s.side_room() - (if s.search_fits() { s.search_fields() } else { s.side_top })
+    Menu { x: s.left_w() - s.z(EDGE), y: top + s.search_row(), all: [Item { label: short_words(s.search.past[k].text), sign: .Some(.Search), msg: .Search(.Recall(k)) } for k in 0..s.search.past.len()], ends: true }
+}
+/// Goes on from the last place that was gone to.
+priv fn State.walk(mut s: State, ahead: bool, to: Asker, mut c: ui.Cmds<Msg>) {
+    if !s.search_here() { return }
+    let (file, at) = s.search.next(ahead, to) ?? return
+    // Over the first row is the field.
+    if to is .List && !ahead && s.search.at.is_some() && !s.search.is_after(file, at) {
+        s.to_field(mut c)
+        return
+    }
+    s.to_found(file, at, mut c)
+    // It may lie in one that is closed, or out of sight.
+    if !(to is .List) { let _ = s.search.shut.remove(s.search.out.files[file].path) }
+    s.roll_to_found(file, at)
+    match to { .Field if s.search_fits() => c.focus(s.search_id()), .Field | .List => c.focus(hits_id().child("keys")), .Code => {} }
+}
+priv fn State.roll_to_found(mut s: State, file: u64, at: u64) {
+    if s.side_shown && s.side is .Search { if s.side_list().find_index({ r => if r is .Hit { file: f, at: k } { f == file && k == at } else if r is .HitFile(f) { f == file && s.search.shut.contains(s.search.out.files[f].path) } else { false } }) is .Some(k) { s.roll_to_row(k) } }
+}
+/// After a place was replaced from the keyboard the next one is marked.
+fn State.walk_on(mut s: State) {
+    if !s.search.walks { return }
+    s.search.walks = false
+    let (file, at) = s.search.next(true, .List) ?? return
+    let f = s.search.out.files[file]
+    s.search.at = .Some((f.path.clone(), f.spots[at].line, f.spots[at].at))
+    s.roll_to_found(file, at)
+}
+/// Whether the last place that was gone to comes after this one.
+priv fn Search.is_after(x: Search, file: u64, at: u64) -> bool {
+    let (path, line, byte) = x.at.clone() ?? return true
+    let f = x.out.files[file]
+    let p = f.spots[at]
+    path > f.path || path == f.path && (line > p.line || line == p.line && byte > p.at)
+}
+/// The next place in the list, also when the last one isn't there any more. None when nothing is. In the list a closed file is only one.
+fn Search.next(x: Search, ahead: bool, to: Asker) -> Option<(u64, u64)> {
+    let all: Vec<(u64, u64)> = []
+    // How many come before the last one, and whether that is in the list.
+    let (before, there) = (0u64, false)
+    for f in 0..x.out.files.len() {
+        let shut = to is .List && x.shut.contains(x.out.files[f].path)
+        for k in 0..x.out.files[f].spots.len() {
+            let p = x.out.files[f].spots[k]
+            if p.hid { continue }
+            if if x.at is .Some(a) { a.0 == x.out.files[f].path && (shut || a.1 == p.line && a.2 == p.at) } else { false } { there = true } else if x.at.is_some() && x.is_after(f, k) { before += 1 }
+            all.push((f, k))
+            if shut { break }
+        }
+    }
+    let n = all.len()
+    if n == 0 { return .None }
+    .Some(all[if x.at.is_none() { if ahead { 0 } else { n - 1 } } else if !ahead { (before + n - 1) % n } else if there { (before + 1) % n } else { before % n }])
+}
+priv fn State.to_found(mut s: State, file: u64, at: u64, mut c: ui.Cmds<Msg>) {
+    if file >= s.search.out.files.len() || at >= s.search.out.files[file].spots.len() { return }
+    s.search.remember()
+    let path = s.search.out.files[file].path.clone()
+    let p = s.search.out.files[file].spots[at].clone()
+    s.search.at = .Some((path.clone(), p.line, p.at))
+    s.chooses = .Some(Chosen { root: s.root(), path: path.clone(), from: codeblood.edit.Place { line: p.line, at: p.at }, to: codeblood.edit.Place { line: p.line + p.low, at: p.to }, words: if p.parts.is_empty() { "" } else { p.parts[0].clone() } })
+    s.open_now(path, p.line + 1, 0, mut c)
+}
+/// Chooses the place that was gone to, in the file that has come. It may be another one by now.
+fn State.choose_found(mut s: State, i: u64) {
+    let x = s.chooses.clone() ?? return
+    if s.views[i].goal.root != x.root || s.views[i].goal.path != x.path { return }
+    s.chooses = .None
+    if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
+        // Somebody wrote there since, and it stands elsewhere.
+        let there = x.to.line < t.lines.len() && x.from.at <= t.lines[x.from.line].len() && x.to.at <= t.lines[x.to.line].len()
+        let exact = there && t.lines[x.from.line].is_char_boundary(x.from.at) && t.lines[x.to.line].is_char_boundary(x.to.at)
+        if !exact || !x.words.contains("\n") && t.between(x.from, x.to) != x.words { if nearest(t.lines, x.words, x.from.line) is .Some(p) {
+            x.from = p
+            x.to = codeblood.edit.Place { line: p.line, at: p.at + x.words.len() }
+        } }
+        if x.to.line < t.lines.len() && x.from.at <= t.lines[x.from.line].len() && x.to.at <= t.lines[x.to.line].len() {
+            x.from = t.held(x.from)
+            x.to = t.held(x.to)
+            let _ = t.do(.To { place: x.from, keep: false })
+            let _ = t.do(.To { place: x.to, keep: true })
+        }
+        let words = t.lines[std.num.min(x.from.line, t.lines.len() - 1)].len()
+        s.views[i].text = .Some(move t)
+        if x.from.line < s.views[i].list[0].lines.len() { s.slide_to(i, 0, x.from.line, std.num.min(x.from.at, words), std.num.min(if x.to.line > x.from.line { x.from.at } else { x.to.at }, words)) }
+    }
+}
+priv fn nearest(lines: Vec<str>, words: str, from: u64) -> Option<codeblood.edit.Place> {
+    if words.is_empty() || words.contains("\n") { return .None }
+    for far in 0..lines.len() { for k in [from + far, if far <= from { from - far } else { lines.len() }] { if k < lines.len() { if (try lines[k].find(words)).ok() is .Some(at) { return .Some(codeblood.edit.Place { line: k, at }) } } } }
+    .None
+}
+/// A place that is to be chosen as soon as its file is here. `words`: what stood there when it was found.
+pub struct Chosen { pub root: str, pub path: str, pub from: codeblood.edit.Place, pub to: codeblood.edit.Place, pub words: str = "" }
+
+fn Search.hide(mut x: Search, what: Found_) {
+    for f in 0..x.out.files.len() { for k in 0..x.out.files[f].spots.len() {
+        if match what { .All => true, .File(n) => n == f, .One { file, at } => file == f && at == k } { x.out.files[f].spots[k].hid = true }
+    } }
+}
+/// The rows under the fields.
+fn State.search_list(s: State) -> Vec<SideRow> {
+    let out: Vec<SideRow> = []
+    let x = s.search
+    let rolls = !s.search_fits()
+    if rolls { out.push(.Fields) }
+    let here = s.search_here() && !x.text.is_empty()
+    if here && !x.out.wrong.is_empty() { out.push(.Fault(x.out.wrong.clone())) }
+    let (n, f) = if here { x.many() } else { (0u64, 0u64) }
+    if n == 0 {
+        // The same words as where there is room for them in the middle.
+        if rolls && out.len() == 1 {
+            let e = s.search_nothing()
+            out.push(.Word(e.name.clone()))
+            if x.text.is_empty() { return out }
+            for d in e.deeds { out.push(.Deed { label: d.label.clone(), msg: d.msg.clone() }) }
+        }
+        return out
+    }
+    out.push(.Label(if x.out.cut { "The first ${count(n, "result")}, in ${count(f, "file")}" } else { "${count(n, "result")} in ${count(f, "file")}" }))
+    for i in 0..x.out.files.len() {
+        if x.out.files[i].seen() == 0 { continue }
+        out.push(.HitFile(i))
+        if x.shut.contains(x.out.files[i].path) { continue }
+        for k in 0..x.out.files[i].spots.len() { if !x.out.files[i].spots[k].hid { out.push(.Hit { file: i, at: k }) } }
+    }
+    if x.out.cut { out.push(.Word("There are more. Search for more of it")) }
+    if x.out.built { out.push(built_deed()) }
+    out
+}
+const TOO_BUILT: str = "Search built and ignored files too"
+priv fn built_deed() -> SideRow { .Deed { label: TOO_BUILT.clone(), msg: .Search(.Built) } }
+
+/// How high the fields are. They roll with the list where they would leave next to nothing of it.
+pub fn State.search_row(s: State) -> f32 { s.z(34.0) }
+pub fn State.search_fields(s: State) -> f32 {
+    let n: u64 = 2 + (if s.search.swaps { 2 } else { 0 }) + (if s.search.near { 3 } else { 0 }) + (if s.search_wide() { 0 } else { 1 })
+    n.to_f32() * s.search_row() + s.z(4.0)
+}
+/// Whether all that can be turned on stands in one row.
+pub fn State.search_wide(s: State) -> bool { s.side_w() - s.z(EDGE * 2.0) >= s.pill_w("Aa") + s.pill_w("Word") + s.pill_w(".*") + s.pill_w("Replace") + s.pill_w("Folders") + s.z(44.0) }
+pub fn State.search_fits(s: State) -> bool { s.h - s.top_h() - s.side_head_h() - s.search_fields() >= s.side_row() * 5.0 }
+
+fn State.search_nothing(s: State) -> Empty {
+    let x = s.search
+    if x.text.is_empty() { return Empty { what: .Some(.Search), name: "Search all files", more: "Folders to look in, and other words to put there, come up with the buttons above." } }
+    if !s.search_here() || x.of.is_none() { return Empty { name: "Searching…", wait: true } }
+    if !x.done.is_empty() {
+        let deeds: Vec<Deed> = if s.swap_back() is .Some(id) { [Deed { label: "Put it back", msg: .PutBack(id) }] } else { [] }
+        deeds.push(Deed { label: "Search again", msg: .Search(.Again) })
+        return Empty { what: .Some(.Check), name: x.done.clone(), more: if x.out.cut { "There were more than these." } else { "" }, deeds }
+    }
+    if x.touched || !x.out.files.is_empty() { return Empty { what: .Some(.Check), name: "Nothing is left in the list", deeds: [Deed { label: "Search again", msg: .Search(.Again) }] } }
+    let deeds: Vec<Deed> = []
+    let far = !x.where_.only.trim().is_empty() || !x.where_.not.trim().is_empty()
+    if far { deeds.push(Deed { label: "Search all folders", msg: .Search(.Anywhere) }) }
+    if !x.where_.built { deeds.push(Deed { label: TOO_BUILT.clone(), msg: .Search(.Built) }) }
+    Empty { what: .Some(.Search), name: "No matches for \u{201c}${x.text}\u{201d}", more: if far { "Only some folders were searched." } else { "" }, deeds }
+}

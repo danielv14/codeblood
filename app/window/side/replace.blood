@@ -1,0 +1,105 @@
+/// Other words in the place of what was found in the project: the question before it, what becomes of it, and how it is seen and goes back.
+namespace codeblood
+
+/// The places that are meant, as the work wants them. What isn't saved is replaced in as it stands in the window.
+fn State.found_picks(s: State, what: Found_) -> Vec<codeblood.seek.Pick> {
+    let out: Vec<codeblood.seek.Pick> = []
+    let x = s.search
+    for f in 0..x.out.files.len() {
+        if match what { .All => false, .File(n) => n != f, .One { file, .. } => file != f } { continue }
+        let i = x.out.files[f]
+        let all = [k for k in 0..i.spots.len() if !i.spots[k].hid]
+        let some = [(i.spots[k].line, i.spots[k].at) for k in all if (if what is .One { at, .. } { at == k } else { true })]
+        if some.is_empty() { continue }
+        let draft: Option<(str, u64)> = .None
+        for v in s.views { if v.goal.root == s.root() && v.goal.path == i.path && v.is_dirty() { if v.text is .Some(t) { draft = .Some((t.text(), v.disk)) } } }
+        out.push(codeblood.seek.Pick { path: i.path.clone(), print: i.print, rest: if some.len() == all.len() { [] } else { [(i.spots[k].line, i.spots[k].at) for k in all if !(what is .One { at, .. } && at == k)] }, some, hid: [(p.line, p.at) for p in i.spots if p.hid], draft })
+    }
+    out
+}
+/// What is to be replaced, with what it was asked about: the list may be another one when the answer comes.
+@derive(Eq)
+pub struct Swapping { pub ask: codeblood.seek.Ask, pub with: codeblood.seek.With, pub picks: Vec<codeblood.seek.Pick> }
+
+/// All of them are asked about first, since many files are written at once, and so is one that isn't saved.
+fn State.ask_put(mut s: State, what: Found_) {
+    if !(if what is .All { s.can_put_all() } else { s.can_put() }) { return }
+    let x = Swapping { ask: s.search.of.clone() ?? return, with: s.search.with.clone(), picks: s.found_picks(what) }
+    if x.picks.is_empty() { return }
+    s.search.remember()
+    let loose = [codeblood.patch.name_of(p.path) for p in x.picks if p.draft.is_some()]
+    if !(what is .All) && loose.is_empty() {
+        s.put_found(x)
+        return
+    }
+    let n: u64 = 0
+    for p in x.picks { n += p.some.len() }
+    let goes = x.with.text.is_empty()
+    let more = if goes { "What was found is taken away." } else { "With \u{201c}${x.with.text}\u{201d}." }
+    if what is .All && s.search.out.cut { more.push(" There are more of them, which another search finds after that.") }
+    if loose.len() == 1 { more.push(" ${loose[0]} isn't saved, and is saved with it.") } else if loose.len() > 1 { more.push(" ${count(loose.len(), "file")} aren't saved, and are saved with it.") }
+    more.push(" You can put it back afterwards.")
+    let yes = if goes { "Remove" } else { "Replace" }
+    s.put(Ask { name: "$yes ${count(n, "result")} in ${if x.picks.len() == 1 { codeblood.patch.name_of(x.picks[0].path) } else { count(x.picks.len(), "file") }}?", more, yes: if !loose.is_empty() { "Save and ${low(yes)}" } else { "$yes all" }, bad: false, what: .Swap(x) })
+}
+fn State.put_found(mut s: State, x: Swapping) {
+    for v in s.views { if v.goal.root == x.ask.root && v.writing && x.picks.any({ p => p.path == v.goal.path }) {
+        s.fault("${v.not_saved()}. Replace when it is saved")
+        return
+    } }
+    if s.search.swapping {
+        s.fault("Something else is still being replaced. Try again in a moment")
+        return
+    }
+    s.search.swapping = true
+    s.jobs.push(.Swap(x.clone()))
+}
+fn State.swapped(mut s: State, a: codeblood.seek.Ask, got: codeblood.seek.Swapped) {
+    s.search.swapping = false
+    // What wasn't saved is on the disk now, and the page gets the new words from there.
+    for x in got.all {
+        for i in 0..s.views.len() { if s.views[i].goal.root == a.root { s.views[i].is_replaced(x, s.asked) } }
+        // Somebody went to another worktree meanwhile.
+        for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() { if s.desks[d].views[i].goal.root == a.root { s.desks[d].views[i].is_replaced(x, s.asked) } } }
+    }
+    if s.search.of == .Some(a.clone()) {
+        let out: Vec<codeblood.seek.InFile> = []
+        for f in s.search.out.files {
+            if got.left.find({ x => x.path == f.path }) is .Some(x) { if !x.spots.is_empty() { out.push(x.clone()) } } else { out.push(f.clone()) }
+        }
+        s.search.out.files = out
+        s.search.touched = true
+        s.list_is_new()
+        s.walk_on()
+    }
+    let told = "Replaced ${count(got.many, "result")} in ${if got.all.len() == 1 { codeblood.patch.name_of(got.all[0].path) } else { count(got.all.len(), "file") }}"
+    if got.missed.is_empty() { s.say(told) } else {
+        let names = if got.missed.len() == 1 { codeblood.patch.name_of(got.missed[0]) } else { count(got.missed.len(), "file") }
+        s.fault("${if got.all.is_empty() { "Nothing was replaced" } else { told }}. $names ${if got.missed.len() == 1 { "has" } else { "have" }} changed since, or can't be written. Search again")
+    }
+    if !got.all.is_empty() {
+        s.search.done = told.clone()
+        s.can_go_back(a.root, if got.all.len() == 1 { got.all[0].path.clone() } else { count(got.all.len(), "file") }, got.all)
+    }
+    s.after_disk(a.root)
+    // Something else was asked meanwhile, and had to wait.
+    if s.search.ask(s.root()) != a { s.search_now() } else { s.see_swaps() }
+    s.hold_side()
+}
+/// The latest that can be put back, when that is what was replaced here.
+pub fn State.swap_back(s: State) -> Option<u64> {
+    if s.search.done.is_empty() || s.regrets.is_empty() { return .None }
+    let r = s.regrets[s.regrets.len() - 1]
+    if r.words == s.search.done && r.root == s.root() { .Some(r.id) } else { .None }
+}
+
+/// The review of what would be replaced is made anew, where one is open. Nothing of it stays when there is nothing to replace.
+fn State.see_swaps(mut s: State) { for i in 0..s.views.len() { if s.views[i].goal.base is .Swap && s.views[i].goal.path.is_empty() { s.ask_swaps(i) } } }
+fn State.ask_swaps(mut s: State, i: u64) {
+    let root = s.views[i].goal.root.clone()
+    // What is asked while another is made comes after it.
+    if s.search.busy.is_some() && s.search_here() { return }
+    s.views[i].loading = true
+    let (text, how) = if s.search.of is .Some(a) { if a.root == root { (a.text.clone(), a.how) } else { ("", s.search.how) } } else { ("", s.search.how) }
+    s.jobs.push(.SeeSwap { root, text: text.clone(), how, with: s.search.with.clone(), picks: if text.is_empty() || !s.search.swaps { [] } else { s.found_picks(.All) } })
+}

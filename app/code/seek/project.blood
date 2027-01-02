@@ -1,0 +1,313 @@
+/// The search in all files of a project, and other words in the place of what it found there. Git says which files there are and which can't
+/// have it, and the rest is found with the same eyes as in a file by itself.
+namespace codeblood.seek
+
+/// Folders and files, as they are written in the two fields: with a comma between, and `*` and `{a,b}` as in VS Code. A sign after a `\\` is only
+/// that sign. `built`: also what no person wrote, and what Git ignores.
+@derive(Eq, Show)
+pub struct Where { pub only: str = "", pub not: str = "", pub built: bool = false }
+/// `at`: the commit to look in, or "" for the disk.
+@derive(Eq, Show)
+pub struct Ask { pub root: str, pub at: str = "", pub text: str, pub how: How = How {}, pub where_: Where = Where {} }
+/// One place. `before` and `after`: the rest of its line, as far as anybody reads it. `hid`: the reader took it out of the list.
+@derive(Eq, Show)
+pub struct Spot { pub line: u64, pub at: u64, pub low: u64 = 0, pub to: u64, pub before: str = "", pub after: str = "", pub parts: Vec<str> = [], pub hid: bool = false }
+/// `print`: of the text that they were found in.
+@derive(Eq, Show)
+pub struct InFile { pub path: str, pub print: u64, pub spots: Vec<Spot> }
+/// `wrong`: why not all was searched, or nothing. `cut`: there are more. `built`: files were left out that no person wrote.
+@derive(Eq, Show)
+pub struct Outcome { pub files: Vec<InFile> = [], pub wrong: str = "", pub cut: bool = false, pub built: bool = false }
+
+/// As many as VS Code finds.
+pub const PROJECT_MOST: u64 = 20_000
+/// So many files of a commit are read with one start of Git.
+const AT_ONCE: u64 = 200
+
+/// The same as the window has of the text on the disk.
+pub fn print_of(text: str) -> u64 { std.hash.xxh64(std.bytes.of_str(text), 1) }
+
+/// What the two fields mean to Git. A name is a file or a folder wherever it is, and with "./" before it only at the top.
+pub fn Where.specs(w: Where) -> Vec<str> {
+    let out: Vec<str> = []
+    for (text, magic) in [(w.only.clone(), "glob,icase"), (w.not.clone(), "exclude,glob,icase")] {
+        for p in parted(text) { for x in spread(p) {
+            let y = glob_of(x)
+            let top = y.starts_with("./") || y.starts_with("/")
+            y = if y.starts_with("./") { y[2..].clone() } else if y.starts_with("/") { y[1..].clone() } else { y }
+            while y.ends_with("/") { y = y[..y.len() - 1].clone() }
+            if y.is_empty() { continue }
+            let from = if top || y.starts_with("**/") { "" } else { "**/" }
+            out.push(":($magic)$from$y")
+            if !y.ends_with("/**") { out.push(":($magic)$from$y/**") }
+        } }
+    }
+    out
+}
+/// The name of a file or a folder as one writes it in a field, so that it means just that.
+pub fn as_named(path: str) -> str {
+    let out = ""
+    for c in path.chars() {
+        if c == '{' || c == '}' || c == ',' || c == '*' || c == '?' || c == '\\' { out.push("\\") }
+        out.push_char(c)
+    }
+    out
+}
+priv fn is_marked(c: u32) -> bool { c == '{' || c == '}' || c == ',' || c == '*' || c == '?' || c == '[' || c == ']' || c == '\\' }
+/// As Git reads it. A `\` before anything else is that of a path in Windows.
+priv fn glob_of(x: str) -> str {
+    let (out, all, i, stars) = ("", [c for c in x.chars()], 0u64, false)
+    for k in 0..all.len() { if (all[k] == '*' || all[k] == '?') && (k == 0 || all[k - 1] != '\\') { stars = true } }
+    while i < all.len() {
+        let c = all[i]
+        if c == '\\' && i + 1 < all.len() && is_marked(all[i + 1]) {
+            i += 1
+            if all[i] == '*' || all[i] == '?' || all[i] == '[' || all[i] == '\\' { out.push("\\") }
+            out.push_char(all[i])
+        } else if c == '\\' { out.push("/") } else {
+            // Without a star a bracket is only a letter, as in the name of many a route.
+            if c == '[' && !stars { out.push("\\") }
+            out.push_char(c)
+        }
+        i += 1
+    }
+    out
+}
+/// At the commas that aren't within braces.
+priv fn parted(text: str) -> Vec<str> {
+    let (out, now, deep, skip): (Vec<str>, str, u64, bool) = ([], "", 0, false)
+    for c in text.chars() {
+        let only = skip
+        skip = !skip && c == '\\'
+        if !only { if c == '{' { deep += 1 } else if c == '}' && deep > 0 { deep -= 1 } }
+        if c == ',' && deep == 0 && !only {
+            out.push(now.trim())
+            now = ""
+        } else { now.push_char(c) }
+    }
+    out.push(now.trim())
+    [x.clone() for x in out if !x.is_empty()]
+}
+/// `*.{ts,js}` as the two that it stands for.
+priv fn spread(p: str) -> Vec<str> {
+    let (a, z, deep): (u64, u64, u64) = (p.len(), 0, 0)
+    while z < p.len() {
+        let c = p.byte(z)
+        if c == '\\' { z += 1 } else if c == '{' {
+            if deep == 0 { a = z }
+            deep += 1
+        } else if c == '}' && deep > 0 {
+            deep -= 1
+            if deep == 0 { break }
+        }
+        z += 1
+    }
+    if a >= p.len() || z >= p.len() { return [p.clone()] }
+    let out: Vec<str> = []
+    let (inner, rest) = (p[a + 1..z].clone(), p[z + 1..].clone())
+    let all = parted(inner)
+    if all.is_empty() { all.push("") }
+    for x in all { for y in spread("${p[..a]}$x$rest") { if out.len() < 64 { out.push(y.clone()) } } }
+    out
+}
+
+/// What has to stand in a file with a place, one of these at least. Nothing when that can't be told.
+fn Sought.needs_one(q: Sought) -> Vec<str> {
+    if !q.how.pattern { return if is_plain(q.text) { [q.text.clone()] } else { [] } }
+    let p = (try regex.parse_runtime(q.text)).ok() ?? return []
+    let (best, long): (Vec<str>, u64) = ([], 0)
+    for x in p.info().required_literals { if x.text.len() > long && is_plain(x.text) && (!x.fold || !q.how.capitals) {
+        best = [x.text.clone()]
+        long = x.text.len()
+    } }
+    for set in p.required_literal_sets() {
+        if !set.all({ x => is_plain(x) }) { continue }
+        let least = std.u64.MAX
+        for x in set { least = std.num.min(least, x.len()) }
+        if !set.is_empty() && least > long {
+            best = set.clone()
+            long = least
+        }
+    }
+    best
+}
+/// Git knows large and small letters only among these.
+priv fn is_plain(x: str) -> bool {
+    for i in 0..x.len() { if x.byte(i) >= 127 || x.byte(i) < 32 && x.byte(i) != '\t' { return false } }
+    !x.is_empty()
+}
+
+/// The sign that some files begin with, which no editor shows.
+const MARK: str = "\u{feff}"
+/// The places in a whole text. What comes after its last line end is no line, and the sign before its first letter is no letter.
+priv fn Sought.in_text(q: Sought, lines: Vec<str>, most: u64 = MOST) -> All {
+    let marked = lines[0].starts_with(MARK)
+    let got = if marked {
+        let bare = lines.clone()
+        bare[0] = lines[0][MARK.len()..].clone()
+        q.in_lines(bare, most)
+    } else { q.in_lines(lines, most) }
+    if marked { for k in 0..got.all.len() { if got.all[k].line == 0 {
+        got.all[k].at += MARK.len()
+        if got.all[k].low == 0 { got.all[k].to += MARK.len() }
+    } } }
+    let last = lines.len() - 1
+    if last > 0 && lines[last].is_empty() { got.all.retain({ h => h.line < last }) }
+    got
+}
+
+/// Every place with it in the project, by file. `drafts`: files that somebody is writing in, with what stands there now.
+pub fn search(a: Ask, drafts: Vec<(str, str)> = []) -> Outcome needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let q = Sought.of(a.text, a.how)
+    let out = Outcome { wrong: q.wrong.clone() }
+    if !q.is_set() { return out }
+    let places = codeblood.repo.Places { specs: a.where_.specs(), every: a.where_.built }
+    let (paths, wrong) = codeblood.repo.files_with(a.root, a.at, q.needs_one(), !a.how.capitals, places)
+    out.wrong = wrong
+    // Git only knows what is on the disk.
+    let new = [d.0.clone() for d in drafts if !paths.contains(d.0) && !q.in_text(d.1.split("\n"), 1).all.is_empty()]
+    if !new.is_empty() {
+        for p in codeblood.repo.names_in(a.root, places) { if new.contains(p) { paths.push(p.clone()) } }
+        std.slice.sort(mut paths)
+    }
+    if !a.where_.built {
+        let all = paths.len()
+        paths = [p.clone() for p in paths if !codeblood.patch.is_generated(p)]
+        out.built = paths.len() < all
+    }
+    let (many, i) = (0u64, 0u64)
+    while i < paths.len() {
+        let some = paths[i..std.num.min(i + AT_ONCE, paths.len())].to_vec()
+        i += some.len()
+        let texts: Vec<Option<str>> = if a.at.is_empty() { [] } else { codeblood.repo.texts_at(a.root, a.at, some) }
+        for k in 0..some.len() {
+            let here: Option<str> = .None
+            if !a.at.is_empty() { here = texts[k].clone() } else if drafts.find({ d => d.0 == some[k] }) is .Some(d) { here = .Some(d.1.clone()) } else if codeblood.repo.on_disk(a.root, some[k]) is .Some(x) { here = .Some(x.text.clone()) }
+            let text = here ?? continue
+            let lines = text.split("\n")
+            let got = q.in_text(lines, PROJECT_MOST - many)
+            if got.slow {
+                out.wrong = "The pattern takes too long in ${some[k]}. Make it simpler"
+                return out
+            }
+            if got.cut { out.cut = true }
+            if !got.all.is_empty() {
+                many += got.all.len()
+                out.files.push(InFile { path: some[k].clone(), print: print_of(text), spots: [spot_of(lines, h) for h in got.all] })
+            }
+            if out.cut { return out }
+        }
+    }
+    out
+}
+const AROUND: u64 = 300
+priv fn spot_of(lines: Vec<str>, h: Found) -> Spot {
+    let (first, last) = (lines[h.line].clone(), lines[h.line + h.low].clone())
+    let from = if first.starts_with(MARK) { std.num.min(MARK.len(), h.at) } else { 0 }
+    let before = first[from..h.at].trim_start()
+    if before.len() > AROUND { before = "…${before[before.floor_char_boundary(before.len() - AROUND)..]}" }
+    let after = last[h.to..].trim_end()
+    if after.len() > AROUND { after = after[..after.floor_char_boundary(AROUND)].clone() }
+    Spot { line: h.line, at: h.at, low: h.low, to: h.to, before, after, parts: h.parts.clone() }
+}
+
+/// A text with other words at some of its places, which are told by their line and byte. Also where `rest` and `hid` are after that, the places
+/// that were known before it. None when one of `some` isn't there any more.
+pub fn swapped(text: str, q: Sought, with: With, some: Vec<(u64, u64)>, rest: Vec<(u64, u64)> = [], hid: Vec<(u64, u64)> = []) -> Option<(str, Vec<Spot>)> {
+    let lines = text.split("\n")
+    let ends = if text.contains("\r\n") { "\r\n" } else { "\n" }
+    let starts: Vec<u64> = []
+    let n: u64 = 0
+    for l in lines {
+        starts.push(n)
+        n += l.len() + 1
+    }
+    let known: std.Map<(u64, u64), bool> = std.Map.new()
+    for p in rest { let _ = known.insert(p, false) }
+    for p in hid { let _ = known.insert(p, true) }
+    let (out, from, done): (str, u64, u64) = ("", 0, 0)
+    // Where each that is left begins and ends in the new text.
+    let left: Vec<(u64, u64, Found, bool)> = []
+    for h in q.in_text(lines).all {
+        let (a, z) = (starts[h.line] + h.at, starts[h.line + h.low] + h.to)
+        if done < some.len() && some[done].0 == h.line && some[done].1 == h.at {
+            out.push(text[from..a])
+            out.push(with.for_(h.parts, q.how).replace("\r\n", "\n").replace("\n", ends))
+            from = z
+            done += 1
+        } else if known.lookup((h.line, h.at)) is .Some(off) { left.push((out.len() + a - from, out.len() + z - from, h.clone(), off)) }
+    }
+    if done < some.len() { return .None }
+    out.push(text[from..])
+    let now = out.split("\n")
+    let (spots, line, at): (Vec<Spot>, u64, u64) = ([], 0, 0)
+    for (a, z, h, off) in left {
+        while at + now[line].len() < a {
+            at += now[line].len() + 1
+            line += 1
+        }
+        let (low, end) = (line, at)
+        while end + now[low].len() < z {
+            end += now[low].len() + 1
+            low += 1
+        }
+        spots.push(Spot { hid: off, ..spot_of(now, Found { line, at: a - at, low: low - line, to: z - end, parts: h.parts.clone() }) })
+    }
+    .Some((out, spots))
+}
+
+/// The places of one file that are to be replaced, those that are left in the list, and those that were taken out of it. `print`: of the text
+/// that they were found in. `draft`: what stands in the window and isn't saved, with the print of what is on the disk.
+@derive(Eq, Show)
+pub struct Pick { pub path: str, pub print: u64, pub some: Vec<(u64, u64)>, pub rest: Vec<(u64, u64)> = [], pub hid: Vec<(u64, u64)> = [], pub draft: Option<(str, u64)> = .None }
+/// `all`: each file before and after it, so that it can go back. `left`: what is still to find in them. `missed`: files that were left as
+/// they are, since they are others than when they were searched.
+pub struct Swapped { pub all: Vec<codeblood.repo.Undone> = [], pub left: Vec<InFile> = [], pub missed: Vec<str> = [], pub many: u64 = 0 }
+
+/// What is on the disk, what is replaced in, the new text, and the places that are left.
+priv fn anew(root: str, q: Sought, with: With, p: Pick) -> Option<(str, str, str, Vec<Spot>)> needs { std.sys.Fs } {
+    let x = codeblood.repo.on_disk(root, p.path) ?? return .None
+    if !x.exact || x.locked { return .None }
+    let now = if p.draft is .Some((t, over)) {
+        if over != print_of(x.text) { return .None }
+        t.clone()
+    } else { x.text.clone() }
+    if print_of(now) != p.print { return .None }
+    let (new, left) = swapped(now, q, with, p.some, p.rest, p.hid) ?? return .None
+    .Some((x.text.clone(), now, new, left))
+}
+/// Writes it on the disk. What wasn't saved is saved with it, and is what comes back.
+pub fn swap_in(root: str, text: str, how: How, with: With, picks: Vec<Pick>) -> Swapped needs { std.sys.Fs } {
+    let (q, out) = (Sought.of(text, how), Swapped {})
+    for p in picks {
+        let (old, was, new, left) = anew(root, q, with, p) ?? {
+            out.missed.push(p.path.clone())
+            continue
+        }
+        let done = codeblood.repo.rewrite(root, p.path, (old, new.clone())) ?? {
+            out.missed.push(p.path.clone())
+            continue
+        }
+        out.many += p.some.len()
+        out.all.push(codeblood.repo.Undone { was: .Some(std.bytes.of_str(was)), ..done })
+        out.left.push(InFile { path: p.path.clone(), print: print_of(new), spots: left })
+    }
+    out
+}
+/// The whole of a file as it would be.
+pub fn swap_text(root: str, text: str, how: How, with: With, p: Pick) -> Option<str> needs { std.sys.Fs } {
+    let (_, _, new, _) = anew(root, Sought.of(text, how), with, p) ?? return .None
+    .Some(new)
+}
+/// What that would change, without writing anything.
+pub fn swap_as_diff(root: str, text: str, how: How, with: With, picks: Vec<Pick>) -> (Vec<codeblood.patch.FileDiff>, Vec<str>) needs { std.sys.Fs } {
+    let (q, out, missed): (Sought, Vec<codeblood.patch.FileDiff>, Vec<str>) = (Sought.of(text, how), [], [])
+    for p in picks {
+        let (_, was, new, _) = anew(root, q, with, p) ?? {
+            missed.push(p.path.clone())
+            continue
+        }
+        if codeblood.patch.between(p.path, was, new) is .Some(f) { out.push(f) }
+    }
+    (out, missed)
+}

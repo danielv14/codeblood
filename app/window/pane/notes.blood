@@ -2,6 +2,8 @@
 namespace codeblood
 
 fn State.begin_note(mut s: State, i: u64, row: u64, right: bool, mut c: ui.Cmds<Msg>) {
+    // Nothing of it is there yet.
+    if s.views[i].goal.base is .Swap { return }
     if !s.views[i].goal.path.is_empty() || row >= s.views[i].page.rows.len() { return }
     let r = s.views[i].page.rows[row]
     let l = r.line(right) ?? return

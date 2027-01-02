@@ -104,7 +104,7 @@ fn View.mark_changes(mut v: View) { v.changes = if v.list.len() == 1 { v.list[0]
 /// What marks and notes are kept under: a worktree, or something that is read without one.
 pub fn State.place(s: State, g: Goal) -> str {
     match g.base {
-        .Branch | .Uncommitted | .Staged | .Unstaged | .Since { .. } => g.root.clone()
+        .Branch | .Uncommitted | .Staged | .Unstaged | .Swap | .Since { .. } => g.root.clone()
         .Commit(id) => "${s.home(g.root)}@$id"
         .Ref { name, .. } => "${s.home(g.root)}@$name"
     }

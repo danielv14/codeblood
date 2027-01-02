@@ -24,13 +24,14 @@ fn in_room(all: Vec<Item>, at: u64, grouped: bool, row: f32, head: f32, room: f3
 priv fn sign_for(m: Msg) -> Sign {
     match m {
         .SeekSwap(_) => .Swap
-        .Seek | .Finder(.Project) | .FinderFor(_) | .Finder(.Changes) | .ToName | .Finder(.Symbols) => .Search
+        .Seek | .Finder(.Project) | .Finder(.Changes) | .ToName | .Finder(.Symbols) => .Search
         .Side(.Hub) => OCTOCAT
         .Verdicts => .Pull
         .Finder(.Trees) | .Finder(.Heads) | .Finder(.Make) => .Branch
         .Finder(.Repos) | .Choose | .CloseFolders => .Folder
         .Side(.Branches) => .Branch
         .NewFile { folder, .. } => if folder { .FolderPlus } else { .FilePlus }
+        .Side(.Search) | .Search(_) => .Search
         .Side(.Files) | .Write | .WritePlain | .WriteFormatted | .NextFile(_) => .File
         .Side(.Commits) | .Sending => .Commits
         .Side(.Changes) | .Visit { .. } => .Changes
@@ -71,7 +72,7 @@ fn State.finder_told(s: State, f: Finder) -> str {
     let none = f.all.is_empty()
     match f.kind {
         .Project => if f.text.len() < 2 { "Type at least two letters to search all files" } else if !none { "" } else if f.asked.is_some() { "Searching…" } else { "Nothing in this project contains “${f.text}”" }
-        .All if f.all.len() == 1 && f.all[0].msg is .FinderFor(_) => "No files or actions match “${f.text}”"
+        .All if f.all.len() == 1 && f.all[0].msg is .Search(.For(_)) => "No files or actions match “${f.text}”"
         _ if !none => ""
         .All if f.text.starts_with("#") => if !s.has_symbols() { "Reading the project…" } else { "No function or type is called “${f.text[1..].trim()}”" }
         .Symbols if !s.has_symbols() => "Reading the project…"
@@ -137,8 +138,9 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                 v.on_key(.Enter, ui.Mods {}, .FinderTake(.None))
                 v.on_key(.Escape, ui.Mods {}, .Close)
                 // The keys of the window don't come past what lies behind.
-                let ways: Vec<(u32, bool, FinderKind)> = [('p', false, .All), ('k', false, .All), ('e', false, .Trees), ('o', false, .Repos), ('t', false, .Symbols), ('p', true, .Actions), ('f', true, .Project)]
+                let ways: Vec<(u32, bool, FinderKind)> = [('p', false, .All), ('k', false, .All), ('e', false, .Trees), ('o', false, .Repos), ('t', false, .Symbols), ('p', true, .Actions)]
                 for (ch, shift, k) in ways { v.on_key(.Char { ch }, ui.Mods { cmd: true, shift }, .Finder(k)) }
+                v.on_key(.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true }, if f.text.is_empty() { .Search(.Open) } else { .Search(.For(f.text.clone())) })
                 if !f.text.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear the search", .FinderText(""), 12.0, 24.0) }
             }
             if turns > 0.0 {

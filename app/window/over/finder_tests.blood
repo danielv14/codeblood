@@ -153,13 +153,11 @@ test "the words go along from one list of the palette to another" {
         // By the row that offers it, by a key and by the buttons over the list.
         r.tell(.FinderTake(.Some(r.list().all.len() - 1)))
         r.settle()
-        assert r.list().kind is .Project && r.list().text == "lane" && !r.list().all.is_empty()
-        r.type_("s")
-        assert r.list().text == "lanes"
-        r.cmd('p')
-        assert r.list().kind is .All && r.list().text == "lanes"
+        assert r.s.finder.is_none() && r.s.side is .Search && r.s.search.text == "lane" && !r.s.search.out.files.is_empty()
+        r.ask("lanes")
         r.cmd('f', true)
-        assert r.list().kind is .Project && r.list().text == "lanes"
+        assert r.s.finder.is_none() && r.s.search.text == "lanes"
+        r.ask("lanes")
         for k in KINDS {
             r.tell(.Finder(k))
             assert r.list().kind == k && r.list().text == "lanes"
@@ -176,8 +174,8 @@ test "the words go along from one list of the palette to another" {
         // An action that was found by its name isn't searched for.
         r.hit(.Escape)
         r.ask("search the project")
-        r.tell(.FinderTake(.Some(r.list().all.find_index({ x => x.msg is .Finder(.Project) }) ?? 99)))
-        assert r.list().kind is .Project && r.list().text.is_empty()
+        r.hit(.Enter)
+        assert r.s.finder.is_none() && r.w.focused() == r.s.search_id()
         std.r#test.TempDir.close(move t)?
     }
 }

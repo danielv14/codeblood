@@ -10,7 +10,7 @@ struct Stop { name: str, what: Sign, msg: Msg, keys: str, tip: str, open: bool =
 
 /// How high each is. In a low window they move together rather than fall out of it.
 priv fn State.stop_h(s: State, small: bool) -> f32 {
-    let room = (s.h - s.top_h() - s.z(APART + 8.0)) / s.z(5.0 * HIGH + 4.0 * LOW)
+    let room = (s.h - s.top_h() - s.z(APART + 8.0)) / s.z(6.0 * HIGH + 4.0 * LOW)
     std.f32.floor(s.z(if small { LOW } else { HIGH }) * std.f32.min(room, 1.0))
 }
 const HIGH: f32 = 44.0
@@ -27,6 +27,8 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
                 let asked = s.asked_of_me()
                 draw_stop(mut v, look, s, s.panel(.Files, "Files", .File, key("1"), 0, DIM))
                 draw_stop(mut v, look, s, s.panel(.Changes, "Changes", .Changes, key("2"), changed, DIM, if changed > 0 { count(changed, "changed file") } else { "" }))
+                let found = if s.search_here() { s.search.many().0 } else { 0u64 }
+                draw_stop(mut v, look, s, s.panel(.Search, "Search", .Search, key("⇧F"), 0, DIM, if found > 0 { count(found, "result") } else { "" }))
                 let graph = if s.here() is .Some(i) { s.views[i].goal.is_chart() } else { false }
                 draw_stop(mut v, look, s, Stop { name: "Graph", what: .Graph, msg: .Chart(.Branch), keys: "", tip: "Graph  ·  What uses the file or the changes in front, and what they use", open: graph, front: graph && !s.side_shown && s.settings.is_none() })
                 gap(mut v, "apart", s.z(APART))

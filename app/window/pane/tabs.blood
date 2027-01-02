@@ -1,6 +1,20 @@
 /// Tabs and panes: what opens where, what gives way, and where a tab lands.
 namespace codeblood
 
+/// Something was replaced in a file, and what wasn't saved here was saved with it. What is asked for before `asked` is from before that.
+fn View.is_replaced(mut v: View, x: codeblood.repo.Undone, asked: u64) {
+    if v.goal.path != x.path || !v.is_dirty() { return }
+    if std.mem.replace(mut v.text, .None) is .Some(t) {
+        let text = t.text()
+        if x.was == .Some(std.bytes.of_str(text)) {
+            t.is_saved(true)
+            v.disk = print_of(text)
+            v.torn = false
+            v.wrote = asked
+        }
+        v.text = .Some(move t)
+    }
+}
 pub fn View.is_dirty(v: View) -> bool { if v.text is .Some(t) { t.changed() } else { false } }
 /// What a tab is about, when it has more than one side: the changes of a worktree, or a pull request with what is said about it.
 fn Goal.page(g: Goal) -> str {
@@ -22,7 +36,7 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     // A file by itself is the one on the disk, which can be written in.
     if !goal.path.is_empty() {
         let to: str = if goal.base is .Since { to, .. } { to.clone() } else { "" }
-        if !to.is_empty() { goal.base = .Commit(to) } else if goal.base is .Staged | .Unstaged | .Since { .. } { goal.base = .Branch }
+        if !to.is_empty() { goal.base = .Commit(to) } else if goal.base is .Staged | .Unstaged | .Swap | .Since { .. } { goal.base = .Branch }
     }
     s.turn_to(goal.root)
     for i in 0..s.views.len() { if s.views[i].goal.same(goal) && !s.has_tab(s.views[i].id) {

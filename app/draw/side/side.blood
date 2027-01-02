@@ -7,7 +7,7 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
             let st = type_of(s, 13.0, HALF, TEXT)
             line(mut v, "t", s.side_name(), px(wide(mut v, s.side_name(), st.font)), st)
             // Beside a pull request one could take the files of the worktree for its own.
-            let away = if s.here() is .Some(i) { s.views[i].goal.is_remote() && (s.side is .Files | .Commits | .Problems) } else { false }
+            let away = if s.here() is .Some(i) { s.views[i].goal.is_remote() && (s.side is .Files | .Search | .Commits | .Problems) } else { false }
             v.spacer("apart", px(s.z(6.0)), px(1.0))
             line(mut v, "of", if away { "in ${s.branch(s.project)}" } else if s.side is .Changes { s.changes_of() } else { "" }, .Fill, type_of(s, 12.0, REGULAR, FAINT))
             if s.side is .Files && !s.project.is_empty() {
@@ -15,11 +15,16 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
                 icon(mut v, look, s, "folder", .FolderPlus, "New folder", .NewFile { dir: s.dir_here(), folder: true })
             }
             if s.side is .Files && s.has_open_folders() { icon(mut v, look, s, "fold", .FoldAll, "Close all folders", .CloseFolders) }
+            if s.side is .Search && !s.search.text.is_empty() {
+                icon(mut v, look, s, "again", .Again, "Search again", .Search(.Again))
+                if s.search.many().1 > 1 { icon(mut v, look, s, "fold", .FoldAll, if s.search.out.files.any({ f => !s.search.shut.contains(f.path) }) { "Close all files" } else { "Open all files" }, .Search(.FoldAll)) }
+            }
             if s.side is .Branches && !s.project.is_empty() { icon(mut v, look, s, "more", .Plus, "New branch", .Finder(.Make)) }
             icon(mut v, look, s, "hide", .Bar, "Hide the panel", .ToggleSide, 14.0, 24.0, key("B"))
         }
         draw_work(mut v, look, s)
         if s.writes() { if s.sending is .Some(x) { draw_sending(mut v, look, s, x) } }
+        if s.side is .Search && s.search_fits() { draw_search(mut v, look, s, s.z(EDGE)) }
         if s.sifts() {
             if s.history() is .Some(path) { draw_history_of(mut v, look, s, path) }
             v.col("sift", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(2.0)) }) { v =>
@@ -35,6 +40,7 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
         }
         match s.side {
             .Hub => draw_hub(mut v, look, s)
+            .Search => draw_hits(mut v, look, s)
             _ => draw_side_rows(mut v, look, s)
         }
         v.on_input { move e => match e.kind {
@@ -59,7 +65,7 @@ priv fn draw_history_of(mut v: ui.View<Msg>, look: Signs, s: State, path: str) {
         button(mut v, s, "all", "All commits", .AllCommits)
     }
 }
-priv fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
+fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
     let all = s.side_list()
     if all.is_empty() {
         if !s.root().is_empty() { draw_side_empty(mut v, look, s) }
@@ -417,6 +423,13 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             }
             v.describe_label("Uncommitted changes in this file")
         }
+        .Fields => v.col_ix(k, ui.Box { h: px(row) }) { v => draw_search(mut v, look, s, 0.0) }
+        .Fault(why) => v.col_ix(k, ui.Box { h: px(row), pad: insets(s.z(8.0), s.z(4.0)) }) { v =>
+            let told = s.fault_rows(why)
+            for n in 0..told.len() { v.row_ix(n, ui.Box { h: px(s.z(LINE_MORE)), align: .Center }) { v => line(mut v, "t", told[n], .Fill, type_of(s, 12.0, REGULAR, GONE)) } }
+        }
+        .HitFile(n) => draw_hit_file(mut v, look, s, n, k)
+        .Hit { file, at } => draw_hit(mut v, look, s, file, at, k)
         .Pile { .. } | .Pending { .. } => draw_pending_row(mut v, look, s, r, k, here)
         .Bad { name, dir, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
             v.on_click(.OpenNow { path: if dir.is_empty() { name.clone() } else { "$dir/$name" }, line: 0, col: 0 })

@@ -1,0 +1,190 @@
+/// The search in the whole project: its fields, and a row for each file and each place in it. With "Replace" on, a row tells what would stand
+/// there instead.
+namespace codeblood
+
+/// The fields there are.
+@derive(Copy, Eq)
+enum SearchField { Find, With, Only, Not }
+priv fn SearchField.told(x: SearchField, move t: str, like: bool) -> Msg {
+    .Search(match x { .Find => .Text(t), .With => .With(codeblood.seek.With { text: t, like }), .Only => .Only(t), .Not => .Not(t) })
+}
+/// `out`: how far the fields stand from the edges of what they are in.
+fn draw_search(mut v: ui.View<Msg>, look: Signs, s: State, out: f32) {
+    let x = s.search
+    v.col("search", ui.Box { h: px(s.search_fields()), pad: insets(out, s.z(2.0)) }) { v =>
+        draw_asked(mut v, look, s, .Find, "find", .Search, "Search in all files", x.text)
+        let (all, row) = (s.search_wide(), s.search_row())
+        v.row("how", ui.Box { h: px(row), gap: s.z(2.0), align: .Center }) { v =>
+            draw_match(mut v, s, x.how) { how => .Search(.How(how)) }
+            if all { draw_ways(mut v, look, s) }
+        }
+        if !all { v.row("ways", ui.Box { h: px(row), gap: s.z(2.0), align: .Center }) { v => draw_ways(mut v, look, s) } }
+        if x.near {
+            draw_asked(mut v, look, s, .Only, "only", .Folder, "Only in (src, *.ts)", x.where_.only)
+            draw_asked(mut v, look, s, .Not, "not", .Minus, "Not in (dist, *.json)", x.where_.not)
+            v.row("too", ui.Box { h: px(row), align: .Center }) { v =>
+                button(mut v, s, "built", "Built and ignored files too", .Search(.Built), Look_ { on: x.where_.built, quiet: !x.where_.built })
+                hinted(mut v, s, "Also what Git ignores, lock files, and what was made by a program")
+            }
+        }
+        if x.swaps {
+            draw_asked(mut v, look, s, .With, "with", .Swap, if x.how.pattern { "Replace with ($$1)" } else { "Replace with" }, x.with.text)
+            v.row("puts", ui.Box { h: px(row), gap: s.z(6.0), align: .Center }) { v =>
+                let (can, n) = (s.can_put(), x.many().0)
+                let every = s.can_put_all()
+                button(mut v, s, "all", if x.with.text.is_empty() { "Remove all" } else { "Replace all" }, .Search(.Put(.All)), Look_ { main: every, off: !every })
+                hinted(mut v, s, if every { "All $n, after a question" } else if can { "Not all of it could be searched" } else { "" })
+                button(mut v, s, "see", "See changes", .Search(.See), Look_ { off: !can })
+                if can { hinted(mut v, s, "What would be replaced, beside what is there now") }
+            }
+        }
+    }
+}
+priv fn draw_asked(mut v: ui.View<Msg>, look: Signs, s: State, what: SearchField, key: str, mark: Sign, hint: str, text: str) {
+    let (high, like) = (s.z(30.0), s.search.with.like)
+    v.row(key, ui.Box { h: px(s.search_row()), align: .Center }) { v =>
+        box(mut v, 0.0, s.z(2.0), s.side_w() - s.z(EDGE * 2.0), high, s.veil(0.14), s.z(6.0))
+        v.spacer("before", px(s.z(8.0)), px(1.0))
+        sign(mut v, look, s, "i", mark, 16.0, 13.0, FAINT)
+        v.field("f", hint, text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, text.is_empty()) }) { move t => what.told(t, like) }
+        v.on_key(.Enter, ui.Mods {}, .Search(.Step { ahead: true, to: .Field }))
+        v.on_key(.Enter, ui.Mods { shift: true }, .Search(.Step { ahead: false, to: .Field }))
+        v.on_key(.Escape, ui.Mods {}, .Search(.Leave))
+        if what is .Find {
+            v.on_key(.Up, ui.Mods {}, .Search(.Past { older: true }))
+            v.on_key(.Down, ui.Mods {}, .Search(.Past { older: false }))
+            if !s.search.past.is_empty() { icon(mut v, look, s, "past", .Clock, "Searched for before", .MenuWith(s.past_menu()), 12.0, 20.0, "↑") }
+        }
+        if what is .With { draw_like(mut v, s, s.search.with, .Search(.With(codeblood.seek.With { like: !like, text: text.clone() }))) } else if !text.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear", what.told("", like), 10.0, 20.0) }
+        v.spacer("after", px(s.z(6.0)), px(1.0))
+    }
+}
+/// What else the search can do, each with fields of its own.
+priv fn draw_ways(mut v: ui.View<Msg>, look: Signs, s: State) {
+    let x = s.search
+    signed(mut v, look, s, "swap", .Swap, "Replace", .Search(.Swaps), Look_ { on: x.swaps, quiet: !x.swaps })
+    // It tells of itself when it is at work and nobody sees the fields.
+    let few = !x.where_.only.trim().is_empty() || !x.where_.not.trim().is_empty()
+    let set = few || x.where_.built
+    signed(mut v, look, s, "near", .Folder, "Folders", .Search(.Near), Look_ { on: x.near, quiet: !x.near, rgb: if set { ACCENT } else { DIM } })
+    hinted(mut v, s, if few { "Only some folders are searched" } else if set { "Built and ignored files are searched too" } else { "Choose which folders to search" })
+}
+
+/// The list, which can be gone through with the keyboard too.
+fn draw_hits(mut v: ui.View<Msg>, look: Signs, s: State) {
+    v.stack("hits", ui.Box { h: px(s.side_room()) }) { v =>
+        unseen(mut v, s, "keys", "Results", .Nothing)
+        v.on_input { move e => match e.kind {
+            .Key { key, .. } => match key {
+                .Up => .Send(.Search(.Step { ahead: false, to: .List }))
+                .Down => .Send(.Search(.Step { ahead: true, to: .List }))
+                .Left => .Send(.Search(.Mark(.Fold)))
+                .Right => .Send(.Search(.Mark(.Unfold)))
+                .Delete | .Backspace => .Send(.Search(.Mark(.Drop)))
+                .Enter => .Send(if e.mods.cmd { .Search(.Mark(.Put)) } else { .Search(.Leave) })
+                .Escape => .Send(.Search(.Leave))
+                _ => .Pass
+            }
+            _ => .Pass
+        } }
+        v.col("over", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => draw_side_rows(mut v, look, s) }
+    }
+}
+
+priv fn draw_hit_file(mut v: ui.View<Msg>, look: Signs, s: State, n: u64, k: u64) {
+    let f = s.search.out.files[n]
+    let of: Thing = .Found(.File(n))
+    let (name, dir, shut) = (codeblood.patch.name_of(f.path), codeblood.patch.dir_of(f.path), s.search.shut.contains(f.path))
+    v.row_ix(k, ui.Box { h: px(s.side_row()), gap: s.z(4.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, shut && (if s.search.at is .Some(a) { a.0 == f.path } else { false }), v.scope_id().index(k), .Some(of.clone())) }) { v =>
+        v.on_click(.Search(.Fold(n)))
+        sign(mut v, look, s, "o", if shut { .Right } else { .Down }, 14.0, 10.0, FAINT)
+        file_icon(mut v, look, s, "i", f.path)
+        let (st, far) = (type_of(s, 13.0, MEDIUM, TEXT), type_of(s, 12.0, REGULAR, FAINT))
+        let many = "${f.seen()}"
+        let puts = s.can_put()
+        let room = s.side_w() - s.z(EDGE * 2.0 + 16.0 + 36.0 + 12.0 + 22.0 + (if puts { 26.0 } else { 0.0 })) - wide(mut v, many, far.font)
+        let shown = short_of(mut v, name, st.font, room)
+        word(mut v, "n", shown, st)
+        // A few letters of it say nothing.
+        if room - wide(mut v, shown, st.font) >= std.f32.min(wide(mut v, dir, far.font), s.z(34.0)) { line(mut v, "d", dir, .Fill, far) } else { v.space() }
+        word(mut v, "c", many, far)
+        if puts { icon(mut v, look, s, "put", .Swap, "Replace all in this file", .Search(.Put(.File(n))), 13.0, 22.0) }
+        icon(mut v, look, s, "x", .Close, "Take out of the list", .Search(.Drop(.File(n))), 10.0, 22.0)
+    }
+    v.describe_label("${f.path}, ${count(f.seen(), "result")}")
+    hinted(mut v, s, f.path, "", .Some(of))
+}
+
+/// A place in its line. What stands before it gives way, so that the place is always in sight.
+priv fn draw_hit(mut v: ui.View<Msg>, look: Signs, s: State, file: u64, at: u64, k: u64) {
+    let f = s.search.out.files[file]
+    let p = f.spots[at]
+    let of: Thing = .Found(.One { file, at })
+    let id = v.scope_id().index(k)
+    let on = s.search.at == .Some((f.path.clone(), p.line, p.at))
+    let puts = s.can_put()
+    let over = v.hover_within(id) || on
+    let ends = if over { s.z(if puts { 48.0 } else { 24.0 }) } else { 0.0 }
+    let (left, h) = (s.z(30.0), s.side_row())
+    let w = s.side_w() - s.z(EDGE * 2.0)
+    let old = if p.parts.is_empty() { "" } else { p.parts[0].clone() }
+    let new = if s.search.swaps { s.search.with.for_(p.parts, s.search.how) } else { "" }
+    v.row_ix(k, ui.Box { h: px(h), align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: s.z(8.0), bottom: 0.0 }, style: row_style(mut v, s, on, id, .Some(of.clone())) }) { v =>
+        v.on_click(.Search(.Go { file, at }))
+        if s.look.lines { box(mut v, s.z(15.0), 0.0, 1.0, h, s.veil(0.34)) }
+        let font = font_of(s, 13.0)
+        let (high, room) = (std.f32.ceil(font.size_pt * 1.42), w - left - s.z(8.0) - ends)
+        let y = std.f32.round((h - high) * 0.5)
+        let (a, b) = (brief_of(old), brief_of(new))
+        let (wa, wb) = (v.measure_text(a, font), if b.is_empty() { 0.0 } else { v.measure_text(b, font) + 3.0 })
+        // The place takes what it needs, and then a third of the room is for what comes before.
+        let before = last_of(mut v, p.before, font, std.f32.max(std.f32.min(room - wa - wb, room * 0.4), s.z(20.0)))
+        let x = left
+        ink_words(mut v, s, before, x, y, room, high, font, DIM)
+        x += v.measure_text(before, font)
+        let end = left + room
+        if !a.is_empty() {
+            let wide_ = std.f32.min(wa, end - x)
+            box(mut v, x - 1.0, y, wide_ + 2.0, high, s.ink(if s.search.swaps { .WordGone } else { .Found }), 3.0)
+            ink_words(mut v, s, a, x, y, wide_ + 2.0, high, font, if s.search.swaps { TEXT } else { .OnFound })
+            if s.search.swaps { box(mut v, x, y + std.f32.round(high * 0.53), wide_, 1.0, s.ink(DIM)) }
+            x += wa
+        } else if !s.search.swaps { box(mut v, x, y, 2.0, high, s.ink(.Found)) }
+        if !b.is_empty() && x + 3.0 < end {
+            x += 3.0
+            let wide_ = std.f32.min(wb - 3.0, end - x)
+            box(mut v, x - 1.0, y, wide_ + 2.0, high, s.ink(.WordAdded), 3.0)
+            ink_words(mut v, s, b, x, y, wide_ + 2.0, high, font, TEXT)
+            x += wb - 3.0
+        }
+        if x < end { ink_words(mut v, s, p.after, x, y, end - x, high, font, DIM) }
+        if over {
+            if puts { icon(mut v, look, s, "put", .Swap, "Replace this one", .Search(.Put(.One { file, at })), 13.0, 22.0, key("Enter")) }
+            icon(mut v, look, s, "x", .Close, "Take out of the list", .Search(.Drop(.One { file, at })), 10.0, 22.0, "Delete")
+        }
+    }
+    v.describe_label("Line ${p.line + 1}, ${p.before}$old${p.after}${if s.search.swaps { ", becomes $new" } else { "" }}")
+    hinted(mut v, s, "Line ${p.line + 1}  ·  ${brief_of("${p.before}$old${p.after}")}", "", .Some(of))
+}
+priv fn ink_words(mut v: ui.View<Msg>, s: State, words: str, x: f32, y: f32, w: f32, h: f32, font: ui.Font, rgb: codeblood.look.Hue) {
+    if !words.is_empty() && w > 0.0 { let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y, w, h }, color: s.ink(rgb), font }) }
+}
+/// On one line, and no longer than anybody sees.
+priv fn brief_of(x: str) -> str {
+    let out = x.replace("\n", "↵").replace("\t", " ")
+    if out.len() > 200 { "${out[..out.floor_char_boundary(200)]}…" } else { out }
+}
+/// As much of the end of it as there is room for.
+priv fn last_of(mut v: ui.View<Msg>, x: str, font: ui.Font, most: f32) -> str {
+    let words = x.replace("\t", " ")
+    if v.measure_text(words, font) <= most { return words }
+    let all = [c for c in words.chars()]
+    let n = std.num.min(all.len(), 80)
+    while n > 0 {
+        let out = "…"
+        for k in (all.len() - n)..all.len() { out.push_char(all[k]) }
+        if v.measure_text(out, font) <= most { return out }
+        n -= std.num.max(n / 12, 1)
+    }
+    ""
+}

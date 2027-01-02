@@ -64,6 +64,7 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
                 if f.all.len() >= SHOWN_MOST { break }
                 f.all.push(Item { label: p.code.trim(), detail: "${p.line}", group: p.path.clone(), code: true, msg: .Open { path: p.path.clone(), line: p.line, col: 1 } })
             } }
+            if text.len() >= 2 && !f.all.is_empty() { f.all.push(Item { label: "See them in the panel, and replace", right: key("⇧F"), group: "Search", msg: .Search(.For(text.clone())) }) }
         }
         .Symbols => {
             if !(if old is .Some(o) { o.kind is .Symbols } else { false }) { s.ask_symbols() }
@@ -116,7 +117,7 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
                 }
                 f.all = sure
                 f.all.append_move(move weak)
-                f.all.push(Item { label: "Search the project for “$text”", right: key("⇧F"), group: "Search", msg: .FinderFor(text.clone()) })
+                f.all.push(Item { label: "Search the project for “$text”", right: key("⇧F"), group: "Search", msg: .Search(.For(text.clone())) })
             }
         }
     }
@@ -278,7 +279,7 @@ fn State.actions(s: State) -> Vec<Item> {
     let closed = s.closed_name()
     if !closed.is_empty() { out.push(Item { label: "Reopen closed tab", detail: closed, right: key("⇧T"), group: "Actions", msg: .ReopenTab }) }
     act(mut out, "Go to a function or a type in the project", key("T"), .Finder(.Symbols))
-    act(mut out, "Search the project", key("⇧F"), .Finder(.Project))
+    act(mut out, "Search the project", key("⇧F"), .Search(.Open))
     act(mut out, "Search the changes", "", .Finder(.Changes))
     act(mut out, "Switch worktree", key("E"), .Finder(.Trees))
     if !s.project.is_empty() {
@@ -372,11 +373,6 @@ fn State.show_finder(mut s: State, k: FinderKind, mut c: ui.Cmds<Msg>) {
     s.open_finder(k, text)
     c.focus(finder_id())
 }
-fn State.finder_for(mut s: State, text: str, mut c: ui.Cmds<Msg>) {
-    s.finder_at = .None
-    s.open_finder(.Project, text)
-    c.focus(finder_id())
-}
 fn State.finder_over(mut s: State, at: u64, from: u64, x: f32, y: f32) {
     let was = std.mem.replace(mut s.finder_at, .Some((x, y)))
     if was.is_none() || was == .Some((x, y)) { return }
@@ -414,6 +410,7 @@ fn State.finder_take(mut s: State, k: Option<u64>, mut c: ui.Cmds<Msg>) {
         let back = std.mem.replace(mut s.back_to, .None)
         on(mut s, f.all[at].msg.clone(), mut c)
         if s.is_covered() { s.back_to = back }
-        if s.finder.is_none() { s.type_into(mut c) }
+        // A search has the keyboard in its field.
+        if s.finder.is_none() && !(f.all[at].msg is .Search(.Open) | .Search(.For(_))) { s.type_into(mut c) }
     }
 }

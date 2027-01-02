@@ -157,6 +157,8 @@ fn State.solve(mut s: State, view: u64, path: str, line: u64, keep: codeblood.re
     if unsaved.is_empty() { s.jobs.push(.Solve { root, path: path.clone(), line, keep }) } else { s.fault(unsaved) }
 }
 fn State.solved(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>, problem: str) {
+    // What was replaced can be found again, also where only some of it is back.
+    if s.search_here() && root == s.root() { s.search_now() }
     if !problem.is_empty() { s.fault(problem) } else if !all.is_empty() {
         let left = if all[0].now is .Some(raw) { std.text.from_utf8_lossy(raw).contains("\n<<<<<<< ") } else { false }
         s.say(if left { "Solved one conflict in ${codeblood.patch.name_of(path)}" } else { "Solved ${codeblood.patch.name_of(path)}. Stage it when it reads right" })
@@ -178,7 +180,7 @@ const REGRETS_MOST: u64 = 20
 /// How long the one before is offered too: two in a row are often one mistake.
 const TOO: u64 = 120_000_000_000
 /// Keeps what was taken back, and offers it with what was just said about it.
-priv fn State.can_go_back(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>) {
+fn State.can_go_back(mut s: State, root: str, path: str, all: Vec<codeblood.repo.Undone>) {
     let id: u64 = 1
     for r in s.regrets { id = std.num.max(id, r.id + 1) }
     s.regrets.push(Regret { id, root: root.clone(), path: path.clone(), words: s.toast.clone(), at: s.clock, all: all.clone() })
@@ -192,8 +194,10 @@ priv fn State.offer_back(mut s: State, id: u64) {
 }
 /// What couldn't be put back is kept, for it may work once the file is out of the way.
 fn State.is_back(mut s: State, root: str, id: u64, problem: str) {
+    // What was replaced can be found again, also where only some of it is back.
+    if s.search_here() && root == s.root() { s.search_now() }
     if !problem.is_empty() { s.fault(problem) } else if s.regrets.find_index({ r => r.id == id }) is .Some(k) {
-        s.say("${codeblood.patch.name_of(s.regrets[k].path)} is there again")
+        s.say(if s.regrets[k].all.len() > 1 { "${s.regrets[k].path} are as they were" } else { "${codeblood.patch.name_of(s.regrets[k].path)} is ${if s.regrets[k].words.starts_with("Replaced ") { "as it was" } else { "there again" }}" })
         s.regrets = [r.clone() for r in s.regrets if r.id != id]
         if s.regrets.len() > 0 {
             let r = s.regrets[s.regrets.len() - 1].clone()
@@ -314,7 +318,7 @@ fn State.staged(mut s: State, root: str, now: codeblood.repo.Standing, problem: 
     if waits == 0 { if then is .Some(what) { s.send(what) } }
 }
 /// Git takes a file from the disk, and what was written here isn't there yet.
-priv fn State.unsaved_in(s: State, root: str, paths: Vec<str>) -> str {
+fn State.unsaved_in(s: State, root: str, paths: Vec<str>) -> str {
     for v in s.views { if v.goal.root == root && v.is_dirty() && paths.contains(v.goal.path) { return v.not_saved() } }
     ""
 }

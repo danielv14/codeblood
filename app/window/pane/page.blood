@@ -166,6 +166,7 @@ fn State.go_in(mut s: State, i: u64, g: Goal) {
             s.slide_to(i, 0, l, at, at)
         }
     }
+    s.choose_found(i)
 }
 /// `print`: of the file as it was when somebody asked. Another one has other hunks.
 fn State.reveal(mut s: State, i: u64, path: str, hunk: u64, print: u64, text: str) {

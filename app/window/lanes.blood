@@ -4,7 +4,7 @@ namespace codeblood
 /// Which thread does it. What one looks at right now goes before the rest, and nothing waits for the network or for a language
 /// server that starts. What goes to the disk goes there in order, and is done also when the window is closed.
 @derive(Copy, Eq, Show)
-pub enum Lane { Front, Disk, Back, Checks, Words, Lint, Net, Pull, Hub, Pictures, Web, Past }
+pub enum Lane { Front, Search, Disk, Back, Checks, Words, Lint, Net, Pull, Hub, Pictures, Web, Past }
 
 pub fn Job.lane(j: Job) -> Lane {
     match j {
@@ -12,9 +12,11 @@ pub fn Job.lane(j: Job) -> Lane {
         .Read { pull, .. } => if pull == 0 { .Front } else { .Pull }
         // The browser is only told, and one waits for it.
         .Browse(_) => .Front
-        .Text { .. } | .Fill { .. } | .Names { .. } | .Grep { .. } | .Symbols { .. } | .Enter { .. } | .Standing { .. } => .Front
+        .Text { .. } | .Fill { .. } | .FillSwap { .. } | .Names { .. } | .Grep { .. } | .Symbols { .. } | .Enter { .. } | .Standing { .. } => .Front
+        // It may read every file, and one goes on reading meanwhile.
+        .Search { .. } | .SeeSwap { .. } => .Search
         // Git lets only one at a time change the index.
-        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Switch { .. } | .DropTree { .. } => .Disk
+        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Swap(_) | .Switch { .. } | .DropTree { .. } => .Disk
         .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
         .Places { served, .. } => if served { .Words } else { .Front }
         .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } => .Words
@@ -40,6 +42,7 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
     match j {
         .Read { early, .. } => early && (if next is .Read { pull, .. } { pull != 0 } else { false })
         .Grep { .. } => next is .Grep { .. }
+        .SeeSwap { .. } => next is .SeeSwap { .. }
         .Symbols { .. } => next is .Symbols { .. }
         .About { .. } => next is .About { .. }
         .Ideas { .. } => next is .Ideas { .. }
@@ -67,7 +70,7 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
     }
 }
 
-priv const LANES: [Lane; 12] = [.Front, .Disk, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web, .Past]
+priv const LANES: [Lane; 13] = [.Front, .Search, .Disk, .Back, .Checks, .Words, .Lint, .Net, .Pull, .Hub, .Pictures, .Web, .Past]
 priv fn place_in(l: Lane) -> u64 { LANES.find_index({ x => x == l }) ?? 0 }
 
 pub struct Post {

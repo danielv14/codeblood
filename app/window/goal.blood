@@ -54,12 +54,12 @@ pub fn Goal.file_path(g: Goal) -> Option<str> {
 }
 /// Whether it is about work in a worktree that is checked out here, staged or not. Against an older commit there is nothing to stage or undo.
 pub fn Goal.is_here(g: Goal) -> bool { g.at().is_empty() && !(g.base is .Since { .. }) || g.base is .Staged }
-/// One of the two parts that the panel for commits shows. Marks are for the whole of a file, so these have none.
-pub fn Goal.is_part(g: Goal) -> bool { g.path.is_empty() && g.base is .Staged | .Unstaged | .Since { .. } }
+/// One of the two parts that the panel for commits shows, or what a search would replace. Marks are for the whole of a file, so these have none.
+pub fn Goal.is_part(g: Goal) -> bool { g.path.is_empty() && g.base is .Staged | .Unstaged | .Swap | .Since { .. } }
 /// The commit that files are read from; "" for the disk.
 pub fn Goal.at(g: Goal) -> str {
     match g.base {
-        .Branch | .Uncommitted | .Unstaged => ""
+        .Branch | .Uncommitted | .Unstaged | .Swap => ""
         .Since { to, .. } => to.clone()
         .Staged => codeblood.repo.INDEX.clone()
         .Commit(id) => id.clone()
