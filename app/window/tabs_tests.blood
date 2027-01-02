@@ -150,6 +150,15 @@ test "tabs that an earlier version kept are read, without what stood on them" {
     assert back.tab_title(3) == "#12" && back.tab_sign(3) == .Talk
 }
 
+test "a tab without a file is the same page after a start" {
+    let back = State {}
+    assert back.come_back("""
+        {"project":"/r","desks":[{"root":"/r","home":"/r","layout":{"nodes":[{"Leaf":{"0":{"id":1,"tabs":[3,4,5],"at":0}}}],"next":2,"focus":1},"views":[{"id":3,"goal":{"root":"/r","base":"Branch","path":"#12","shown":true,"line":0,"col":0},"pinned":true},{"id":4,"goal":{"root":"/r","base":"Branch","path":"#run/7","shown":true,"line":0,"col":0},"pinned":true},{"id":5,"goal":{"root":"/r","base":"Branch","path":"#graph","shown":true,"line":0,"col":0},"pinned":true}],"open":[]}],"next":6,"side":true}
+        """)
+    assert [v.goal.what() for v in back.views] == [.Topic(12), .Run(7), .Chart]
+    assert [v.goal.clone() for v in back.views] == [topic_goal("/r", .Branch, 12), run_goal("/r", 7), chart_goal("/r", .Branch)]
+}
+
 test "a tab that is pressed and let go hangs on to nothing" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

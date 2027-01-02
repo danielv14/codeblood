@@ -34,7 +34,7 @@ pub fn heads(root: str) -> Vec<Head> needs { std.sys.Process, std.sys.Env, std.s
 }
 
 /// Files that aren't committed as they are now.
-pub fn loose(root: str) -> u64 needs { std.sys.Process, std.sys.Env, std.sys.Fs } { listed(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]).len() }
+pub fn loose(root: str) -> u64 needs { std.sys.Process, std.sys.Env, std.sys.Fs } { status(root).len() }
 
 /// `left`: the branch that it was on, or "". `loose`: files that aren't committed and came along. `problem`: why it is where it was.
 @derive(Eq, Show)

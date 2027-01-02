@@ -25,29 +25,16 @@ pub const PLACES_MOST: u64 = 2000
 /// `at` is the commit to look in, or "" for the worktree.
 pub fn places(root: str, at: str, name: str, from: str) -> Vec<Place> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     if name.is_empty() { return [] }
-    let args: Vec<str> = ["-w", "-F"]
-    look_in(mut args, at, name)
-    let out = codeblood.repo.grep(root, args) ?? return []
-    sorted(places_in(out, at, name), from)
+    sorted(places_in(codeblood.repo.grep(root, at, name, ["-w", "-F"]), name), from)
 }
 
 /// Every line of the project that holds `text`, with `whole` only as a word of its own. Capitals count when there are any in it.
 pub fn lines_with(root: str, at: str, text: str, capitals: bool = false, whole: bool = false) -> Vec<Place> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     if text.trim().is_empty() { return [] }
-    let args: Vec<str> = ["-F", "--max-count=200"]
-    if !capitals && std.text.ascii_lower_str(text) == text { args.push("-i") }
-    if whole { args.push("-w") }
-    look_in(mut args, at, text)
-    places_in(codeblood.repo.grep(root, args) ?? return [], at, text)
-}
-
-priv fn look_in(mut args: Vec<str>, at: str, what: str) {
-    let index = at == codeblood.repo.INDEX
-    if at.is_empty() { args.push("--untracked") } else if index { args.push("--cached") }
-    args.push("-e")
-    args.push(what.clone())
-    if !at.is_empty() && !index { args.push(at.clone()) }
-    args.push("--")
+    let how: Vec<str> = ["-F", "--max-count=200"]
+    if !capitals && std.text.ascii_lower_str(text) == text { how.push("-i") }
+    if whole { how.push("-w") }
+    places_in(codeblood.repo.grep(root, at, text, how), text)
 }
 
 /// The place of `name` in a line of a file.
@@ -59,15 +46,11 @@ pub fn place(path: str, line: u64, code: str, name: str) -> Place {
     Place { path: path.clone(), line, makes: !import && makes(words, name), import, code: words, lead }
 }
 
-/// Each row is path, 0, line, 0, code.
-fn places_in(out: str, at: str, name: str) -> Vec<Place> {
+fn places_in(hits: Vec<codeblood.repo.Hit>, name: str) -> Vec<Place> {
     let all: Vec<Place> = []
-    for row in out.split("\n") {
-        let p = row.split("\0")
-        if p.len() < 3 { continue }
-        let path = if !at.is_empty() && p[0].starts_with("$at:") { p[0][at.len() + 1..].clone() } else { p[0].clone() }
-        if codeblood.patch.is_generated(path) { continue }
-        all.push(place(path, std.num.parse_u64(p[1]) ?? 1, p[2], name))
+    for h in hits {
+        if codeblood.patch.is_generated(h.path) { continue }
+        all.push(place(h.path, h.line, h.code, name))
         if all.len() >= PLACES_MOST { break }
     }
     all

@@ -16,18 +16,7 @@ pub struct Tongue {
     ticks: bool = false
 }
 fn Tongue.quotes(g: Tongue, c: u8) -> bool { g.code && (c == '"' || c == '\'' && g.single || c == '`' && g.ticks) }
-fn ends(path: str, all: Vec<str>) -> bool { all.any { x => path.ends_with(x) } }
-pub fn tongue_of(path: str) -> Tongue {
-    if ends(path, [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]) { return Tongue { code: true, sign: "//", docs: true, curly: true, ticks: true } }
-    if ends(path, [".blood", ".go", ".java", ".kt", ".swift", ".c", ".h", ".cpp", ".cs", ".php", ".scss", ".less", ".json", ".jsonc", ".dart"]) { return Tongue { code: true, sign: "//", docs: true, curly: true } }
-    if path.ends_with(".rs") { return Tongue { code: true, sign: "//", docs: true, curly: true, single: false } }
-    if path.ends_with(".css") { return Tongue { code: true, open: "/*", close: "*/", docs: true, curly: true } }
-    if ends(path, [".py", ".yml", ".yaml"]) { return Tongue { code: true, sign: "#", colon: true } }
-    if ends(path, [".sh", ".rb", ".toml", ".conf", ".env", ".gitignore", "Dockerfile", "Makefile"]) { return Tongue { code: true, sign: "#" } }
-    if ends(path, [".sql", ".lua"]) { return Tongue { code: true, sign: "--" } }
-    if ends(path, [".html", ".vue", ".xml", ".svg"]) { return Tongue { code: true, open: "<!--", close: "-->" } }
-    if ends(path, [".md", ".mdx", ".markdown"]) { Tongue { open: "<!--", close: "-->" } } else { Tongue {} }
-}
+pub fn tongue_of(path: str) -> Tongue { if codeblood.language.of(path) is .Some(l) { l.hand.clone() } else { Tongue {} } }
 
 /// What one step in is made of in a text.
 fn indent_of(lines: Vec<str>) -> str {

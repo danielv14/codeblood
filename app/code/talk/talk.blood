@@ -97,19 +97,12 @@ pub fn Servers.ask(mut s: Servers, root: str, path: str, line: u64, col: u64, wh
     .Nobody("")
 }
 
-/// The language of a file, as the protocol calls it, or "" for one that nobody is asked about.
+/// Which server is asked about a file, or "" for none. All that TypeScript reads has one.
 fn kind_of(path: str) -> str {
-    let name = codeblood.patch.name_of(path)
-    for x in [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"] { if name.ends_with(x) { return "typescript" } }
-    for (end, kind) in [(".py", "python"), (".rs", "rust"), (".go", "go"), (".blood", "blood")] { if name.ends_with(end) { return kind.clone() } }
-    ""
+    let id = language_id(path)
+    if id.starts_with("typescript") || id.starts_with("javascript") { "typescript" } else { id }
 }
-priv fn language_id(path: str) -> str {
-    if path.ends_with(".tsx") { return "typescriptreact" }
-    if path.ends_with(".jsx") { return "javascriptreact" }
-    if path.ends_with(".js") || path.ends_with(".mjs") || path.ends_with(".cjs") { return "javascript" }
-    kind_of(path)
-}
+priv fn language_id(path: str) -> str { if codeblood.language.of(path) is .Some(l) { l.id.clone() } else { "" } }
 priv fn to_install(kind: str) -> str {
     match kind { "typescript" => "the packages of this worktree are missing", "python" => "pyright isn't installed", "rust" => "rust-analyzer isn't installed", "go" => "gopls isn't installed", _ => "" }
 }

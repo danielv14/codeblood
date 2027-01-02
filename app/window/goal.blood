@@ -19,15 +19,28 @@ pub struct Goal {
     @std.Json(omit_empty)
     pub folder: str = ""
 }
+/// What a page shows. `Paper`: a file as it is meant to look. `Topic`: what is said about a pull request or an issue.
+@derive(Copy, Eq, Show)
+pub enum PageKind { Review, File, Paper, Picture, Topic(u64), Run(u64), Chart }
+/// What has no file goes by a `path` that begins with "#". Tabs are kept by it between starts, so an earlier one has to be read too.
+pub fn Goal.what(g: Goal) -> PageKind {
+    if g.path.is_empty() { return .Review }
+    if g.topic() is .Some(n) { return .Topic(n) }
+    if g.run() is .Some(id) { return .Run(id) }
+    if g.is_chart() { return .Chart }
+    if g.is_picture() { .Picture } else if g.shown { .Paper } else { .File }
+}
 /// The kinds of tabs that can be told how to behave. `Own`: there is only one of it, so it always stays.
 @derive(Copy, Eq)
 pub enum TabKind { File, Commit, Pull, Run, Own }
 pub fn Goal.kind(g: Goal) -> TabKind {
-    if g.is_chart() { return .Own }
-    if g.topic().is_some() { return .Pull }
-    if g.run().is_some() { return .Run }
-    if !g.path.is_empty() { return .File }
-    match g.base { .Commit(_) => .Commit, .Ref { .. } => .Pull, _ => .Own }
+    match g.what() {
+        .Chart => .Own
+        .Topic(_) => .Pull
+        .Run(_) => .Run
+        .File | .Paper | .Picture => .File
+        .Review => match g.base { .Commit(_) => .Commit, .Ref { .. } => .Pull, _ => .Own }
+    }
 }
 /// The review that it is of, wherever that was left.
 pub fn Goal.review(g: Goal) -> Goal { Goal { root: g.root.clone(), base: g.base.clone() } }
@@ -36,7 +49,9 @@ pub fn Goal.file(g: Goal, move path: str, line: u64, col: u64) -> Goal { Goal { 
 /// The same tab, wherever in it.
 pub fn Goal.same(a: Goal, b: Goal) -> bool { a.root == b.root && a.base == b.base && a.path == b.path && a.shown == b.shown }
 /// The file that it is about. A conversation, a run and the graph have something else in `path`.
-pub fn Goal.file_path(g: Goal) -> Option<str> { if g.path.is_empty() || g.is_talk() { .None } else { .Some(g.path.clone()) } }
+pub fn Goal.file_path(g: Goal) -> Option<str> {
+    match g.what() { .File | .Paper | .Picture => .Some(g.path.clone()), .Review | .Topic(_) | .Run(_) | .Chart => .None }
+}
 /// Whether it is about work in a worktree that is checked out here, staged or not.
 pub fn Goal.is_here(g: Goal) -> bool { g.at().is_empty() || g.base is .Staged }
 /// One of the two parts that the panel for commits shows. Marks are for the whole of a file, so these have none.

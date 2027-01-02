@@ -30,9 +30,11 @@ pub enum HubRow {
 }
 
 /// What is said about a pull request or an issue, a run, or the graph: there is no code in it.
-pub fn Goal.is_talk(g: Goal) -> bool { g.topic().is_some() || g.run().is_some() || g.is_chart() }
+pub fn Goal.is_talk(g: Goal) -> bool { g.what() is .Topic(_) | .Run(_) | .Chart }
 /// Something that is on GitHub.
-pub fn Goal.is_remote(g: Goal) -> bool { g.topic().is_some() || g.run().is_some() || g.path.is_empty() && g.base is .Ref { .. } }
+pub fn Goal.is_remote(g: Goal) -> bool {
+    match g.what() { .Topic(_) | .Run(_) => true, .Review => g.base is .Ref { .. }, .File | .Paper | .Picture | .Chart => false }
+}
 pub fn State.hub_here(s: State) -> bool { s.side_shown && s.side is .Hub }
 
 /// What is known about the list that the hub shows, of the open ones or of the closed, but not those in it. None before GitHub answered.

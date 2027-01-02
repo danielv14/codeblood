@@ -45,15 +45,10 @@ pub struct Change { pub path: str, pub stand: Stand, pub old: str = "" }
 @derive(Eq, Show)
 pub struct Row { pub path: str, pub line: u64, pub code: str }
 
+/// The languages whose imports are read, as far as they look alike.
 @derive(Copy, Eq, Show)
-enum Tongue { Script, Python, C, Blood }
-fn tongue(path: str) -> Option<Tongue> {
-    let name = codeblood.patch.name_of(path)
-    let end = name[(std.text.rfind(name, ".") ?? return .None)..].clone()
-    for (t, ends) in TONGUES { for e in ends.split(" ") { if e == end { return .Some(t) } } }
-    .None
-}
-const TONGUES: [(Tongue, str); 4] = [(.Script, ".ts .tsx .js .jsx .mjs .cjs .mts .cts .vue .svelte"), (.Python, ".py .pyi"), (.C, ".c .h .cc .cpp .cxx .hh .hpp .m .mm"), (.Blood, ".blood")]
+pub enum Tongue { Script, Python, C, Blood }
+fn tongue(path: str) -> Option<Tongue> { if codeblood.language.of(path) is .Some(l) { l.links } else { .None } }
 /// What `git grep` finds the lines by.
 priv fn Tongue.pattern(t: Tongue) -> str {
     match t {
@@ -133,7 +128,7 @@ priv fn alike(a: codeblood.patch.FileDiff, b: codeblood.patch.FileDiff) -> u64 {
 /// `only`: these files, or all when there are none. `names`: to know which languages there are.
 priv fn rows_of(root: str, at: str, only: Vec<str>, names: Vec<str>) -> Vec<Row> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let out: Vec<Row> = []
-    for (t, ends) in TONGUES {
+    for t in [Tongue.Script, Tongue.Python, Tongue.C, Tongue.Blood] {
         let own = [p.clone() for p in only if tongue(p) == .Some(t)]
         if t is .Script {
             // All of their lines, since what they say of an import can stand on many.
@@ -142,27 +137,14 @@ priv fn rows_of(root: str, at: str, only: Vec<str>, names: Vec<str>) -> Vec<Row>
             if !told.is_empty() { found(mut out, root, at, "[^[:space:]]", told) }
         }
         if !names.any({ p => tongue(p) == .Some(t) }) { continue }
-        found(mut out, root, at, t.pattern(), if only.is_empty() { ["*$e" for e in ends.split(" ")] } else { [":(literal)$p" for p in own] })
+        found(mut out, root, at, t.pattern(), if only.is_empty() { ["*$e" for e in codeblood.language.read_as(t)] } else { [":(literal)$p" for p in own] })
     }
     out
 }
 /// Whether a file tells where the imports of others lead.
 priv fn is_told(path: str) -> bool { !"/$path".contains("/node_modules/") && (path.ends_with("package.json") || path.ends_with(".json") && (path.contains("tsconfig") || path.contains("jsconfig"))) }
 priv fn found(mut out: Vec<Row>, root: str, at: str, pattern: str, places: Vec<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let index = at == codeblood.repo.INDEX
-    let args: Vec<str> = ["-E"]
-    if at.is_empty() { args.push("--untracked") } else if index { args.push("--cached") }
-    args.push("-e")
-    args.push(pattern.clone())
-    if !at.is_empty() && !index { args.push(at.clone()) }
-    args.push("--")
-    args.append_cloned(places)
-    for l in (codeblood.repo.grep(root, args) ?? return).split("\n") {
-        let p = l.split("\0")
-        if p.len() < 3 { continue }
-        let path = if !at.is_empty() && p[0].starts_with("$at:") { p[0][at.len() + 1..].clone() } else { p[0].clone() }
-        out.push(Row { path, line: std.num.parse_u64(p[1]) ?? 1, code: p[2].clone() })
-    }
+    for h in codeblood.repo.grep(root, at, pattern, ["-E"], places) { out.push(Row { path: h.path.clone(), line: h.line, code: h.code.clone() }) }
 }
 
 /// `rows` of the files as they are in `now`, and `was` of those that were there before `changes`.

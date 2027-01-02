@@ -19,7 +19,7 @@ pub fn State.here_id(s: State) -> u64 { if s.here() is .Some(i) { s.views[i].id 
 /// The list that the page in front brings with it: beside a conversation the one it was chosen from. Code has none of its own, and nor has the graph.
 pub fn State.page_side(s: State) -> Option<Tab> {
     let g = s.views[s.here() ?? return .None].goal
-    if g.topic().is_some() || g.run().is_some() { .Some(.Hub) } else { .None }
+    match g.what() { .Topic(_) | .Run(_) => .Some(.Hub), .Review | .File | .Paper | .Picture | .Chart => .None }
 }
 /// The panel stays where it is whatever comes in front, so that nothing beside it moves. Only its list changes, and only when one goes from
 /// code to such a page or back: a list that was chosen there stays as long as one stays. `again`: also without that.
@@ -70,9 +70,9 @@ pub fn State.goal_of(s: State, id: u64) -> Option<Goal> {
 /// The worktree that all of the window is about now.
 pub fn State.root(s: State) -> str { s.project.clone() }
 /// Over a review, a conversation and a run stands what can be done with it.
-pub fn View.has_bar(v: View) -> bool { v.goal.path.is_empty() || v.goal.topic().is_some() || v.goal.run().is_some() }
+pub fn View.has_bar(v: View) -> bool { v.goal.what() is .Review | .Topic(_) | .Run(_) }
 /// Over a file by itself stands a thin line about it.
-pub fn View.has_name(v: View) -> bool { !v.goal.path.is_empty() && !v.goal.is_talk() }
+pub fn View.has_name(v: View) -> bool { v.goal.file_path().is_some() }
 /// The review whose files are listed: the one in front, or the one that the file in front is of, or else that of the worktree.
 /// It may have no tab.
 pub fn State.review_here(s: State) -> Option<u64> {
@@ -87,9 +87,9 @@ pub fn State.review_here(s: State) -> Option<u64> {
 fn State.review_of(s: State, base: codeblood.repo.Base) -> Option<u64> { s.views.find_index({ v => v.goal.path.is_empty() && v.goal.root == s.project && v.goal.base == base }) }
 /// What is changed in the file that a view shows, of the worktree that it lies in.
 pub fn State.changed_here(s: State, v: View) -> Option<codeblood.patch.FileDiff> {
-    if v.goal.path.is_empty() || v.goal.is_talk() { return .None }
+    let path = v.goal.file_path() ?? return .None
     let i = s.review_of(v.goal.base) ?? return .None
-    for f in s.views[i].list { if f.path == v.goal.path && !(f.status is .Deleted) { return .Some(f.clone()) } }
+    for f in s.views[i].list { if f.path == path && !(f.status is .Deleted) { return .Some(f.clone()) } }
     .None
 }
 /// What the line with this number in the file is: new, or right after some that are gone. Lines that were written since then have moved.

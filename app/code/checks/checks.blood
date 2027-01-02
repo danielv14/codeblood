@@ -165,15 +165,8 @@ priv fn Report.run(mut r: Report, name: str, root: str, dir: str, program: str, 
 }
 priv fn first_line(s: str) -> str { s.trim().split("\n")[0].trim() }
 
-fn is_script(p: str) -> bool {
-    for x in [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte"] { if p.ends_with(x) { return true } }
-    false
-}
-priv fn is_formed(p: str) -> bool {
-    if is_script(p) { return true }
-    for x in [".json", ".css", ".scss", ".html", ".md", ".mdx", ".yml", ".yaml", ".graphql"] { if p.ends_with(x) { return true } }
-    false
-}
+fn is_script(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.links == .Some(.Script) } else { false } }
+priv fn is_formed(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.formed } else { false } }
 
 /// `path/in/root/name`, where `dir` may be "".
 priv fn under(root: str, dir: str, name: str) -> str { if dir.is_empty() { "$root/$name" } else { "$root/$dir/$name" } }

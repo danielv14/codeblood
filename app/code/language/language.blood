@@ -1,0 +1,71 @@
+/// The languages by how their files end: how they are coloured, written in, asked about, checked and followed. A new one is a row here.
+/// What its imports look like is in `graph`, and which server answers for it in `talk`.
+namespace codeblood.language
+
+@derive(Eq)
+pub struct Language {
+    /// How its files end, or what they are called where nothing ends the name, each with a space before and after.
+    pub ends: str
+    /// What `tint` calls it, or "" for words without colours.
+    pub colours: str = "generic"
+    pub hand: codeblood.edit.Tongue = codeblood.edit.Tongue {}
+    /// What the protocol of language servers calls it, or "" when none is asked.
+    pub id: str = ""
+    /// How its imports are read for the graph.
+    pub links: Option<codeblood.graph.Tongue> = .None
+    /// Prettier knows it.
+    pub formed: bool = false
+}
+
+const CURLY: codeblood.edit.Tongue = codeblood.edit.Tongue { code: true, sign: "//", docs: true, curly: true }
+const SCRIPT: codeblood.edit.Tongue = codeblood.edit.Tongue { code: true, sign: "//", docs: true, curly: true, ticks: true }
+const HASH: codeblood.edit.Tongue = codeblood.edit.Tongue { code: true, sign: "#" }
+const STEPS: codeblood.edit.Tongue = codeblood.edit.Tongue { code: true, sign: "#", colon: true }
+const DASHES: codeblood.edit.Tongue = codeblood.edit.Tongue { code: true, sign: "--" }
+const MARKUP: codeblood.edit.Tongue = codeblood.edit.Tongue { code: true, open: "<!--", close: "-->" }
+
+const ALL: [Language; 28] = [
+    Language { ends: " .ts .mts .cts ", colours: "ts", hand: SCRIPT, id: "typescript", links: .Some(.Script), formed: true }
+    Language { ends: " .tsx ", colours: "tsx", hand: SCRIPT, id: "typescriptreact", links: .Some(.Script), formed: true }
+    Language { ends: " .js .mjs .cjs ", colours: "js", hand: SCRIPT, id: "javascript", links: .Some(.Script), formed: true }
+    Language { ends: " .jsx ", colours: "jsx", hand: SCRIPT, id: "javascriptreact", links: .Some(.Script), formed: true }
+    Language { ends: " .vue .svelte ", hand: MARKUP, links: .Some(.Script), formed: true }
+    Language { ends: " .py .pyi ", colours: "py", hand: STEPS, id: "python", links: .Some(.Python) }
+    Language { ends: " .c .h .cc .cpp .cxx .hh .hpp .hxx .m .mm ", colours: "c", hand: CURLY, links: .Some(.C) }
+    Language { ends: " .blood ", colours: "blood", hand: CURLY, id: "blood", links: .Some(.Blood) }
+    Language { ends: " .rs ", colours: "rs", hand: codeblood.edit.Tongue { code: true, sign: "//", docs: true, curly: true, single: false }, id: "rust" }
+    Language { ends: " .go ", hand: CURLY, id: "go" }
+    Language { ends: " .kt .kts ", colours: "kt", hand: CURLY }
+    Language { ends: " .swift ", colours: "swift", hand: CURLY }
+    Language { ends: " .java .cs .php .dart ", hand: CURLY }
+    Language { ends: " .scss .less ", hand: CURLY, formed: true }
+    Language { ends: " .css ", hand: codeblood.edit.Tongue { code: true, open: "/*", close: "*/", docs: true, curly: true }, formed: true }
+    Language { ends: " .json .jsonc ", colours: "json", hand: CURLY, formed: true }
+    Language { ends: " .graphql ", hand: codeblood.edit.Tongue { code: true, sign: "#", curly: true }, formed: true }
+    Language { ends: " .yml .yaml ", colours: "yaml", hand: STEPS, formed: true }
+    Language { ends: " .toml ", colours: "toml", hand: HASH }
+    Language { ends: " .sh .bash .zsh .ksh .env Dockerfile .Dockerfile Makefile ", colours: "sh", hand: HASH }
+    Language { ends: " .rb .conf .ini ", hand: HASH }
+    Language { ends: " .gitignore .dockerignore ", colours: "", hand: HASH }
+    Language { ends: " .sql ", colours: "sql", hand: DASHES }
+    Language { ends: " .lua ", hand: DASHES }
+    Language { ends: " .html ", hand: MARKUP, formed: true }
+    Language { ends: " .xml ", hand: MARKUP }
+    Language { ends: " .svg ", colours: "", hand: MARKUP }
+    Language { ends: " .md .mdx .markdown ", colours: codeblood.tint.MARKDOWN, hand: codeblood.edit.Tongue { open: "<!--", close: "-->" }, formed: true }
+]
+
+/// The language of a file, or None for one that isn't known.
+pub fn of(path: str) -> Option<Language> {
+    let name = codeblood.patch.name_of(path)
+    let end = if name.starts_with(".env") { " .env " } else { " ${name[(std.text.rfind(name, ".") ?? 0)..]} " }
+    for l in ALL { if l.ends.contains(end) { return .Some(l.clone()) } }
+    .None
+}
+pub fn Language.names(l: Language) -> Vec<str> { l.ends.trim().split(" ") }
+/// The endings of all whose imports are read in one way.
+pub fn read_as(t: codeblood.graph.Tongue) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in ALL { if l.links == .Some(t) { out.append_move(l.names()) } }
+    out
+}

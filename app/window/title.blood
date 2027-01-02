@@ -16,24 +16,29 @@ pub fn State.title(s: State, v: View) -> str {
     if !v.label.title.is_empty() && now == bare_title(v.goal) { v.label.title.clone() } else { now }
 }
 priv fn bare_title(g: Goal) -> str {
-    if g.topic() is .Some(n) { return "#$n" }
-    if g.run().is_some() { return "Run" }
-    match g.base {
-        .Commit(id) => codeblood.repo.brief(id)
-        .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "#$n" } else { "" }
-        _ => ""
+    match g.what() {
+        .Topic(n) => "#$n"
+        .Run(_) => "Run"
+        .Review | .File | .Paper | .Picture | .Chart => match g.base {
+            .Commit(id) => codeblood.repo.brief(id)
+            .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "#$n" } else { "" }
+            _ => ""
+        }
     }
 }
 /// Whether it is a pull request or an issue, or how the run went, as far as is known.
 pub fn State.talk_kind(s: State, v: View) -> Option<TalkKind> {
-    if v.goal.run() is .Some(id) { if s.run_known(id) is .Some(r) { return match r.went { .Well => .Some(.Passed), .Badly => .Some(.Failed), _ => .None } } }
-    let n = v.goal.topic() ?? return v.label.kind
-    if s.topic(n) is .Some(t) { if t.off.is_empty() { return .Some(if t.pull.is_none() { .Issue } else if t.stand is .Merged { .Merged } else { .Pull }) } }
+    match v.goal.what() {
+        .Run(id) => if s.run_known(id) is .Some(r) { return match r.went { .Well => .Some(.Passed), .Badly => .Some(.Failed), _ => .None } }
+        .Topic(n) => if s.topic(n) is .Some(t) { if t.off.is_empty() { return .Some(if t.pull.is_none() { .Issue } else if t.stand is .Merged { .Merged } else { .Pull }) } }
+        .Review | .File | .Paper | .Picture | .Chart => {}
+    }
     v.label.kind
 }
 fn State.label_of(s: State, v: View) -> Label {
-    let title = s.title(v)
-    Label { title: if title == bare_title(v.goal) || bare_title(v.goal).is_empty() || !v.goal.path.is_empty() && v.goal.topic().is_none() && v.goal.run().is_none() { "" } else { title }, kind: s.talk_kind(v) }
+    let (title, bare) = (s.title(v), bare_title(v.goal))
+    let told = match v.goal.what() { .Review | .Topic(_) | .Run(_) => !bare.is_empty() && title != bare, .File | .Paper | .Picture | .Chart => false }
+    Label { title: if told { title } else { "" }, kind: s.talk_kind(v) }
 }
 /// Keeps in each tab what stands on it, while what tells it is here.
 fn State.label_tabs(mut s: State) {
@@ -43,10 +48,13 @@ fn State.label_tabs(mut s: State) {
     }
 }
 priv fn State.title_now(s: State, v: View) -> str {
-    if v.goal.is_chart() { return "Graph: ${s.base_title(v.goal)}" }
-    if v.goal.topic() is .Some(n) { return s.topic_title(n) }
-    if v.goal.run() is .Some(id) { return s.run_title(id) }
-    if !v.goal.path.is_empty() { return "${codeblood.patch.name_of(v.goal.path)}${if v.goal.shown { " (preview)" } else { "" }}" }
+    match v.goal.what() {
+        .Chart => return "Graph: ${s.base_title(v.goal)}"
+        .Topic(n) => return s.topic_title(n)
+        .Run(id) => return s.run_title(id)
+        .File | .Paper | .Picture => return "${codeblood.patch.name_of(v.goal.path)}${if v.goal.shown { " (preview)" } else { "" }}"
+        .Review => {}
+    }
     if v.pull is .Some(p) { return "#${p.number} ${p.title}" }
     if v.review is .Some(r) { if r.about is .Some(a) { if !a.words.trim().is_empty() { return a.words.trim().split("\n")[0].clone() } } }
     s.base_title(v.goal)

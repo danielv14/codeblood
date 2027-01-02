@@ -37,9 +37,9 @@ priv fn branches_like(start: str) -> str { "+refs/heads/$start*:refs/remotes/ori
 priv fn bring(root: str, what: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let args: Vec<str> = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head"]
     args.append_cloned(what)
-    let said = ask(root, args, codeblood.tools.How { seconds: SLOW_SECONDS, english: true })
+    let said = ask(root, args, codeblood.tools.How { seconds: SLOW_SECONDS })
     // Another fetch, of ours or of an agent, brought the same branch at the same time. This one only has to look again.
-    if said is .Failed(why) { if why.contains("cannot lock ref") { said = ask(root, args, codeblood.tools.How { seconds: SLOW_SECONDS, english: true }) } }
+    if said is .Failed(why) { if why.contains("cannot lock ref") { said = ask(root, args, codeblood.tools.How { seconds: SLOW_SECONDS }) } }
     match said {
         .Done(_) => ""
         .Failed(why) => at_server(root, plain(why))

@@ -37,16 +37,11 @@ priv fn finish(mut f: FileDiff) {
     pair(mut f)
 }
 priv fn language(path: str) -> str {
+    if codeblood.language.of(path) is .Some(l) { return l.colours.clone() }
     let name = name_of(path)
-    if name == "Dockerfile" || name == "Makefile" || name.starts_with(".env") { return "sh" }
-    let n = std.text.rfind(name, ".") ?? return "generic"
-    let end = name[n + 1..].clone()
-    match end {
-        "txt" | "log" | "csv" | "svg" => ""
-        "md" | "mdx" | "markdown" => codeblood.tint.MARKDOWN.clone()
-        "css" | "scss" | "less" | "php" | "go" | "java" | "rb" | "lua" | "html" | "vue" | "conf" | "ini" | "xml" | "cs" | "dart" => "generic"
-        _ => end.clone()
-    }
+    let end = name[(std.text.rfind(name, ".") ?? return "generic") + 1..].clone()
+    // `tint` may know it all the same.
+    if end == "txt" || end == "log" || end == "csv" { "" } else { end }
 }
 /// The old and the new side are each read on their own, so that a comment opened on one doesn't colour the other.
 priv fn colour(mut f: FileDiff) {

@@ -289,10 +289,10 @@ fn draw_said(mut v: ui.View<Msg>, s: State, i: u64, n: u64, y: f32) {
 /// What can be done with what was said, and the links in it: real buttons over the painted rows.
 fn draw_talk_deeds(mut v: ui.View<Msg>, look: Signs, s: State, x: View, cover: f32) {
     let row = s.row()
-    let first = (x.top / row).to_u64()
+    let (first, end) = s.rows_seen(x)
     let all: Vec<codeblood.github.Thread> = []
     let notes = if x.goal.path.is_empty() { s.memory.notes(s.place(x.goal)) } else { [] }
-    for n in first..std.num.min(first + (x.h / row).to_u64() + 1, x.page.rows.len()) {
+    for n in first..end {
         let r = x.page.rows[n]
         let y = n.to_f32() * row - x.top
         if y < cover { continue }

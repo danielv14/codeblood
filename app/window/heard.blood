@@ -5,40 +5,36 @@ namespace codeblood
 fn State.load(mut s: State, i: u64) {
     let g = s.views[i].goal.clone()
     s.views[i].loading = true
-    // Who wrote it, what it is called, and all that was said.
-    if s.views[i].number() is .Some(n) { if g.path.is_empty() || g.topic().is_some() { s.ask_topic(n) } }
-    if g.topic() is .Some(n) {
-        // What is known is there at once, and what is new comes after it.
-        if s.topic(n) is .Some(t) {
+    match g.what() {
+        .Review => s.load_review(i)
+        .Topic(n) => {
+            s.ask_topic(n)
+            // What is known is there at once, and what is new comes after it.
+            if s.topic(n).is_some() {
+                s.write_paper(i)
+                s.look_for(i, true)
+            }
+        }
+        .Run(id) => {
+            s.ask_run(id)
+            s.write_paper(i)
+        }
+        .Chart => {
             s.views[i].loading = false
-            s.views[i].paper = paper_of(t, s.views[i].turned)
+            s.ask_chart(g)
+        }
+        .Picture => {
+            s.views[i].loading = false
+            s.views[i].list = [codeblood.patch.whole(g.path, .None)]
             s.look_for(i, true)
         }
-        return
+        .File | .Paper => s.ask_text(g)
     }
-    if g.run() is .Some(id) {
-        s.ask_run(id)
-        if s.run_page(id) is .Some(p) {
-            s.views[i].loading = false
-            s.views[i].paper = paper_of_run(p, s.views[i].turned)
-        }
-        return
-    }
-    if g.is_chart() {
-        s.views[i].loading = false
-        s.ask_chart(g)
-        return
-    }
-    if g.is_picture() {
-        s.views[i].loading = false
-        s.views[i].list = [codeblood.patch.whole(g.path, .None)]
-        s.look_for(i, true)
-        return
-    }
-    if !g.path.is_empty() {
-        s.ask_text(g)
-        return
-    }
+}
+priv fn State.load_review(mut s: State, i: u64) {
+    let g = s.views[i].goal.clone()
+    // Who wrote it, what it is called, and all that was said.
+    if s.views[i].number() is .Some(n) { s.ask_topic(n) }
     if g.base is .Branch { s.ask_link(g.root) }
     let pull = if g.base is .Ref { name, .. } { codeblood.repo.pull_number(name) ?? 0 } else { 0 }
     if s.take_ready(g) is .Some(r) {
@@ -50,6 +46,17 @@ fn State.load(mut s: State, i: u64) {
     if pull > 0 { s.getting = .None }
     s.jobs.push(.Read { root: g.root, base: g.base, known: 0, pull })
 }
+/// The page of a conversation or a run, as far as what it is about is known.
+fn State.write_paper(mut s: State, i: u64) {
+    let turned = s.views[i].turned.clone()
+    let paper = match s.views[i].goal.what() {
+        .Topic(n) => paper_of(s.topic(n) ?? return, turned)
+        .Run(id) => paper_of_run(s.run_page(id) ?? return, turned)
+        .Review | .File | .Paper | .Picture | .Chart => return
+    }
+    s.views[i].loading = false
+    s.views[i].paper = paper
+}
 fn State.ask_text(mut s: State, g: Goal) {
     s.asked += 1
     s.jobs.push(.Text { root: g.root.clone(), at: g.at(), path: g.path.clone(), asked: s.asked })
@@ -57,15 +64,21 @@ fn State.ask_text(mut s: State, g: Goal) {
 /// Asks again, unless it can't have changed.
 fn State.refresh(mut s: State, i: u64) {
     let g = s.views[i].goal.clone()
-    if g.is_here() && g.is_chart() { s.ask_chart(g) }
-    if !g.is_here() || s.views[i].loading || g.is_talk() { return }
-    if !g.path.is_empty() { s.look_for(i, true) }
-    if g.is_picture() { return }
-    if g.path.is_empty() {
-        let known = if s.views[i].review is .Some(r) { r.sign } else { 0 }
-        s.views[i].loading = true
-        s.jobs.push(.Read { root: g.root, base: g.base, known, pull: 0 })
-    } else { s.ask_text(g) }
+    if !g.is_here() || s.views[i].loading { return }
+    match g.what() {
+        .Review => {
+            let known = if s.views[i].review is .Some(r) { r.sign } else { 0 }
+            s.views[i].loading = true
+            s.jobs.push(.Read { root: g.root, base: g.base, known, pull: 0 })
+        }
+        .File | .Paper => {
+            s.look_for(i, true)
+            s.ask_text(g)
+        }
+        .Picture => s.look_for(i, true)
+        .Chart => s.ask_chart(g)
+        .Topic(_) | .Run(_) => {}
+    }
 }
 fn State.heard(mut s: State, move n: News) {
     if !s.wants(n) { return }

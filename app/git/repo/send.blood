@@ -64,8 +64,7 @@ priv fn branch_of(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sy
 /// What is staged, and what isn't. A file that was moved is two: the old one is gone, the new one is there.
 priv fn pending(root: str) -> (Vec<Pending>, Vec<Pending>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let (staged, loose): (Vec<Pending>, Vec<Pending>) = ([], [])
-    for l in listed(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]) {
-        if l.len() < 4 { continue }
+    for l in status(root) {
         let (x, y, path) = (l[0..1].clone(), l[1..2].clone(), l[3..].clone())
         if x == "U" || y == "U" || x == y && (x == "A" || x == "D") {
             loose.push(Pending { path, sign: "U" })

@@ -276,4 +276,4 @@ pub fn State.is_shut(s: State, v: View, f: codeblood.patch.FileDiff) -> bool {
     let own = s.memory.reading(s.place(v.goal), f) is .Read
     own != v.turned.contains(f.path)
 }
-pub fn is_markdown(path: str) -> bool { path.ends_with(".md") || path.ends_with(".mdx") || path.ends_with(".markdown") }
+pub fn is_markdown(path: str) -> bool { if codeblood.language.of(path) is .Some(l) { l.colours == codeblood.tint.MARKDOWN } else { false } }

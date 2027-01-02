@@ -8,6 +8,7 @@ pub struct Ran { pub home: str, pub page: codeblood.github.RunPage }
 const RUN: str = "#run/"
 /// Its id, when a tab is about a run. It has no file, as a conversation has none.
 pub fn Goal.run(g: Goal) -> Option<u64> { if g.shown && g.path.starts_with(RUN) { (try std.num.parse_u64(g.path[RUN.len()..])).ok() } else { .None } }
+pub fn run_goal(root: str, id: u64) -> Goal { Goal { root: root.clone(), path: "$RUN$id", shown: true } }
 priv fn State.ran(s: State, id: u64) -> Option<u64> {
     let home = s.home(s.project)
     s.ran.find_index({ r => r.page.run.id == id && r.home == home })
@@ -77,13 +78,10 @@ fn State.take_run(mut s: State, new: codeblood.github.RunPage) {
     if s.ran(id) is .Some(k) { s.ran[k].page = page.clone() } else { s.ran.push(Ran { home: s.home(s.project), page: page.clone() }) }
     // The list beside it says the same.
     if new.off.is_empty() { if std.mem.replace(mut s.runs, .None) is .Some(l) { s.runs = .Some(codeblood.github.Runs { all: [if r.id == id { new.run.clone() } else { r.clone() } for r in l.all], next: l.next, off: l.off.clone() }) } }
-    for i in 0..s.views.len() { if s.views[i].goal.run() == .Some(id) {
-        s.views[i].loading = false
-        s.views[i].paper = paper_of_run(page, s.views[i].turned)
-    } }
+    for i in 0..s.views.len() { if s.views[i].goal.run() == .Some(id) { s.write_paper(i) } }
 }
 fn State.open_run(mut s: State, id: u64) {
-    s.go(Goal { root: s.root(), path: "$RUN$id", shown: true }, false, .None)
+    s.go(run_goal(s.root(), id), false, .None)
 }
 /// The run that an address is of, when it is of the same repository as this pull request or issue.
 fn run_at(link: str, topic: str) -> Option<u64> {

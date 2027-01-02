@@ -106,6 +106,27 @@ test "the page makes room for the box of a note, and a note that is kept can be 
     assert s.views[0].page.rows[6].kind is .Line
 }
 
+test "the buttons of a note are there as soon as their row comes in sight" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = Rig { w: ui.Scene.open<Msg>(1024, 1280.0, 800.0), s: two_tabs(), home: "" }
+        let id = r.s.views[0].id
+        r.tell(.Front(id))
+        r.show()
+        r.tell(.NoteAt { view: id, row: 5, right: true })
+        for _ in 0..80 { r.tell(.Type(.Put("more\n"))) }
+        r.tell(.Type(.Put("end")))
+        r.tell(.NoteDone)
+        let (v, row) = (r.s.views[0].clone(), r.s.row())
+        let n = [k for k in 0..v.page.rows.len() if v.page.rows[k].kind is .Note].len() + 6 - 2
+        // Of both the first row and the last only a part is seen.
+        let part = (v.h / row - std.f32.floor(v.h / row)) * 0.5
+        assert part > 0.01
+        r.s.scroll_to(0, (n.to_f32() + part) * row - v.h)
+        r.show()
+        assert r.w.rect_of(ui.key("window").child("stage").index(id).child("code").child("deeds").index(n)).is_some()
+    }
+}
+
 test "a note that is left half written is there again on its line" {
     let s = two_tabs()
     let n = s.views[0].page.rows.find_index({ r => r.kind is .Line }) ?? 0

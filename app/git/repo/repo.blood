@@ -138,11 +138,12 @@ pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Optio
     }
     out.problem = note
     if base is .Commit(id) { out.about = about(root, id) }
-    // TypeScript keeps its own things there while it checks.
-    let news: Vec<str> = if to.is_empty() { [p.clone() for p in untracked(root, only) if !p.ends_with(".tsbuildinfo")] } else { [] }
+    let news: Vec<str> = if to.is_empty() { untracked(root, only) } else { [] }
     let h = std.hash.Xxh64.new(1)
     h.update(std.bytes.of_str(out.against))
     h.update(std.bytes.of_str(out.tip))
+    // The graph shows the files that don't differ too, and they are others after a commit.
+    h.update(std.bytes.of_str(if from.is_empty() { last_commit(root) } else { from }))
     h.update(std.bytes.of_str(diff))
     // Reading them all each time would cost more than all the rest. When and how large says enough.
     for path in news { h.update(std.bytes.of_str("$path\0${if (try std.sys.Fs.lstat(std.path.join(root, path))).ok() is .Some(x) { "${x.len} ${x.modified.ns} ${x.changed.ns} ${x.inode}" } else { "" }}\0")) }
@@ -221,9 +222,7 @@ pub fn Worktree.count(w: Worktree) -> Worktree needs { std.sys.Process, std.sys.
     let from = if fork.is_empty() { last_commit(w.root) } else { fork }
     let (files, added, gone) = sum_of(git(w.root, ["diff", "--no-ext-diff", "--shortstat", from, "--"]) ?? "")
     let (loose, new) = (0u64, 0u64)
-    for l in listed(w.root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]) {
-        // TypeScript keeps its own things there while it checks.
-        if l.len() < 4 || l.starts_with("?? ") && l.ends_with(".tsbuildinfo") { continue }
+    for l in status(w.root) {
         loose += 1
         if !l.starts_with("?? ") { continue }
         new += 1
@@ -409,15 +408,21 @@ priv fn fork_from(root: str, main: str) -> str needs { std.sys.Process, std.sys.
 priv fn untracked(root: str, only: Vec<str>) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let args: Vec<str> = ["ls-files", "--others", "--exclude-standard", "-z", "--"]
     for p in only { args.push(":(literal)$p") }
-    listed(root, args)
+    [p.clone() for p in listed(root, args) if !is_passing(p)]
 }
+/// The files that aren't committed as they are, each after two letters for what happened to it and a space.
+fn status(root: str) -> Vec<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    [l.clone() for l in listed(root, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]) if l.len() > 3 && !(l.starts_with("?? ") && is_passing(l))]
+}
+/// TypeScript keeps its own things there while it checks. They are nobody's work.
+priv fn is_passing(new: str) -> bool { new.ends_with(".tsbuildinfo") }
 /// The first letters of a commit's name, which are enough to tell it by.
 pub fn brief(id: str) -> str { if id.len() > 8 { id[0..8].clone() } else { id.clone() } }
 
 /// What an empty folder is called, for comparing with nothing.
 const EMPTY_TREE: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 priv fn last_commit(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    if git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).is_some() { "HEAD" } else { EMPTY_TREE.clone() }
+    (git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]) ?? return EMPTY_TREE.clone()).trim()
 }
 priv fn parent_of(root: str, id: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     if git(root, ["rev-parse", "--verify", "--quiet", "$id^"]).is_some() { "$id^" } else { EMPTY_TREE.clone() }
@@ -445,9 +450,27 @@ fn ask_with_hooks(root: str, args: Vec<str>, how: codeblood.tools.How) -> codebl
     all.append_cloned(args)
     codeblood.tools.run("git", root, all, how)
 }
-/// The lines of the project that `git grep` finds with `args`, each as path, 0, line, 0, code.
-pub fn grep(root: str, args: Vec<str>) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let all: Vec<str> = ["grep", "-I", "-n", "-z", "--full-name", "--no-color", "--no-column", "--threads=4"]
-    all.append_cloned(args)
-    ask(root, all, codeblood.tools.How { seconds: 20 }).text()
+/// A line of a file, from 1.
+@derive(Eq, Show)
+pub struct Hit { pub path: str, pub line: u64, pub code: str }
+/// The lines with `what` in the worktree, in `INDEX` or in the commit `at`. `how`: what `git grep` is to take it for, and `places`: only there.
+pub fn grep(root: str, at: str, what: str, how: Vec<str>, places: Vec<str> = []) -> Vec<Hit> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let args: Vec<str> = ["grep", "-I", "-n", "-z", "--full-name", "--no-color", "--no-column", "--threads=4"]
+    args.append_cloned(how)
+    if at.is_empty() { args.push("--untracked") } else if at == INDEX { args.push("--cached") }
+    args.append_move(["-e", what.clone()])
+    if !at.is_empty() && at != INDEX { args.push(at.clone()) }
+    args.push("--")
+    args.append_cloned(places)
+    hits(ask(root, args, codeblood.tools.How { seconds: 20 }).text() ?? return [], at)
+}
+/// Each row is path, 0, line, 0, code, and the path of a file in a commit has that before it.
+pub fn hits(out: str, at: str) -> Vec<Hit> {
+    let all: Vec<Hit> = []
+    for row in out.split("\n") {
+        let p = row.split("\0")
+        if p.len() < 3 { continue }
+        all.push(Hit { path: if !at.is_empty() && p[0].starts_with("$at:") { p[0][at.len() + 1..].clone() } else { p[0].clone() }, line: std.num.parse_u64(p[1]) ?? 1, code: p[2].clone() })
+    }
+    all
 }

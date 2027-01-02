@@ -124,18 +124,26 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             draw_start(mut v, look, s, r.w)
             return
         }
-        if s.views[i].goal.path.is_empty() {
-            draw_bar(mut v, look, s, i)
-            draw_about(mut v, look, s, s.views[i])
-        }
         if s.views[i].has_name() { draw_place(mut v, look, s, s.views[i]) }
-        if s.views[i].goal.topic() is .Some(n) {
-            draw_topic_bar(mut v, look, s, i, n)
-            draw_topic(mut v, look, s, i, n)
-        } else if s.views[i].goal.run() is .Some(id) {
-            draw_run_bar(mut v, look, s, i, id)
-            draw_run(mut v, look, s, i, id)
-        } else if s.views[i].goal.is_chart() { draw_chart(mut v, look, s, i) } else if s.views[i].goal.is_picture() { draw_picture(mut v, look, s, i) } else if s.views[i].goal.shown { draw_paper(mut v, look, s, i) } else { draw_code(mut v, look, s, i) }
+        match s.views[i].goal.what() {
+            .Review => {
+                draw_bar(mut v, look, s, i)
+                draw_about(mut v, look, s, s.views[i])
+                draw_code(mut v, look, s, i)
+            }
+            .Topic(n) => {
+                draw_topic_bar(mut v, look, s, i, n)
+                draw_topic(mut v, look, s, i, n)
+            }
+            .Run(id) => {
+                draw_run_bar(mut v, look, s, i, id)
+                draw_run(mut v, look, s, i, id)
+            }
+            .Chart => draw_chart(mut v, look, s, i)
+            .Picture => draw_picture(mut v, look, s, i)
+            .Paper => draw_paper(mut v, look, s, i)
+            .File => draw_code(mut v, look, s, i)
+        }
     }
     if tree > 0.0 { if s.view_at(shown ?? 0) is .Some(i) { draw_tree_of(mut v, look, s, i) } }
 }
@@ -147,11 +155,13 @@ fn State.tab_sign(s: State, id: u64) -> Sign {
     if id == TERM_TAB { return .Terminal }
     let i = s.view_at(id) ?? return .File
     let g = s.views[i].goal
-    if g.is_chart() { return .Graph }
-    if g.topic().is_some() { return match s.talk_kind(s.views[i]) { .Some(.Pull) => .Pull, .Some(.Merged) => .Merged, .Some(.Issue) => .Issue, _ => .Talk } }
-    if g.run() is .Some(n) { return if s.run_known(n) is .Some(r) { run_look(r).0 } else { match s.talk_kind(s.views[i]) { .Some(.Passed) => .Check, .Some(.Failed) => .Alert, _ => .Runs } } }
-    if !g.path.is_empty() { return file_sign(g.path) }
-    match g.base { .Commit(_) => .Commits, .Ref { .. } => .Pull, _ => .Changes }
+    match g.what() {
+        .Chart => .Graph
+        .Topic(_) => match s.talk_kind(s.views[i]) { .Some(.Pull) => .Pull, .Some(.Merged) => .Merged, .Some(.Issue) => .Issue, _ => .Talk }
+        .Run(n) => if s.run_known(n) is .Some(r) { run_look(r).0 } else { match s.talk_kind(s.views[i]) { .Some(.Passed) => .Check, .Some(.Failed) => .Alert, _ => .Runs } }
+        .File | .Paper | .Picture => file_sign(g.path)
+        .Review => match g.base { .Commit(_) => .Commits, .Ref { .. } => .Pull, _ => .Changes }
+    }
 }
 priv fn draw_tab(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, k: u64, w: f32, on: bool, front: bool) {
     let title = s.tab_title(id)
@@ -311,16 +321,7 @@ fn row_ring(mut v: ui.View<Msg>, s: State, base: ui.Style) -> ui.StyleId {
 /// A row under the pointer. It is fainter than the one that is chosen.
 const ROW_OVER: f32 = codeblood.look.ROW_OVER
 
-/// Words that can be pressed.
-fn press(mut v: ui.View<Msg>, s: State, key: str, words: str, rgb: codeblood.look.Hue, move msg: Msg) {
-    v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(codeblood.look.ROW_ON)), pressed_bg: .Some(s.veil(ROW_OVER)) })) }) { v =>
-        v.on_click(move msg)
-        word(mut v, "t", words, type_of(s, 12.0, REGULAR, rgb))
-    }
-    v.describe_label(words)
-}
-
-/// The same with a sign before them.
+/// Words with a sign before them, that can be pressed.
 fn tool(mut v: ui.View<Msg>, look: Signs, s: State, key: str, what: Sign, words: str, rgb: codeblood.look.Hue, move msg: Msg, keys: str = "") {
     v.row(key, ui.Box { w: .Hug, h: px(s.z(22.0)), gap: s.z(5.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(5.0), hover_bg: .Some(s.veil(codeblood.look.ROW_ON)), pressed_bg: .Some(s.veil(ROW_OVER)) })) }) { v =>
         v.on_click(move msg)

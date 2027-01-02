@@ -1,0 +1,11 @@
+namespace codeblood.language
+
+test "what is known of a file is known of all in its language" {
+    for (one, more) in [("a.ts", "a.mts"), ("a.js", "a.cjs"), ("a.py", "a.pyi"), ("a.c", "a.hpp"), ("a.c", "a.cc"), ("a.c", "a.hh"), ("a.c", "a.mm"), ("a.vue", "a.svelte"), ("a.kt", "a.kts"), ("a.sh", "a.zsh"), ("a.md", "b/a.markdown"), ("Dockerfile", "b/Dockerfile"), (".env", ".env.local")] {
+        assert of(one).is_some() && of(one) == of(more)
+    }
+    assert of("a.zzz").is_none() && of("LICENSE").is_none() && of("a").is_none()
+    // An ending is in one row, or the later one would never be asked.
+    let seen: std.Set<str> = std.Set.new()
+    for l in ALL { for e in l.names() { assert seen.insert(e.clone()) } }
+}

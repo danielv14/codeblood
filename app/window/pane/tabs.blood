@@ -5,9 +5,11 @@ pub fn View.is_dirty(v: View) -> bool { if v.text is .Some(t) { t.changed() } el
 /// Whether the one can take the tab of the other. What is said about a pull request and its code are two sides of one page.
 /// What a tab is about, when it has more than one side: the changes of a worktree, or a pull request with what is said about it.
 priv fn Goal.page(g: Goal) -> str {
-    if g.topic() is .Some(n) { return codeblood.repo.pull_ref(n) }
-    if !g.path.is_empty() { return "" }
-    match g.base { .Ref { name, .. } => name.clone(), .Commit(_) => "", _ => "changes" }
+    match g.what() {
+        .Topic(n) => codeblood.repo.pull_ref(n)
+        .Review => match g.base { .Ref { name, .. } => name.clone(), .Commit(_) => "", _ => "changes" }
+        .File | .Paper | .Picture | .Run(_) | .Chart => ""
+    }
 }
 /// Whether `to` comes in the tab of this one: as another side of it, or as the next of its kind after one that doesn't stay.
 priv fn State.gives_way(s: State, v: View, to: Goal) -> bool {
@@ -79,9 +81,7 @@ fn State.close_view(mut s: State, id: u64) {
     v.loading = false
     if v.is_dirty() { v.text = .None }
     v.torn = false
-    if v.goal.path.is_empty() && !v.list.is_empty() || v.goal.topic().is_some() && !v.paper.is_empty() {
-        s.shelve(v)
-    }
+    if (match v.goal.what() { .Review => !v.list.is_empty(), .Topic(_) => !v.paper.is_empty(), .File | .Paper | .Picture | .Run(_) | .Chart => false }) { s.shelve(v) }
     if mine && !sent { s.draft = .None }
     s.arrange()
     if s.here() is .Some(k) { s.wake(k) }

@@ -129,6 +129,20 @@ test "a branch that is merged still shows what it brought" {
     }
 }
 
+test "a commit or another branch is told from the last one where nothing differs from it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        sh(top, "git init -q -b main . && echo one > a.txt && git add . && git commit -qm first")
+        let bases: Vec<Base> = [.Branch, .Uncommitted, .Staged, .Unstaged]
+        let was = [seen(top, b).sign for b in bases]
+        assert [read(top, bases[i], was[i]).is_none() for i in 0..4] == [true, true, true, true]
+        sh(top, "echo two > b.txt && git add . && git commit -qm second")
+        assert [read(top, bases[i], was[i]).is_none() for i in 0..4] == [false, false, false, false]
+        t.close()?
+    }
+}
+
 test "the name on GitHub" {
     assert github_in("git@github.com:o/r.git") == .Some("o/r") && github_in("https://github.com/o/r") == .Some("o/r")
     assert github_in("https://gitlab.com/o/r").is_none() && github_in("").is_none()
@@ -155,6 +169,8 @@ test "a new file is read again when it was written to, and a text is only put ov
         sh(t.path(), "git init -q -b main r && cd r && printf '/**\\n 1\\n 2\\n 3\\n 4\\n const x = 1\\n 5\\n */\\n' > 'a b.ts' && git add . && git commit -qm a && sed -i.bak s/x/y/ 'a b.ts' && rm *.bak && git commit -qam b && echo one > n.txt && echo > x.tsbuildinfo")
         let one = seen(root, .Uncommitted)
         assert one.files.len() == 1 && read(root, .Uncommitted, one.sign).is_none()
+        // What TypeScript writes while it checks isn't there to be committed either.
+        assert standing(root).loose.len() == 1 && loose(root) == 1
         sh(root, "echo two > n.txt")
         assert seen(root, .Uncommitted).files[0].lines[0].text == "two"
         assert !swap(root, "n.txt", "one\n", "three\n") && text(root, "n.txt") == .Some("two\n")

@@ -279,7 +279,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .NoteDrop { view, note } => s.ask_note_drop(view, note)
         .Unfold { view, thread } => if s.view_at(view) is .Some(i) {
             turn(mut s.views[i].turned, thread)
-            if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { s.views[i].paper = paper_of(t, s.views[i].turned) } } else if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) { s.views[i].paper = paper_of_run(p, s.views[i].turned) } } else { s.lay(i) }
+            match s.views[i].goal.what() { .Topic(_) | .Run(_) => s.write_paper(i), .Review | .File | .Paper | .Picture | .Chart => s.lay(i) }
         }
         .Chart(base) => s.show_chart(base)
         .ChartStart { base, at } => s.chart_start(base, at)

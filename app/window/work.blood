@@ -202,7 +202,7 @@ priv fn entered(cwd: str, words: Vec<str>) -> News needs { std.sys.Process, std.
     if words.len() > 1 && what == "issue" {
         let n = std.num.parse_u64(words[1].replace("#", "")) ?? return .Entered { goal: .None, problem: "${words[1]} is not the number of an issue" }
         let (root, _) = codeblood.repo.root_of(cwd) ?? return .Entered { goal: .None, problem: "$cwd is not in a Git repository" }
-        return .Entered { goal: .Some(Goal { root, path: "#$n", shown: true }), problem: "" }
+        return .Entered { goal: .Some(topic_goal(root, .Branch, n)), problem: "" }
     }
     if (try std.sys.Fs.stat(full)).ok() is .Some(x) {
         let folder = x.kind is .Dir
