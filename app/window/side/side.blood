@@ -10,7 +10,8 @@ pub enum SideRow {
     Label(str)
     Folder { depth: u64, name: str, path: str, open: bool }
     /// A changed file: its place in the list of the review.
-    Changed { depth: u64, name: str, dir: str, file: u64 }
+    /// `part`: whether it stands under what is staged or under what isn't.
+    Changed { depth: u64, name: str, dir: str, file: u64, part: Option<bool> }
     File { depth: u64, name: str, path: str }
     /// Where the name of a new one is written, or another one for what is there.
     Naming { depth: u64, folder: bool }
@@ -26,6 +27,8 @@ pub enum SideRow {
     /// The head of what is staged or of what isn't, and a file in it by its place there.
     Pile { staged: bool, count: u64 }
     Pending { staged: bool, at: u64 }
+    /// The head of what is committed, beside those.
+    Committed(u64)
     /// Why GitHub gave nothing, in words and with the way out of it.
     Trouble(codeblood.github.Off)
     /// The fields of the search, where they roll with the list, what is wrong with it, a file with places in it and one of these.
@@ -68,15 +71,26 @@ pub fn State.side_list(s: State) -> Vec<SideRow> {
             let i = s.review_here() ?? return out
             let v = s.views[i]
             if v.groups.len() == v.list.len() {
+                if s.parts_apart() {
+                    let parts = [s.parts_of(f.path) for f in v.list]
+                    for part in [0u8, 1, 2] {
+                        // One that was changed again after it was staged is in both, as it is for Git.
+                        let mine = [f for f in 0..v.list.len() if (if part == 0 { parts[f].0 } else if part == 1 { parts[f].1 } else { parts[f] == (false, false) })]
+                        if mine.is_empty() { continue }
+                        out.push(if part == 2 { .Committed(mine.len()) } else { .Pile { staged: part == 0, count: mine.len() } })
+                        for f in mine { out.push(.Changed { depth: 0, name: codeblood.patch.name_of(v.list[f].path), dir: codeblood.patch.dir_of(v.list[f].path), file: f, part: if part == 2 { .None } else { .Some(part == 0) } }) }
+                    }
+                    return out
+                }
                 // One group needs no name.
                 let one = v.groups.all({ g => g == v.groups[0] })
                 for f in 0..v.list.len() {
                     if !one && (f == 0 || v.groups[f] != v.groups[f - 1]) { out.push(.Label(v.groups[f].label())) }
-                    out.push(.Changed { depth: 0, name: codeblood.patch.name_of(v.list[f].path), dir: codeblood.patch.dir_of(v.list[f].path), file: f })
+                    out.push(.Changed { depth: 0, name: codeblood.patch.name_of(v.list[f].path), dir: codeblood.patch.dir_of(v.list[f].path), file: f, part: .None })
                 }
                 return out
             }
-            for r in codeblood.tree.rows([f.path.clone() for f in v.list], { p => !s.folders.contains(p) }) { out.push(if r.file is .Some(f) { .Changed { depth: r.depth, name: r.name.clone(), dir: "", file: f } } else { .Folder { depth: r.depth, name: r.name.clone(), path: r.path.clone(), open: r.open } }) }
+            for r in codeblood.tree.rows([f.path.clone() for f in v.list], { p => !s.folders.contains(p) }) { out.push(if r.file is .Some(f) { .Changed { depth: r.depth, name: r.name.clone(), dir: "", file: f, part: .None } } else { .Folder { depth: r.depth, name: r.name.clone(), path: r.path.clone(), open: r.open } }) }
         }
         // Closed at first: there are many. The sign before a path keeps them apart from those of the changes.
         .Files => {
@@ -275,7 +289,8 @@ pub fn State.side_room(s: State) -> f32 { std.f32.max(s.h - s.top_h() - s.side_h
 /// How high a row is. A heading has air over it, as much in every list.
 pub fn State.side_row_h(s: State, r: SideRow) -> f32 {
     match r {
-        .Label(_) | .Pile { .. } => s.z(HEAD_H)
+        .Label(_) | .Pile { .. } | .Committed(_) => s.z(HEAD_H)
+        .HitFile(_) | .Bad { .. } => s.side_row() + s.z(FILE_AIR)
         .Problem(n) => s.side_row() + (s.problem_rows(n).len() - 1).to_f32() * s.z(LINE_MORE)
         .Trouble(off) => s.trouble_h(off)
         .Fields => s.search_fields()
@@ -286,6 +301,10 @@ pub fn State.side_row_h(s: State, r: SideRow) -> f32 {
 }
 /// A heading in a list, here and in the hub.
 pub const HEAD_H: f32 = 34.0
+/// Over a file that has rows of its own under it, which so belong to it and not to the next one.
+pub const FILE_AIR: f32 = 6.0
+/// Whether the panel is so narrow that words and numbers have to give way to names.
+pub fn State.is_thin(s: State) -> bool { s.side_w() < s.z(250.0) }
 /// What a row grows by when its words go on in a second line.
 pub const LINE_MORE: f32 = 18.0
 /// Where row `k` begins, from the top of the first one.
@@ -362,8 +381,12 @@ pub fn State.problem_rows(s: State, n: u64) -> Vec<str> {
     let root = s.root()
     if s.report(root) is .Some(c) { if c.report is .Some(r) { if n < r.problems.len() {
         let p = r.problems[n]
-        let right = if p.grave is .Form { 0.0 } else { s.long("line ${p.line}", 12.0) + s.z(8.0) }
-        return s.broken(p.words, 12.0, s.side_w() - s.z(EDGE * 2.0 + 48.0) - right, 3)
+        let thin = s.is_thin()
+        let right = if thin || p.grave is .Form { 0.0 } else { s.long("line ${p.line}", 12.0) + s.z(8.0) }
+        let out = s.broken(p.words, 12.0, s.side_w() - s.z(EDGE * 2.0 + 48.0) - right, if thin { 4 } else { 3 })
+        // Beside the words it would take a good part of so little room.
+        if thin && !(p.grave is .Form) { out.push("line ${p.line}") }
+        return out
     } } }
     [""]
 }

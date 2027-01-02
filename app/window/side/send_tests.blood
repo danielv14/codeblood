@@ -183,3 +183,38 @@ test "the message of a commit gives back the keyboard and the side bar, and mark
         t.close()?
     }
 }
+
+test "the changes of a branch stand by how far they have come, and in the order to read them once all is committed" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "git config user.name t && git config user.email t@t && echo more >> README.md && git add README.md && echo again >> README.md")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Changes))
+        r.settle()
+        let rows = [if x is .Pile { staged, count } { "${if staged { "Staged" } else { "Not staged" }} $count" } else if x is .Committed(n) { "Committed $n" } else if x is .Changed { name, .. } { name.clone() } else { "?" } for x in r.s.side_list()]
+        assert rows == ["Staged 1", "README.md", "Not staged 2", "n.ts", "README.md", "Committed 2", "a.ts", "b.ts"]
+        // One that was changed again after it was staged is in both. A row opens its own file, wherever it stands.
+        r.click(1)
+        assert r.front().list[r.s.file_at_top(r.s.here() ?? 9)].path == "README.md"
+        // Each part has the button for its own of one that is in both.
+        r.click(1, "turn")
+        assert r.s.side_list()[0] is .Pile { staged: false, count: 2 }
+        r.tell(.Stage { path: "", on: true })
+        r.settle()
+        assert r.s.side_list().len() == 6 && r.s.side_list()[0] is .Pile { staged: true, count: 2 }
+        r.tell(.Sending)
+        r.turn(.Focus { id: send_id() })
+        r.type_("All of it")
+        r.hit(.Enter, ui.Mods { cmd: true })
+        r.settle()
+        assert r.s.toast == "Committed"
+        r.tell(.Side(.Changes))
+        r.settle()
+        assert r.s.review_here().is_some() && !r.s.side_list().is_empty()
+        assert !r.s.parts_apart() && !r.s.side_list().any({ x => x is .Pile { .. } })
+        t.close()?
+    }
+}

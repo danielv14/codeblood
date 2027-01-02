@@ -128,7 +128,7 @@ priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop, item: Opt
     let (w, rgb) = (s.rail_w() - s.z(8.0), if held { OUT } else if x.open { TEXT } else { DIM })
     let face = h - s.z(if x.small { 2.0 } else { 4.0 })
     v.stack(x.name, ui.Box { w: px(w), h: px(h) }) { v =>
-        v.col("b", ui.Box { w: px(w), h: px(face), align: .Center, justify: .Center, style: if x.open && !x.front { v.style(ringed(s, ui.Style { radius: s.z(5.0), bg: .Some(s.veil(0.1)), hover_bg: .Some(s.veil(ROW_OVER)), pressed_bg: .Some(s.veil(codeblood.look.ROW_BOTH)) })) } else { row_style(mut v, s, x.front) } }) { v =>
+        v.col("b", ui.Box { w: px(w), h: px(face), align: .Center, justify: .Center, style: if x.open && !x.front { v.style(ringed(s, ui.Style { radius: s.z(5.0), bg: .Some(s.veil(0.2)), hover_bg: .Some(s.veil(ROW_OVER)), pressed_bg: .Some(s.veil(codeblood.look.ROW_BOTH)) })) } else { row_style(mut v, s, x.front) } }) { v =>
             v.on_click(x.msg.clone())
             if item is .Some(y) { v.on_drag { e => match e.kind {
                 .Start => .Some(.Lift { item: y, x: e.x, y: e.y })
@@ -150,12 +150,20 @@ priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop, item: Opt
             }
         }
         if x.n > 0 {
-            let font = font_of(s, 11.0, MEDIUM)
+            // Beside a small sign it is smaller too, and further out, or the sign couldn't be told.
+            let (font, high) = (font_of(s, if x.small { 10.0 } else { 11.0 }, MEDIUM), s.z(if x.small { 14.0 } else { 16.0 }))
             let words = if x.n > 99 { "99+" } else { "${x.n}" }
-            let (bw, bh) = (std.f32.max(wide(mut v, words, font) + s.z(8.0), s.z(16.0)), s.z(16.0))
+            let (bw, bh) = (std.f32.max(wide(mut v, words, font) + s.z(if x.small { 7.0 } else { 8.0 }), high), high)
             // Over the corner of the sign, and further in when it is long, so it stays in the rail.
-            let at = std.f32.min(w * 0.5 + s.z(3.0), w - bw)
-            v.col("n", ui.Box { w: px(w), h: px(s.z(2.0) + bh), pad: corner(at, s.z(2.0)), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+            let at = std.f32.min(w * 0.5 + s.z(if x.small { 7.0 } else { 5.0 }), w - bw + s.z(if x.small { 3.0 } else { -1.5 }))
+            let y = if x.small { 0.0 } else { s.z(2.0) }
+            v.col("n", ui.Box { w: px(w), h: px(y + bh), pad: corner(at, y), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+                // A ring of the ground around it parts it from the sign that it lies over. Beside a small one it lies on nothing.
+                if !x.small {
+                    let ring = s.z(1.5)
+                    box(mut v, at - ring, y - ring, bw + ring * 2.0, bh + ring * 2.0, s.ink(SIDE), bh * 0.5 + ring)
+                    if x.open { box(mut v, at - ring, y - ring, bw + ring * 2.0, bh + ring * 2.0, s.veil(if x.front { codeblood.look.ROW_ON } else { 0.2 }), bh * 0.5 + ring) }
+                }
                 v.row("p", ui.Box { w: px(bw), h: px(bh), align: .Center, justify: .Center, style: v.style(ui.Style { radius: bh * 0.5, bg: .Some(if x.rgb == DIM { s.ink(.Badge) } else { s.ink(x.rgb) }), blocks_input: false }) }) { v =>
                     // In the middle of what is seen of it: a line has room after its letters, which shows in so small a ground.
                     let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x: 0.0, y: 0.0, w: bw, h: bh }, color: s.ink(if x.rgb == DIM { TEXT } else { ON_ACCENT }), font: ui.Font.aligned(font.size_pt, MEDIUM, .Center), trim_cap: true })

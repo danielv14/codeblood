@@ -1,10 +1,10 @@
 namespace codeblood
 
-/// How high up the row of a changed file stands.
+/// How high up the row of a changed file stands: of one that is staged in part the row of what isn't, which has the most buttons.
 priv fn row_y(s: State, path: str) -> f32 {
     let i = s.review_here() ?? return 0.0
     let all = s.side_list()
-    let k = all.find_index({ x => if x is .Changed { file, .. } { s.views[i].list[file].path == path } else { false } }) ?? 99
+    let k = all.find_index({ x => if x is .Changed { file, part, .. } { s.views[i].list[file].path == path && (part != .Some(true) || !s.parts_of(path).1) } else { false } }) ?? 99
     s.top_h() + s.side_head_h() + s.send_h() + s.work_h() + s.side_y(all, k) + 10.0
 }
 

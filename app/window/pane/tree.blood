@@ -31,7 +31,7 @@ pub fn State.tree_rows(s: State, v: View) -> Vec<SideRow> {
     let order = codeblood.tree.order(paths)
     let sorted = [paths[k].clone() for k in order]
     let out: Vec<SideRow> = []
-    for r in codeblood.tree.rows(sorted, { p => !s.folders.contains(p) }) { out.push(if r.file is .Some(f) { .Changed { depth: r.depth, name: r.name.clone(), dir: "", file: order[f] } } else { .Folder { depth: r.depth, name: r.name.clone(), path: r.path.clone(), open: r.open } }) }
+    for r in codeblood.tree.rows(sorted, { p => !s.folders.contains(p) }) { out.push(if r.file is .Some(f) { .Changed { depth: r.depth, name: r.name.clone(), dir: "", file: order[f], part: .None } } else { .Folder { depth: r.depth, name: r.name.clone(), path: r.path.clone(), open: r.open } }) }
     out
 }
 pub fn State.tree_air(s: State) -> f32 { s.z(TREE_AIR) }

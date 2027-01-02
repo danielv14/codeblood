@@ -255,7 +255,7 @@ priv fn colours(t: codeblood.look.Theme) -> ui.terminal.Theme {
     let (all, ansi) = (t.ansi(), [rgb(0); 16])
     for i in 0..16 { ansi[i] = rgb(all[i]) }
     ui.terminal.Theme {
-        fg: rgb(t.rgb(.Text)), bg: rgb(t.rgb(.Back)), cursor: rgb(t.rgb(.Caret)), cursor_text: rgb(t.rgb(.Back))
+        fg: rgb(t.rgb(.Text)), bg: rgb(t.rgb(.Back)), cursor: rgb(t.rgb(.Text)), cursor_text: rgb(t.rgb(.Back))
         selection_bg: rgb(t.rgb(.Chosen)), selection_alpha: 0.28, match_bg: rgb(t.rgb(.Found)), active_match_bg: rgb(t.rgb(.Amber)), link_color: rgb(t.rgb(.Accent))
         ansi
     }

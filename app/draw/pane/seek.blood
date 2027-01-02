@@ -88,8 +88,10 @@ priv fn draw_lined(mut v: ui.View<Msg>, look: Signs, s: State, k: Seek, swaps: b
 
 /// How the words that are searched for have to be met. `bare`: without a ground, where they stand in a field. `to`: what each button does.
 fn draw_match(mut v: ui.View<Msg>, s: State, how: codeblood.seek.How, bare: bool, to: codeblood.seek.How -> Msg) {
-    for (key, label, tip, on, next) in [("case", "Aa", "Capitals count", how.capitals, codeblood.seek.How { capitals: !how.capitals, ..how }), ("whole", "Word", "Only whole words", how.whole, codeblood.seek.How { whole: !how.whole, ..how }), ("pattern", "Regex", "A pattern (regular expression)", how.pattern, codeblood.seek.How { pattern: !how.pattern, ..how })] {
-        button(mut v, s, key, label, to(next), Look_ { on, quiet: bare && !on })
+    // In a narrow panel there is no room for the word.
+    let pattern = if !bare && s.is_thin() { ".*" } else { "Regex" }
+    for (key, label, tip, on, next) in [("case", "Aa", "Capitals count", how.capitals, codeblood.seek.How { capitals: !how.capitals, ..how }), ("whole", "Word", "Only whole words", how.whole, codeblood.seek.How { whole: !how.whole, ..how }), ("pattern", pattern, "A pattern (regular expression)", how.pattern, codeblood.seek.How { pattern: !how.pattern, ..how })] {
+        button(mut v, s, key, label, to(next), Look_ { on, quiet: bare && !on, rgb: if on && !bare { ACCENT } else { DIM } })
         v.describe_label(tip)
         hinted(mut v, s, tip)
     }

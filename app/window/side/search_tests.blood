@@ -27,7 +27,7 @@ test "the project is searched from the keyboard and gone through" {
         let r = rig("$top/own")
         r.open("$top/fix", [])
         r.cmd('f', true)
-        assert r.s.side is .Search && r.w.focused() == r.s.search_id() && r.s.side_nothing().name == "Search all files"
+        assert r.s.side is .Search && r.w.focused() == r.s.search_id() && r.s.side_nothing().name == "What you find shows up here"
         r.type_("lane")
         r.settle()
         assert r.hits() == ["5 results in 3 files", "src/a.ts 1", "export const | = 1;", "src/b.ts 2", "import { | } from \"./a\";", "| + 1;", "src/c.ts 1", "|;", "src/n.ts 1", "const n = |;"] || r.hits()[0] == "5 results in 4 files"
@@ -284,7 +284,7 @@ test "the keyboard finds the fields where they roll with the list" {
         r.tell(.Search(.Near))
         r.show()
         assert !r.s.search_fits()
-        r.press(r.rect(["hits", "over", "list", "0", "search", "ways", "swap"]))
+        r.press(r.rect(["hits", "over", "list", "0", "search", "how", "ways", "swap"]))
         r.type_("lane")
         assert r.s.search.text == "lane"
         // And where they have rolled away the list has it.

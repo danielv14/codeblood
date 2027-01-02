@@ -255,6 +255,12 @@ pub fn State.lists_parts(s: State) -> bool {
     if !s.works_here() || !s.has_turns() { return false }
     if s.review_here() is .Some(i) { s.views[i].goal.base is .Uncommitted | .Staged | .Unstaged } else { false }
 }
+/// Whether all that the branch has done stands by how far it has come: staged, not staged and committed. Once all of it is committed the
+/// order to read it in says more.
+pub fn State.parts_apart(s: State) -> bool {
+    if !s.works_here() || !s.has_turns() { return false }
+    if s.review_here() is .Some(i) { s.views[i].groups.len() == s.views[i].list.len() } else { false }
+}
 /// Whether anything there can be staged or taken back.
 pub fn State.has_turns(s: State) -> bool {
     let .Some(x) = s.sending else { return false }
@@ -267,6 +273,19 @@ pub fn State.parts_of(s: State, path: str) -> (bool, bool) {
     let .Some(n) = x.now else { return (false, false) }
     if x.root != s.project { return (false, false) }
     (n.staged.any({ p => p.path == path }), n.loose.any({ p => p.path == path }))
+}
+/// What Git says was done to a file in one of these; "" when it isn't there.
+pub fn State.sign_in(s: State, path: str, staged: bool) -> str {
+    let .Some(x) = s.sending else { return "" }
+    let .Some(n) = x.now else { return "" }
+    for p in (if staged { n.staged } else { n.loose }) { if p.path == path { return p.sign.clone() } }
+    ""
+}
+/// Whether the commits over the list of them can be pushed now.
+pub fn State.can_push(s: State) -> bool {
+    let .Some(x) = s.sending else { return false }
+    let .Some(n) = x.now else { return false }
+    x.root == s.root() && x.busy.is_empty() && !x.clashes() && !n.branch.is_empty() && n.behind == 0 && (n.ahead > 0 || n.new)
 }
 /// What the name of a file in the worktree, or of a folder, tells by its colour. Once all of it is committed it is like the others. A
 /// folder is new only when nothing that was there before is changed in it.
@@ -418,7 +437,7 @@ const WORDS_LEAST: u64 = 1
 pub fn State.words_w(s: State) -> f32 { s.side_w() - s.z(44.0) }
 /// What went wrong: what became of it, and the line that says why. All of it when that is asked for, or is short.
 pub fn State.send_told(s: State, x: Sending) -> Vec<str> {
-    if x.problem.trim().is_empty() && x.clashes() { return s.broken("Choose a side in each conflict, and then press + on the file to mark it as solved", 12.0, s.words_w(), TOLD_FEW) }
+    if x.problem.trim().is_empty() && x.clashes() { return s.broken("Choose a side in each conflict, and then press Solved on the file", 12.0, s.words_w(), TOLD_FEW) }
     let lines = x.problem_lines()
     if lines.is_empty() { return [] }
     let all = s.told_in(lines)

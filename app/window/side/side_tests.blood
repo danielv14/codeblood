@@ -323,7 +323,7 @@ test "a row lights up wherever the pointer is on it, and has no box over the oth
             let seen = 0u64
             for k in 0..all.len() {
                 let .Some(b) = r.w.rect_of(side.index(k)) else { continue }
-                if all[k] is .Label(_) | .Word(_) { continue }
+                if all[k] is .Label(_) | .Word(_) | .Pile { .. } | .Committed(_) { continue }
                 seen += 1
                 for x in 1..20 { for y in [0.1f32, 0.5, 0.9] {
                     r.turn(.Move { x: b.x + b.w * x.to_f32() / 20.0, y: b.y + b.h * y })

@@ -83,7 +83,7 @@ test "in a small window with large letters a long name leaves the buttons of its
         r.tell(.Side(.Changes))
         r.settle()
         r.show()
-        let k = r.s.side_list().find_index({ x => if x is .Changed { name, .. } { name == "a-rather-long-name.ts" } else { false } }) ?? 99
+        let k = r.s.side_list().find_index({ x => if x is .Changed { name, part, .. } { name == "a-rather-long-name.ts" && part == .Some(false) } else { false } }) ?? 99
         assert in_a_row(r, ui.key("window").child("side").child("list").index(k), ["n", "turns"])
         // They are told under the pointer instead.
         let row = ui.key("window").child("side").child("list").index(k)

@@ -16,7 +16,7 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
     let first = stuck && x.problem.is_empty()
     v.col("commit", ui.Box { h: px(s.send_h()), pad: ui.Insets { top: s.z(SEND_TOP), ..insets(s.z(EDGE)) } }) { v =>
         if first { draw_what_first(mut v, s, told, AMBER) }
-        v.stack("words", ui.Box { h: px(s.words_h(x)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)), border_w: 1.0, border: .Some(if s.held is .Send { s.ink(ACCENT, 0.55) } else { clear() }) }) }) { v =>
+        v.stack("words", ui.Box { h: px(s.words_h(x)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)), border_w: 1.0, border: .Some(edge_of(s, s.held is .Send)) }) }) { v =>
             unseen(mut v, s, "f", "Commit message", .SendHeld(true))
             let held = s.held is .Send
             v.on_input { move e => match e.kind {
@@ -30,19 +30,23 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
             // One that can't be pressed tells why.
             let why = if stuck { "Solve the conflict first" } else if !some { "There is nothing to commit" } else if silent { "Write a message first" } else { "" }
             if !x.busy.is_empty() { word(mut v, "busy", x.busy, type_of(s, 13.0, REGULAR, ACCENT)) } else {
-                let full = if !some { "Commit" } else if all && paths.len() > 1 { "Commit all ${paths.len()} files" } else if open > paths.len() { "Commit ${count(paths.len(), "staged file")}" } else { "Commit ${count(paths.len(), "file")}" }
+                let full = if !some || stuck { "Commit" } else if all && paths.len() > 1 { "Commit all ${paths.len()} files" } else if open > paths.len() { "Commit ${count(paths.len(), "staged file")}" } else { "Commit ${count(paths.len(), "file")}" }
                 // In a narrow panel there is no room for the last word, in a narrower one not for the whole name of the other button, and with large
                 // letters in a small window not for how many there are either. The hints say it all.
                 let (font, two) = (font_of(s, 13.0, MEDIUM), some && !now.branch.is_empty())
                 let (label, both) = (full.clone(), "Commit and push")
-                let few = if open > paths.len() { "Commit ${paths.len()}" } else { "Commit" }
-                let part = if open > paths.len() { "$few staged" } else { few.clone() }
-                for (a, b) in [(part.clone(), both.clone()), (part.clone(), "And push"), (few.clone(), "And push")] {
-                    if !two || wide(mut v, label, font) + wide(mut v, both, font) + s.z(EDGE * 2.0 + 52.0) <= s.side_w() { break }
+                let few = if open > paths.len() && !stuck { "Commit ${paths.len()}" } else { "Commit" }
+                let part = if open > paths.len() && !stuck { "$few staged" } else { few.clone() }
+                // The sign says nothing that the word beside it doesn't, so it goes before that word does.
+                let signs = true
+                for (a, b, c) in [(part.clone(), both.clone(), true), (part.clone(), both.clone(), false), (part.clone(), "And push", false), (few.clone(), "And push", false)] {
+                    if !two || wide(mut v, label, font) + wide(mut v, both, font) + s.z(EDGE * 2.0 + (if signs { 62.0 } else { 43.0 })) <= s.side_w() { break }
                     label = a.clone()
                     both = b.clone()
+                    signs = c
                 }
-                signed(mut v, look, s, "one", .Check, label, .Send(.Commit), Look_ { main: some && main, off: !why.is_empty() }, if why.is_empty() { key("Enter") } else { "" })
+                let how = Look_ { main: some && main, off: !why.is_empty() }
+                if signs { signed(mut v, look, s, "one", .Check, label, .Send(.Commit), how, if why.is_empty() { key("Enter") } else { "" }) } else { button(mut v, s, "one", label, .Send(.Commit), how) }
                 if !why.is_empty() { hinted(mut v, s, why) } else if label != full { hinted(mut v, s, full, key("Enter")) }
                 if some && !now.branch.is_empty() {
                     button(mut v, s, "both", both, .Send(.Both), Look_ { off: !why.is_empty() })
@@ -59,7 +63,8 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
             v.row("news", ui.Box { h: px(s.z(NEWS_H)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left: s.z(INSET), top: s.z(8.0), right: 0.0, bottom: 0.0 } }) { v =>
                 line(mut v, "w", news, .Fill, type_of(s, 12.0, REGULAR, DIM))
                 if !x.busy.is_empty() || now.branch.is_empty() { return }
-                if now.behind > 0 { button(mut v, s, "pull", "Pull", .PullIn) } else { button(mut v, s, "push", "Push", .Send(.Push), Look_ { main: !some && main }) }
+                if now.behind > 0 { button(mut v, s, "pull", "Pull", .PullIn, Look_ { off: stuck }) } else { button(mut v, s, "push", "Push", .Send(.Push), Look_ { main: !some && main && !stuck, off: stuck }) }
+                if stuck { hinted(mut v, s, "Solve the conflict first") }
             }
         }
     }
@@ -95,7 +100,13 @@ fn draw_undo(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns) {
 }
 priv fn draw_turns_as(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns, how: (Sign, codeblood.look.Hue)) {
     if !t.any() { return }
-    v.row("turns", ui.Box { w: .Hug, h: px(s.z(22.0)) }) { v =>
+    v.row("turns", ui.Box { w: .Hug, h: px(s.z(22.0)), align: .Center }) { v =>
+        // In words, since a box would say that it goes with the next commit, and it does more than that.
+        if t.clash && !(how.0 is .Plus | .Minus) {
+            button(mut v, s, "turn", "Solved", .Stage { path: path.clone(), on: true }, Look_ { low: true, rgb: TEXT })
+            hinted(mut v, s, staging_told(path, t))
+            return
+        }
         draw_undo(mut v, look, s, path, t)
         icon(mut v, look, s, "turn", how.0, staging_told(path, t), .Stage { path: path.clone(), on: t.loose }, if how.0 is .Plus | .Minus { 12.0 } else { 13.0 }, 22.0, "", how.1)
     }
@@ -117,16 +128,27 @@ fn draw_staging(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns)
     }
 }
 
-/// A row of the list under it: the head of a part, or a file.
-fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u64, here: Option<u64>) {
+/// The sign of what was done to a file in its part, by what Git calls it.
+fn pending_sign(x: str) -> (Sign, codeblood.look.Hue, str) { match x { "A" => (.Came, ADDED, "new"), "D" => (.Went, GONE, "deleted"), "U" => (.Warning, AMBER, "conflict"), _ => (.Edited, FAINT, "changed") } }
+
+/// A row of the list under it: the head of a part, or a file. `tally`: how wide the numbers are that end the rows of files, so that the button
+/// for all stands over theirs.
+fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u64, here: Option<u64>, tally: Option<f32>) {
     let row = s.side_row_h(r)
     let .Some(x) = s.sending else { return }
     let .Some(now) = x.now else { return }
     match r {
-        .Pile { staged, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ui.Insets { top: s.z(HEAD_H) - s.side_row(), ..ends(s) } }) { v =>
+        .Pile { staged, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ui.Insets { top: s.z(HEAD_H) - s.side_row(), ..(if tally == .Some(0.0) { insets(s.z(8.0)) } else { ends(s) }) } }) { v =>
             word(mut v, "t", if staged { "Staged" } else { "Not staged" }, type_of(s, 12.0, MEDIUM, DIM))
             line(mut v, "n", "$n", .Fill, type_of(s, 12.0, REGULAR, FAINT))
+            // With all the others a conflict would be told to be solved that isn't.
+            if !staged && x.clashes() { return }
             icon(mut v, look, s, "all", if staged { .Boxed } else { .Box }, if staged { "Unstage all" } else { "Stage all" }, .Stage { path: "", on: !staged }, 13.0, 22.0, "", if staged { ACCENT } else { DIM })
+            if tally is .Some(w) { if w > 0.0 { v.spacer("under", px(w + s.z(6.0)), px(1.0)) } }
+        }
+        .Committed(n) => v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ui.Insets { top: s.z(HEAD_H) - s.side_row(), ..ends(s) } }) { v =>
+            word(mut v, "t", "Committed", type_of(s, 12.0, MEDIUM, DIM))
+            line(mut v, "n", "$n", .Fill, type_of(s, 12.0, REGULAR, FAINT))
         }
         .Pending { staged, at } => {
             let all = if staged { now.staged } else { now.loose }
@@ -135,12 +157,12 @@ fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u
             let on = if here is .Some(i) { s.views[i].goal.is_part() && (s.views[i].goal.base is .Staged) == staged && s.file_at_top(i) < s.views[i].list.len() && s.views[i].list[s.file_at_top(i)].path == f.path } else { false }
             v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ends(s), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Pending { staged, at })) }) { v =>
                 v.on_click(.Part { path: f.path.clone(), staged })
-                let what: (Sign, codeblood.look.Hue, str) = match f.sign { "A" => (.Came, ADDED, "new"), "D" => (.Went, GONE, "deleted"), "U" => (.Warning, AMBER, "conflict"), _ => (.Edited, FAINT, "changed") }
+                let what = pending_sign(f.sign)
                 sign(mut v, look, s, "what", what.0, 14.0, 13.0, what.1)
                 file_icon(mut v, look, s, "i", f.path)
                 let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if f.sign == "D" { DIM } else { TEXT })
                 let name = codeblood.patch.name_of(f.path)
-                let shown = short_of(mut v, name, st.font, s.side_w() - s.z((if staged { 110.0 } else { 132.0 }) + (if f.sign == "U" { 54.0 } else { 0.0 })))
+                let shown = short_of(mut v, name, st.font, s.side_w() - s.z((if staged { 110.0 } else { 132.0 }) + (if f.sign == "U" { 74.0 } else { 0.0 })))
                 line(mut v, "n", shown, px(wide(mut v, shown, st.font)), st)
                 line(mut v, "d", codeblood.patch.dir_of(f.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
                 if f.sign == "U" { word(mut v, "s", "conflict", type_of(s, 12.0, REGULAR, AMBER)) }

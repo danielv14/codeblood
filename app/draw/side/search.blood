@@ -16,9 +16,12 @@ fn draw_search(mut v: ui.View<Msg>, look: Signs, s: State, out: f32) {
         let (all, row) = (s.search_wide(), s.search_row())
         v.row("how", ui.Box { h: px(row), gap: s.z(6.0), align: .Center }) { v =>
             draw_match(mut v, s, x.how, false) { how => .Search(.How(how)) }
-            if all { draw_ways(mut v, look, s) }
+            if x.swaps && !s.search_low() { draw_capitals(mut v, s) }
+            if all { draw_ways(mut v, look, s) } else if s.search_low() { v.row("ways", ui.Box { w: .Hug, h: px(row), gap: s.z(6.0), align: .Center }) { v => draw_ways(mut v, look, s) } }
         }
-        if !all { v.row("ways", ui.Box { h: px(row), gap: s.z(6.0), align: .Center }) { v => draw_ways(mut v, look, s) } }
+        // Nothing in the first row moves when it is pressed, so this has one of its own.
+        if x.swaps && s.search_low() { v.row("case", ui.Box { h: px(row), align: .Center }) { v => draw_capitals(mut v, s) } }
+        if !all && !s.search_low() { v.row("ways", ui.Box { h: px(row), gap: s.z(6.0), align: .Center }) { v => draw_ways(mut v, look, s) } }
         if x.near {
             draw_asked(mut v, look, s, .Only, "only", .Folder, "Only in (src, *.ts)", x.where_.only)
             draw_asked(mut v, look, s, .Not, "not", .Minus, "Not in (dist, *.json)", x.where_.not)
@@ -43,7 +46,8 @@ fn draw_search(mut v: ui.View<Msg>, look: Signs, s: State, out: f32) {
 priv fn draw_asked(mut v: ui.View<Msg>, look: Signs, s: State, what: SearchField, key: str, mark: Sign, hint: str, text: str) {
     let (high, like) = (s.z(30.0), s.search.with.like)
     v.row(key, ui.Box { h: px(s.search_row()), align: .Center }) { v =>
-        box(mut v, 0.0, s.z(2.0), s.side_w() - s.z(EDGE * 2.0), high, s.veil(0.14), s.z(6.0))
+        let w = s.side_w() - s.z(EDGE * 2.0)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: s.z(2.0), w, h: high }, fill: s.veil(0.14), radius: s.z(6.0), border_w: 1.0, border_color: edge_of(s, s.keyed == v.scope_id().child("f")) })
         v.spacer("before", px(s.z(8.0)), px(1.0))
         sign(mut v, look, s, "i", mark, 16.0, 13.0, FAINT)
         v.field("f", hint, text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, text.is_empty()) }) { move t => what.told(t, like) }
@@ -55,18 +59,30 @@ priv fn draw_asked(mut v: ui.View<Msg>, look: Signs, s: State, what: SearchField
             v.on_key(.Down, ui.Mods {}, .Search(.Past { older: false }))
             if !s.search.past.is_empty() { icon(mut v, look, s, "past", .Clock, "Searched for before", .MenuWith(s.past_menu()), 12.0, 20.0, "↑") }
         }
-        if what is .With { draw_like(mut v, s, s.search.with, .Search(.With(codeblood.seek.With { like: !like, text: text.clone() }))) } else if !text.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear", what.told("", like), 10.0, 20.0) }
+        if !text.is_empty() { icon(mut v, look, s, "clear", .Close, "Clear", what.told("", like), 10.0, 20.0) }
         v.spacer("after", px(s.z(6.0)), px(1.0))
     }
+}
+/// Whether what comes instead has the capitals of what was there.
+priv fn draw_capitals(mut v: ui.View<Msg>, s: State) {
+    let with = s.search.with
+    button(mut v, s, "like", "Keep case", .Search(.With(codeblood.seek.With { like: !with.like, text: with.text.clone() })), Look_ { on: with.like, rgb: if with.like { ACCENT } else { DIM } })
+    hinted(mut v, s, "Keep the capitals: cart to box, Cart to Box")
 }
 /// What else the search can do, each with fields of its own.
 priv fn draw_ways(mut v: ui.View<Msg>, look: Signs, s: State) {
     let x = s.search
-    signed(mut v, look, s, "swap", .Swap, "Replace", .Search(.Swaps), Look_ { on: x.swaps })
+    let low = s.search_low()
+    signed(mut v, look, s, "swap", .Swap, if low { "" } else { "Replace" }, .Search(.Swaps), Look_ { on: x.swaps, rgb: if x.swaps { ACCENT } else { DIM } })
+    if low {
+        v.describe_label("Replace")
+        hinted(mut v, s, "Replace what is found")
+    }
     // It tells of itself when it is at work and nobody sees the fields.
     let few = !x.where_.only.trim().is_empty() || !x.where_.not.trim().is_empty()
     let set = few || x.where_.built
-    signed(mut v, look, s, "near", .Folder, "Folders", .Search(.Near), Look_ { on: x.near, rgb: if set { ACCENT } else { DIM } })
+    signed(mut v, look, s, "near", .Folder, if low { "" } else { "Folders" }, .Search(.Near), Look_ { on: x.near, rgb: if set || x.near { ACCENT } else { DIM } })
+    if low { v.describe_label("Folders") }
     hinted(mut v, s, if few { "Only some folders are searched" } else if set { "Built and ignored files are searched too" } else { "Choose which folders to search" })
 }
 
@@ -95,7 +111,7 @@ priv fn draw_hit_file(mut v: ui.View<Msg>, look: Signs, s: State, n: u64, k: u64
     let f = s.search.out.files[n]
     let of: Thing = .Found(.File(n))
     let (name, dir, shut) = (codeblood.patch.name_of(f.path), codeblood.patch.dir_of(f.path), s.search.shut.contains(f.path))
-    v.row_ix(k, ui.Box { h: px(s.side_row()), gap: s.z(4.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, shut && (if s.search.at is .Some(a) { a.0 == f.path } else { false }), v.scope_id().index(k), .Some(of.clone())) }) { v =>
+    aired_row(mut v, s, k, shut && (if s.search.at is .Some(a) { a.0 == f.path } else { false }), .Some(of.clone()), s.z(4.0)) { v =>
         v.on_click(.Search(.Fold(n)))
         sign(mut v, look, s, "o", if shut { .Right } else { .Down }, 14.0, 10.0, FAINT)
         file_icon(mut v, look, s, "i", f.path)
@@ -107,8 +123,8 @@ priv fn draw_hit_file(mut v: ui.View<Msg>, look: Signs, s: State, n: u64, k: u64
         word(mut v, "n", shown, st)
         line(mut v, "d", dir_in(mut v, s, dir, far.font, room - wide(mut v, shown, st.font)), .Fill, far)
         word(mut v, "c", many, far)
-        if puts { icon(mut v, look, s, "put", .Swap, "Replace all in this file", .Search(.Put(.File(n))), 13.0, 22.0) }
         icon(mut v, look, s, "x", .Close, "Take out of the list", .Search(.Drop(.File(n))), 10.0, 22.0)
+        if puts { icon(mut v, look, s, "put", .Swap, "Replace all in this file", .Search(.Put(.File(n))), 13.0, 22.0) }
     }
     v.describe_label("${f.path}, ${count(f.seen(), "result")}")
     hinted(mut v, s, f.path, "", .Some(of))
@@ -123,7 +139,8 @@ priv fn draw_hit(mut v: ui.View<Msg>, look: Signs, s: State, file: u64, at: u64,
     let on = s.search.at == .Some((f.path.clone(), p.line, p.at))
     let puts = s.can_put()
     let over = v.hover_within(id) || on
-    let ends = if over { s.z(if puts { 48.0 } else { 24.0 }) } else { 0.0 }
+    // What replaces it is always in sight, and stands at the edge so that the other button takes no room before it is wanted.
+    let ends = s.z((if puts { 24.0 } else { 0.0 }) + (if over { 24.0 } else { 0.0 }))
     let (left, h) = (s.z(30.0), s.side_row())
     let w = s.side_w() - s.z(EDGE * 2.0)
     let old = if p.parts.is_empty() { "" } else { p.parts[0].clone() }
@@ -158,10 +175,8 @@ priv fn draw_hit(mut v: ui.View<Msg>, look: Signs, s: State, file: u64, at: u64,
             x += wb - 3.0
         }
         if x < end { ink_words(mut v, s, p.after, x, y, end - x, high, font, DIM) }
-        if over {
-            if puts { icon(mut v, look, s, "put", .Swap, "Replace this one", .Search(.Put(.One { file, at })), 13.0, 22.0, key("Enter")) }
-            icon(mut v, look, s, "x", .Close, "Take out of the list", .Search(.Drop(.One { file, at })), 10.0, 22.0, "Delete")
-        }
+        if over { icon(mut v, look, s, "x", .Close, "Take out of the list", .Search(.Drop(.One { file, at })), 10.0, 22.0, "Delete") }
+        if puts { icon(mut v, look, s, "put", .Swap, "Replace this one", .Search(.Put(.One { file, at })), 13.0, 22.0, key("Enter"), if over { DIM } else { FAINT }) }
     }
     v.describe_label("Line ${p.line + 1}, ${p.before}$old${p.after}${if s.search.swaps { ", becomes $new" } else { "" }}")
     hinted(mut v, s, "Line ${p.line + 1}  ·  ${brief_of("${p.before}$old${p.after}")}", "", .Some(of))

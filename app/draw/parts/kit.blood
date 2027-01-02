@@ -121,8 +121,11 @@ fn corner(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, top: y, right: 0.0
 /// Where the keyboard is: a ring around it, which a style has room for all the time so that nothing moves.
 fn ringed(s: State, st: ui.Style, rgb: codeblood.look.Hue = ACCENT) -> ui.Style { ui.Style { border_w: 1.5, border: .Some(clear()), hover_border: .Some(clear()), pressed_border: .Some(s.ink(rgb)), ..st } }
 
+/// The edge of a field one writes in, which tells it from a button. `on`: the keyboard is there.
+fn edge_of(s: State, on: bool) -> ui.Color { if on { s.ink(ACCENT, 0.55) } else { s.veil(0.3) } }
+
 /// A button with words in it. `on`: what it switches is on. `main`: the one to press. `bad`: the one that loses something. `off`: it can't be
-/// pressed now. `tall`: where it answers a question. `low`: in a thin bar, where it has to keep away from the edges.
+/// pressed now. With `on` and the accent as `rgb` it is a switch that is seen to be on also beside others that are off. `tall`: where it answers a question. `low`: in a thin bar, where it has to keep away from the edges.
 /// `w`: how wide it is, when that is not for its words to say.
 @derive(Copy)
 struct Look_ { on: bool = false, main: bool = false, quiet: bool = false, rgb: codeblood.look.Hue = DIM, bad: bool = false, off: bool = false, tall: bool = false, low: bool = false, w: f32 = 0.0 }
@@ -136,17 +139,17 @@ fn signed(mut v: ui.View<Msg>, look: Signs, s: State, key: str, what: Sign, labe
 }
 priv fn pill(mut v: ui.View<Msg>, s: State, key: str, label: str, move msg: Msg, how: Look_, before: (mut ui.View<Msg>, codeblood.look.Hue) -> ()) {
     let fill = if how.bad { GONE } else { ACCENT }
-    let fg = if how.off { OUT } else if how.main || how.bad { ON_ACCENT } else if how.on { TEXT } else { how.rgb }
+    let fg = if how.off { OUT } else if how.main || how.bad { ON_ACCENT } else if how.on && how.rgb != ACCENT { TEXT } else { how.rgb }
     let st = if how.off { ui.Style { radius: s.z(6.0), bg: .Some(if how.quiet { clear() } else { s.veil(0.1) }) } } else { ringed(s, ui.Style {
         radius: s.z(6.0)
-        bg: .Some(if how.main || how.bad { s.ink(fill) } else if how.on { s.veil(0.26) } else if how.quiet { clear() } else { s.veil(0.18) })
+        bg: .Some(if how.main || how.bad { s.ink(fill) } else if how.on { if how.rgb == ACCENT { s.ink(ACCENT, 0.08) } else { s.veil(0.26) } } else if how.quiet { clear() } else { s.veil(0.18) })
         hover_bg: .Some(if how.bad { s.ink(.GoneOver) } else if how.main { s.ink(.AccentOver) } else { s.veil(if how.on { 0.3 } else { codeblood.look.ROW_BOTH }) })
         pressed_bg: .Some(if how.bad { s.ink(.GoneDown) } else if how.main { s.ink(.AccentDown) } else { s.veil(if how.on { 0.36 } else { ROW_OVER }) })
     }, if how.main || how.bad { TEXT } else { ACCENT }) }
     v.row(key, ui.Box { w: if how.w > 0.0 { px(how.w) } else { .Hug }, h: px(s.z(how.high())), gap: s.z(5.0), align: .Center, justify: .Center, pad: insets(s.z(if how.tall { 12.0 } else { 9.0 })), style: v.style(st) }) { v =>
         if !how.off { v.on_click(msg) }
         before(mut v, fg)
-        word(mut v, "t", label, type_of(s, if how.tall { 13.0 } else { 12.0 }, MEDIUM, fg))
+        if !label.is_empty() { word(mut v, "t", label, type_of(s, if how.tall { 13.0 } else { 12.0 }, MEDIUM, fg)) }
     }
     v.describe_label(if how.off { "$label, can't be pressed now" } else { label.clone() })
 }

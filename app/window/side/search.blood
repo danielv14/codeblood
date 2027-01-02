@@ -512,16 +512,18 @@ priv fn built_deed() -> SideRow { .Deed { label: TOO_BUILT.clone(), msg: .Search
 /// How high the fields are. They roll with the list where they would leave next to nothing of it.
 pub fn State.search_row(s: State) -> f32 { s.z(34.0) }
 pub fn State.search_fields(s: State) -> f32 {
-    let n: u64 = 2 + (if s.search.swaps { 2 } else { 0 }) + (if s.search.near { 3 } else { 0 }) + (if s.search_wide() { 0 } else { 1 })
+    let n: u64 = 2 + (if s.search.swaps { 2 } else { 0 }) + (if s.search.near { 3 } else { 0 }) + (if s.search_wide() || s.search_low() && !s.search.swaps { 0 } else { 1 })
     n.to_f32() * s.search_row() + s.z(4.0)
 }
 /// Whether all that can be turned on stands in one row.
-pub fn State.search_wide(s: State) -> bool { s.side_w() - s.z(EDGE * 2.0) >= s.pill_w("Aa") + s.pill_w("Word") + s.pill_w("Regex") + s.pill_w("Replace") + s.pill_w("Folders") + s.z(56.0) }
+pub fn State.search_wide(s: State) -> bool { s.side_w() - s.z(EDGE * 2.0) >= s.pill_w("Aa") + s.pill_w("Word") + s.pill_w("Regex") + s.pill_w("Replace") + s.pill_w("Folders") + (if s.search.swaps { s.pill_w("Keep case") + s.z(6.0) } else { 0.0 }) + s.z(56.0) }
+/// Whether two of them are only signs, so that one row is enough where there is little room for what is found.
+pub fn State.search_low(s: State) -> bool { !s.search_wide() && s.h < s.z(560.0) }
 pub fn State.search_fits(s: State) -> bool { s.h - s.top_h() - s.side_head_h() - s.search_fields() >= s.side_row() * 5.0 }
 
 fn State.search_nothing(s: State) -> Empty {
     let x = s.search
-    if x.text.is_empty() { return Empty { what: .Some(.Search), name: "Search all files", more: "Replace puts other words there. Folders is where to look." } }
+    if x.text.is_empty() { return Empty { what: .Some(.Search), name: "What you find shows up here", more: "" } }
     if !s.search_here() || x.of.is_none() { return Empty { name: "Searching…", wait: true } }
     if !x.done.is_empty() {
         let deeds: Vec<Deed> = if s.swap_back() is .Some(id) { [Deed { label: "Put it back", msg: .PutBack(id) }] } else { [] }

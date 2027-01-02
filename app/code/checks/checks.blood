@@ -65,7 +65,7 @@ pub fn look(root: str, paths: Vec<str>, cache: str, rest: Vec<str>, asked: bool)
     let r = Report { slow: rest.clone(), asked, idle: there.is_empty() }
     let mine = [p.clone() for p in there if is_script(p)]
     if !mine.is_empty() && bin(root, "", "").is_none() {
-        r.lacks = "Type errors show when packages are installed"
+        r.lacks = "Packages aren't installed, so types aren't checked"
         r.cure = "npm install"
         for (mark, command) in [("bun.lock", "bun install"), ("bun.lockb", "bun install"), ("pnpm-lock.yaml", "pnpm install"), ("yarn.lock", "yarn"), ("package-lock.json", "npm ci")] { if has("$root/$mark") {
             r.cure = command.clone()
