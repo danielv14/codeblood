@@ -110,6 +110,13 @@ test "a copy is pulled out with a key held, and gets a free name" {
         r.cmd('c')
         r.cmd('v')
         assert there(top, "src/c copy.ts") && r.s.toast.contains("c copy.ts")
+        // Two at once, each beside itself and not in one folder.
+        r.s.copy_beside(["src/a.ts", "src/c.ts"])
+        r.settle()
+        assert r.s.toast == "Made copies of 2 items"
+        r.s.turn_move(true)
+        r.settle()
+        assert r.s.toast == "2 items aren't copied any more"
         t.close()?
     }
     assert free_name(["a.test.ts"], "a.test.ts") == "a copy.test.ts"

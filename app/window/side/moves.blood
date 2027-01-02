@@ -77,7 +77,7 @@ fn State.has_moved(mut s: State, x: Moving, taken: Vec<str>, problem: str) {
         s.moves = [m.clone() for m in s.moves if !(m.root == x.root && m.all == x.all)]
         s.unmoved.push(Moving { was: [], ..x.clone() })
         s.fresh_move = true
-        s.say(if x.copy { "${x.name()} isn't copied any more" } else if x.named { "${codeblood.patch.name_of(x.all[0].1)} is called ${x.name()} again" } else { "${x.name()} ${if x.all.len() == 1 { "is" } else { "are" }} back where ${if x.all.len() == 1 { "it was" } else { "they were" }}" })
+        s.say(if x.copy { "${x.name()} ${if x.all.len() == 1 { "isn't" } else { "aren't" }} copied any more" } else if x.named { "${codeblood.patch.name_of(x.all[0].1)} is called ${x.name()} again" } else { "${x.name()} ${if x.all.len() == 1 { "is" } else { "are" }} back where ${if x.all.len() == 1 { "it was" } else { "they were" }}" })
         return
     }
     if x.way is .Again {
@@ -89,7 +89,7 @@ fn State.has_moved(mut s: State, x: Moving, taken: Vec<str>, problem: str) {
         return
     }
     let to = codeblood.patch.name_of(x.all[0].1)
-    let words = if x.copy { if x.all.len() == 1 && codeblood.patch.dir_of(x.all[0].0) == codeblood.patch.dir_of(x.all[0].1) { "Made $to, a copy of ${x.name()}" } else { "Copied ${x.name()} to ${x.into()}" } } else if x.named { "${x.name()} is called $to now" } else { "Moved ${x.name()} to ${x.into()}" }
+    let words = if x.copy { if x.all.all({ m => codeblood.patch.dir_of(m.0) == codeblood.patch.dir_of(m.1) }) { if x.all.len() == 1 { "Made $to, a copy of ${x.name()}" } else { "Made copies of ${x.name()}" } } else { "Copied ${x.name()} to ${x.into()}" } } else if x.named { "${x.name()} is called $to now" } else { "Moved ${x.name()} to ${x.into()}" }
     let y = Moving { words: words.clone(), plan: [], loose: [], ..x.clone() }
     // A name that was written is seen where it stands.
     if !x.named {
