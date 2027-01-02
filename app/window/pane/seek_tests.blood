@@ -86,7 +86,6 @@ test "a search begins with what is chosen in the file, and the first letter take
         project(top)
         let r = rig("$top/own")
         r.open("$top/fix", ["src/a.ts"])
-        let view = r.front().id
         // The first line is `export const lane = 1;`.
         let i = r.s.here() ?? 0
         if std.mem.replace(mut r.s.views[i].text, .None) is .Some(x) { r.s.views[i].text = .Some(codeblood.edit.Text { mark: codeblood.edit.Place { line: 0, at: 13 }, caret: codeblood.edit.Place { line: 0, at: 17 }, ..x }) }
@@ -97,9 +96,40 @@ test "a search begins with what is chosen in the file, and the first letter take
         assert if r.s.finder is .Some(f) { f.text == "ot" } else { false }
         r.hit(.Escape)
         r.cmd('f')
-        assert r.w.focused() == seek_id(view) && (if r.s.seek is .Some(k) { k.text == "lane" } else { false })
+        assert r.w.focused() == seek_id(r.front()) && (if r.s.seek is .Some(k) { k.text == "lane" } else { false })
         r.type_("x")
         assert if r.s.seek is .Some(k) { k.text == "x" } else { false }
         std.r#test.TempDir.close(move t)?
+    }
+}
+
+test "the search of a file lies in the thin line over it, and the lines begin right under that" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        let v = r.front()
+        assert v.page.rows[0].kind is .Line && r.s.cover(v) == 0.0
+        let over = ui.key("window").child("stage").index(v.id).child("name")
+        let none = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let line_ = r.w.rect_of(over) ?? none
+        assert line_.h == r.s.name_h() && line_.h < r.s.row() * 2.0 && line_.y + line_.h == v.y
+        let b = r.w.rect_of(over.child("in").child("seek")) ?? none
+        let (x, y) = (b.x + b.w * 0.5, b.y + b.h * 0.5)
+        r.turn(.Down { x, y })
+        r.turn(.Up { x, y })
+        r.type_("lane")
+        let f = r.w.rect_of(seek_id(v)) ?? none
+        assert f.h > 0.0 && f.y >= line_.y && f.y + f.h <= v.y
+        assert if r.s.seek is .Some(k) { k.text == "lane" && k.hits.len() > 0 } else { false }
+        // The same press in the first line puts the caret there.
+        r.hit(.Escape)
+        let (cx, cy) = (v.x + r.s.columns(v).code + r.s.cell * 3.0, v.y + 2.0)
+        r.turn(.Down { x: cx, y: cy })
+        r.turn(.Up { x: cx, y: cy })
+        assert if r.front().text is .Some(w) { w.caret == codeblood.edit.Place { line: 0, at: 3 } } else { false }
+        t.close()?
     }
 }

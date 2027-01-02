@@ -28,6 +28,10 @@ pub fn State.top_row(s: State) -> TopRow {
 pub fn State.tab_row(s: State, r: codeblood.panes.Rect) -> (f32, f32) { (r.x + s.z(EDGE), r.w - s.z(EDGE)) }
 pub fn State.tabs_h(s: State) -> f32 { s.z(36.0) }
 pub fn State.bar_h(s: State) -> f32 { s.z(52.0) }
+/// The line over a file by itself, with where it lies and what can be done with it. As thin as its buttons allow.
+pub fn State.name_h(s: State) -> f32 { s.z(28.0) }
+/// What the name of a file covers of its lines in the pane. By itself it has that in the line over them.
+pub fn State.cover(s: State, v: View) -> f32 { if v.has_name() || v.page.heads.is_empty() { 0.0 } else { s.row() * 2.0 } }
 pub fn State.side_row(s: State) -> f32 { s.z(26.0) }
 /// The list of signs at the left edge, which is always there, and the panel beside it. `left_w`: both of them.
 pub fn State.rail_w(s: State) -> f32 { s.z(48.0) }

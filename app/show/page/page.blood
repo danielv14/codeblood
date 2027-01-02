@@ -32,8 +32,9 @@ pub enum Kind {
 pub struct Row { pub kind: Kind, pub file: u64, pub a: u64 = codeblood.patch.NONE, pub b: u64 = codeblood.patch.NONE, pub part: u64 = 0 }
 
 /// `cols`: how many letters a row has room for, on its side when they stand beside each other. Notes and comments break there.
+/// `bare`: no rows are kept for the name of the file, since that stands over the page.
 @derive(Copy, Eq, Show)
-pub struct Shape { pub split: bool, pub cols: u64 }
+pub struct Shape { pub split: bool, pub cols: u64, pub bare: bool = false }
 
 /// Words about a line of a file.
 @derive(Eq, Show)
@@ -70,7 +71,7 @@ pub fn build(files: Vec<codeblood.patch.FileDiff>, shut: Vec<bool>, notes: Vec<c
     for i in 0..files.len() {
         if i > 0 { p.rows.push(Row { kind: .Gap, file: i }) }
         p.heads.push(p.rows.len())
-        for part in 0..2u64 { p.rows.push(Row { kind: .Head, file: i, part }) }
+        if !shape.bare { for part in 0..2u64 { p.rows.push(Row { kind: .Head, file: i, part }) } }
         p.wide.push(0)
         if shut[i] { continue }
         let f = files[i]
@@ -331,12 +332,13 @@ pub fn Page.anchor(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64) -> O
     let file = p.file_at(at)
     // The nearest line above, within the file.
     let i = at
-    while i > p.heads[file] {
+    loop {
         if p.rows[i].kind is .Line {
             let l = if p.rows[i].b != codeblood.patch.NONE { p.rows[i].b } else { p.rows[i].a }
             let (old, line) = place_of(files[file].lines[l])
             return .Some(Anchor { path: files[file].path.clone(), old, line, into: at - i })
         }
+        if i <= p.heads[file] { break }
         i -= 1
     }
     .Some(Anchor { path: files[file].path.clone(), old: false, line: 0, into: at - p.heads[file] })

@@ -1,24 +1,19 @@
 /// What stands over the code of a file: its name, what was found wrong in it, and what can be done with it.
 namespace codeblood
 
-/// The name of a file over its lines.
+/// The name of a file over its lines, among the others of a review.
 priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y: f32, stuck: bool) {
     let x = s.views[i]
     let d = x.list[f]
     let h = s.row() * 2.0
     let id = x.id
-    let own = !x.goal.path.is_empty()
     let part = x.goal.is_part()
-    let reading = if own || part { codeblood.memory.Reading.Unread } else { s.memory.reading(s.place(x.goal), d) }
+    let reading = if part { codeblood.memory.Reading.Unread } else { s.memory.reading(s.place(x.goal), d) }
     let read = reading is .Read
     v.col_at(if stuck { "stuck" } else { "head" }, if stuck { 0 } else { f }, ui.Box { w: .Fill, h: px(y + h), pad: corner(0.0, y) }) { v =>
         v.row("in", ui.Box { h: px(h), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ringed(s, ui.Style { bg: .Some(s.ink(if stuck { OVER } else { RAISED })), shadow_blur: if stuck { 12.0 } else { 0.0 }, shadow_dy: 3.0, shadow_alpha: if stuck { 0.4 } else { 0.0 } })) }) { v =>
-            if !own { v.on_click(.Fold { view: id, file: f }) }
-            if !own { sign(mut v, look, s, "o", if s.is_shut(x, d) { .Right } else { .Down }, 14.0, 11.0, FAINT) }
-            if own {
-                draw_own_head(mut v, look, s, x, x.goal.shown)
-                return
-            }
+            v.on_click(.Fold { view: id, file: f })
+            sign(mut v, look, s, "o", if s.is_shut(x, d) { .Right } else { .Down }, 14.0, 11.0, FAINT)
             // In a narrow pane the name gives way before the buttons, and these tell what they are under the pointer.
             let small = x.w < s.z(460.0)
             // And in a very narrow one what also stands in the list of files.
@@ -51,6 +46,47 @@ priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y:
             if small { hinted(mut v, s, if read { "Read" } else { "Mark as read" }) }
         }
     }
+}
+
+/// The line over a file by itself: where it lies, and what can be done with it. Its name stands in the tab right above.
+fn draw_place(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    v.stack("name", ui.Box { h: px(s.name_h()) }) { v =>
+        v.row("in", ui.Box { h: px(s.name_h()), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v => draw_place_in(mut v, look, s, x) }
+        if !x.goal.shown && !x.goal.is_picture() { if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) } }
+    }
+}
+priv fn draw_place_in(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
+    let (path, apart, shown) = (x.goal.path.clone(), s.z(8.0), x.goal.shown || x.goal.is_picture())
+    // Empty for what lies at the top of the project.
+    let place = codeblood.patch.dir_of(path)
+    let st = type_of(s, 12.0, REGULAR, FAINT)
+    let all: Vec<Tool> = []
+    // How large a picture is.
+    if x.goal.is_picture() { if s.picture(x.goal.picture()) is .Some(k) { if k.why.is_empty() { all.push(Tool { key: "more", label: k.told(), rank: 0 }) } } }
+    if !x.goal.is_here() {
+        all.push(Tool { key: "version", label: match x.goal.base { .Commit(id) => "As it was in ${codeblood.repo.brief(id)}", .Ref { name, .. } => if codeblood.repo.pull_number(name) is .Some(n) { "As it is in #$n" } else { "As it is on ${name.replace("origin/", "")}" }, _ => "" }, how: Look_ { rgb: AMBER }, rank: 1 })
+        all.push(Tool { key: "now", label: "Open your copy", what: .Some(.File), msg: .OpenNow { path: path.clone(), line: 0, col: 0 }, tip: "Opens the file as it is in this worktree now", rank: 4 })
+    }
+    if x.torn { all.push(Tool { key: "torn", label: "Changed on the disk too", how: Look_ { rgb: AMBER }, rank: 2 }) }
+    if x.is_dirty() { all.push(Tool { key: "save", label: "Save", msg: .Write, how: Look_ { main: true }, rank: 9 }) }
+    let changed = s.changed_here(x)
+    let tally = changed.is_some() && x.w > s.z(420.0)
+    if changed.is_some() { all.push(Tool { key: "diff", label: "See changes", what: .Some(.Changes), msg: .ToFile(path.clone()), how: Look_ { quiet: true }, rank: 5 }) }
+    if !shown && !x.gone { all.push(Tool { key: "seek", what: .Some(.Search), msg: .Seek, tip: "Search in this file", keys: key("F"), rank: 3 }) }
+    // The two ways to see it stand beside each other where there is room, and else the other one is a button.
+    let both = has_preview(path) && x.w > s.z(520.0)
+    if has_preview(path) && !both { all.push(Tool { key: "side", label: if shown { "Edit" } else { "Preview" }, what: .Some(if shown { .Pen } else { .Picture }), msg: .Preview, how: Look_ { quiet: true }, rank: 6 }) }
+    let sizes = tool_sizes(mut v, s, all)
+    let room = x.w - s.z(EDGE * 2.0 + INSET) - apart - (if tally { s.z(64.0) + apart } else { 0.0 }) - (if both { s.z(130.0) + apart } else { 0.0 })
+    let long = wide(mut v, place, st.font)
+    let how = that_fits(sizes, room - std.f32.min(long, room * 0.35) - apart, apart, s.z(24.0))
+    line(mut v, "d", place, .Fill, st)
+    for k in 0..all.len() {
+        if all[k].key == "diff" { if tally && changed is .Some(c) { counts(mut v, s, c.added, c.gone) } }
+        draw_one(mut v, look, s, all[k], how[k])
+    }
+    draw_rest(mut v, look, s, all, how, x.x + x.w - s.z(EDGE), x.y)
+    if both { sides_of(mut v, s, shown) }
 }
 /// How many errors and warnings a file has, in words and with the signs of the list of problems. `small`: only the number.
 priv fn draw_wrong(mut v: ui.View<Msg>, look: Signs, s: State, bad: Vec<codeblood.checks.Problem>, small: bool) {

@@ -128,6 +128,7 @@ priv fn draw_pane(mut v: ui.View<Msg>, look: Signs, s: State, p: codeblood.panes
             draw_bar(mut v, look, s, i)
             draw_about(mut v, look, s, s.views[i])
         }
+        if s.views[i].has_name() { draw_place(mut v, look, s, s.views[i]) }
         if s.views[i].goal.topic() is .Some(n) {
             draw_topic_bar(mut v, look, s, i, n)
             draw_topic(mut v, look, s, i, n)

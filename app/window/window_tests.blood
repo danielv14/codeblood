@@ -247,7 +247,7 @@ test "a long line stays one row, and its file rolls sideways by itself" {
         let left = r.s.left(r.front(), 0)
         assert left > 0.0
         let k = r.s.columns(r.front())
-        r.tell(.Press { view: r.front().id, x: k.code + 10.0 * r.s.cell, y: r.s.row() * 2.0 + 2.0, clicks: 1, follow: false, keep: false })
+        r.tell(.Press { view: r.front().id, x: k.code + 10.0 * r.s.cell, y: 2.0, clicks: 1, follow: false, keep: false })
         r.tell(.Release)
         let caret = if r.front().text is .Some(w) { w.caret } else { codeblood.edit.Place {} }
         assert caret == codeblood.edit.Place { line: 0, at: std.f32.round(left / r.s.cell + 10.0).to_u64() }

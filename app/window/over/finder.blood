@@ -11,7 +11,7 @@ pub const REVIEW_PAD: u64 = 0xffff_ffff_ffff
 pub fn sift_id() -> ui.Id { ui.key("window").child("side").child("sift").child("in").child("f") }
 pub fn naming_id() -> ui.Id { ui.key("window").child("side").child("list").child("naming").child("f") }
 pub fn send_id() -> ui.Id { ui.key("window").child("side").child("commit").child("words").child("f") }
-pub fn seek_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("seek").child("in").child("f") }
+pub fn seek_id(v: View) -> ui.Id { ui.key("window").child("stage").index(v.id).child(if v.has_name() { "name" } else { "code" }).child("seek").child("in").child("f") }
 pub fn code_id(view: u64) -> ui.Id { ui.key("window").child("stage").index(view).child("code").child("keys") }
 
 pub fn hub_id() -> ui.Id { ui.key("window").child("side").child("find").child("in").child("f") }

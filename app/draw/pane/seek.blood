@@ -1,13 +1,15 @@
-/// The field for the search in a page. It lies over the name of the file, so that it never hides a hit.
+/// The field for the search in a page. It lies over the name of the file, so that it never hides a hit: in the line over a
+/// file by itself, and else where a review keeps the name in sight.
 namespace codeblood
 
 fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
     let w = std.f32.min(s.z(430.0), x.w - s.z(16.0))
-    let h = s.z(38.0)
-    let (left, top) = (x.w - w - s.z(8.0), std.f32.max((s.row() * 2.0 - h) * 0.5, 0.0))
+    let cover = if x.has_name() { s.name_h() } else { s.row() * 2.0 }
+    let h = std.f32.min(s.z(38.0), if x.has_name() { cover } else { s.z(38.0) })
+    let (left, top) = (x.w - w - s.z(8.0), std.f32.max((cover - h) * 0.5, 0.0))
     v.col("seek", ui.Box { w: px(left + w), h: px(top + h), pad: corner(left, top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.row("in", ui.Box { w: px(w), h: px(h), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(8.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), shadow_blur: 20.0, shadow_dy: 6.0, shadow_alpha: s.look.theme.shade(0.45), blocks_input: true }) }) { v =>
-            let high = s.z(30.0)
+            let high = std.f32.min(s.z(30.0), h - s.z(4.0))
             sign(mut v, look, s, "i", .Search, 18.0, 14.0, FAINT)
             v.field("f", "Search on this page", k.text, ui.FieldSpec { h: px(high), style: field_style(mut v, s, high, 13.0, k.text.is_empty()) }) { move t => .SeekText(t) }
             v.on_key(.Enter, ui.Mods {}, .SeekNext(true))

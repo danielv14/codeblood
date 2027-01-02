@@ -205,7 +205,7 @@ test "what is chosen in a file is pulled, and a line is copied without being cho
         // Let go outside the code, or called off, it stays where it was, and is still chosen.
         r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 2, follow: false, keep: false })
         r.tell(.Let { copy: false })
-        for (ox, oy) in [(-40.0f32, y + 100.0f32), (code + 30.0, -30.0), (code + 30.0, v.h + 30.0), (code + 30.0, r.s.row())] {
+        for (ox, oy) in [(-40.0f32, y + 100.0f32), (code + 30.0, -30.0), (code + 30.0, v.h + 30.0), (code + 30.0, -1.0)] {
             r.tell(.Press { view: id, x: code + r.s.cell * 5.0, y, clicks: 1, follow: false, keep: false })
             r.tell(.Sweep { view: id, x: code + r.s.cell * 2.0, y: y + r.s.row() * 2.0 })
             assert if r.s.carry is .Some(c) { c.to.is_some() } else { false }
@@ -250,7 +250,7 @@ test "what is chosen is pulled over the edge, and the code rolls until the butto
         let r = rig("$top/own")
         r.open("$top/fix", ["src/long.txt:1"])
         let v = r.front()
-        let (x, y) = (r.s.columns(v).code + r.s.cell, r.s.row() * 3.0)
+        let (x, y) = (r.s.columns(v).code + r.s.cell, r.s.row())
         r.tell(.Press { view: v.id, x, y, clicks: 1, follow: false, keep: false })
         r.tell(.Sweep { view: v.id, x, y: v.h - 1.0 })
         // The pointer stays where it is.
@@ -269,11 +269,11 @@ test "what is chosen is pulled over the edge, and the code rolls until the butto
         assert r.s.pulled.is_none() && r.front().page.rows.len().to_f32() * r.s.row() <= r.front().top + v.h
         assert if r.front().text is .Some(w) { w.caret.line + 2 >= w.lines.len() && w.mark.line < 3 } else { false }
         // Back in the code it stands still, and so it does when the button is let go.
-        r.tell(.Sweep { view: v.id, x, y: 0.0 })
+        r.tell(.Sweep { view: v.id, x, y: -1.0 })
         assert r.s.pulled.is_some()
         r.tell(.Sweep { view: v.id, x, y: v.h * 0.5 })
         assert r.s.pulled.is_none()
-        r.tell(.Sweep { view: v.id, x, y: 0.0 })
+        r.tell(.Sweep { view: v.id, x, y: -1.0 })
         r.tell(.Let { copy: false })
         assert r.s.pulled.is_none()
         t.close()?

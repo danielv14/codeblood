@@ -38,15 +38,14 @@ test "in a small window with large letters no button lies on another" {
         r.tell(.OpenFrom { view: r.front().id, file: 0 })
         r.settle()
         r.show()
-        let code = window.child("stage").index(r.front().id).child("code")
         assert r.front().goal.path == "src/a.ts"
-        let head = code.child("head").index(0).child("in")
-        assert in_a_row(r, head, ["i", "n", "diff", "seek"])
+        let line_ = window.child("stage").index(r.front().id).child("name").child("in")
+        assert in_a_row(r, line_, ["d", "diff", "seek"])
         // What was written but not saved has its button there too.
         r.turn(.Focus { id: code_id(r.front().id) })
         r.type_("x")
         r.show()
-        assert r.front().is_dirty() && in_a_row(r, head, ["i", "n", "save"])
+        assert r.front().is_dirty() && in_a_row(r, line_, ["d", "save"])
         r.tell(.Finder(.Project))
         r.settle()
         r.show()

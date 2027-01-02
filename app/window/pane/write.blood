@@ -72,7 +72,7 @@ priv fn State.see_all(mut s: State, i: u64, all: Vec<codeblood.edit.Place>, mid:
     }
     if mid { if s.caret_spot(i, first) is .Some((row, _)) {
         let y = row.to_f32() * s.row() - s.views[i].top
-        if y < s.row() * 2.0 || y + s.row() > s.views[i].h { s.scroll_to(i, std.f32.max(row.to_f32() * s.row() - s.views[i].h * 0.5, 0.0)) }
+        if y < 0.0 || y + s.row() > s.views[i].h { s.scroll_to(i, std.f32.max(row.to_f32() * s.row() - s.views[i].h * 0.5, 0.0)) }
     } }
     s.see_caret(i, first)
 }
@@ -80,8 +80,8 @@ priv fn State.see_all(mut s: State, i: u64, all: Vec<codeblood.edit.Place>, mid:
 priv fn State.see_caret(mut s: State, i: u64, p: codeblood.edit.Place) {
     let (row, _) = s.caret_spot(i, p) ?? return
     let y = row.to_f32() * s.row()
-    // The header of the file covers two rows.
-    let above = y - s.row() * 3.0
+    // One more is in sight, above as below.
+    let above = y - s.row()
     if above < s.views[i].top { s.scroll_to(i, std.f32.max(above, 0.0)) } else if y + s.row() * 2.0 > s.views[i].top + s.views[i].h { s.scroll_to(i, y + s.row() * 2.0 - s.views[i].h) }
     if p.line < s.views[i].list[0].lines.len() { s.slide_to(i, 0, p.line, p.at, p.at) }
 }

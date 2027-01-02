@@ -13,9 +13,6 @@ fn draw_paper(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         if x.gone { draw_nothing(mut v, look, s, x) }
         if x.list.is_empty() || x.paper.is_empty() { return }
         v.col("over", ui.Box { h: .Fill }) { v =>
-            v.row("head", ui.Box { h: px(s.row() * 2.0), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
-                draw_own_head(mut v, look, s, x, true)
-            }
             let w = std.f32.min(s.z(PAPER_W), x.w - s.z(56.0))
             draw_sheet(mut v, look, s, x, w)
         }

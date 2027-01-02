@@ -11,9 +11,9 @@ priv const MAP_COLS: f32 = 80.0
 /// `roll`: how much of the map is over its top, when it is higher than the pane. `from` and `long`: the part that is in sight in the
 /// code. `pull`: how far that part moves for each point that the code is rolled.
 @derive(Copy)
-pub struct Mini { pub left: f32, pub top: f32, pub w: f32, pub h: f32, pub row: f32, pub letter: f32, pub roll: f32, pub from: f32, pub long: f32, pub pull: f32 }
+pub struct Mini { pub left: f32, pub w: f32, pub h: f32, pub row: f32, pub letter: f32, pub roll: f32, pub from: f32, pub long: f32, pub pull: f32 }
 /// Whether all lines of the file are on it at once.
-pub fn Mini.has_all(m: Mini, v: View) -> bool { (v.page.rows.len() - std.num.min(v.page.rows.len(), 2)).to_f32() * m.row <= m.h && m.roll == 0.0 }
+pub fn Mini.has_all(m: Mini, v: View) -> bool { v.page.rows.len().to_f32() * m.row <= m.h && m.roll == 0.0 }
 
 /// A place where the same stands, by its row on the page and its letters.
 @derive(Copy, Eq, Show)
@@ -26,29 +26,18 @@ pub fn State.map_w(s: State, v: View) -> f32 {
 }
 pub fn State.map_of(s: State, v: View) -> Option<Mini> {
     let w = s.map_w(v)
-    // The name of the file lies over the first two rows, here as in the code.
-    let head = s.row() * 2.0
-    if w == 0.0 || v.page.rows.len() <= 2 || v.h <= head { return .None }
+    if w == 0.0 || v.page.rows.is_empty() { return .None }
     let row = MAP_ROW * s.look.scale()
-    let (h, long, most) = (v.h - head, (v.h - head) / s.row() * row, s.top_most(v))
+    let (h, long, most) = (v.h, v.h / s.row() * row, s.top_most(v))
     let over = std.f32.max(most / s.row() * row + long - h, 0.0)
     let part = if most > 0.0 { std.f32.min(v.top / most, 1.0) } else { 0.0 }
     let pull = row / s.row() - (if most > 0.0 { over / most } else { 0.0 })
-    .Some(Mini { left: v.w - RULER - w, top: head, w, h, row, letter: MAP_LETTER * s.look.scale(), roll: part * over, from: v.top * pull, long, pull })
+    .Some(Mini { left: v.w - RULER - w, w, h, row, letter: MAP_LETTER * s.look.scale(), roll: part * over, from: v.top * pull, long, pull })
 }
-/// How many rows at the top of a pane the strip at its right leaves free. The name of a file by itself is always there, and no mark
-/// belongs beside it.
-pub fn View.strip_rows(v: View) -> u64 { if v.goal.path.is_empty() || v.page.rows.len() <= 2 { 0 } else { 2 } }
-/// How far down in the pane a row of the page is on that strip, and the other way round: how far the page is rolled to have in the
-/// middle what a place on it stands for.
-pub fn State.strip_y(s: State, v: View, row: u64) -> f32 {
-    let (free, top) = (v.strip_rows(), v.strip_rows().to_f32() * s.row())
-    top + (row - std.num.min(row, free)).to_f32() / (v.page.rows.len() - free).to_f32() * (v.h - top)
-}
-pub fn State.strip_to(s: State, v: View, y: f32) -> f32 {
-    let (free, top) = (v.strip_rows(), v.strip_rows().to_f32() * s.row())
-    (y - top) / (v.h - top) * (v.page.rows.len() - free).to_f32() * s.row() - (v.h - top) * 0.5
-}
+/// How far down in the pane a row of the page is on the strip at its right, and the other way round: how far the page is rolled to have
+/// in the middle what a place on it stands for.
+pub fn State.strip_y(s: State, v: View, row: u64) -> f32 { row.to_f32() / v.page.rows.len().to_f32() * v.h }
+pub fn State.strip_to(s: State, v: View, y: f32) -> f32 { y / v.h * v.page.rows.len().to_f32() * s.row() - v.h * 0.5 }
 /// How far down a page can be rolled.
 pub fn State.top_most(s: State, v: View) -> f32 { std.f32.max((v.page.rows.len().to_f32() - ABOVE.to_f32() - 1.0) * s.row(), 0.0) }
 
@@ -57,8 +46,7 @@ fn State.on_map(s: State, v: View, x: f32) -> bool { if s.map_of(v) is .Some(m) 
 /// A press on the part that is in sight takes hold of it. Anywhere else it goes there first.
 fn State.press_map(mut s: State, i: u64, y: f32) {
     let m = s.map_of(s.views[i]) ?? return
-    let at = y - m.top
-    if at < m.from || at > m.from + m.long { s.scroll_to(i, (at + m.roll) / m.row * s.row() - (s.views[i].h - m.top) * 0.5) }
+    if y < m.from || y > m.from + m.long { s.scroll_to(i, (y + m.roll) / m.row * s.row() - s.views[i].h * 0.5) }
     s.map_hold = .Some((y, s.views[i].top))
 }
 fn State.pull_map(mut s: State, i: u64, y: f32) {

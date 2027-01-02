@@ -29,10 +29,6 @@ fn draw_picture(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     v.stack("code", ui.Box { h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         unseen(mut v, s, "keys", s.title(x), .Front(id))
         v.col("over", ui.Box { h: .Fill }) { v =>
-            let head = s.row() * 2.0
-            v.row("head", ui.Box { h: px(head), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: s.z(EDGE + INSET), top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
-                draw_own_head(mut v, look, s, x, true, if known is .Some(k) { if k.why.is_empty() { k.told() } else { "" } } else { "" })
-            }
             let k = known ?? return
             if !k.why.is_empty() {
                 v.col("none", ui.Box { h: .Fill, gap: s.z(6.0), align: .Center, justify: .Center }) { v =>
@@ -41,12 +37,12 @@ fn draw_picture(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                 }
                 return
             }
-            let (w, h) = (std.f32.max(x.w - s.z(48.0), 20.0), std.f32.max(x.h - head - s.z(48.0), 20.0))
+            let (w, h) = (std.f32.max(x.w - s.z(48.0), 20.0), std.f32.max(x.h - s.z(48.0), 20.0))
             let size = fitted(k.size, w, h)
             // A very long one would be too narrow to see anything in. It is rolled instead.
             if size.w < std.f32.min(w, k.size.w) * 0.5 { size = fitted(k.size, w, 1_000_000.0) }
             v.scroll("page", ui.Box { h: .Fill }) { v =>
-                let high = std.f32.max(size.h + s.z(48.0), x.h - head)
+                let high = std.f32.max(size.h + s.z(48.0), x.h)
                 v.stack("sheet", ui.Box { w: px(x.w), h: px(high) }) { v => draw_hung(mut v, s, "p", 0, k, codeblood.patch.name_of(path), std.f32.round((x.w - size.w) * 0.5), std.f32.round((high - size.h) * 0.5), size, true) }
             }
         }

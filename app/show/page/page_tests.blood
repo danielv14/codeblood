@@ -101,3 +101,11 @@ test "what is wrong with a line stands under it when there is no room behind it"
     let q = build(fs, [false, false], [], Shape { split: true, cols: 20 }, [], [], [], wrong)
     assert told(q) == "HH~bbXXbrbX~bb_HHW" && q.rows[5].b == 1
 }
+
+test "a page without room for the name of its file begins with the first line, and finds it again" {
+    let fs: Vec<codeblood.patch.FileDiff> = [codeblood.patch.whole("a.ts", .Some("one\ntwo\n"))]
+    let p = build(fs, [false], [], Shape { split: false, cols: 80, bare: true })
+    assert p.rows[0].kind is .Line && p.heads == [0]
+    let a = p.anchor(fs, 0) ?? Anchor { path: "", old: false, line: 9, into: 9 }
+    assert a.line == 1 && p.find(fs, a) == .Some(0)
+}

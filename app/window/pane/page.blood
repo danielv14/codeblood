@@ -84,7 +84,7 @@ fn State.lay_at(mut s: State, i: u64, anchor: Option<codeblood.page.Anchor>) {
     let shut = [s.is_shut(s.views[i], f) for f in s.views[i].list]
     let notes = if s.views[i].goal.path.is_empty() { s.memory.notes(s.place(s.views[i].goal)) } else { [] }
     if s.draft is .Some(d) { if d.view == s.views[i].id && d.to.is_none() { for k in 0..notes.len() { if notes[k].path == d.note.path && notes[k].line == d.note.line && notes[k].old == d.note.old { notes[k].words = "" } } } }
-    s.views[i].page = codeblood.page.build(s.views[i].list, shut, notes, codeblood.page.Shape { split: g.split, cols: g.cols }, s.threads_in(s.views[i]), s.views[i].turned.items_view().to_vec(), [s.picture_rows(s.views[i], f) for f in s.views[i].list], [s.remarks(s.views[i], f.path) for f in s.views[i].list])
+    s.views[i].page = codeblood.page.build(s.views[i].list, shut, notes, codeblood.page.Shape { split: g.split, cols: g.cols, bare: s.views[i].has_name() }, s.threads_in(s.views[i]), s.views[i].turned.items_view().to_vec(), [s.picture_rows(s.views[i], f) for f in s.views[i].list], [s.remarks(s.views[i], f.path) for f in s.views[i].list])
     if g.draft > 0 { if s.draft is .Some(d) { if s.under_line(s.views[i], d) is .Some(at) {
         let page = std.mem.replace(mut s.views[i].page, codeblood.page.Page {})
         page.free(at + 1, g.draft, 1)

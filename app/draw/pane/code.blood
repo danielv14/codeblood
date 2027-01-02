@@ -91,11 +91,11 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         // The keyboard goes through these in the order that they are drawn: the head of a file, and then what can be done in it.
         // The file at the top keeps its header while its lines go by under it. What would lie over that one is left out.
         let cover: f32 = 0.0
-        if !x.page.heads.is_empty() {
+        if s.cover(x) > 0.0 {
             let f = s.file_at_top(i)
             if x.page.heads[f].to_f32() * row < x.top {
                 draw_head(mut v, look, s, i, f, 0.0, true)
-                cover = row * 2.0
+                cover = s.cover(x)
             }
         }
         let turns = s.has_block_turns(x)
@@ -114,7 +114,7 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             v.decorative()
             draw_ruler(mut v, s, i, same)
         }
-        if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) }
+        if !x.has_name() { if s.seek_in_view(x) is .Some(k) { draw_seek(mut v, look, s, x, k) } }
         if x.list.is_empty() { draw_nothing(mut v, look, s, x) }
     }
 }
@@ -444,13 +444,13 @@ priv fn draw_caret(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Plac
     if !s.types_in(s.views[i].id) || s.finder.is_some() { return }
     let (row, col) = s.caret_spot(i, p) ?? return
     let y = row.to_f32() * s.row() - s.views[i].top
-    if y > s.row() && y < s.views[i].h { box(mut v, at + col.to_f32() * s.cell - 1.0, y + 1.0, 2.0, s.row() - 2.0, s.ink(rgb)) }
+    if y > -s.row() && y < s.views[i].h { box(mut v, at + col.to_f32() * s.cell - 1.0, y + 1.0, 2.0, s.row() - 2.0, s.ink(rgb)) }
 }
 /// A line around a bracket that has the caret beside it, and around the one that belongs to it.
 priv fn draw_bracket(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32) {
     let (row, col) = s.caret_spot(i, p) ?? return
     let y = row.to_f32() * s.row() - s.views[i].top
-    if y <= s.row() || y >= s.views[i].h { return }
+    if y <= -s.row() || y >= s.views[i].h { return }
     let (x, w, h) = (at + col.to_f32() * s.cell - 1.0, s.cell + 2.0, s.row() - 2.0)
     for (dx, dy, long, high) in [(0.0f32, 0.0f32, w, 1.0f32), (0.0, h - 1.0, w, 1.0), (0.0, 0.0, 1.0, h), (w - 1.0, 0.0, 1.0, h)] { box(mut v, x + dx, y + 1.0 + dy, long, high, s.ink(DIM)) }
 }
@@ -461,7 +461,7 @@ priv fn draw_bracket(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Pl
 fn State.slide_y(s: State, x: View, f: u64) -> Option<f32> {
     let foot = x.h - 7.0
     let y = if f + 1 < x.page.heads.len() { std.f32.min((x.page.heads[f + 1] - 1).to_f32() * s.row() - x.top + 2.0, foot) } else { foot }
-    if y < std.f32.max((x.page.heads[f] + 2).to_f32() * s.row() - x.top, s.row() * 2.0) { .None } else { .Some(y) }
+    if y < std.f32.max(x.page.heads[f].to_f32() * s.row() + s.cover(x) - x.top, s.cover(x)) { .None } else { .Some(y) }
 }
 /// For each file that has longer lines than there is room for: which part of them is in sight.
 priv fn draw_slides(mut v: ui.View<Msg>, s: State, i: u64, first: u64, end: u64, k: Columns) {
@@ -488,10 +488,8 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>) {
     let x = s.views[i]
     let high = x.page.rows.len().to_f32() * s.row()
     if high <= x.h { return }
-    let top = s.strip_y(x, 0)
-    let long = x.h - top
-    let thumb = std.f32.max(long * x.h / high, 28.0)
-    let at = x.top / std.f32.max(high - x.h, 1.0) * (long - thumb)
+    let thumb = std.f32.max(x.h * x.h / high, 28.0)
+    let at = x.top / std.f32.max(high - x.h, 1.0) * (x.h - thumb)
     let (id, left, sweeps) = (x.id, x.w - RULER, s.sweep.is_some())
     // In a file by itself it also tells where else the same stands, unless the map beside it has room for all of that.
     let told = if s.map_of(x) is .Some(m) { m.has_all(x) } else { false }
@@ -502,9 +500,9 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>) {
         last = y
         box(mut v, left, y, RULER, 2.0, s.ink(AMBER))
     } }
-    v.col("at", ui.Box { w: px(x.w), h: px(x.h), pad: corner(left, top), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
-        v.stack("strip", ui.Box { w: px(RULER), h: px(long) }) { v => v.col("in", ui.Box { w: px(RULER), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(RULER - 4.0), h: px(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(s.veil(0.32)), hover_bg: .Some(s.veil(0.55)) }) }) } }
-        v.on_input { move e => roll_input(e, id, left, top, sweeps) }
+    v.col("at", ui.Box { w: px(x.w), h: px(x.h), pad: corner(left, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.stack("strip", ui.Box { w: px(RULER), h: px(x.h) }) { v => v.col("in", ui.Box { w: px(RULER), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(RULER - 4.0), h: px(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(s.veil(0.32)), hover_bg: .Some(s.veil(0.55)) }) }) } }
+        v.on_input { move e => roll_input(e, id, left, sweeps) }
     }
 }
 

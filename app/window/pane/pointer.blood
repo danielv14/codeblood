@@ -52,6 +52,7 @@ priv fn State.word_at(s: State, i: u64, x: f32, y: f32) -> Option<Word> {
 }
 /// The place in the text of a file. Beside its lines it is the nearest one.
 fn State.place_at(s: State, i: u64, x: f32, y: f32) -> Option<codeblood.edit.Place> {
+    if s.views[i].top + y < 0.0 { return .Some(codeblood.edit.Place {}) }
     let k = s.columns(s.views[i])
     if s.under(i, std.f32.max(x, k.code), y) is .Some(u) {
         // A line that is gone has no number in the text.
@@ -59,18 +60,18 @@ fn State.place_at(s: State, i: u64, x: f32, y: f32) -> Option<codeblood.edit.Pla
         return if n == 0 { .None } else { .Some(codeblood.edit.Place { line: n - 1, at: u.at }) }
     }
     let t = s.views[i].text.clone() ?? return .None
-    .Some(if y < s.row() * 2.0 { codeblood.edit.Place {} } else { codeblood.edit.Place { line: t.lines.len() - 1, at: t.lines[t.lines.len() - 1].len() } })
+    .Some(codeblood.edit.Place { line: t.lines.len() - 1, at: t.lines[t.lines.len() - 1].len() })
 }
 /// Whether the pointer is over the code, where something can be let go: not over the name of the file or the map.
 fn State.on_code(s: State, i: u64, x: f32, y: f32) -> bool {
     let v = s.views[i]
-    x >= 0.0 && x < v.w && y >= (if v.page.heads.is_empty() { 0.0 } else { s.row() * 2.0 }) && y < v.h && !s.on_map(v, x)
+    x >= 0.0 && x < v.w && y >= s.cover(v) && y < v.h && !s.on_map(v, x)
 }
 /// How far the pointer is over the edge of the code, to the right and down, as long as there is more to roll to.
 fn State.beyond(s: State, i: u64, x: f32, y: f32) -> (f32, f32) {
     let v = s.views[i]
     // The name of the file lies over the upper lines.
-    let over = if v.page.heads.is_empty() { 0.0 } else { s.row() * 2.0 }
+    let over = s.cover(v)
     let (least, most) = s.pull_room(i)
     let dy = if y < over && v.top > least { y - over } else if y > v.h - RIM && v.top < most { y - v.h + RIM } else { 0.0 }
     if v.text.is_none() { return (0.0, dy) }

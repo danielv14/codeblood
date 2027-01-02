@@ -71,6 +71,8 @@ pub fn State.goal_of(s: State, id: u64) -> Option<Goal> {
 pub fn State.root(s: State) -> str { s.project.clone() }
 /// Over a review, a conversation and a run stands what can be done with it.
 pub fn View.has_bar(v: View) -> bool { v.goal.path.is_empty() || v.goal.topic().is_some() || v.goal.run().is_some() }
+/// Over a file by itself stands a thin line about it.
+pub fn View.has_name(v: View) -> bool { !v.goal.path.is_empty() && !v.goal.is_talk() }
 /// The review whose files are listed: the one in front, or the one that the file in front is of, or else that of the worktree.
 /// It may have no tab.
 pub fn State.review_here(s: State) -> Option<u64> {
