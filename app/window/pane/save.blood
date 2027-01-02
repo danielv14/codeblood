@@ -1,0 +1,149 @@
+/// Files on their way to the disk, and what Prettier made of them there.
+namespace codeblood
+
+/// How a file is saved. `Anyway`: also when nothing was written in it, so that what an agent wrote can be formatted. `Asked`: and somebody
+/// asked for just that, who is told why when it isn't.
+@derive(Copy, Eq)
+pub enum Saving { Plain, Formatted, Anyway, Asked }
+
+/// Whether a file can be formatted. If the project wants that is seen where it is done. What others wrote runs nothing.
+pub fn State.can_form(s: State, g: Goal) -> bool { g.at().is_empty() && codeblood.checks.is_formed(g.path) && s.runs_tools(g.root) }
+/// Whether that is done when it is saved.
+fn State.forms(s: State, g: Goal) -> bool { s.look.form && s.can_form(g) }
+fn State.saves_as(s: State, g: Goal) -> Saving { if s.forms(g) { .Formatted } else { .Plain } }
+fn State.write_out(mut s: State, i: u64, how: Saving) { if s.views[i].saving(how) is .Some(j) { s.jobs.push(j) } }
+/// What writes its file to the disk, if there is something to write.
+fn View.saving(mut v: View, how: Saving) -> Option<Job> {
+    if v.goal.topic().is_some() || !v.is_dirty() && !(how is .Anyway | .Asked) { return .None }
+    let text = if v.text is .Some(t) { t.text() } else { return .None }
+    v.sent = print_of(text)
+    // It goes over what the one before it writes, which isn't known yet.
+    if v.writing {
+        v.again = .Some(how)
+        return .None
+    }
+    v.writing = true
+    v.named = how is .Asked
+    .Some(.Write { view: v.id, root: v.goal.root.clone(), path: v.goal.path.clone(), text, over: v.disk, form: !(how is .Plain) })
+}
+
+/// Saved as it stands, as soon as the disk has it.
+fn View.is_on_its_way(v: View) -> bool { if v.text is .Some(t) { v.writing && print_of(t.text()) == v.sent } else { false } }
+/// Why nobody else can take it from the disk yet.
+fn View.not_saved(v: View) -> str { "${codeblood.patch.name_of(v.goal.path)} is ${if v.is_on_its_way() { "still being saved" } else { "not saved" }}" }
+fn State.writes_files(s: State) -> bool { s.views.any({ v => v.writing }) || s.desks.any({ d => d.views.any({ v => v.writing }) }) }
+
+fn State.is_written(mut s: State, view: u64, was: u64, print: u64, move problem: str, form: codeblood.checks.Form) {
+    let (asked, well, named, shut) = (s.asked, problem.is_empty(), false, false)
+    if s.view_at(view) is .Some(i) {
+        // The line with the caret stays where it is, or else the one at the top.
+        let eye = s.eye_of(i)
+        let (y, top) = (s.height_of(i, eye), s.views[i].top)
+        // Nothing was written here, and somebody wrote on the disk: that is shown, and nobody has to decide anything.
+        let behind = !well && !s.views[i].is_dirty() && print != s.views[i].disk
+        named = s.views[i].named
+        if s.views[i].written(was, print, well, asked, form, eye) is .Some(now) {
+            // As when somebody writes: what was found stays at its words, and is looked for anew.
+            if s.views[i].text is .Some(t) { s.move_faults(i, t.lines.clone()) }
+            s.faults_due = .Some(s.clock + FAULTS_NS)
+            s.views[i].take_lines()
+            s.lay_at(i, .None)
+            s.scroll_to(i, s.views[i].top + s.height_of(i, now) - y)
+            // At the top it stays there, as long as the line is still in sight.
+            if top < 1.0 && s.views[i].top + y + s.row() <= s.views[i].h { s.scroll_to(i, 0.0) }
+        }
+        if s.views[i].again_now(well) is .Some(j) { s.jobs.push(j) }
+        // Somebody who wrote on meanwhile, or whose text isn't on the disk, still needs the tab.
+        if !s.views[i].writing {
+            shut = s.views[i].shuts && well && !s.views[i].is_dirty()
+            s.views[i].shuts = false
+        }
+        if form is .Done(_) { s.is_formed_now(s.views[i].goal) }
+        if behind {
+            s.refresh(i)
+            problem = ""
+            s.say("The file had changed on the disk, and is shown as it is now")
+        }
+        if well {
+            for k in 0..s.views.len() { if k != i { s.refresh(k) } }
+            s.ask_standing()
+            if s.review_of(.Branch).is_none() { s.ask_changed() }
+        }
+    } else { for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() { if s.desks[d].views[i].id == view {
+        named = s.desks[d].views[i].named
+        // It is read again when somebody comes back to it.
+        if !s.desks[d].views[i].is_dirty() && print != s.desks[d].views[i].disk { problem = "" }
+        if s.desks[d].views[i].written(was, print, well, asked, form, codeblood.edit.Place {}).is_some() {
+            s.desks[d].views[i].take_lines()
+            s.desks[d].views[i].laid = .None
+        }
+        if s.desks[d].views[i].again_now(well) is .Some(j) { s.jobs.push(j) }
+        // Nobody sees it close, so it stays, and doesn't close at a later save either.
+        s.desks[d].views[i].shuts = false
+    } } } }
+    s.done(SAVING)
+    if !well { if !problem.is_empty() { s.fault(problem) } } else if form is .Failed(why) { s.say("Saved, but not formatted. $why") } else if named && form is .Idle { s.say("Not formatted. This project has no settings for Prettier") } else if named && form is .Left { s.say("Not formatted. Prettier leaves this file alone") } else if form is .Missing && (named || !s.told_missing) {
+        // Once is enough for who only saves: it is the same for every file.
+        s.told_missing = true
+        s.say("Saved, but not formatted. Prettier isn't installed in this worktree")
+    }
+    s.saved(well)
+    if shut { s.shut([view]) }
+}
+/// What the tools said about how it is written holds no more.
+priv fn State.is_formed_now(mut s: State, g: Goal) {
+    for c in mut s.checked { if c.root == g.root { if std.mem.replace(mut c.report, .None) is .Some(r) {
+        r.problems = [p.clone() for p in r.problems if p.path != g.path || !(p.grave is .Form)]
+        c.report = .Some(r)
+    } } }
+}
+const SAVING: str = "Saving"
+/// At each beat. What is done within a second needs no telling.
+fn State.tell_saving(mut s: State) {
+    let slow = [codeblood.patch.name_of(v.goal.path) for v in s.views if v.writing]
+    if !slow.is_empty() && s.saving_told { s.begin("$SAVING ${slow[0]}") }
+    s.saving_told = !slow.is_empty()
+}
+priv fn State.eye_of(s: State, i: u64) -> codeblood.edit.Place {
+    if s.views[i].text is .Some(t) {
+        let p = t.newest()
+        if s.caret_spot(i, p) is .Some((row, _)) {
+            let y = row.to_f32() * s.row() - s.views[i].top
+            if y >= 0.0 && y < s.views[i].h { return p }
+        }
+    }
+    codeblood.edit.Place { line: if s.anchor_of(i) is .Some(a) { std.num.max(a.line, 1) - 1 } else { 0 } }
+}
+/// From the top of what is in sight.
+priv fn State.height_of(s: State, i: u64, p: codeblood.edit.Place) -> f32 { if s.caret_spot(i, p) is .Some((row, _)) { row.to_f32() * s.row() - s.views[i].top } else { 0.0 } }
+
+/// Shows its lines as they are in the text now.
+priv fn View.take_lines(mut v: View) {
+    if v.text is .Some(t) { if v.list.len() == 1 { v.list[0].rewrite(t.lines) } }
+    v.mark_changes()
+}
+/// Answers where `eye` is now, when the text became another one.
+priv fn View.written(mut v: View, was: u64, print: u64, done: bool, asked: u64, form: codeblood.checks.Form, eye: codeblood.edit.Place) -> Option<codeblood.edit.Place> {
+    v.writing = false
+    // Else it would never be read again.
+    if done || v.is_dirty() { v.disk = print }
+    if !done { return .None }
+    v.torn = false
+    v.wrote = asked
+    let now: Option<codeblood.edit.Place> = .None
+    if std.mem.replace(mut v.text, .None) is .Some(t) {
+        // Somebody who types on while it is written has more than the disk, and keeps it as it is.
+        if form is .Done(x) { if print != was && print_of(t.text()) == was {
+            now = .Some(t.become(x, eye))
+            v.word = .None
+        } }
+        t.is_saved(print_of(t.text()) == print)
+        v.text = .Some(move t)
+    }
+    now
+}
+/// What was to be saved while it was being written.
+priv fn View.again_now(mut v: View, well: bool) -> Option<Job> {
+    let how = std.mem.replace(mut v.again, .None) ?? return .None
+    if well { v.saving(how) } else { .None }
+}

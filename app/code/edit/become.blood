@@ -1,0 +1,166 @@
+/// The text as another program would have it, such as Prettier. Only what differs is changed, so that the carets stay at their words.
+namespace codeblood.edit
+
+/// Makes it `now`, as one step that goes back at once. `eye`: a place that is looked at. Answers where that is after it.
+pub fn Text.become(mut t: Text, now: str, eye: Place) -> Place {
+    let crlf = has_crlf(now)
+    let new = if crlf { now.replace("\r\n", "\n") } else { now.clone() }
+    let near: Vec<Place> = [eye]
+    for c in t.carets() {
+        near.push(c.at)
+        near.push(c.mark)
+    }
+    let edits = t.edits_to(new, near)
+    let to = t.held(eye)
+    for k in 0..edits.len() {
+        let (a, z, x) = edits[edits.len() - 1 - k].clone()
+        to = moved(to, a, z, x, false)
+    }
+    let deeds: Vec<Deed> = [Deed { edits, then: .Moves }]
+    for _ in t.more { deeds.push(Deed { edits: [], then: .Moves }) }
+    let other = t.run(deeds, .Other)
+    if t.crlf != crlf {
+        if !other {
+            t.drop_future()
+            t.done.push(Change { steps: [], before: t.carets(), after: t.carets() })
+        }
+        t.done[t.done.len() - 1].ends = .Some(t.crlf)
+        t.crlf = crlf
+    }
+    t.trail = []
+    t.held(to)
+}
+/// The ends of its lines are all of that kind.
+fn has_crlf(s: str) -> bool { s.contains("\r\n") && !s.replace("\r\n", "").contains("\n") }
+
+/// What to change to get `new`, in the order of the text. Lines that are `near` something are compared word by word, the others as they are.
+priv fn Text.edits_to(t: Text, new: str, near: Vec<Place>) -> Vec<(Place, Place, str)> {
+    let old = std.text.join(t.lines, "\n")
+    let (from, to) = (starts_of(old), starts_of(new))
+    let out: Vec<(Place, Place, str)> = []
+    let all = diff.diff_lines(old, new)
+    let k: u64 = 0
+    while k < all.len() {
+        if all[k].op is .Equal {
+            k += 1
+            continue
+        }
+        let (a, b) = (all[k].a_start, all[k].b_start)
+        let (an, bn) = (0u64, 0u64)
+        while k < all.len() && !(all[k].op is .Equal) {
+            an += all[k].a_len
+            bn += all[k].b_len
+            k += 1
+        }
+        let (olds, news) = ((start(from, a, old), start(from, a + an, old)), (start(to, b, new), start(to, b + bn, new)))
+        let some: Vec<(u64, u64, str)> = if near.any({ n => n.line >= a && n.line < a + an }) { fewer(old, by_word(old, new, olds, news), [about(from, n, old) for n in near]) } else { [(olds.0, olds.1, new[news.0..news.1].clone())] }
+        // They come in order, so the line is never looked for from the beginning.
+        let line = a
+        for (x, z, words) in some {
+            while line + 1 < from.len() && from[line + 1] <= x { line += 1 }
+            let last = line
+            while last + 1 < from.len() && from[last + 1] <= z { last += 1 }
+            out.push((Place { line, at: x - from[line] }, Place { line: last, at: z - from[last] }, words.clone()))
+        }
+    }
+    out
+}
+/// So many lines around a caret, and no more bytes than that, are always compared word by word, and the others only while there are no more
+/// changes than that.
+const NEAR: u64 = 50
+const NEAR_BYTES: u64 = 2000
+priv fn about(from: Vec<u64>, p: Place, old: str) -> (u64, u64) {
+    let at = start(from, p.line, old) + p.at
+    (std.num.max(start(from, p.line - std.num.min(p.line, NEAR), old), at - std.num.min(at, NEAR_BYTES)), std.num.min(start(from, p.line + NEAR, old), at + NEAR_BYTES))
+}
+const WORDS_MOST: u64 = 5000
+/// In a very long part, changes that are `near` nothing are made together, a hundred at a time.
+priv fn fewer(old: str, all: Vec<(u64, u64, str)>, near: Vec<(u64, u64)>) -> Vec<(u64, u64, str)> {
+    if all.len() <= WORDS_MOST { return all.clone() }
+    let out: Vec<(u64, u64, str)> = []
+    let room: u64 = 0
+    for (a, z, new) in all {
+        let close = near.any({ n => a <= n.1 && z >= n.0 })
+        if room > 0 && !close {
+            let k = out.len() - 1
+            out[k].2.push(old[out[k].1..a])
+            out[k].2.push(new)
+            out[k].1 = z
+            room -= 1
+        } else {
+            out.push((a, z, new.clone()))
+            room = if close { 0 } else { 100 }
+        }
+    }
+    out
+}
+/// Where each line begins.
+priv fn starts_of(s: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    for i in 0..s.len() { if s.byte(i) == '\n' { out.push(i + 1) } }
+    out
+}
+priv fn start(all: Vec<u64>, line: u64, s: str) -> u64 { if line < all.len() { all[line] } else { s.len() } }
+
+/// The same for a part of both, where only what stands between words that are in both is changed.
+priv fn by_word(old: str, new: str, a: (u64, u64), b: (u64, u64)) -> Vec<(u64, u64, str)> {
+    let (was, now) = (words_in(old, a), words_in(new, b))
+    let out: Vec<(u64, u64, str)> = []
+    let (x, y) = (a.0, b.0)
+    for e in diff.diff_lines(one_a_line(old, was), one_a_line(new, now)) {
+        if !(e.op is .Equal) { continue }
+        for n in 0..e.a_len {
+            let (p, q) = (was[e.a_start + n], now[e.b_start + n])
+            if gap(old, new, (x, p.0), (y, q.0)) is .Some(g) { out.push(g) }
+            x = p.1
+            y = q.1
+        }
+    }
+    if gap(old, new, (x, a.1), (y, b.1)) is .Some(g) { out.push(g) }
+    out
+}
+/// What differs between two parts, without what they begin and end with alike.
+priv fn gap(old: str, new: str, a: (u64, u64), b: (u64, u64)) -> Option<(u64, u64, str)> {
+    let (x, y, p, q) = (a.0, b.0, a.1, b.1)
+    while x < p && y < q && old.byte(x) == new.byte(y) {
+        x += 1
+        y += 1
+    }
+    // Not in the middle of a letter.
+    while x > a.0 && !(old.is_char_boundary(x) && new.is_char_boundary(y)) {
+        x -= 1
+        y -= 1
+    }
+    while p > x && q > y && old.byte(p - 1) == new.byte(q - 1) {
+        p -= 1
+        q -= 1
+    }
+    while p < a.1 && !(old.is_char_boundary(p) && new.is_char_boundary(q)) {
+        p += 1
+        q += 1
+    }
+    if x == p && y == q { .None } else { .Some((x, p, new[y..q].clone())) }
+}
+/// Words, and each other sign by itself. Space isn't one.
+priv fn words_in(s: str, part: (u64, u64)) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i = part.0
+    while i < part.1 {
+        let c = s.byte(i)
+        let from = i
+        i += 1
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' { continue }
+        if in_word(c) { while i < part.1 && in_word(s.byte(i)) { i += 1 } }
+        out.push((from, i))
+    }
+    out
+}
+priv fn in_word(c: u8) -> bool { c >= 128 || c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+priv fn one_a_line(s: str, all: Vec<(u64, u64)>) -> str {
+    let out = ""
+    for (a, z) in all {
+        out.push(s[a..z])
+        out.push("\n")
+    }
+    out
+}

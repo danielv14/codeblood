@@ -72,8 +72,8 @@ pub enum Job {
     Keep { place: str, root: str, base: codeblood.repo.Base, path: str, was: str, print: u64 }
     /// What came to these files after they were read.
     Since { place: str, root: str, at: str, paths: Vec<str> }
-    /// Puts a text on the disk, but only over the one that it was made from.
-    Write { view: u64, root: str, path: str, text: str, over: u64 }
+    /// Puts a text on the disk, but only over the one that it was made from. `form`: as Prettier would have it, if it can.
+    Write { view: u64, root: str, path: str, text: str, over: u64, form: bool = false }
     /// `rest`: the tools that are left out. `asked`: by somebody, and not only because something changed.
     Check { root: str, paths: Vec<str>, sign: u64, rest: Vec<str>, asked: bool }
     Fix { root: str, paths: Vec<str> }
@@ -141,7 +141,8 @@ pub enum News {
     PulledIn { root: str, problem: str }
     Lag { root: str, now: Option<codeblood.repo.Lag> }
     Submitted { place: str, sent: Vec<codeblood.memory.Note>, problem: str }
-    Written { view: u64, print: u64, problem: str }
+    /// `was`: the print of the text that was to be written. `print`: of what is on the disk now.
+    Written { view: u64, was: u64, print: u64, problem: str, form: codeblood.checks.Form = .Idle }
     Checked { root: str, sign: u64, report: codeblood.checks.Report }
     Fixed { root: str, problem: str }
     /// None: nobody could tell.

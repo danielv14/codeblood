@@ -44,8 +44,11 @@ fn State.answer(mut s: State, x: Answer) {
         .No => {}
         .Yes => s.go_on(a.what)
         .Save => {
-            for v in s.views { if (if a.what is .Tab(id) { v.id == id } else { true }) { if v.saving() is .Some(j) { s.jobs.push(j) } } }
-            if a.what is .Leave(_) { for d in s.desks { for v in d.views { if v.saving() is .Some(j) { s.jobs.push(j) } } } }
+            for i in 0..s.views.len() { if (if a.what is .Tab(id) { s.views[i].id == id } else { true }) { s.write_out(i, s.saves_as(s.views[i].goal)) } }
+            if a.what is .Leave(_) { for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() {
+                let how = s.saves_as(s.desks[d].views[i].goal)
+                if s.desks[d].views[i].saving(how) is .Some(j) { s.jobs.push(j) }
+            } } }
             s.saves = .Some(a.what)
         }
     }
@@ -83,18 +86,21 @@ fn State.saved(mut s: State, well: bool) {
         s.saves = .None
         return
     }
-    if what is .Tab(id) { if s.view_at(id) is .Some(i) { if s.views[i].is_dirty() { return } } } else if !s.unsaved().is_empty() { return }
+    // Somebody who wrote on meanwhile has more to save, and is asked again.
+    let (waits, more) = if what is .Tab(id) { if s.view_at(id) is .Some(i) { (s.views[i].writing, s.views[i].is_dirty()) } else { (false, false) } } else { (s.writes_files(), !s.unsaved().is_empty()) }
+    if waits { return }
     s.saves = .None
+    if more {
+        if what is .Leave(_) { s.leave(s.again) }
+        return
+    }
     s.go_on(what)
 }
-/// What writes its file to the disk, if there is something to write.
-fn View.saving(v: View) -> Option<Job> { if v.is_dirty() && v.goal.topic().is_none() { if v.text is .Some(t) { .Some(.Write { view: v.id, root: v.goal.root.clone(), path: v.goal.path.clone(), text: t.text(), over: v.disk }) } else { .None } } else { .None } }
-
-/// The files that somebody has written in and not saved, in whichever worktree.
+/// The files that somebody has written in and not saved, in whichever worktree. What is on its way to the disk isn't one of them.
 fn State.unsaved(s: State) -> Vec<str> {
     let out: Vec<str> = []
-    for v in s.views { if v.is_dirty() && v.goal.topic().is_none() { out.push(codeblood.patch.name_of(v.goal.path)) } }
-    for d in s.desks { for v in d.views { if v.is_dirty() && v.goal.topic().is_none() { out.push("${codeblood.patch.name_of(v.goal.path)} in ${codeblood.patch.name_of(d.root)}") } } }
+    for v in s.views { if v.is_dirty() && !v.is_on_its_way() && v.goal.topic().is_none() { out.push(codeblood.patch.name_of(v.goal.path)) } }
+    for d in s.desks { for v in d.views { if v.is_dirty() && !v.is_on_its_way() && v.goal.topic().is_none() { out.push("${codeblood.patch.name_of(v.goal.path)} in ${codeblood.patch.name_of(d.root)}") } } }
     out
 }
 /// Words that are kept nowhere else than in the window; "" when there are none.
@@ -122,6 +128,10 @@ fn State.leave(mut s: State, again: bool, sure: u64 = 0) {
             save: true
             what: .Leave(1)
         })
+        return
+    }
+    if sure < 1 && s.writes_files() {
+        s.saves = .Some(.Leave(0))
         return
     }
     // A note needs nobody to send it.
@@ -165,6 +175,10 @@ fn State.close_tab(mut s: State, id: u64) {
     let v = s.views[i]
     if !v.is_dirty() {
         s.shut([id])
+        return
+    }
+    if v.is_on_its_way() {
+        s.views[i].shuts = true
         return
     }
     s.put(if v.goal.topic() is .Some(n) { Ask { name: "Throw away your comment on #$n?", more: "It hasn't been sent.", yes: "Throw it away", what: .Tab(id) } } else { Ask { name: "Save ${codeblood.patch.name_of(v.goal.path)}?", more: "What you changed is lost if you don't.", yes: "Don't save", save: true, what: .Tab(id) } })

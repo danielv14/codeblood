@@ -233,10 +233,9 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Paste => s.paste = true
         .Pasted(x) => s.pasted(move x)
         .PadAt { view, place, clicks, keep } => s.pad_at(view, place, clicks, keep, mut c)
-        .Write => {
-            let i = s.here() ?? return
-            if s.views[i].saving() is .Some(j) { s.jobs.push(j) }
-        }
+        .Write => if s.here() is .Some(i) { s.write_out(i, if s.forms(s.views[i].goal) { .Anyway } else { .Plain }) }
+        .WriteFormatted => if s.here() is .Some(i) { s.write_out(i, if s.can_form(s.views[i].goal) { .Asked } else { .Plain }) }
+        .WritePlain => if s.here() is .Some(i) { s.write_out(i, .Plain) }
         .Preview => s.turn_preview()
 
         .Seek => s.begin_seek(mut c)

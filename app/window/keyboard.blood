@@ -92,7 +92,7 @@ pub fn Msg.after(m: Msg) -> After {
         .Hush | .CloseTab(_) | .CloseOthers(_) | .Split(_) | .Again(_) => .Page
         .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page
         .NextChange(_) | .Peek { .. } | .PeekUndo | .PeekEnd | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
-        .Write | .Preview | .SeekEnd | .Comment => .Page
+        .Write | .WritePlain | .WriteFormatted | .Preview | .SeekEnd | .Comment => .Page
         .RefsAt(_) | .RefsFile(_) | .RefsTake(_) | .RefsHold | .RefsAgain | .RefsOpen { .. } => .Page
         .NoteDone | .NoteCancel | .NoteDrop { .. } | .ClearNotes | .Settle { .. } | .Reopen(_) | .Submit(_) => .Page
         .Undo(_) | .UndoBlock { .. } | .StageBlock { .. } | .Solve { .. } | .Part { .. } | .PullIn | .Fetch => .Page

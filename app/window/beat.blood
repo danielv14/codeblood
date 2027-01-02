@@ -20,6 +20,7 @@ fn State.look_around(mut s: State) {
 const ASK_BEATS: u64 = 10
 fn State.beat(mut s: State) {
     s.beats += 1
+    s.tell_saving()
     let size = codeblood.own.Size { w: s.w, h: s.h }
     if size == s.size_seen { if s.new_size() is .Some(x) {
         s.size = .Some(x)

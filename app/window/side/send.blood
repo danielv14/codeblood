@@ -314,7 +314,7 @@ fn State.staged(mut s: State, root: str, now: codeblood.repo.Standing, problem: 
 }
 /// Git takes a file from the disk, and what was written here isn't there yet.
 priv fn State.unsaved_in(s: State, root: str, paths: Vec<str>) -> str {
-    for v in s.views { if v.goal.root == root && v.is_dirty() && paths.contains(v.goal.path) { return "${codeblood.patch.name_of(v.goal.path)} is not saved" } }
+    for v in s.views { if v.goal.root == root && v.is_dirty() && paths.contains(v.goal.path) { return v.not_saved() } }
     ""
 }
 
@@ -326,7 +326,7 @@ priv fn State.hinders(s: State, root: str) -> str {
     s.unsaved_at(root)
 }
 fn State.unsaved_at(s: State, root: str) -> str {
-    for v in s.views { if v.goal.root == root && v.is_dirty() { return "${codeblood.patch.name_of(v.goal.path)} is not saved" } }
+    for v in s.views { if v.goal.root == root && v.is_dirty() { return v.not_saved() } }
     ""
 }
 

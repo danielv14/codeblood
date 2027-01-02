@@ -151,7 +151,7 @@ pub struct Text {
 
 pub fn Text.new(s: str) -> Text {
     // Where the ends are of both kinds they stay in the lines, so that each line keeps its own.
-    let crlf = s.contains("\r\n") && !s.replace("\r\n", "").contains("\n")
+    let crlf = has_crlf(s)
     let lines = (if crlf { s.replace("\r\n", "\n") } else { s.clone() }).split("\n")
     let tab = indent_of(lines)
     Text { lines, crlf, tab }

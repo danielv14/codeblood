@@ -30,7 +30,7 @@ priv fn sign_for(m: Msg) -> Sign {
         .Finder(.Repos) | .Choose | .CloseFolders => .Folder
         .Side(.Branches) => .Branch
         .NewFile { folder, .. } => if folder { .FolderPlus } else { .FilePlus }
-        .Side(.Files) | .Write | .NextFile(_) => .File
+        .Side(.Files) | .Write | .WritePlain | .WriteFormatted | .NextFile(_) => .File
         .Side(.Commits) | .Sending => .Commits
         .Side(.Changes) | .Visit { .. } => .Changes
         .NextChange(true) => .Down

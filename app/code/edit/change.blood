@@ -5,7 +5,8 @@ namespace codeblood.edit
 @derive(Eq)
 struct Part { from: Place, old: str, new: str }
 /// What goes back at once: one step at all carets after the other, each with its parts from the first to the last.
-struct Change { steps: Vec<Vec<Part>>, before: Vec<Caret>, after: Vec<Caret> }
+/// `ends`: the lines ended in another way before it, with "\r\n" or not.
+struct Change { steps: Vec<Vec<Part>>, before: Vec<Caret>, after: Vec<Caret>, ends: Option<bool> = .None }
 /// What the caret does when its change is done.
 @derive(Copy)
 enum Then {
@@ -140,9 +141,7 @@ fn Text.run(mut t: Text, deeds: Vec<Deed>, kind: Kind, ties: Ties = Ties {}) -> 
     t.airy = []
     for (a, z, old) in airy { for line in a..=z { if (line > a || is_blank(old) && t.lines[line] != old) && !t.lines[line].is_empty() && is_blank(t.lines[line]) { t.airy.push(line) } } }
 
-    // Without its future, the saved state may be one of those that are gone.
-    if !t.undone.is_empty() { if t.saved is .Some(n) { if n > t.done.len() { t.saved = .None } } }
-    t.undone = []
+    t.drop_future()
     let n = t.done.len()
     if t.going && n > 0 { t.done[n - 1].steps.push(parts) } else { t.done.push(Change { steps: [parts], before, after: [] }) }
     t.forget()
@@ -151,6 +150,11 @@ fn Text.run(mut t: Text, deeds: Vec<Deed>, kind: Kind, ties: Ties = Ties {}) -> 
     t.last = kind
     t.going = ties.after
     true
+}
+/// Without its future, the saved state may be one of those that are gone.
+fn Text.drop_future(mut t: Text) {
+    if !t.undone.is_empty() { if t.saved is .Some(n) { if n > t.done.len() { t.saved = .None } } }
+    t.undone = []
 }
 priv fn Text.keep_after(mut t: Text) {
     let n = t.done.len() - 1
@@ -227,6 +231,7 @@ fn Text.turn(mut t: Text, back: bool) -> bool {
         let parts = if back { c.steps[c.steps.len() - 1 - n].clone() } else { c.steps[n].clone() }
         if back { for p in parts { t.swap(p.from, p.new, p.old) } } else { t.swap_all(parts) }
     }
+    if c.ends is .Some(x) { c.ends = .Some(std.mem.replace(mut t.crlf, x)) }
     t.going = false
     t.last = .Other
     t.airy = []

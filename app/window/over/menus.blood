@@ -174,7 +174,8 @@ fn State.close_others(mut s: State, id: u64) {
     let all: Vec<u64> = []
     for t in p.tabs {
         if t == id || t == TERM_TAB { continue }
-        if s.view_at(t) is .Some(i) { if s.views[i].is_dirty() { kept += 1 } else { all.push(t) } }
+        // What is being saved closes when it is.
+        if s.view_at(t) is .Some(i) { if !s.views[i].is_dirty() { all.push(t) } else if s.views[i].is_on_its_way() { s.views[i].shuts = true } else { kept += 1 } }
     }
     s.shut(all)
     s.front(id)

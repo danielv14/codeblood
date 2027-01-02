@@ -40,8 +40,8 @@ const ALL: [Language; 28] = [
     Language { ends: " .java .cs .php .dart ", hand: CURLY }
     Language { ends: " .scss .less ", hand: CURLY, formed: true }
     Language { ends: " .css ", hand: codeblood.edit.Tongue { code: true, open: "/*", close: "*/", docs: true, curly: true }, formed: true }
-    Language { ends: " .json .jsonc ", colours: "json", hand: CURLY, formed: true }
-    Language { ends: " .graphql ", hand: codeblood.edit.Tongue { code: true, sign: "#", curly: true }, formed: true }
+    Language { ends: " .json .jsonc .json5 ", colours: "json", hand: CURLY, formed: true }
+    Language { ends: " .graphql .gql ", hand: codeblood.edit.Tongue { code: true, sign: "#", curly: true }, formed: true }
     Language { ends: " .yml .yaml ", colours: "yaml", hand: STEPS, formed: true }
     Language { ends: " .toml ", colours: "toml", hand: HASH }
     Language { ends: " .sh .bash .zsh .ksh .env Dockerfile .Dockerfile Makefile ", colours: "sh", hand: HASH }
@@ -49,7 +49,7 @@ const ALL: [Language; 28] = [
     Language { ends: " .gitignore .dockerignore ", colours: "", hand: HASH }
     Language { ends: " .sql ", colours: "sql", hand: DASHES }
     Language { ends: " .lua ", hand: DASHES }
-    Language { ends: " .html ", hand: MARKUP, formed: true }
+    Language { ends: " .html .hbs ", hand: MARKUP, formed: true }
     Language { ends: " .xml ", hand: MARKUP }
     Language { ends: " .svg ", colours: "", hand: MARKUP }
     Language { ends: " .md .mdx .markdown ", colours: codeblood.tint.MARKDOWN, hand: codeblood.edit.Tongue { open: "<!--", close: "-->" }, formed: true }

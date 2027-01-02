@@ -38,6 +38,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **GitHub:** read, review and answer pull requests and issues, open or closed, with nothing checked out. See what GitHub Actions runs and has run, and for what failed its steps and the end of its log. All of it is listed in the panel to the left, and the one you choose is beside it. The files of a pull request stand as a tree beside its changes, and "Files" hides them.
 - **Files:** all of the project, where the other button of the pointer, or the buttons over the list, make new files and folders, rename them, and move them to the Trash. Write `a/b.ts` to make the folder too.
 - **Code:** definitions and references, search, and editing with many carets. Rest the pointer on a name to see its type, where it is imported from and what is written about it. Beside the numbers you see which lines are new (green), changed (striped yellow) or removed (red) since the branch left main, also before you save. Press a mark to see what was there, and to undo that change.
+- **Saving:** a file is formatted with the project's own Prettier when you save it, unless you turn that off in the settings.
 - **Problems:** type errors under the code as you write, and the project's own type check, ESLint and Prettier, run on what changed.
 - **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.
@@ -59,6 +60,7 @@ None is needed: all of it can be done with the pointer. `⌘P` finds files and a
 | `⇧⌘O` / `⌃G` | Go to a name in the file / to a line |
 | `⌘E` | Switch worktree |
 | `⌘J` | Terminal: open it, go to it, hide it |
+| `⌘S` | Save, and format with Prettier in projects that have it |
 | `⌘W` | Close the tab. It never closes the window; on a Mac `⇧⌘W` does |
 | `⇧⌘T` | Open the tab that was closed last again, where it stood. Once more for the one before it |
 | `⌘1` to `⌘6` | Files, changes, branches, pull requests and issues, commits, problems |

@@ -183,6 +183,10 @@ pub enum Msg {
     Paste
     Pasted(str)
     Write
+    /// The same, but not formatted.
+    WritePlain
+    /// Formatted whatever the settings say, and saved.
+    WriteFormatted
     /// Shows a Markdown file as it is meant to look, in a tab of its own.
     Preview
 

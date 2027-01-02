@@ -1,0 +1,229 @@
+namespace codeblood
+
+/// Puts a Prettier in `fix` that takes away the space at the beginning of each line, and can't read what has "{{" in it.
+priv fn with_prettier(top: str) needs { std.sys.Process, std.sys.Fs } {
+    sh("$top/fix", "echo '{}' > .prettierrc && mkdir -p node_modules/.bin node_modules/prettier && touch node_modules/.bin/prettier && echo {} > node_modules/prettier/package.json")
+    assert (try std.sys.write_text("$top/fix/node_modules/prettier/index.js", FAKE_PRETTIER)).ok().is_some()
+}
+const FAKE_PRETTIER: str = r"exports.getFileInfo = async () => ({ ignored: false, inferredParser: 'x' })
+exports.resolveConfig = async () => null
+exports.format = async (text) => {
+  if (text.includes('{{')) throw Object.assign(new Error('Expression expected. (1:2)'), { loc: { start: { line: 1 } } })
+  return text.replace(/^ +/gm, '')
+}
+"
+priv fn Rig.text(r: Rig) -> str { if r.front().text is .Some(t) { t.text() } else { "" } }
+
+test "a file is formatted when it is saved, and goes back in one step" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        with_prettier(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.type_("   ")
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "lane;\n" && r.text() == "lane;\n" && !r.front().is_dirty() && r.s.toast.is_empty()
+        assert r.front().list[0].lines[0].text == "lane;"
+        r.tell(.Type(.Undo))
+        assert r.text() == "   lane;\n" && r.front().is_dirty()
+        // Without it, and then what is saved already.
+        r.tell(.WritePlain)
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts") == "   lane;\n" && !r.front().is_dirty()
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "lane;\n"
+        // What it can't read is saved as it is.
+        r.tell(.Type(.Put("  {{")))
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "  {{lane;\n" && !r.front().is_dirty()
+        assert r.s.toast == "Saved, but not formatted. Line 1: Expression expected." && !r.s.toast_bad
+        // Nothing that others wrote is run, and it can be turned off.
+        r.tell(.Type(.Undo))
+        r.tell(.Type(.Put("  ")))
+        r.s.memory.set_trust(r.s.root(), false)
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "  lane;\n"
+        r.s.memory.set_trust(r.s.root(), true)
+        r.tell(.SetLook(codeblood.look.Look { form: false, ..r.s.look.clone() }))
+        r.cmd('s')
+        assert on_disk("$top/fix", "src/c.ts") == "  lane;\n"
+        t.close()?
+    }
+}
+
+test "what is typed while it is formatted stays, and a second save waits for the first" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        with_prettier(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.tell(.Type(.Put("  ")))
+        r.tell(.Write)
+        r.tell(.Type(.Put("x")))
+        r.tell(.Write)
+        assert [1u64 for j in r.s.jobs if j is .Write { .. }].len() == 1
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts") == "xlane;\n" && r.text() == "xlane;\n" && !r.front().is_dirty() && !r.s.toast_bad
+        // Closing with a yes to saving formats too.
+        r.tell(.Type(.Put("  ")))
+        r.cmd('w')
+        r.tell(.Answer(.Save))
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts").starts_with("x") && !r.s.views.any({ v => v.goal.path == "src/c.ts" })
+        t.close()?
+    }
+}
+
+test "the line with the caret stays where it is when the lines over it become fewer" {
+    let s = two_tabs()
+    let (old, new) = ("", "")
+    for n in 0..200u64 {
+        old.push("call($n,\n  1)\n")
+        new.push("call($n, 1);\n")
+    }
+    let i = s.here() ?? 0
+    s.views[i].text = .Some(codeblood.edit.Text.new(old))
+    s.views[i].list = [codeblood.patch.whole("b.ts", .Some(old))]
+    s.lay_at(i, .None)
+    hear(mut s, .Type(.To { place: codeblood.edit.Place { line: 201, at: 2 }, keep: false }))
+    hear(mut s, .Type(.Letter("7")))
+    s.scroll_to(i, s.row() * 195.0)
+    let text = if s.views[i].text is .Some(t) { t.text() } else { "" }
+    hear(mut s, .Heard(.Written { view: s.views[i].id, was: print_of(text), print: print_of(new), problem: "", form: .Done(new) }))
+    let caret = if s.views[i].text is .Some(t) { t.newest() } else { codeblood.edit.Place {} }
+    assert caret.line == 100 && !s.views[i].is_dirty()
+    assert s.views[i].top == s.row() * 94.0
+}
+
+test "a file that nobody wrote in shows what an agent wrote, and never goes over it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        with_prettier(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        sh("$top/fix", "echo 'agent();' > src/c.ts")
+        for _ in 0..2u64 {
+            r.cmd('s')
+            assert r.text() == "agent();\n" && on_disk("$top/fix", "src/c.ts") == "agent();\n" && !r.s.toast_bad
+        }
+        t.close()?
+    }
+}
+
+test "a pane that is split while its file is saved can be saved too" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        with_prettier(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.tell(.Write)
+        // It takes long, so that is said.
+        r.tell(.Beat)
+        assert !r.s.does("Saving c.ts")
+        r.tell(.Beat)
+        assert r.s.does("Saving c.ts")
+        r.tell(.Split(.Right))
+        r.settle()
+        assert !r.s.does("Saving c.ts")
+        r.tell(.Type(.Put("  x")))
+        r.tell(.Write)
+        r.settle()
+        assert on_disk("$top/fix", "src/c.ts") == "xlane;\n" && !r.s.views.any({ v => v.writing || v.is_dirty() })
+        t.close()?
+    }
+}
+
+test "a file that is seen from its top stays there, and one button formats it" {
+    let s = two_tabs()
+    let i = s.here() ?? 0
+    s.views[i].before = ["one", "line two", "line three"]
+    s.checked.push(Checked { root: "/r", sign: 1, busy: false, report: .Some(codeblood.checks.Report { problems: [codeblood.checks.Problem { path: "b.ts", line: 1, col: 1, grave: .Form, words: "", by: "Prettier" }] }) })
+    hear(mut s, .Type(.To { place: codeblood.edit.Place { line: 2, at: 0 }, keep: false }))
+    hear(mut s, .WriteFormatted)
+    assert s.jobs.any({ j => if j is .Write { form, .. } { form } else { false } })
+    let (old, new) = ("one\nline two\nline three\n", "one\n\n\n\nline two\nline three\n")
+    hear(mut s, .Heard(.Written { view: s.views[i].id, was: print_of(old), print: print_of(new), problem: "", form: .Done(new) }))
+    assert s.views[i].changes.len() == 1 && s.faults_due.is_some()
+    assert s.views[i].top == 0.0 && s.problems(s.views[i].goal, "b.ts").is_empty()
+    assert (if s.views[i].text is .Some(t) { t.caret.line } else { 0 }) == 5
+}
+
+test "a tab that is closed while its file is saved waits for that and asks nothing, and so does the window" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        with_prettier(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts:1"])
+        let id = r.front().id
+        r.tell(.Type(.Put("  ")))
+        r.tell(.Write)
+        assert r.s.unsaved_at("$top/fix") == "c.ts is still being saved"
+        r.tell(.CloseTab(id))
+        assert r.s.ask.is_none() && r.s.view_at(id).is_some()
+        r.settle()
+        assert r.s.view_at(id).is_none() && on_disk("$top/fix", "src/c.ts") == "lane;\n" && r.s.closed_name() == "c.ts"
+        // Who writes on meanwhile keeps the tab.
+        r.open("$top/fix", ["src/c.ts:1"])
+        id = r.front().id
+        r.tell(.Type(.Put("  ")))
+        r.tell(.Write)
+        r.tell(.CloseTab(id))
+        r.tell(.Type(.Put("x")))
+        r.settle()
+        assert r.s.view_at(id).is_some() && r.front().is_dirty()
+        r.cmd('s')
+        assert r.s.view_at(id).is_some()
+        // In a worktree that isn't in front it stays, and isn't closed by a later save.
+        r.tell(.Type(.Put("  ")))
+        r.tell(.Write)
+        r.tell(.CloseTab(id))
+        let late = std.mem.take(mut r.s.jobs)
+        r.open("$top/main", ["src/a.ts:1"])
+        assert r.s.view_at(id).is_none()
+        for j in late { r.s.jobs.push(j.clone()) }
+        r.settle()
+        r.open("$top/fix", ["src/c.ts:1"])
+        r.tell(.Type(.Put("y")))
+        r.cmd('s')
+        assert r.s.view_at(id).is_some() && !r.front().is_dirty()
+        // The window asks who writes on, and else closes when the disk has it.
+        r.tell(.Type(.Put("  ")))
+        r.tell(.Write)
+        r.s.leave(false)
+        r.tell(.Type(.Put("z")))
+        r.settle()
+        assert r.s.ask.is_some() && !r.s.leaving
+        r.tell(.Answer(.No))
+        r.tell(.Write)
+        r.s.leave(false)
+        assert r.s.ask.is_none() && !r.s.leaving
+        r.settle()
+        assert r.s.leaving && !r.front().is_dirty()
+        t.close()?
+    }
+}
+
+test "who asks for a file to be formatted is told when it isn't" {
+    for (form, words) in [(codeblood.checks.Form.Idle, "no settings"), (codeblood.checks.Form.Left, "leaves this file alone"), (codeblood.checks.Form.Missing, "isn't installed")] {
+        for named in [true, false] {
+            let s = two_tabs()
+            s.told_missing = true
+            let i = s.here() ?? 0
+            if !named { hear(mut s, .Type(.Put("x"))) }
+            hear(mut s, if named { .WriteFormatted } else { .Write })
+            let print = s.views[i].sent
+            hear(mut s, .Heard(.Written { view: s.views[i].id, was: print, print, problem: "", form: form.clone() }))
+            assert s.toast.contains(words) == named
+        }
+    }
+}

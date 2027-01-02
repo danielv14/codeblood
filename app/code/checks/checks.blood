@@ -43,6 +43,8 @@ pub struct Report {
 
 const ESLINT_MARKS: [str; 12] = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts", ".eslintrc.json", ".eslintrc.yaml", ".eslintrc.yml", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc"]
 
+const PRETTIER_MARKS: [str; 18] = [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", ".prettierrc.toml", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"]
+
 /// How long a tool may take by itself, and when somebody asked for it.
 const SECONDS: u64 = 180
 const SECONDS_ASKED: u64 = 900
@@ -169,7 +171,7 @@ priv fn Report.run(mut r: Report, name: str, root: str, dir: str, program: str, 
 priv fn first_line(s: str) -> str { s.trim().split("\n")[0].trim() }
 
 fn is_script(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.links == .Some(.Script) } else { false } }
-priv fn is_formed(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.formed } else { false } }
+pub fn is_formed(p: str) -> bool { if codeblood.language.of(p) is .Some(l) { l.formed } else { false } }
 
 priv fn has(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
 /// `path/in/root/name`, where `dir` may be "".
@@ -209,15 +211,19 @@ priv fn eslint_args(root: str, paths: Vec<str>) -> Vec<str> {
     for p in paths { out.push("$root/$p") }
     out
 }
-/// Prettier, and what it is asked to find those with that aren't as it wants. Only where the project says that it wants it: without
-/// settings it would find fault with everything.
+/// Whether the project says that it wants Prettier for a file in `dir`: without settings it would find fault with everything. In a project
+/// with several packages each can have its own.
+fn wants_prettier(root: str, dir: str) -> bool needs { std.sys.Fs } {
+    for at in codeblood.patch.above(dir) { if has_one(root, at, PRETTIER_MARKS) || (std.sys.Fs.read_text(under(root, at, "package.json")) ?? "").contains("\"prettier\":") { return true } }
+    false
+}
+/// Prettier, and what it is asked to find those with that aren't as it wants.
 priv fn prettier_for(root: str, paths: Vec<str>) -> Option<(str, Vec<str>)> needs { std.sys.Fs } {
-    if paths.is_empty() || !(has_one(root, "", PRETTIER_MARKS) || (std.sys.Fs.read_text("$root/package.json") ?? "").contains("\"prettier\":")) { return .None }
+    if paths.is_empty() || !wants_prettier(root, "") { return .None }
     let args: Vec<str> = ["--list-different", "--ignore-unknown", "--"]
     args.append_cloned(paths)
     .Some((bin(root, "", "prettier")?, args))
 }
-const PRETTIER_MARKS: [str; 18] = [".prettierrc", ".prettierrc.json", ".prettierrc.json5", ".prettierrc.yml", ".prettierrc.yaml", ".prettierrc.toml", ".prettierrc.js", ".prettierrc.cjs", ".prettierrc.mjs", ".prettierrc.ts", ".prettierrc.mts", ".prettierrc.cts", "prettier.config.js", "prettier.config.cjs", "prettier.config.mjs", "prettier.config.ts", "prettier.config.mts", "prettier.config.cts"]
 
 // What each of them prints
 

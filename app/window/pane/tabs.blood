@@ -116,6 +116,10 @@ fn State.split_view(mut s: State, side: codeblood.panes.Side) {
     v.id = s.next
     s.next += 1
     v.pinned = true
+    // What is on its way to the disk is told to the first one.
+    v.writing = false
+    v.again = .None
+    v.shuts = false
     s.views[i].pinned = true
     let id = v.id
     s.views.push(move v)

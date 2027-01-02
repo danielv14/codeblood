@@ -95,6 +95,13 @@ pub struct View {
     pub gone: bool = false
     /// When it was last written from here: what was read before that is old.
     pub wrote: u64 = 0
+    /// It is on its way to the disk. `again`: and then once more.
+    pub writing: bool = false
+    pub again: Option<Saving> = .None
+    /// The print of the text that is saved when that is done, whether somebody asked for it to be formatted, and whether its tab closes then.
+    pub sent: u64 = 0
+    pub named: bool = false
+    pub shuts: bool = false
     /// The file is another one on the disk, and there is something here that isn't in it.
     pub torn: bool = false
     pub word: Option<Word> = .None
@@ -358,6 +365,10 @@ pub struct State {
     /// What has to be answered first, and what goes on when the files are written that it asked about.
     pub ask: Option<Ask> = .None
     pub saves: Option<Asks> = .None
+    /// It was said that there is no Prettier to format with.
+    pub told_missing: bool = false
+    /// Something was on its way to the disk at the last beat.
+    pub saving_told: bool = false
     /// Before it is closed the window has to find out what runs in the terminals.
     pub leaving: bool = false
     pub ending: bool = false

@@ -265,19 +265,7 @@ fn State.heard(mut s: State, move n: News) {
             s.lay_place(place)
             s.say("The review is on GitHub")
         }
-        .Written { view, print, problem } => {
-            let asked = s.asked
-            if s.view_at(view) is .Some(i) {
-                s.views[i].written(print, problem.is_empty(), asked)
-                if problem.is_empty() {
-                    for k in 0..s.views.len() { if k != i { s.refresh(k) } }
-                    s.ask_standing()
-                    if s.review_of(.Branch).is_none() { s.ask_changed() }
-                }
-            } else { for d in 0..s.desks.len() { for i in 0..s.desks[d].views.len() { if s.desks[d].views[i].id == view { s.desks[d].views[i].written(print, problem.is_empty(), asked) } } } }
-            if !problem.is_empty() { s.fault(problem) }
-            s.saved(problem.is_empty())
-        }
+        .Written { view, was, print, problem, form } => s.is_written(view, was, print, problem, form)
         .Checked { root, sign: _, report } => {
             for k in 0..s.checked.len() { if s.checked[k].root == root {
                 s.checked[k].busy = false
@@ -297,18 +285,6 @@ fn State.heard(mut s: State, move n: News) {
             // What was named is opened. Else one only comes to the worktree.
             if g == (Goal { root: g.root.clone() }) && s.tabless(g.root) { s.enter(g.root) } else { s.visit(g, false, .None) }
         } else { s.fault(problem) }
-    }
-}
-/// `print`: of what is on the disk now.
-priv fn View.written(mut v: View, print: u64, done: bool, asked: u64) {
-    v.disk = print
-    if !done { return }
-    v.torn = false
-    v.wrote = asked
-    if std.mem.replace(mut v.text, .None) is .Some(t) {
-        // Somebody who types on while it is written has more than the disk.
-        t.is_saved(print_of(t.text()) == print)
-        v.text = .Some(move t)
     }
 }
 /// Shows what was read, and asks for what goes with it.

@@ -1,0 +1,72 @@
+namespace codeblood.edit
+
+test "a text that is formatted keeps its carets at their words, and goes back in one step" {
+    let old = "import {a} from './a'\n\nexport function f(x,y){\n      return a( x,y )\n}\n"
+    let new = "import { a } from \"./a\";\n\nexport function f(x, y) {\n  return a(x, y);\n}\n"
+    let t = Text.of(old, tongue_of("a.ts"))
+    // Before the `y` in the call, and one more at the end of that line.
+    let _ = t.do(.To { place: Place { line: 3, at: 18 }, keep: false })
+    let _ = t.do(.Also(Place { line: 3, at: 21 }))
+    let eye = t.become(new, Place { line: 4, at: 0 })
+    assert t.text() == new && t.changed() && eye == Place { line: 4, at: 0 }
+    let all = t.carets()
+    assert all.len() == 2
+    assert all[0].at == Place { line: 3, at: 14 }
+    assert all[1].at == Place { line: 3, at: 17 }
+    let _ = t.do(.Undo)
+    assert t.text() == old && !t.changed()
+    assert t.carets()[0].at == Place { line: 3, at: 18 }
+    let _ = t.do(.Redo)
+    assert t.text() == new
+}
+
+test "one line that becomes several, and several that become one, take the caret along" {
+    let (wide, tall) = ("// å\ncall({ one: 1, två: 2 })\nlast\n", "// å\ncall({\n  one: 1,\n  två: 2,\n})\nlast\n")
+    let t = Text.new(wide)
+    let _ = t.do(.To { place: Place { line: 1, at: 15 }, keep: false })
+    assert t.become(tall, Place { line: 2, at: 0 }) == Place { line: 5, at: 0 }
+    assert t.text() == tall && t.caret == Place { line: 3, at: 2 }
+    let _ = t.become(wide, Place {})
+    assert t.text() == wide && t.caret == Place { line: 1, at: 15 }
+}
+
+test "ends of lines, empty texts and the end of the file come out as they were given" {
+    for (old, new) in [("a\r\nb\r\n", "a\nb\n"), ("a\nb", "a\nb\n"), ("a\n\n\n", "a\n"), ("", "x\n"), ("x\n", ""), ("a\r\nb\r\n", "a;\r\nb;\r\n"), ("é", "è"), ("a\n", "a\n")] {
+        let t = Text.new(old)
+        let _ = t.do(.Go { way: .Bottom, keep: false })
+        let _ = t.become(new, Place {})
+        assert t.text() == new
+        if old != new {
+            let _ = t.do(.Undo)
+            assert t.text() == old
+            let _ = t.do(.Redo)
+            assert t.text() == new
+        }
+    }
+}
+
+test "a long file of which every line is another one is done at once" {
+    let (old, new) = ("", "")
+    for n in 0..12000u64 {
+        old.push("\tcall( $n,'x' )\n")
+        new.push("  call($n, \"x\");\n")
+    }
+    let t = Text.new(old)
+    let _ = t.do(.To { place: Place { line: 6000, at: 5 }, keep: false })
+    assert t.become(new, Place { line: 2000, at: 3 }).line == 2000
+    assert t.text() == new && t.caret == Place { line: 6000, at: 6 }
+}
+
+test "a file that is one long line is done at once" {
+    let (old, new) = ("[", "[\n")
+    for n in 0..30000u64 {
+        old.push("{\"a\":$n},")
+        new.push("  { \"a\": $n },\n")
+    }
+    let t = Text.new(old)
+    let _ = t.do(.To { place: Place { line: 0, at: 5 }, keep: false })
+    let _ = t.become(new, Place {})
+    assert t.text() == new && t.caret == Place { line: 1, at: 7 }
+    let _ = t.do(.Undo)
+    assert t.text() == old
+}

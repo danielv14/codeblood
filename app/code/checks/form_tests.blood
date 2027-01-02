@@ -1,0 +1,36 @@
+namespace codeblood.checks
+
+test "what Prettier answers is read, and what it can't do is told with the line first" {
+    assert read_form("{\"text\":\"a\\n\"}") == .Done("a\n") && read_form("{\"idle\":true}") == .Left
+    assert read_form("{\"why\":\"'}' expected. (2:1)\\n  1 | const a = {\",\"line\":2}") == .Failed("Line 2: '}' expected.")
+    assert read_form("{\"why\":\"Cannot find package 'x' imported from /a/noop.js\",\"line\":0}") == .Failed("Cannot find package 'x'")
+    assert read_form("{\"text\":\"\"}") is .Failed(_) && read_form("") is .Failed(_)
+}
+
+/// A Prettier that puts the name of the file before the text, and prints something of its own. It leaves alone what stands in a list.
+const FAKE: str = r"const fs = require('fs')
+exports.getFileInfo = async (file, o) => ({ ignored: !!o.ignorePath && fs.readFileSync(o.ignorePath, 'utf8').split('\n').includes(require('path').basename(file)), inferredParser: file.endsWith('.hbs') ? null : 'x' })
+exports.resolveConfig = async () => { console.log('hello'); return {} }
+exports.format = async (text, o) => { if (text === 'where') return require('path').basename(process.cwd()); if (text === 'throw') throw Object.assign(new Error('Invalid configuration'), { cause: new Error('No plugin') }); return o.filepath + ' ' + text }
+"
+test "a file is formatted by the Prettier nearest to it, and only where the project wants that" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "mkdir -p web/src node_modules/.bin node_modules/prettier && touch node_modules/.bin/prettier && echo {} > node_modules/prettier/package.json")
+        assert (try std.sys.write_text("$root/node_modules/prettier/index.js", FAKE)).ok().is_some()
+        assert form(root, "web/src/a.ts", "x") == .Idle
+        sh(root, "echo '{}' > web/.prettierrc && echo b.ts > web/.prettierignore && echo c.ts > .prettierignore")
+        // What its settings print isn't a part of it.
+        assert form(root, "web/src/a.ts", "x") == .Done("$root/web/src/a.ts x")
+        assert form(root, "web/src/b.ts", "x") == .Left && form(root, "web/src/c.ts", "x") == .Left && form(root, "web/a.hbs", "x") == .Left
+        assert form(root, "web/src/a.ts", "throw") == .Failed("No plugin")
+        assert form(root, "a.ts", "x") == .Idle && form(root, "web/a.py", "x") == .Idle && form(root, "web/a.ts", " \n") == .Left
+        // A package of the project may have the program and not what it stands for, and its plugins are looked for from there.
+        sh(root, "mkdir -p web/node_modules/.bin && touch web/node_modules/.bin/prettier")
+        assert form(root, "web/src/a.ts", "where") == .Done("src")
+        sh(root, "mv node_modules elsewhere")
+        assert form(root, "web/a.ts", "x") == .Missing
+        t.close()?
+    }
+}

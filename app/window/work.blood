@@ -146,17 +146,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             }
             .Some(.Since { place: place.clone(), all })
         }
-        .Write { view, root, path, text, over } => {
-            let file = codeblood.repo.on_disk(root, path) ?? return .Some(.Written { view, print: over, problem: "The file is gone from the disk" })
-            if !file.exact { return .Some(.Written { view, print: over, problem: "The file on the disk isn't UTF-8, so it can't be replaced from here" }) }
-            if file.locked { return .Some(.Written { view, print: over, problem: "The file is read-only" }) }
-            let now = file.text.clone()
-            // An agent may have written there meanwhile. Whoever saves a second time has seen this.
-            if print_of(now) != over && now != text { return .Some(.Written { view, print: print_of(now), problem: "The file has changed on the disk. Save again to replace it" }) }
-            // It is replaced in one go, and keeps its rights.
-            let done = (try std.sys.Fs.write(std.path.join(root, path), std.bytes.of_str(text))).ok().is_some()
-            .Some(.Written { view, print: if done { print_of(text) } else { over }, problem: if done { "" } else { "The file can't be written" } })
-        }
+        .Write { view, root, path, text, over, form } => .Some(put_on_disk(view, root, path, text, over, form))
         .Check { root, paths, sign, rest, asked } => .Some(.Checked { root: root.clone(), sign, report: codeblood.checks.look(root, paths, home, rest, asked) })
         .Fix { root, paths } => .Some(.Fixed { root: root.clone(), problem: codeblood.checks.fix(root, paths) })
         .Browse(what) => {
@@ -256,4 +246,24 @@ priv fn lined(root: str, all: Vec<codeblood.talk.Spot>, first: Vec<codeblood.tal
         out.push(codeblood.find.Place { makes: first.any({ y => y.path == x.path && y.line == x.line }), ..p })
     }
     out
+}
+
+/// Writes a text over the one that it was made from. It is saved also when it can't be formatted.
+priv fn put_on_disk(view: u64, root: str, path: str, text: str, over: u64, form: bool) -> News needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let was = print_of(text)
+    let file = codeblood.repo.on_disk(root, path) ?? return .Written { view, was, print: over, problem: "The file is gone from the disk" }
+    if !file.exact { return .Written { view, was, print: over, problem: "The file on the disk isn't UTF-8, so it can't be replaced from here" } }
+    if file.locked && file.text != text { return .Written { view, was, print: over, problem: "The file is read-only" } }
+    let old = file.text.clone()
+    // An agent may have written there meanwhile. Whoever saves a second time has seen this.
+    if print_of(old) != over && old != text { return .Written { view, was, print: print_of(old), problem: "The file has changed on the disk. Save again to replace it" } }
+    let made: codeblood.checks.Form = if form { codeblood.checks.form(root, path, text) } else { .Left }
+    let new = if made is .Done(x) { x.clone() } else { text.clone() }
+    if new == old { return .Written { view, was, print: print_of(new), problem: "", form: made } }
+    if file.locked { return .Written { view, was, print: over, problem: "The file is read-only" } }
+    // Prettier takes its time, and somebody may have written there in it.
+    if form { if codeblood.repo.text(root, path) is .Some(now) { if now != old { return .Written { view, was, print: print_of(now), problem: "The file has changed on the disk. Save again to replace it" } } } }
+    // It is replaced in one go, and keeps its rights.
+    let done = (try std.sys.Fs.write(std.path.join(root, path), std.bytes.of_str(new))).ok().is_some()
+    .Written { view, was, print: if done { print_of(new) } else { over }, problem: if done { "" } else { "The file can't be written" }, form: if done { made } else { .Idle } }
 }

@@ -382,7 +382,7 @@ test "a tab that isn't saved is closed only after a yes, and not when it couldn'
     assert s.view_at(id).is_some() && s.ask.is_some()
     hear(mut s, .Answer(.Save))
     assert s.jobs.any({ j => j is .Write { .. } }) && s.view_at(id).is_some()
-    hear(mut s, .Heard(.Written { view: id, print: 1, problem: "The file is read-only" }))
+    hear(mut s, .Heard(.Written { view: id, was: 1, print: 1, problem: "The file is read-only" }))
     assert s.view_at(id).is_some() && s.saves.is_none() && s.toast_bad
     hear(mut s, .CloseTab(id))
     hear(mut s, .Answer(.Yes))
