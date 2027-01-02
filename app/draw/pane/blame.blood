@@ -7,7 +7,7 @@ fn draw_past(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, from: f32) {
     let y = t.row.to_f32() * s.row() - s.views[i].top
     if y > -s.row() && y < s.views[i].h { v.stack("told", ui.Box { w: px(t.x - from + t.w), h: px(y + s.row()), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.decorative()
-        let st = type_of(s, 12.0, REGULAR, FAINT)
+        let st = ui.Style { color: .Some(s.blame_ink()), ..type_of(s, 12.0, REGULAR, FAINT) }
         let h = std.f32.ceil(st.font.size_pt * 1.42)
         if t.words.is_empty() {
             // Over the end of the code, which goes on behind it.

@@ -95,7 +95,7 @@ test "each help in the editor is turned off and on with a press in the settings"
                 assert codeblood.look.from_text(look.text()) == look
             }
         }
-        // Each of the two has colours of its own strength, pulled from where it is to beyond its end, or set with a press or a key.
+        // Each of the three has colours of its own strength, pulled from where it is to beyond its end, or set with a press or a key.
         r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: -2000.0 })
         let slide = r.w.rect_of(all.child("errors").child("in").child("errors strength").child("slide")) ?? ui.Rect.zero()
         let y = slide.y + slide.h * 0.5
@@ -114,6 +114,16 @@ test "each help in the editor is turned off and on with a press in the settings"
         assert r.s.look.inline_part == codeblood.look.PART_LEAST + 5 && r.s.settings == .Some(.Editor)
         r.press(r.w.rect_of(all.child("git").child("in").child("marks strength").child("slide")) ?? ui.Rect.zero())
         assert r.s.look.marks_part == 60 && r.s.look.inline_part == codeblood.look.PART_LEAST + 5
+        // Who changed the line can also be clearer than it is from the start.
+        assert r.s.look.blame_part == codeblood.look.BLAME_PART
+        r.turn(.Wheel { x: within.x + 200.0, y: within.y + 200.0, dx: 0.0, dy: 200.0 })
+        let blame = r.w.rect_of(all.child("git").child("in").child("blame strength").child("slide")) ?? ui.Rect.zero()
+        for (at, want) in [(blame.x + blame.w - 1.0, 100u64), (blame.x + 1.0, codeblood.look.PART_LEAST)] {
+            r.turn(.Down { x: at, y: blame.y + blame.h * 0.5 })
+            r.turn(.Up { x: at, y: blame.y + blame.h * 0.5 })
+            assert r.s.look.blame_part == want && r.s.look.marks_part == 60
+        }
+        for t in codeblood.look.THEMES { assert t.aside(codeblood.look.BLAME_PART) == t.rgb(.Faint) && t.aside(100) == t.rgb(.Text) }
         assert codeblood.look.from_text(r.s.look.text()) == r.s.look && codeblood.look.from_text("{\"marks_part\":0}").marks_part == codeblood.look.PART_LEAST
         r.hit(.Escape)
         assert r.s.settings.is_none()

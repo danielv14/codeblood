@@ -1,5 +1,5 @@
 /// The page of the settings about what helps in the editor: what is wrong, what Git knows as changed, and the rest. Each can be turned
-/// off, and the first two have colours that can be made fainter, each for itself.
+/// off, and what stands in the code has colours that can be made fainter or stronger, each for itself.
 namespace codeblood
 
 /// The air under the code that shows how strong the colours are.
@@ -8,6 +8,7 @@ priv const SLIDE_W: f32 = 130.0
 priv const PART_W: f32 = 44.0
 priv const ERRORS_ABOUT: str = "For the underlines and the messages"
 priv const MARKS_ABOUT: str = "For the marks, and for the lines in Changes"
+priv const BLAME_ABOUT: str = "For the name and the date after the line"
 
 priv fn error_switch(s: State) -> (str, str, bool, Msg) {
     let l = s.look
@@ -43,7 +44,7 @@ fn editor_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 {
     out += 3.0
     for x in [blame_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
     for x in type_switches(s) { out += pictured_h(mut v, s, x.1, w, under) }
-    for about in [ERRORS_ABOUT, MARKS_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
+    for about in [ERRORS_ABOUT, MARKS_ABOUT, BLAME_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
     out + s.row() * 5.0 + s.z(SHOWN_H) * 2.0
 }
 /// A switch with its picture beside it, or under it.
@@ -74,6 +75,7 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
             draw_strength(mut v, s, "marks strength", "Color strength", MARKS_ABOUT, under, l.marks_part, { n => .Strength(codeblood.look.Look { marks_part: n, ..l.clone() }) })
             parted(mut v, s, "line")
             draw_switch(mut v, look, s, blame_switch(s), .Some(.Author), under)
+            draw_strength(mut v, s, "blame strength", "Color strength", BLAME_ABOUT, under, l.blame_part, { n => .Strength(codeblood.look.Look { blame_part: n, ..l.clone() }) })
         }
         group(mut v, s, "typing", "While you type", "") { v =>
             let all = type_switches(s)

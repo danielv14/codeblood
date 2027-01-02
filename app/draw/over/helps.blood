@@ -17,7 +17,7 @@ fn draw_help(mut v: ui.View<Msg>, s: State, what: Help, on: bool) {
                 let _ = tiny(mut v, s, 1, 0.9, "let sum = 0", SOFT)
                 box(mut v, 0.0, s.z(22.5), s.z(PIC_W), s.z(18.0), s.veil(0.13))
                 let x = tiny(mut v, s, 1, 2.1, "sum += 1", TEXT)
-                paint_small(mut v, s, x + s.z(12.0), 2.1, "Alex, 2 days ago", FAINT)
+                paint_small(mut v, s, x + s.z(12.0), 2.1, "Alex, 2 days ago", s.blame_ink())
                 let _ = tiny(mut v, s, 1, 3.3, "return sum", SOFT)
             }
             .Names => {
@@ -50,9 +50,9 @@ fn draw_help(mut v: ui.View<Msg>, s: State, what: Help, on: bool) {
             }
             .Form => {
                 let x = tiny(mut v, s, 1, 0.9, "x={a:1,b:2}", FAINT)
-                paint_small(mut v, s, x + s.z(8.0), 0.9, "before", FAINT)
+                paint_small(mut v, s, x + s.z(8.0), 0.9, "before", s.ink(FAINT))
                 let y = tiny(mut v, s, 1, 2.7, "x = { a: 1, b: 2 }", TEXT)
-                paint_small(mut v, s, y + s.z(8.0), 2.7, "after", ADDED)
+                paint_small(mut v, s, y + s.z(8.0), 2.7, "after", s.ink(ADDED))
             }
         }
     }
@@ -60,13 +60,13 @@ fn draw_help(mut v: ui.View<Msg>, s: State, what: Help, on: bool) {
 /// Writes code `col` letters in and so many rows down, and answers where it ends.
 priv fn tiny(mut v: ui.View<Msg>, s: State, col: u64, row: f32, words: str, rgb: codeblood.look.Hue) -> f32 { tiny_at(mut v, s, s.z(3.0) + col.to_f32() * tiny_w(s), row, words, rgb) }
 priv fn tiny_at(mut v: ui.View<Msg>, s: State, x: f32, row: f32, words: str, rgb: codeblood.look.Hue) -> f32 {
-    tiny_text(mut v, s, x, row, words, rgb, MONO)
+    tiny_text(mut v, s, x, row, words, s.ink(rgb), MONO)
     x + words.len().to_f32() * tiny_w(s)
 }
-priv fn paint_small(mut v: ui.View<Msg>, s: State, x: f32, row: f32, words: str, rgb: codeblood.look.Hue) { tiny_text(mut v, s, x, row, words, rgb, REGULAR) }
-priv fn tiny_text(mut v: ui.View<Msg>, s: State, x: f32, row: f32, words: str, rgb: codeblood.look.Hue, face: u8) {
+priv fn paint_small(mut v: ui.View<Msg>, s: State, x: f32, row: f32, words: str, rgb: ui.Color) { tiny_text(mut v, s, x, row, words, rgb, REGULAR) }
+priv fn tiny_text(mut v: ui.View<Msg>, s: State, x: f32, row: f32, words: str, rgb: ui.Color, face: u8) {
     let h = s.z(16.0)
-    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y: std.f32.round(s.z(row * 15.0) - h * 0.5), w: s.z(PIC_W), h }, color: s.ink(rgb), font: ui.Font.sized(PIC_LETTER * s.look.scale(), face) })
+    let _ = v.paint_text(words, ui.PaintText { at: ui.Rect { x, y: std.f32.round(s.z(row * 15.0) - h * 0.5), w: s.z(PIC_W), h }, color: rgb, font: ui.Font.sized(PIC_LETTER * s.look.scale(), face) })
 }
 /// As wide as a letter of the code is there.
 priv fn tiny_w(s: State) -> f32 { s.cell * PIC_LETTER * s.look.scale() / s.look.code_size.to_f32() }

@@ -93,6 +93,11 @@ pub fn Theme.rgb(t: Theme, h: Hue) -> u32 {
 }
 /// So much of `h` over the ground of the code: 1 is all of it.
 pub fn Theme.faded(t: Theme, h: Hue, part: f32) -> u32 { mix(t.rgb(.Back), t.rgb(h), part) }
+/// Small words behind the code, from hardly seen to as clear as the code. At `BLAME_PART` they are like other faint ones.
+pub fn Theme.aside(t: Theme, part: u64) -> u32 {
+    if part <= BLAME_PART { return t.faded(.Faint, part.to_f32() / BLAME_PART.to_f32()) }
+    mix(t.rgb(.Faint), t.rgb(.Text), (part - BLAME_PART).to_f32() / (100 - BLAME_PART).to_f32())
+}
 /// The same colour for the words of a line that are others than before: their ground is so strong that it is closer to that of text.
 pub fn Theme.clear(t: Theme, h: Hue) -> u32 { mix(t.rgb(h), t.rgb(.Text), 0.6) }
 /// How strong something that is drawn thinly has to be. The window blends as light does, where a little of a colour shows at once on
