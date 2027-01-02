@@ -3,8 +3,8 @@
 /// the panel beside them shows.
 namespace codeblood
 
-/// One of them, and what pressing it does in words. `open`: it is in the window, in the panel or somewhere else, which a line at the edge tells. `front`: it is what
-/// one looks at, and only one is. `n`: how many wait there, or `mark` instead, in the colour `rgb`.
+/// One of them, and what pressing it does in words. `open`: it is in the window, in the panel or somewhere else, which its brighter sign tells. `front`: it is what
+/// one looks at, which the ground behind it tells, and only one is. `n`: how many wait there, or `mark` instead, in the colour `rgb`.
 /// `small`: one of those at the foot.
 struct Stop { name: str, what: Sign, msg: Msg, keys: str, tip: str, open: bool = false, front: bool = false, n: u64 = 0, mark: str = "", rgb: codeblood.look.Hue = DIM, small: bool = false }
 
@@ -70,14 +70,6 @@ priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {
         }
         v.describe_label(if x.n > 0 { "${x.name}, ${x.n}" } else { x.name.clone() })
         hinted(mut v, s, x.tip, x.keys)
-        if x.open {
-            let high = std.f32.min(s.z(if x.small { 16.0 } else { 24.0 }), face)
-            let top = (face - high) * 0.5
-            v.col("open", ui.Box { w: px(s.z(3.0)), h: px(top + high), pad: corner(0.0, top), style: v.style(ui.Style { blocks_input: false }) }) { v =>
-                v.rect("line", ui.Box { w: px(s.z(3.0)), h: px(high), style: v.style(ui.Style { radius: s.z(1.5), bg: .Some(s.ink(ACCENT)), blocks_input: false }) })
-                v.decorative()
-            }
-        }
         if x.n > 0 || !x.mark.is_empty() {
             let st = type_of(s, 11.0, MEDIUM, if x.rgb == DIM { TEXT } else { ON_ACCENT })
             let words = if x.n == 0 { x.mark.clone() } else if x.n > 99 { "99+" } else { "${x.n}" }
