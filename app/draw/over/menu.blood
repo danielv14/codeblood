@@ -21,8 +21,10 @@ fn draw_menu(mut v: ui.View<Msg>, look: Signs, s: State, m: Menu) {
     let between = s.z(MENU_GAP)
     let (end, high) = s.menu_end(m)
     let (w, h) = (std.f32.min(std.f32.min(std.f32.max(need + s.z(54.0), s.z(250.0)), s.z(460.0)), s.w - 16.0), high + s.z(12.0))
+    // Without signs its words begin where the word in the code does.
+    let signs = !m.under || m.all.any({ a => a.sign.is_some() })
     // By the pointer, and beside it on the other side where the window ends. Under a line it only moves as far as it has to, or over it.
-    let x = if m.under { std.f32.max(std.f32.min(m.x, s.w - w - 8.0), 8.0) } else if m.ends || m.x + w + 8.0 > s.w { std.f32.max(m.x - w, 8.0) } else { m.x }
+    let x = if m.under { std.f32.max(std.f32.min(m.x - (if signs { 0.0 } else { s.z(14.0) }), s.w - w - 8.0), 8.0) } else if m.ends || m.x + w + 8.0 > s.w { std.f32.max(m.x - w, 8.0) } else { m.x }
     let up = if m.under { h + s.row() } else { h }
     let y = if m.y + h + 8.0 > s.h { if m.under && m.y - up < 8.0 { std.f32.max(s.h - h - 8.0, 8.0) } else { std.f32.max(m.y - up, 8.0) } } else { m.y }
     float(mut v, s, "menu", x, y, w, h) { v =>
@@ -32,7 +34,7 @@ fn draw_menu(mut v: ui.View<Msg>, look: Signs, s: State, m: Menu) {
                 if m.parts(k) { v.col_at("part", k, ui.Box { h: px(between), pad: insets(s.z(8.0), s.z(4.0)) }) { v => v.rect("l", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(0.16)) }) }) } }
                 v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, m.at == .Some(k)) }) { v =>
                     v.on_click(.MenuTake(k))
-                    if a.sign is .Some(x) { sign(mut v, look, s, "i", x, 14.0, 13.0, s.tint(x, DIM)) } else { v.spacer("i", px(s.z(14.0)), px(1.0)) }
+                    if a.sign is .Some(x) { sign(mut v, look, s, "i", x, 14.0, 13.0, s.tint(x, DIM)) } else if signs { v.spacer("i", px(s.z(14.0)), px(1.0)) }
                     if a.detail.is_empty() || need + s.z(54.0) > w {
                         line(mut v, "t", a.label, .Fill, type_of(s, 13.0, REGULAR, TEXT))
                         if !a.detail.is_empty() { word(mut v, "d", a.detail, type_of(s, 12.0, REGULAR, FAINT)) }

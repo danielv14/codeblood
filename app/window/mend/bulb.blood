@@ -140,7 +140,7 @@ priv fn State.show_fixes(mut s: State, w: Wish) {
     for k in order { for n in 0..some.len() { if some[n].of == k {
         let r = some[n]
         let others = [f.path.clone() for f in r.files if f.path != b.path]
-        all.push(Item { label: r.words.clone(), detail: if others.len() == 1 { "in ${codeblood.patch.name_of(others[0])}" } else if others.len() > 1 { "in ${others.len()} other files" } else { "" }, part: .Fix(k), sign: .Some(if !r.all.is_empty() || r.words.contains(" all ") || r.words == "Remove unused imports" { .File } else if r.words.starts_with("Disable ") { .Slashes } else { .Bulb }), msg: .Remedy(n) })
+        all.push(Item { label: r.words.clone(), detail: if others.len() == 1 { "in ${codeblood.patch.name_of(others[0])}" } else if others.len() > 1 { "in ${others.len()} other files" } else { "" }, part: .Fix(k), sign: if !r.all.is_empty() || r.words.contains(" all ") || r.words == "Remove unused imports" { .Some(.File) } else if r.words.starts_with("Disable ") { .Some(.Slashes) } else { .None }, msg: .Remedy(n) })
     } } }
     s.menu = .Some(Menu { x: w.x, y: w.y, all, at: .Some(0), under: true })
 }

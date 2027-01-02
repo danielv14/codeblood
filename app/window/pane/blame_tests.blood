@@ -42,6 +42,9 @@ test "behind the line with the caret stands who changed it, also while one write
         let line = if r.front().text is .Some(x) { x.caret.line + 1 } else { 0 }
         r.s.checked = [Checked { root: r.s.root(), sign: 1, busy: false, report: .Some(codeblood.checks.Report { problems: [codeblood.checks.Problem { path: "c.txt", line, col: 1, grave: .Wrong, words: "Not that", by: "" }] }) }]
         assert r.told().is_empty()
+        // The sign at the edge still brings the card.
+        let sign = r.s.told_at(r.s.here() ?? 0) ?? Behind { line: 0, row: 0, x: 0.0, w: 0.0, words: "" }
+        assert sign.line == line && sign.w > 0.0 && sign.x + sign.w <= r.front().w - RULER
         r.s.checked = []
         assert !r.told().is_empty()
         sh("${t.path()}/main", "git commit -qam All")

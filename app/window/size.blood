@@ -99,6 +99,8 @@ pub fn State.columns(s: State, v: View) -> Columns {
     let room = std.f32.max((if split { half } else { v.w }) - code - (if turns > RULER { 18.0 } else { 8.0 }) - turns, s.cell)
     Columns { number, code, half, turns, room, cols: std.num.max((room / s.cell).to_u64(), 10) }
 }
+/// As much of the room for the code, with what a caret needs before it, as ends after a whole letter. In a file there is air before the strip.
+pub fn State.whole_letters(s: State, w: f32, v: View) -> f32 { std.f32.max(((w - LEAD - (if v.goal.path.is_empty() { 0.0 } else { LEAD })) / s.cell).to_u64().to_f32() * s.cell, s.cell) + LEAD }
 /// How far the lines of a file can be rolled sideways: 0 when all of them fit. Behind the longest is some air.
 /// What is told behind the line with the caret counts too.
 pub fn State.left_most(s: State, v: View, file: u64) -> f32 {

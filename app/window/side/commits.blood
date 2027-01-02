@@ -120,13 +120,13 @@ pub fn State.between_told(s: State) -> str {
     let id = match s.views[s.here() ?? return ""].goal.base { .Commit(id) | .Since { id, .. } => id.clone(), _ => "" }
     "Compare with ${s.called(id)}"
 }
-/// A commit by the beginning of its title where that is known, and else by its number.
-pub fn State.called(s: State, id: str) -> str {
+/// A commit by the beginning of its title where that is known, and else by its number. `most`: so many letters of it.
+pub fn State.called(s: State, id: str, most: u64 = 26) -> str {
     let title = s.commits.titles.get_cloned(id) ?? return codeblood.repo.brief(id)
     let all = [c for c in title.chars()]
     let out = ""
-    for n in 0..std.num.min(all.len(), 26) { out.push_char(all[n]) }
-    "\u{201c}${if all.len() > 26 { "${out.trim()}…" } else { out }}\u{201d}"
+    for n in 0..std.num.min(all.len(), most) { out.push_char(all[n]) }
+    "\u{201c}${if all.len() > most { "${out.trim()}…" } else { out }}\u{201d}"
 }
 
 /// Looks through what is here at once, and asks GitHub or Git for the rest.

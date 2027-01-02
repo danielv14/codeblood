@@ -305,12 +305,12 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             }
         }
         .Since { id, path, was, to } => {
-            let (root, now) = (x.goal.root.clone(), s.called(to))
+            let (root, now) = (x.goal.root.clone(), s.called(to, 100))
             // Whatever else has no room, what one looks at is said.
             let (font, most) = (font_of(s, 13.0, MEDIUM), std.f32.max(x.w * 0.55, s.z(110.0)))
-            let name = if to.is_empty() { short_of(mut v, "Since ${s.called(id)}", font, most) } else {
+            let name = if to.is_empty() { short_of(mut v, "Since ${s.called(id, 100)}", font, most) } else {
                 let each = (most - s.z(20.0)) / 2.0
-                "${short_of(mut v, s.called(id), font, each)} to ${short_of(mut v, now, font, each)}"
+                "${short_of(mut v, s.called(id, 100), font, each)} to ${short_of(mut v, now, font, each)}"
             }
             left.push(Tool { key: "id", label: name, rank: CHOICE, tip: if to.is_empty() { "What has become of it since ${codeblood.repo.brief(id)}" } else { "${codeblood.repo.brief(id)} to ${codeblood.repo.brief(to)}" } })
             left.push(Tool { key: "then", label: if to.is_empty() { "As it was then" } else { "The old one" }, what: .Some(.File), msg: .Visit { goal: Goal { root: root.clone(), base: .Commit(id.clone()), path: was.clone() }, keep: false }, how: Look_ { quiet: true }, rank: 3 })

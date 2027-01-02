@@ -79,19 +79,23 @@ const TOLD_GAP: u64 = 5
 pub fn State.told_at(s: State, i: u64) -> Option<Behind> {
     let v = s.views[i]
     let line = s.past_line(v)
-    let words = s.words_behind(v, line) ?? return .None
+    if s.hand_of(v, line).is_none() { return .None }
+    // Where it tells what is wrong in the line only the sign is left: one thing at a time.
+    let words = s.words_behind(v, line) ?? ""
     let (row, _) = s.caret_spot(i, codeblood.edit.Place { line: line - 1, at: 0 }) ?? return .None
     let k = s.columns(v)
     let x = k.code + s.start_behind(v, line) - s.left(v, 0)
     let room = v.w - k.turns - RULER - 6.0 - x
-    if x < k.code || room < s.z(TOLD_LEAST) {
-        // To the edge, or a letter would stick out behind it.
-        let w = s.z(24.0) + RULER
-        return .Some(Behind { line, row, x: v.w - k.turns - w, w, words: "" })
+    if words.is_empty() || x < k.code || room < s.z(TOLD_LEAST) {
+        // To where the code ends, or a letter would stick out behind it.
+        let (w, from) = (s.z(24.0), k.code - LEAD)
+        return .Some(Behind { line, row, x: from + s.whole_letters(v.w - k.turns - from, v) - w, w, words: "" })
     }
     .Some(Behind { line, row, x, w: std.f32.min(s.long(words, 12.0) + 4.0, room), words })
 }
-/// None where it tells what is wrong in the line: one thing at a time. A menu still has the card.
+/// What is kept free for that sign at the end of a line that tells what is wrong in it.
+pub fn State.past_room(s: State, i: u64, line: u64) -> f32 { if s.past_line(s.views[i]) == line && s.told_at(i) is .Some(t) && t.words.is_empty() { t.w + 4.0 } else { 0.0 } }
+/// None where it tells what is wrong in the line.
 priv fn State.words_behind(s: State, v: View, line: u64) -> Option<str> {
     if s.look.inline && told_at(s.problems(v.goal, v.goal.path), line).is_some() { return .None }
     .Some(match s.hand_of(v, line) ?? return .None {

@@ -12,8 +12,8 @@ fn place_of_problem(text: str, p: codeblood.checks.Problem) -> (u64, u64) {
     }
     (b, if p.end > p.col { unit_to_byte(text, p.end - 1) } else if codeblood.find.name_at(text, b) is .Some((_, n)) { n } else { std.num.min(b + 1, text.len()) })
 }
-/// How much is left of the colour of what nobody uses.
-const UNUSED: f32 = 0.55
+/// How much is left of the colour of what nobody uses. On a light ground it can't be read with as little.
+fn State.unused_part(s: State) -> f32 { if s.look.theme.is_light() { 0.8 } else { 0.55 } }
 /// Where in a line that is.
 fn unused_in(ln: codeblood.patch.Line, known: Vec<codeblood.checks.Problem>) -> Vec<(u64, u64)> { [place_of_problem(ln.text, p) for p in known if p.unused && p.line == ln.new] }
 /// Which of them has its words behind a line: the first error, or else the first warning.
@@ -41,7 +41,7 @@ fn draw_problems(mut v: ui.View<Msg>, s: State, x: View, ln: codeblood.patch.Lin
     let words = words_of(known[k])
     if x.text.is_none() && !codeblood.page.stand_behind(ln.cols, codeblood.patch.width(words), s.columns(x).cols) { return }
     let from = at + (cols_in(ln, a, z) + 3).to_f32() * s.cell
-    if edge - from > s.z(90.0) { paint(mut v, s, words, from, y, edge - from - RULER - 6.0, colour_of(known[k].grave), 12.0, s.look.inline_part) }
+    if edge - from > s.z(90.0) { paint(mut v, s, words, from, y, edge - from - 4.0, colour_of(known[k].grave), 12.0, s.look.inline_part) }
 }
 /// Up and down in steps of a point, each step a little over the next so that no gap is seen.
 fn wave(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, fill: ui.Color) {

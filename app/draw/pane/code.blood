@@ -208,7 +208,7 @@ priv fn code_font(s: State) -> ui.Font { ui.Font.sized(s.look.code_size.to_f32()
 /// Letters of the code, so that they stand in the middle of a row.
 fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, rgb: codeblood.look.Hue, how: Written = .Plain) {
     let h = std.f32.ceil(s.look.code_size.to_f32() * 1.4)
-    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: match how { .Plain => s.ink(rgb), .Clear => ui.Color.from_rgb(s.look.theme.clear(rgb), 1.0), .Pale => s.faded(rgb, UNUSED) }, font: code_font(s) })
+    let _ = v.paint_text(std.text.from_utf8_lossy(words), ui.PaintText { at: ui.Rect { x, y: y + std.f32.round((s.row() - h) * 0.5), w, h }, color: match how { .Plain => s.ink(rgb), .Clear => ui.Color.from_rgb(s.look.theme.clear(rgb), 1.0), .Pale => s.faded(rgb, s.unused_part()) }, font: code_font(s) })
 }
 
 /// How many letters there are between two bytes of a line.
@@ -255,6 +255,7 @@ priv fn draw_side_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, key: st
     // The one to the left ends a little before the line in the middle.
     let wide = x0 + w - from - (if k.half > 0.0 && x0 == 0.0 { 10.0 } else { 0.0 })
     if wide <= 0.0 { return }
+    wide = s.whole_letters(wide, x)
     v.col(key, ui.Box { w: px(x0 + w), h: px(x.h), pad: corner(from, 0.0) }) { v => v.stack("in", ui.Box { w: px(wide), h: px(x.h), style: v.style(ui.Style { clip_children: true }) }) { v =>
         let known: Vec<codeblood.checks.Problem> = []
         let of: u64 = codeblood.patch.NONE
@@ -302,10 +303,12 @@ priv fn draw_line(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
     }
     // Where else the same stands, under what is chosen.
     for h in codeblood.edit.all_of(ln.text, same) { if h < z && h + same.text.len() > a { box(mut v, LEAD - left + cols_in(ln, 0, h).to_f32() * s.cell - 1.0, y + 1.0, cols_in(ln, h, h + same.text.len()).to_f32() * s.cell + 2.0, row - 2.0, s.veil(0.27), 3.0) } }
+    // What the search went to is chosen as well, and has the ground of a place that was found.
+    let sought = if s.seek is .Some(q) { x.hit_chosen(q) is .Some(k) && k == q.at } else { false }
     if own { if x.text is .Some(t) { for c in t.carets() {
         let (b, e) = c.span()
         let n = ln.new - 1
-        if b != e && n >= b.line && n <= e.line {
+        if b != e && n >= b.line && n <= e.line && !sought {
             // A line that is too long to be shown in whole is longer in the text.
             let p = if n == b.line { std.num.clamp(b.at, a, z) } else { a }
             let q = if n == e.line { std.num.clamp(e.at, a, z) } else { z }
@@ -347,7 +350,7 @@ priv fn draw_line(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, 
             write_plain(mut v, s, ln, b, e, from, y, if on { .OnFoundNow } else { .OnFound })
         }
     } }
-    if ln.new > 0 && !(ln.kind is .Gone) { draw_problems(mut v, s, x, ln, known, a, z, at, y, w) }
+    if ln.new > 0 && !(ln.kind is .Gone) { draw_problems(mut v, s, x, ln, known, a, z, at, y, w - (if own { s.past_room(i, ln.new) } else { 0.0 })) }
 }
 
 fn number(mut v: ui.View<Msg>, s: State, n: u64, x: f32, y: f32, w: f32, rgb: codeblood.look.Hue) {
@@ -485,7 +488,7 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>, marks
         let y = std.f32.floor(s.strip_y(x, p.row))
         if y < last + 3.0 { continue }
         last = y
-        box(mut v, left, y, RULER, 2.0, if sought { s.ink(AMBER) } else { s.veil(0.6) })
+        if sought { box(mut v, left + 4.0, y, RULER - 4.0, 2.0, s.ink(ACCENT)) } else { box(mut v, left, y, RULER, 2.0, s.veil(0.6)) }
     } }
     v.col("at", ui.Box { w: px(x.w), h: px(x.h), pad: corner(left, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("strip", ui.Box { w: px(RULER), h: px(x.h) }) { v => v.col("in", ui.Box { w: px(RULER), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(RULER - 4.0), h: px(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(s.veil(0.32)), hover_bg: .Some(s.veil(0.55)) }) }) } }
