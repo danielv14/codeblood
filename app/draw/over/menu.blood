@@ -62,7 +62,7 @@ fn draw_menu(mut v: ui.View<Msg>, look: Signs, s: State, m: Menu) {
                 if m.parts(k) { v.col_at("part", k, ui.Box { h: px(between), pad: insets(s.z(8.0), s.z(4.0)) }) { v => v.rect("l", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(0.16)) }) }) } }
                 v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false) }) { v =>
                     v.on_click(.MenuTake(k))
-                    sign(mut v, look, s, "i", a.sign ?? sign_of(a.group), 14.0, 13.0, DIM)
+                    sign(mut v, look, s, "i", a.sign ?? sign_of(a.group), 14.0, 13.0, s.tint(a.sign ?? sign_of(a.group), DIM))
                     line(mut v, "t", a.label, .Fill, type_of(s, 13.0, REGULAR, TEXT))
                     if !a.right.is_empty() { word(mut v, "k", a.right, type_of(s, 12.0, REGULAR, FAINT)) }
                 }

@@ -77,6 +77,8 @@ priv fn switches(s: State) -> Vec<(str, str, bool, Msg)> {
     let l = s.look
     [
         ("Minimap", "A small picture of the file beside the code, with every place that has the text you chose", l.map, .SetLook(codeblood.look.Look { map: !l.map, ..l.clone() }))
+        ("Lines in the file tree", "Down from each open folder, so that you see how deep a file lies", l.lines, .SetLook(codeblood.look.Look { lines: !l.lines, ..l.clone() }))
+        ("Colors on file icons", "Each kind of file has its own, in lists and on tabs", l.tinted, .SetLook(codeblood.look.Look { tinted: !l.tinted, ..l.clone() }))
         ("Errors in the code", "What the type check and the linter say, at the end of the line", l.inline, .SetLook(codeblood.look.Look { inline: !l.inline, ..l.clone() }))
         ("Old and new side by side", "In changes, where the pane is wide enough", l.split, .ToggleSplit)
         ("Files in reading order", "In changes, what others build on comes first. Otherwise they are ordered by name", l.smart, .ToggleOrder)

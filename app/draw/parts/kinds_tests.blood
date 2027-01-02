@@ -19,6 +19,17 @@ test "a file of a kind that isn't known has the page" {
     assert file_sign("x.zzz") == .File
     assert file_sign("x.") == .File
 }
+test "a file has the colour of its kind only when one has turned that on" {
+    let (plain, tinted) = (State {}, State { look: codeblood.look.Look { tinted: true } })
+    let all: Vec<str> = ["a.ts", "a.tsx", "a.js", "a.json", "a.css", "a.scss", "a.html", "a.vue", "a.svelte", "a.yml", "a.toml", "a.md", "a.sh", "a.sql", "a.blood", "a.py", "a.rb", "a.go", "a.rs", "a.swift", "a.java", "a.kt", "a.php", "a.c", "a.cpp", "a.cs", "a.lua", "a.dart", "a.ex", "a.svg", "a.pdf", "a.zip", "a.mp4", "a.mp3", "Dockerfile", "Makefile", "package.json", ".gitignore", "vite.config.ts", "eslint.config.js"]
+    for p in all {
+        assert plain.tint(file_sign(p), FAINT) == FAINT
+        assert tinted.tint(file_sign(p), FAINT) != FAINT
+    }
+    // What isn't known, what a tool writes, and a sign that is no file's.
+    for p in ["bin/run", "yarn.lock", ".env"] { assert tinted.tint(file_sign(p), FAINT) == FAINT }
+    assert tinted.tint(OCTOCAT, DIM) == DIM && tinted.tint(.Changes, DIM) == DIM
+}
 test "a long name keeps what comes last in it" {
     assert at_most(["No open", "pull requests", "match", "\u{201c}a", "b\u{201d}"], 3) == ["No open", "pull requests", "match \u{201c}a b\u{201d}"]
     assert at_most(["No files", "yet"], 3) == ["No files", "yet"]

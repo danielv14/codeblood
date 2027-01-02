@@ -130,6 +130,9 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "font" => .SetLook(codeblood.look.Look { code_font: with, ..s.look.clone() })
         "size" => .SetLook(codeblood.look.Look { app_size: x.to_u64(), code_size: y.to_u64(), ..s.look.clone() })
         "air" => .SetLook(codeblood.look.Look { code_air: match with { "compact" => .Compact, "relaxed" => .Relaxed, _ => .Normal }, ..s.look.clone() })
+        "order" => .ToggleOrder
+        "lines" => .SetLook(codeblood.look.Look { lines: with != "no", ..s.look.clone() })
+        "tinted" => .SetLook(codeblood.look.Look { tinted: with != "no", ..s.look.clone() })
         "map" => .SetLook(codeblood.look.Look { map: with != "no", ..s.look.clone() })
         "pull" => .Visit { goal: Goal { root: s.root(), base: s.base_of(x.to_u64()) }, keep: false }
         "commit" => .Visit { goal: Goal { root: s.root(), base: .Commit(if x.to_u64() < s.commits.len() { s.commits[x.to_u64()].id.clone() } else { "HEAD" }) }, keep: true }

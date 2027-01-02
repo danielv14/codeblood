@@ -25,6 +25,10 @@ pub struct Look {
     pub inline: bool = true
     /// A file is also shown small, at the right of itself.
     pub map: bool = true
+    /// Lines down the trees of files, from each open folder to the last of what is in it.
+    pub lines: bool = false
+    /// The signs of files have the colours of their kinds.
+    pub tinted: bool = false
     /// The terminal is a tab, and not under the panes.
     pub term_tab: bool = false
     /// Which tabs stay until they are closed. The others give their place to the next one of their kind.

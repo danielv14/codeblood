@@ -105,7 +105,7 @@ fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u
                 v.on_click(.Part { path: f.path.clone(), staged })
                 let what: (Sign, codeblood.look.Hue, str) = match f.sign { "A" => (.Came, ADDED, "new"), "D" => (.Went, GONE, "deleted"), "U" => (.Warning, AMBER, "conflict"), "R" => (.Moved, ACCENT, "renamed"), _ => (.Edited, FAINT, "changed") }
                 sign(mut v, look, s, "what", what.0, 14.0, 13.0, what.1)
-                sign(mut v, look, s, "i", file_sign(f.path), 14.0, 13.0, FAINT)
+                file_icon(mut v, look, s, "i", f.path)
                 let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if f.sign == "D" { DIM } else { TEXT })
                 let name = codeblood.patch.name_of(f.path)
                 let shown = short_of(mut v, name, st.font, s.side_w() - s.z((if staged { 110.0 } else { 132.0 }) + (if f.sign == "U" { 54.0 } else { 0.0 })))

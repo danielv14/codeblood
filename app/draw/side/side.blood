@@ -233,6 +233,27 @@ priv fn tally_of(mut v: ui.View<Msg>, s: State, i: u64, f: codeblood.patch.FileD
 /// How far in a row starts, by how deep it lies.
 priv fn deep(s: State, d: u64) -> ui.Insets { ui.Insets { left: s.z(8.0) + d.to_f32() * s.z(12.0), top: 0.0, right: s.z(8.0), bottom: 0.0 } }
 
+/// A row of a tree. All of it can be pressed, but only from `from` on, where its signs begin, is it lit: lit from the edge, one that
+/// lies deep looks as if it belonged to the folders around it.
+fn tree_row(mut v: ui.View<Msg>, s: State, k: u64, depth: u64, from: f32, gap_: f32, on: bool, of: Thing, body: (mut ui.View<Msg>) -> ()) {
+    let h = s.side_row()
+    let fill = row_fill(mut v, s, on, v.scope_id().index(k), .Some(of.clone()))
+    let st = row_ring(mut v, s, ui.Style { radius: s.z(5.0), bg: .Some(clear()), hover_bg: .Some(clear()), pressed_bg: .Some(clear()) })
+    v.row_ix(k, ui.Box { h: px(h), gap: gap_, align: .Center, pad: deep(s, depth), style: st }) { v =>
+        box(mut v, from, 0.0, s.side_w() - s.z(EDGE * 2.0) - from, h, fill, s.z(5.0))
+        draw_lines(mut v, s, depth, h)
+        body(mut v)
+    }
+}
+/// Where the ground of a row begins whose first sign is at its very start. At the top it is as wide as the rows of other lists.
+priv fn lit_from(s: State, depth: u64) -> f32 { if depth == 0 { 0.0 } else { deep(s, depth).left - s.z(3.0) } }
+
+/// In a row of a tree: a line under the arrow of each folder that it lies in. Those of the rows above and below meet it.
+fn draw_lines(mut v: ui.View<Msg>, s: State, depth: u64, h: f32) {
+    if !s.look.lines { return }
+    for d in 0..depth { box(mut v, std.f32.round(deep(s, d).left + s.z(7.0)), 0.0, 1.0, h, s.veil(0.34)) }
+}
+
 /// What a name in the tree has room in.
 priv fn name_room(s: State, depth: u64) -> f32 { s.side_w() - s.z(EDGE * 2.0 + 8.0 + 36.0) - deep(s, depth).left }
 /// What a row of the tree tells under the pointer: its name, when there is no room for all of it. One that can be read needs no box over its neighbours.
@@ -267,7 +288,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
         .Folder { depth, name, path, open } => {
             // Among the changes all of them have some.
             let inside: Uncommitted = if path.starts_with("+") { s.pending_in(path[1..], true) } else { .Nothing }
-            v.row_ix(k, ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: deep(s, depth), style: row_style(mut v, s, false, v.scope_id().index(k), .Some(.Folder { path: path.clone(), open })) }) { v =>
+            tree_row(mut v, s, k, depth, lit_from(s, depth), s.z(4.0), false, .Folder { path: path.clone(), open }) { v =>
                 v.on_click(.Folder(path.clone()))
                 sign(mut v, look, s, "o", if open { .Down } else { .Right }, 14.0, 10.0, FAINT)
                 sign(mut v, look, s, "i", .Filled, 14.0, 13.0, DIM)
@@ -280,10 +301,11 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             let on = if here is .Some(i) { s.views[i].goal.path == path } else { false }
             let to: Msg = .OpenNow { path: path.clone(), line: 0, col: 0 }
             let open = s.pending_in(path)
-            v.row_ix(k, ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: deep(s, depth), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.File(path.clone()))) }) { v =>
+            // Past the place of the arrow that only folders have.
+            tree_row(mut v, s, k, depth, deep(s, depth).left + s.z(13.0), s.z(4.0), on, .File(path.clone())) { v =>
                 v.on_click(to.clone())
                 v.spacer("o", px(s.z(14.0)), px(1.0))
-                sign(mut v, look, s, "i", file_sign(path), 14.0, 13.0, FAINT)
+                file_icon(mut v, look, s, "i", path)
                 line(mut v, "n", short_of(mut v, name, font_of(s, 13.0), name_room(s, depth)), .Fill, type_of(s, 13.0, REGULAR, pending_rgb(open, if on { TEXT } else { DIM })))
             }
             v.describe_label("$name${pending_told(open)}")
@@ -293,6 +315,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             let high = s.z(24.0)
             // Its place in the list may change while one writes, and the keyboard goes by the key.
             v.row("naming", ui.Box { h: px(row), gap: s.z(4.0), align: .Center, pad: ui.Insets { right: 0.0, ..deep(s, depth) } }) { v =>
+                draw_lines(mut v, s, depth, row)
                 v.spacer("o", px(s.z(14.0)), px(1.0))
                 sign(mut v, look, s, "i", if folder { .Folder } else { file_sign(n.text) }, 14.0, 13.0, ACCENT)
                 v.field("f", if folder { "Name of the folder" } else { "Name of the file" }, n.text, ui.FieldSpec { h: px(high), style: v.style(ui.Style { bg: .Some(s.veil(0.14)), radius: s.z(4.0), border_w: 1.0, border: .Some(s.ink(if n.wrong.is_empty() { ACCENT } else { GONE })), color: .Some(s.ink(if n.text.is_empty() { FAINT } else { TEXT })), caret_ink: .Some(s.ink(ACCENT)), pad: insets(s.z(6.0), std.f32.round((high - 13.0 * s.look.scale() * 1.25) * 0.5)), font: font_of(s, 13.0) }) }) { move t => .Naming(t) }
@@ -301,6 +324,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             }
         }
         .Misnamed { depth, why } => v.col_ix(k, ui.Box { h: px(row), pad: ui.Insets { top: s.z(2.0), left: deep(s, depth).left + s.z(42.0), right: 0.0, bottom: 0.0 } }) { v =>
+            draw_lines(mut v, s, depth, row)
             let told = s.misnamed_rows(depth, why)
             for n in 0..told.len() { v.row_ix(n, ui.Box { h: px(s.z(LINE_MORE)), align: .Center }) { v => line(mut v, "t", told[n], .Fill, type_of(s, 12.0, REGULAR, GONE)) } }
         }
@@ -312,14 +336,14 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             let on = here == .Some(i) && s.file_at_top(i) == file
             let reading = s.memory.reading(s.place(x.goal), f)
             let read = reading is .Read
-            v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: deep(s, depth), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Changed(file))) }) { v =>
+            tree_row(mut v, s, k, depth, lit_from(s, depth), gap_, on, .Changed(file)) { v =>
                 v.on_click(.ToFile(f.path.clone()))
                 let known = s.problems(x.goal, f.path)
                 let wrong = known.any({ p => p.grave is .Wrong })
                 let careful = known.any({ p => p.grave is .Careful })
                 let (what, rgb, _) = status_sign(f)
                 sign(mut v, look, s, "what", what, 14.0, 13.0, if read { FAINT } else { rgb })
-                sign(mut v, look, s, "i", file_sign(f.path), 14.0, 13.0, FAINT)
+                if read { sign(mut v, look, s, "i", file_sign(f.path), 14.0, 13.0, FAINT) } else { file_icon(mut v, look, s, "i", f.path) }
                 let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if read { FAINT } else if f.status is .Deleted { DIM } else { TEXT })
                 // The name is worth more than the way to it, which gets what is left.
                 let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }
@@ -361,7 +385,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             v.on_click(.OpenNow { path: if dir.is_empty() { name.clone() } else { "$dir/$name" }, line: 0, col: 0 })
             let st = type_of(s, 13.0, MEDIUM, TEXT)
             let shown = short_of(mut v, name, st.font, s.side_w() - s.z(90.0))
-            sign(mut v, look, s, "i", file_sign(name), 14.0, 13.0, FAINT)
+            file_icon(mut v, look, s, "i", name)
             word(mut v, "n", shown, st)
             line(mut v, "d", dir, .Fill, type_of(s, 12.0, REGULAR, FAINT))
             word(mut v, "c", "$n", type_of(s, 12.0, REGULAR, FAINT))

@@ -186,7 +186,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                                 return
                             }
                             let what: Option<Sign> = if x.sign is .Some(a) { .Some(a) } else if x.group == "Actions" { .Some(sign_for(x.msg)) } else if x.group == "Search" { .Some(.Search) } else if x.group == "GitHub" { .Some(.Pull) } else if x.group.is_empty() { .None } else { .Some(.File) }
-                            if what is .Some(a) { sign(mut v, look, s, "i", a, 14.0, 13.0, if a is .Check { ACCENT } else { DIM }) }
+                            if what is .Some(a) { sign(mut v, look, s, "i", a, 14.0, 13.0, if a is .Check { ACCENT } else { s.tint(a, DIM) }) }
                             // The name of a branch can be longer than there is room.
                             if low { line(mut v, "l", x.label, .Fill, type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, TEXT)) } else {
                                 let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, TEXT)
@@ -233,7 +233,7 @@ priv fn draw_group(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder, k: u64
             if f.kind is .Heads && s.heads_loose > 0 && name == "Switch to" { word(mut v, "along", "${count(s.heads_loose, "uncommitted file")} will come along", type_of(s, 12.0, REGULAR, AMBER)) }
             return
         }
-        sign(mut v, look, s, "i", file_sign(name), 14.0, 13.0, FAINT)
+        file_icon(mut v, look, s, "i", name)
         word(mut v, "n", codeblood.patch.name_of(name), type_of(s, 13.0, MEDIUM, TEXT))
         line(mut v, "d", codeblood.patch.dir_of(name), .Fill, type_of(s, 12.0, REGULAR, FAINT))
         word(mut v, "c", count([1u64 for x in f.all if x.group == name].len(), "line"), type_of(s, 12.0, REGULAR, FAINT))

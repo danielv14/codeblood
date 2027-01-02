@@ -256,6 +256,8 @@ fn State.actions(s: State) -> Vec<Item> {
     act(mut out, if s.side_shown { "Hide the side bar" } else { "Show the side bar" }, key("B"), .ToggleSide)
     act(mut out, if s.look.inline { "Hide errors in the code" } else { "Show errors in the code" }, "", .SetLook(codeblood.look.Look { inline: !s.look.inline, ..s.look.clone() }))
     act(mut out, if s.look.map { "Hide the minimap" } else { "Show the minimap" }, "", .SetLook(codeblood.look.Look { map: !s.look.map, ..s.look.clone() }))
+    act(mut out, if s.look.lines { "Hide the lines in the file tree" } else { "Show the lines in the file tree" }, "", .SetLook(codeblood.look.Look { lines: !s.look.lines, ..s.look.clone() }))
+    act(mut out, if s.look.tinted { "Hide the colors on file icons" } else { "Show the colors on file icons" }, "", .SetLook(codeblood.look.Look { tinted: !s.look.tinted, ..s.look.clone() }))
     act(mut out, "Settings", key(","), .Settings)
     act(mut out, "Settings: theme", "", .SettingsPage(.Theme))
     act(mut out, "Settings: fonts and sizes", "", .SettingsPage(.Fonts))

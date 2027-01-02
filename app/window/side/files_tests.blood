@@ -55,6 +55,28 @@ test "folders of the files open and close, and each worktree has its own" {
         t.close()?
     }
 }
+test "a file that lies deep is opened from the whole of its row" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "mkdir -p src/x/y && echo 1 > src/x/y/deep.ts")
+        let r = rig("$top/own")
+        r.s.look.lines = true
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        for dir in ["+src", "+src/x", "+src/x/y"] { r.tell(.Folder(dir.clone())) }
+        r.settle()
+        let all = r.s.side_list()
+        let k = all.find_index { x => if x is .File { path, .. } { path == "src/x/y/deep.ts" } else { false } }
+        let row = r.w.rect_of(ui.key("window").child("side").child("list").index(k ?? 99)) ?? ui.Rect.zero()
+        // To the left of where the row is lit.
+        r.press(ui.Rect { w: 8.0, ..row })
+        assert row.w > 100.0 && r.front().goal.path == "src/x/y/deep.ts"
+        t.close()?
+    }
+}
 test "the list of files hears what isn't committed" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

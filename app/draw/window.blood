@@ -177,7 +177,7 @@ priv fn draw_tab(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, k: u64, w:
             // One that the next takes the place of is fainter and leans, until it is kept.
             let rgb = if !on || !front { DIM } else if stays { TEXT } else { SOFT }
             let face = if on { MEDIUM } else { REGULAR }
-            sign(mut v, look, s, "what", s.tab_sign(id), 16.0, 13.0, if on { DIM } else { FAINT })
+            sign(mut v, look, s, "what", s.tab_sign(id), 16.0, 13.0, s.tint(s.tab_sign(id), if on { DIM } else { FAINT }))
             line(mut v, "t", title, .Fill, type_of(s, 13.0, if stays { face } else { leaning(face) }, rgb))
             if dirty { sign(mut v, look, s, "d", .Dot, 12.0, 12.0, ACCENT) }
             if on || w > s.z(80.0) { icon(mut v, look, s, "x", .Close, "Close $title", .CloseTab(id), 11.0, 20.0) }
@@ -286,8 +286,14 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
 /// pointer does to one that isn't chosen.
 fn row_style(mut v: ui.View<Msg>, s: State, on: bool, id: ui.Id = ui.Id.none(), of: Option<Thing> = .None, lift: f32 = ROW_OVER) -> ui.StyleId {
     let over = s.veil(if on { codeblood.look.ROW_BOTH } else { lift })
+    row_ring(mut v, s, ui.Style { radius: s.z(5.0), bg: .Some(row_fill(mut v, s, on, id, of, lift)), hover_bg: .Some(over), pressed_bg: .Some(s.veil(if on { ROW_OVER } else { codeblood.look.ROW_BOTH })) })
+}
+/// The ground of a row as it is now.
+fn row_fill(mut v: ui.View<Msg>, s: State, on: bool, id: ui.Id, of: Option<Thing>, lift: f32 = ROW_OVER) -> ui.Color {
     let under = !id.is_none() && v.hover_within(id)
-    let base = ui.Style { radius: s.z(5.0), bg: .Some(if under || of.is_some() && (if s.menu is .Some(m) { m.on == of } else { false }) { over } else if on { s.veil(codeblood.look.ROW_ON) } else { clear() }), hover_bg: .Some(over), pressed_bg: .Some(s.veil(if on { ROW_OVER } else { codeblood.look.ROW_BOTH })) }
+    if under || of.is_some() && (if s.menu is .Some(m) { m.on == of } else { false }) { s.veil(if on { codeblood.look.ROW_BOTH } else { lift }) } else if on { s.veil(codeblood.look.ROW_ON) } else { clear() }
+}
+fn row_ring(mut v: ui.View<Msg>, s: State, base: ui.Style) -> ui.StyleId {
     let ring = ringed(s, base)
     // The ring is for the keyboard. With the pointer in the window a row that is pressed would have it too, also while one drags away from it.
     v.style(if v.hover_within(ui.key("window")) { ui.Style { pressed_border: .Some(clear()), ..ring } } else { ring })

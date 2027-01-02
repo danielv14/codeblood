@@ -82,7 +82,7 @@ priv fn draw_refs_bar(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
     v.row("bar", ui.Box { h: px(s.refs_bar_h()), gap: s.z(8.0), align: .Center, pad: insets(s.z(14.0)) }) { v =>
         if r.at >= r.all.len() { return }
         let p = r.all[r.at]
-        sign(mut v, look, s, "i", file_sign(p.path), 14.0, 13.0, FAINT)
+        file_icon(mut v, look, s, "i", p.path)
         word(mut v, "f", codeblood.patch.name_of(p.path), type_of(s, 13.0, HALF, TEXT))
         line(mut v, "d", codeblood.patch.dir_of(p.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
         signed(mut v, look, s, "open", .After, "Open file", .RefsOpen { line: 0 }, Look_ { main: true }, "Enter")
@@ -146,7 +146,7 @@ priv fn draw_refs_list(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs, w: f
                         v.row("f", ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false) }) { v =>
                             v.on_click(.RefsFold(k))
                             sign(mut v, look, s, "i", if shut { .Right } else { .Down }, 14.0, 11.0, FAINT)
-                            sign(mut v, look, s, "k", file_sign(p.path), 14.0, 13.0, FAINT)
+                            file_icon(mut v, look, s, "k", p.path)
                             let st = type_of(s, 13.0, MEDIUM, TEXT)
                             word(mut v, "f", short_of(mut v, codeblood.patch.name_of(p.path), st.font, w * 0.55), st)
                             line(mut v, "d", codeblood.patch.dir_of(p.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))

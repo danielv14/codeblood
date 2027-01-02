@@ -1,5 +1,6 @@
 /// What sign a file has, by its name. They are letters of the font with symbols that comes along (Seti UI, Devicons and others, see
-/// licenses), and have the colour of the signs around them: a list of files is read by its names, and these only help to find them.
+/// licenses), and have the colour of the signs around them unless one turns on their own: a list of files is read by its names, and these only help
+/// to find them.
 namespace codeblood
 
 /// That of a page with a folded corner for what is not known.
@@ -8,6 +9,37 @@ pub fn file_sign(path: str) -> Sign {
     if by_name(name) is .Some(x) { return .Glyph(x) }
     let end = (std.text.rfind(name, ".") ?? return .File) + 1
     if by_end(name[end..]) is .Some(x) { .Glyph(x) } else if codeblood.picture.is_picture(name) { .Picture } else { .File }
+}
+
+/// The sign of a file, for a list of them.
+fn file_icon(mut v: ui.View<Msg>, look: Signs, s: State, key: str, path: str) {
+    let what = file_sign(path)
+    sign(mut v, look, s, key, what, 14.0, 13.0, s.tint(what, FAINT))
+}
+/// The colour of a sign that may be that of a file: its own when one has turned those on, and otherwise `plain`.
+fn State.tint(s: State, what: Sign, plain: codeblood.look.Hue) -> codeblood.look.Hue { if s.look.tinted { kind_rgb(what) ?? plain } else { plain } }
+/// Near to what each is known by, in the colours that the theme has for code. What only sets something up or is made by a tool has none.
+fn kind_rgb(what: Sign) -> Option<codeblood.look.Hue> {
+    let .Glyph(c) = what else { return .None }
+    match c {
+        // TypeScript, CSS, Docker, Python, C and Lua.
+        0xe628 | 0xe749 | 0xe650 | 0xe606 | 0xe61e | 0xe61d | 0xe620 | 0xe6a3 => .Some(.Function)
+        // React, Go, Markdown, SQL, Dart and tables.
+        0xe7ba | 0xe627 | 0xe73e | 0xe706 | 0xe64c | 0xe64a | 0xe684 => .Some(.Sky)
+        // JavaScript, JSON, archives and licences.
+        0xe60c | 0xe60b | 0xe6aa | 0xe60a | 0xe698 => .Some(.Amber)
+        // HTML, XML, Svelte, Rust, Swift, TOML, Git and make.
+        0xe736 | 0xe60e | 0xe697 | 0xe7a8 | 0xe699 | 0xe6b2 | 0xe702 | 0xe673 => .Some(.Constant)
+        // Node, Vue, the shell and C#.
+        0xe718 | 0xe6a0 | 0xf489 | 0xe648 => .Some(.Written)
+        // Blood, Ruby, Java, PDF and fonts.
+        0xe275 | 0xe739 | 0xe738 | 0xe67d | 0xe659 => .Some(.Gone)
+        // Kotlin, PHP, Elixir, Terraform, Vite and ESLint.
+        0xe634 | 0xe608 | 0xe62d | 0xe69a | 0xe8d6 | 0xe655 => .Some(.Keyword)
+        // Sass, GraphQL, YAML, film and sound.
+        0xe603 | 0xe662 | 0xe8eb | 0xe69f | 0xe638 => .Some(.Shifted)
+        _ => .None
+    }
 }
 
 /// Those that a tool looks for by name, where the end says less.

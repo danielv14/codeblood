@@ -26,7 +26,7 @@ priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y:
             let bad: Vec<codeblood.checks.Problem> = if tiny { [] } else { [p.clone() for p in s.problems(x.goal, d.path)] }
             let tight = x.w < s.z(360.0) && !bad.is_empty()
             let head = type_of(s, 13.0, HALF, if read { DIM } else { TEXT })
-            if !tiny { sign(mut v, look, s, "i", file_sign(d.path), 14.0, 13.0, FAINT) }
+            if !tiny { file_icon(mut v, look, s, "i", d.path) }
             line(mut v, "n", codeblood.patch.name_of(d.path), px(std.f32.min(wide(mut v, codeblood.patch.name_of(d.path), head.font), std.f32.max(x.w - s.z(if tiny { 116.0 } else if few { if bad.is_empty() { 190.0 } else { 215.0 } } else if small { if bad.is_empty() || tight { 212.0 } else { 252.0 } } else { 282.0 }), s.z(40.0)))), head)
             let dir = codeblood.patch.dir_of(d.path)
             let told = match d.status { .Added => "new", .Deleted => "deleted", .Renamed(from) => "was $from", .Modified => "" }

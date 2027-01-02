@@ -100,7 +100,7 @@ fn draw_own_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, shown: boo
     let how = that_fits(sizes, room - std.f32.min(long, room * 0.35) - apart, apart, s.z(24.0))
     let used: f32 = if how.contains(.Gone) { s.z(24.0) + apart } else { 0.0 }
     for k in 0..all.len() { used += match how[k] { .All => sizes[k].1 + apart, .Sign => sizes[k].2 + apart, .Gone => 0.0 } }
-    sign(mut v, look, s, "i", file_sign(path), 14.0, 13.0, FAINT)
+    file_icon(mut v, look, s, "i", path)
     line(mut v, "n", name, px(std.f32.clamp(room - used, 0.0, long)), head)
     line(mut v, "d", dir, .Fill, type_of(s, 12.0, REGULAR, FAINT))
     for k in 0..all.len() {
