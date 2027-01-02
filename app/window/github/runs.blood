@@ -101,7 +101,7 @@ fn run_at(link: str, topic: str) -> Option<u64> {
 /// `turned`: the jobs that are opened or closed against what they would be. Those that failed or that run are open.
 fn paper_of_run(p: codeblood.github.RunPage, turned: std.Set<str> = std.Set.new()) -> Vec<codeblood.paper.Part> {
     let r = p.run
-    if !p.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [bit(p.off)] }] }
+    if !p.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [bit(p.off.words())] }] }
     let out: Vec<codeblood.paper.Part> = []
     out.push(codeblood.paper.Part { kind: .Head(1), bits: [bit(r.title)] })
     out.push(codeblood.paper.Part { kind: .Tags([(mark_of(r.went), r.how.clone()), (.None, r.name.clone())]) })

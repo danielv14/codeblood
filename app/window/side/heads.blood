@@ -36,7 +36,7 @@ pub fn State.lag_here(s: State) -> Option<codeblood.repo.Lag> {
     // It may have been switched since.
     if remote || !s.trees.any({ t => t.root == s.project && t.name == n.branch }) { .None } else { .Some(n) }
 }
-pub fn State.pulls_in(s: State) -> bool { s.busy.contains("Pulling") }
+pub fn State.pulls_in(s: State) -> bool { s.does("Pulling", s.project) }
 /// The one that it is on stands first, as where one is, and the way to a new one. Under it those that a click switches to, then those
 /// that it goes to another worktree for, and last those that have to come from the server.
 fn State.head_items(s: State) -> Vec<Item> {
@@ -84,10 +84,8 @@ fn State.runs_tools(s: State, root: str) -> bool { s.memory.trusts(root) && s.sw
 priv fn State.holds_branch(s: State, root: str) -> str {
     let unsaved = s.unsaved_at(root)
     if !unsaved.is_empty() { return "Not switched. $unsaved" }
-    // These write to the files too.
-    for x in s.busy { if x == "Pulling" || x == "Fixing" { return "Not switched. Wait for this first: $x" } }
-    if s.sending is .Some(x) { if x.root == root && (!x.busy.is_empty() || x.waits > 0) { return "Not switched. Wait for the commit first" } }
-    ""
+    let waits = s.waits_in(root)
+    if waits.is_empty() { "" } else { "Not switched. $waits" }
 }
 fn State.switch_branch(mut s: State, name: str, from: str, sure: bool) {
     let root = s.root()
@@ -106,12 +104,12 @@ fn State.switch_branch(mut s: State, name: str, from: str, sure: bool) {
         return
     }
     s.switching = root.clone()
-    s.begin(if new { "Switching to the new $name" } else { "Switching to $name" })
+    s.begin(if new { "Switching to the new $name" } else { "Switching to $name" }, root)
     // What runs already would take its settings from the new files.
     s.jobs.push(if doubt { .Hush { root, name: name.clone(), from: from.clone() } } else { .Switch { root, name: name.clone(), from: from.clone() } })
 }
 fn State.switched(mut s: State, root: str, name: str, from: str, x: codeblood.repo.Switched) {
-    s.done("Switching to")
+    s.done("Switching to", root)
     s.switching = ""
     if !x.problem.is_empty() {
         s.fault(x.problem)
@@ -152,7 +150,7 @@ fn State.ask_drop(mut s: State, root: str) {
 }
 /// Why it can't be taken away now; "" when it can. Git says so itself when something in it isn't committed.
 priv fn State.keeps_tree(s: State, t: codeblood.repo.Worktree) -> str {
-    let why = if t.main { "It is the repository itself" } else if s.claude_in(t.root) is .Some(.Works | .Waits) { "Claude is at work in it" } else { s.unsaved_at(t.root) }
+    let why = if t.main { "It is the repository itself" } else if s.claude_in(t.root) is .Some(.Works | .Waits) { "Claude is at work in it" } else if !s.waits_in(t.root).is_empty() { s.waits_in(t.root) } else { s.unsaved_at(t.root) }
     if why.is_empty() { "" } else { "Not removed. $why" }
 }
 fn State.drop_tree(mut s: State, root: str) {

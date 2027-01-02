@@ -140,12 +140,12 @@ test "a branch is made by name, and a worktree is removed when nothing would be 
 }
 
 test "without gh the branches say the same as the list of GitHub, and the face is shown only among several" {
-    let off = "Sign in first: gh auth login"
-    let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Branches, letters: [0.5f32 for _ in 0..95], pulls: .Some(codeblood.github.Pulls { off: off.clone() }) }
+    let off = codeblood.github.Off.SignIn
+    let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Branches, letters: [0.5f32 for _ in 0..95], pulls: Lists { open: .Some(codeblood.github.Listed { off: off.clone() }), ..no_lists() } }
     let all = s.side_list()
     assert all[all.len() - 1] is .Trouble(_)
     // The button says already that one has to sign in.
-    assert !std.text.join(s.trouble_rows(off), " ").contains("Sign in") && std.text.join(s.trouble_rows(codeblood.github.NO_ANSWER), " ").starts_with("GitHub didn't answer. Check")
+    assert !std.text.join(s.trouble_rows(off), " ").contains("Sign in") && std.text.join(s.trouble_rows(.NoAnswer), " ").starts_with("GitHub didn't answer. Check")
     let deeds = s.trouble_deeds(off)
     assert deeds.len() == 1 && deeds[0].len() == 2 && deeds[0][0].msg is .SignIn && deeds[0][1].msg is .Fetch
     let high = s.side_row_h(.Trouble(off.clone()))
@@ -153,20 +153,22 @@ test "without gh the branches say the same as the list of GitHub, and the face i
     s.look.side = codeblood.look.SIDE_LEAST
     assert s.trouble_deeds(off).len() == 2 && s.side_row_h(.Trouble(off.clone())) > high
     let c = codeblood.repo.Commit { id: "1", title: "T", who: "ada", age: "1d", pushed: true }
-    s.commits = [c.clone(), c.clone()]
+    s.commits.all = [c.clone(), c.clone()]
     assert !s.many_wrote()
-    s.commits.push(codeblood.repo.Commit { who: "bo", ..c.clone() })
+    s.commits.all.push(codeblood.repo.Commit { who: "bo", ..c.clone() })
     assert s.many_wrote()
 }
 
 test "a worktree stands with its pull request, and those of others for themselves" {
     let s = State { project: "/r", w: 1200.0, h: 800.0, side: .Branches, trees: [codeblood.repo.Worktree { root: "/r", name: "main", main: true }, codeblood.repo.Worktree { root: "/r/a", name: "a", main: false }, codeblood.repo.Worktree { root: "/r/b", name: "pr-4", main: false }] }
     assert s.side_list().any({ r => r is .Word(_) })
-    let p = codeblood.github.Pull { number: 1, title: "T", who: "ada", branch: "a", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: true }
-    s.pulls = .Some(codeblood.github.Pulls { all: [p.clone(), codeblood.github.Pull { number: 2, branch: "x", wanted: false, ..p.clone() }, codeblood.github.Pull { number: 3, branch: "y", ..p.clone() }, codeblood.github.Pull { number: 4, branch: "main", fork: true, ..p.clone() }], total: 9 })
+    let p = codeblood.github.Pull { number: 1, title: "T", who: "ada", branch: "a", onto: "main", head: "h", draft: false, fork: false, url: "u", wanted: true }
+    s.pulls.open = .Some(codeblood.github.Listed { all: [p.clone(), codeblood.github.Pull { number: 2, branch: "x", wanted: false, ..p.clone() }, codeblood.github.Pull { number: 3, branch: "y", ..p.clone() }, codeblood.github.Pull { number: 4, branch: "main", fork: true, ..p.clone() }], total: 9 })
     let told = [match r { .Label(w) => w.clone(), .Tree(i) => "tree $i", .Pull(i) => "pull $i", .Deed { label, .. } => label.clone(), _ => "?" } for r in s.side_list()]
     assert told == ["Waiting for your review", "pull 2", "On this computer", "tree 0", "tree 1", "tree 2", "Other pull requests", "pull 1", "All 9 pull requests"]
     assert s.pull_for("main").is_none() && (if s.pull_for("pr-4") is .Some(x) { x.number == 4 } else { false })
+    // The way to it from what is said about the pull request.
+    assert if tree_tool(s, s.pull_for("pr-4")) is .Some(x) { x.msg is .Project("/r/b") } else { false }
     // Its code is opened at once, and its files are listed beside it.
     let c = ui.Cmds.new<Msg>()
     on(mut s, .SeePull(3), mut c)
@@ -330,10 +332,10 @@ test "a branch isn't switched while something would be lost by it" {
     on(mut s, .Switch { name: "x", from: "" }, mut c)
     assert s.jobs.is_empty() && s.toast == "Not switched. a.ts is not saved"
     s.views = []
-    s.busy = ["Pulling"]
+    s.begin("Pulling", "/a")
     on(mut s, .Switch { name: "x", from: "" }, mut c)
     assert s.jobs.is_empty() && s.toast.contains("Pulling")
-    s.busy = []
+    s.done("Pulling", "/a")
     // Claude would go on with its work on the other branch. It is asked about once.
     s.claudes = [Claude { term: "/a", root: "/a", does: .Works }]
     on(mut s, .Switch { name: "x", from: "" }, mut c)
@@ -344,6 +346,25 @@ test "a branch isn't switched while something would be lost by it" {
     s.jobs = []
     on(mut s, .Fix, mut c)
     assert s.jobs.is_empty() && !s.runs_tools("/a")
+}
+
+test "a worktree waits for what goes on in it, and for nothing in another one" {
+    let s = State { project: "/a", trees: [codeblood.repo.Worktree { root: "/a", name: "main", main: true }, codeblood.repo.Worktree { root: "/a/b", name: "b", main: false }] }
+    let c = ui.Cmds.new<Msg>()
+    s.begin("Pulling", "/a/b")
+    on(mut s, .DropTree("/a/b"), mut c)
+    assert s.ask.is_none() && s.toast == "Not removed. Wait for this first: Pulling"
+    assert !s.pulls_in()
+    on(mut s, .Fix, mut c)
+    on(mut s, .PullIn, mut c)
+    assert [1u64 for j in s.jobs if j is .Fix { .. }].len() == 1 && !s.pulls_in() && s.toast == "Wait for this first: Fixing"
+    s.done("Fixing", "/a")
+    on(mut s, .Switch { name: "x", from: "" }, mut c)
+    assert s.switching == "/a"
+    s.done("Pulling", "/a/b")
+    s.sending = .Some(Sending { root: "/a/b", busy: "Pushing" })
+    on(mut s, .DropTree("/a/b"), mut c)
+    assert s.ask.is_none() && s.toast.contains("Pushing")
 }
 
 test "nothing of the project runs when the branch of somebody else comes" {

@@ -37,7 +37,7 @@ test "what was found stands there until the window takes it" {
     let x = Lanes { post, bells: all }
     x.put(grep("lane"))
     assert x.take(.Front).is_some() && x.news().is_empty() && !x.is_still()
-    x.done(.Some(.Fixed("")))
+    x.done(.Some(.Fixed { root: "/r", problem: "" }))
     assert !x.is_still()
     assert x.news().len() == 1 && x.news().is_empty() && x.is_still()
 }

@@ -9,12 +9,6 @@ pub fn Sending.takes(x: Sending) -> (Vec<str>, bool) {
     if n.staged.is_empty() { (paths_of(n.loose), true) } else { (paths_of(n.staged), false) }
 }
 
-/// How many files have something that isn't committed.
-pub fn Sending.open(x: Sending) -> u64 {
-    let .Some(n) = x.now else { return 0 }
-    n.staged.len() + [1u64 for p in n.loose if !n.staged.any({ q => q.path == p.path })].len()
-}
-
 /// Somebody has to choose between the two sides of a merge before anything can be committed.
 pub fn Sending.clashes(x: Sending) -> bool { if x.now is .Some(n) { n.loose.any({ p => p.sign == "U" }) } else { false } }
 
@@ -212,11 +206,11 @@ pub fn State.back_told(s: State) -> str {
     let .Some(r) = s.regrets.find({ r => r.id == s.gives_back }) else { return "" }
     if r.words == s.toast { "Put it back" } else { "Put ${codeblood.patch.name_of(r.path)} back too" }
 }
-/// Whether Git has nothing of a file, so that taking it back is to throw it away.
-pub fn State.is_loose_new(s: State, path: str) -> bool {
+/// Whether a file has this sign among those that aren't staged: "A" when Git has nothing of it, and "U" in a conflict.
+fn State.is_loose(s: State, path: str, sign: str) -> bool {
     let .Some(x) = s.sending else { return false }
     let .Some(n) = x.now else { return false }
-    x.root == s.project && n.loose.any({ p => p.path == path && p.sign == "A" })
+    x.root == s.project && n.loose.any({ p => p.path == path && p.sign == sign })
 }
 /// Files were written from here.
 fn State.after_disk(mut s: State, root: str) {
@@ -326,6 +320,7 @@ priv fn State.unsaved_in(s: State, root: str, paths: Vec<str>) -> str {
 priv fn State.hinders(s: State, root: str) -> str {
     if !s.memory.trusts(root) { return "Somebody else wrote this branch, and Git would run its hooks. Trust it under Problems first" }
     if s.switching == root { return "Wait until the branch is switched" }
+    if !s.waits_in(root).is_empty() { return s.waits_in(root) }
     s.unsaved_at(root)
 }
 fn State.unsaved_at(s: State, root: str) -> str {
@@ -379,13 +374,13 @@ fn State.pull_in(mut s: State) {
         s.fault(problem)
         return
     }
-    s.begin("Pulling")
+    s.begin("Pulling", root)
     s.jobs.push(.PullIn { root })
 }
 /// How long the sign beside the branch shows that it went well.
 const SYNCED_NS: u64 = 2_000_000_000
 fn State.pulled_in(mut s: State, root: str, problem: str) {
-    s.done("Pulling")
+    s.done("Pulling", root)
     if problem.is_empty() { s.say("Up to date with the server") } else { s.fault(problem) }
     if problem.is_empty() && root == s.project {
         if s.lag.clone() is .Some(n) { s.lag = .Some(codeblood.repo.Lag { behind: 0, ..n }) }
@@ -398,7 +393,7 @@ fn State.pulled_in(mut s: State, root: str, problem: str) {
 fn State.after_git(mut s: State, root: str) {
     for i in 0..s.views.len() { if s.views[i].goal.root == root { s.refresh(i) } }
     if root == s.project && s.review_of(.Branch).is_none() { s.ask_changed() }
-    if s.commits_of == root { s.commits_of = "" }
+    if s.commits.of == root { s.commits.of = "" }
     if s.names_of == root { s.jobs.push(.Names { root: root.clone() }) }
     if s.root() == root { s.fill_side() }
     s.look_around()
@@ -434,6 +429,11 @@ pub fn State.send_told(s: State, x: Sending) -> Vec<str> {
 const TOLD_FEW: u64 = 6
 /// The buttons under it.
 pub const MORE_H: f32 = 32.0
+/// The row with what commits, and the one with how the branch stands against the server.
+pub const COMMIT_H: f32 = 40.0
+pub const NEWS_H: f32 = 32.0
+/// What went wrong, in so many lines.
+pub fn State.problem_h(s: State, lines: u64) -> f32 { if lines == 0 { 0.0 } else { lines.to_f32() * s.row() + s.z(8.0) } }
 priv fn State.told_in(s: State, lines: Vec<str>) -> Vec<str> { [lines[l][a..z].clone() for (l, a, z) in codeblood.page.broken(lines, std.num.max((s.words_w() / s.cell).to_u64(), 10))] }
 priv fn Sending.problem_lines(x: Sending) -> Vec<str> {
     let lines = [l.clone() for l in x.problem.split("\n") if !l.trim().is_empty()]
@@ -446,8 +446,7 @@ pub fn State.words_h(s: State, x: Sending) -> f32 { std.num.clamp(pad_rows(s, x.
 pub fn State.send_h(s: State) -> f32 {
     if !s.writes() { return 0.0 }
     let .Some(x) = s.sending else { return 0.0 }
-    let told = s.send_told(x).len().to_f32()
-    s.words_h(x) + s.z(40.0) + (if told > 0.0 { told * s.row() + s.z(8.0) } else { 0.0 }) + (if s.says_more(x) { s.z(MORE_H) } else { 0.0 }) + (if x.news().is_empty() { 0.0 } else { s.z(32.0) })
+    s.words_h(x) + s.z(COMMIT_H) + s.problem_h(s.send_told(x).len()) + (if s.says_more(x) { s.z(MORE_H) } else { 0.0 }) + (if x.news().is_empty() { 0.0 } else { s.z(NEWS_H) })
 }
 /// How the branch stands against the server, when that is something to do; "" when it isn't.
 pub fn Sending.news(x: Sending) -> str {

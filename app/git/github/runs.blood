@@ -26,7 +26,7 @@ pub struct Run {
 }
 /// `next`: the number of the page after it, or 0. `off`: why there are none to be had.
 @derive(Eq)
-pub struct Runs { pub all: Vec<Run> = [], pub next: u64 = 0, pub off: str = "" }
+pub struct Runs { pub all: Vec<Run> = [], pub next: u64 = 0, pub off: Off = .Nothing }
 
 @derive(Eq, Show)
 pub struct Step { pub name: str, pub went: Went, pub how: str, pub took: str = "" }
@@ -36,7 +36,7 @@ pub struct Step { pub name: str, pub went: Went, pub how: str, pub took: str = "
 pub struct Work { pub id: u64, pub name: str, pub url: str = "", pub went: Went = .Nothing, pub how: str = "", pub took: str = "", pub steps: Vec<Step> = [], pub log: Vec<str> = [], pub cut: u64 = 0, pub silent: bool = false }
 /// `more`: how many jobs there are that aren't here.
 @derive(Eq, Show)
-pub struct RunPage { pub run: Run, pub works: Vec<Work> = [], pub more: u64 = 0, pub off: str = "" }
+pub struct RunPage { pub run: Run, pub works: Vec<Work> = [], pub more: u64 = 0, pub off: Off = .Nothing }
 
 const RUNS_PAGE: u64 = 50
 /// The logs of a large matrix that failed would take long, and say the same.
@@ -52,7 +52,7 @@ pub fn runs(root: str, page: u64, now: u64) -> Runs needs { std.sys.Process, std
     match got(root, "actions/runs?per_page=$RUNS_PAGE&page=$page", "{all: [.workflow_runs[] | $ONE]}") {
         .Done(raw) => runs_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, page, now)
         .Failed(why) => Runs { off: reason(why) }
-        .Missing => Runs { off: NO_GH.clone() }
+        .Missing => Runs { off: .NoGh }
     }
 }
 /// `known`: the jobs as they were read before. What one of them said when it failed doesn't change, and isn't asked for again.
@@ -60,13 +60,13 @@ pub fn run(root: str, id: u64, known: Vec<Work>, now: u64) -> RunPage needs { st
     let none = Run { id }
     let one = match got(root, "actions/runs/$id", ONE) {
         .Done(raw) => run_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => return RunPage { run: none, off: if why.contains("HTTP 404") { NO_SUCH.clone() } else { reason(why) } }
-        .Missing => return RunPage { run: none, off: NO_GH.clone() }
+        .Failed(why) => return RunPage { run: none, off: if why.contains("HTTP 404") { .NoSuch } else { reason(why) } }
+        .Missing => return RunPage { run: none, off: .NoGh }
     }
     let (works, total) = match got(root, "actions/runs/$id/jobs?per_page=100", WORKS) {
         .Done(raw) => works_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
         .Failed(why) => return RunPage { run: one, off: reason(why) }
-        .Missing => return RunPage { run: one, off: NO_GH.clone() }
+        .Missing => return RunPage { run: one, off: .NoGh }
     }
     let read: u64 = 0
     for k in 0..works.len() {

@@ -101,11 +101,11 @@ pub enum News {
     Switched { root: str, name: str, from: str, how: codeblood.repo.Switched }
     /// Nothing of the project runs there any more, so that branch can come.
     Hushed { root: str, name: str, from: str }
-    Pulls { root: str, after: str, page: codeblood.github.Pulls, closed: bool = false }
-    Issues { root: str, after: str, page: codeblood.github.Issues, closed: bool = false }
+    Pulls { root: str, after: str, page: codeblood.github.Listed<codeblood.github.Pull>, closed: bool = false }
+    Issues { root: str, after: str, page: codeblood.github.Listed<codeblood.github.Issue>, closed: bool = false }
     Runs { root: str, page: u64, all: codeblood.github.Runs }
     Run { root: str, page: codeblood.github.RunPage }
-    Hunt { root: str, words: str, pulls: Vec<codeblood.github.Pull>, issues: Vec<codeblood.github.Issue> }
+    Hunt { root: str, words: str, found: codeblood.github.Found }
     Topic { root: str, topic: codeblood.github.Topic }
     Link { root: str, number: u64 }
     Shifts { root: str, head: str, all: Vec<codeblood.repo.Shift> }
@@ -138,7 +138,7 @@ pub enum News {
     Submitted { place: str, sent: Vec<codeblood.memory.Note>, problem: str }
     Written { view: u64, print: u64, problem: str }
     Checked { root: str, sign: u64, report: codeblood.checks.Report }
-    Fixed(str)
+    Fixed { root: str, problem: str }
     Updated { done: bool, words: str }
     Latest { all: Vec<codeblood.updates.Release>, problem: str, asked: bool }
     Entered { goal: Option<Goal>, problem: str }
@@ -160,7 +160,7 @@ pub fn News.whose(n: News) -> Whose {
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } => .Any
         .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Since { .. } => .Any
-        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Fixed(_) | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
+        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }
 /// Whether an answer is still about what the window shows.

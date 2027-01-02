@@ -116,7 +116,7 @@ test "a tab is called the same and has the same sign after a start" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r", look: codeblood.look.Look { keep_commits: true, keep_pulls: true } }
     let id = "9e637179aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-    s.commits = [codeblood.repo.Commit { id: id.clone(), title: "Count the lanes", who: "ada", age: "1d", pushed: true }]
+    s.commits.all = [codeblood.repo.Commit { id: id.clone(), title: "Count the lanes", who: "ada", age: "1d", pushed: true }]
     on(mut s, .Visit { goal: Goal { root: "/r", base: .Commit(id) }, keep: true }, mut c)
     let issue = codeblood.github.Topic { pull: .None, ..topic(7, "1", false) }
     let merged = codeblood.github.Topic { stand: .Merged, ..topic(9, "1", false) }

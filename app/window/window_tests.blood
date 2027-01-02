@@ -464,7 +464,8 @@ test "changes that can't be read are told of in the same words in the page and i
     on(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Branch, against: "", files: [], problem: "no such branch" })), mut c)
     let e = nothing_in(s, s.views[0], s.views[0].review ?? codeblood.repo.Review { root: "", base: .Branch, against: "", files: [] })
     assert e.name == "The changes can't be shown" && e.more == "no such branch"
-    assert s.side_list().any({ r => if r is .Word(w) { w == e.name } else { false } })
+    let x = s.side_nothing()
+    assert s.side_list().is_empty() && x.name == e.name && x.more == e.more
 }
 
 test "a problem right after the end of a line is shown at its last letter" {

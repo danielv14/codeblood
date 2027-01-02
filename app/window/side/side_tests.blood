@@ -5,10 +5,9 @@ test "the list of problems says what was looked at" {
     for g in [codeblood.checks.Grave.Wrong, .Wrong, .Careful, .Form] { r.problems.push(codeblood.checks.Problem { path: "a.ts", line: 1, col: 1, grave: g, words: "", by: "" }) }
     assert told_problems(r) == "2 errors, 1 warning, 1 file to format"
     let s = State { side: .Problems, project: "/a" }
-    for (idle, words) in [(true, "No changed files to check"), (false, "This project has no checks for these files")] {
+    for (idle, words) in [(true, "Nothing to check"), (false, "No checks for these files")] {
         s.checked = [Checked { root: "/a", sign: 1, busy: false, report: .Some(codeblood.checks.Report { idle }) }]
-        let rows = s.side_list()
-        assert rows.len() == 1 && (if rows[0] is .Word(w) { w == words } else { false })
+        assert s.side_list().is_empty() && s.side_nothing().name == words
     }
 }
 
@@ -156,14 +155,17 @@ fn Rig.rows_stand(mut r: Rig) -> u64 {
     seen
 }
 
-priv fn State.told_nothing(s: State) -> str { if s.side_nothing() is .Some(x) { "${x.name}|${std.text.join([d.label.clone() for d in x.deeds], ",")}" } else { "" } }
+priv fn State.told_nothing(s: State) -> str {
+    let x = s.side_nothing()
+    if x.wait { "" } else { "${x.name}|${std.text.join([d.label.clone() for d in x.deeds], ",")}" }
+}
 
 test "headings have air over them, and what is under them is still found by the pointer" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let r = rig("")
         r.s.project = "/r"
         r.s.trees = [codeblood.repo.Worktree { root: "/r", name: "main", main: true }]
-        r.s.pulls = .Some(codeblood.github.Pulls { all: [listed(n, false, n < 30) for n in 1..60], total: 59 })
+        r.s.pulls.open = .Some(codeblood.github.Listed { all: [listed(n, false, n < 30) for n in 1..60], total: 59 })
         r.tell(.Side(.Branches))
         r.s.jobs = []
         r.show()
@@ -196,7 +198,7 @@ test "a problem and a title go on in a second line when they need it" {
         r.s.project = "/r"
         let long = "Type 'string' is not assignable to type 'number' in the totals of an order"
         r.tell(.Side(.Hub))
-        r.tell(.Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Pulls { all: [codeblood.github.Pull { title: long.clone(), ..listed(1, false, false) }, listed(2, false, false)], total: 2 } }))
+        r.tell(.Heard(.Pulls { root: "/r", after: "", page: codeblood.github.Listed { all: [codeblood.github.Pull { title: long.clone(), ..listed(1, false, false) }, listed(2, false, false)], total: 2 } }))
         r.s.jobs = []
         r.show()
         let rows = r.s.hub_rows()
@@ -221,15 +223,15 @@ test "a problem and a title go on in a second line when they need it" {
 }
 
 test "an empty list says why, and what can be done next" {
-    let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Commits, commits_of: "/r" }
+    let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Commits, commits: Commits { of: "/r" } }
     assert s.told_nothing() == "Nothing is committed yet|Show changes"
-    s.commits_for = "zebra"
+    s.commits.words = "zebra"
     assert s.told_nothing() == "No commits match \u{201c}zebra\u{201d}|Clear the search"
     let c = ui.Cmds.new<Msg>()
     s.sift = "zebra"
     on(mut s, .Sift(""), mut c)
     assert s.sift.is_empty()
-    s.commits_of = ""
+    s.commits.of = ""
     assert s.told_nothing() == ""
     s.side = .Changes
     assert s.told_nothing() == "No changes are open here|Show the changes"

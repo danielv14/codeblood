@@ -41,8 +41,7 @@ fn State.keep_ready(mut s: State, r: codeblood.repo.Review) -> bool {
 /// The latest commit of a pull request as far as GitHub has told, or "".
 priv fn State.head_of(s: State, number: u64) -> str {
     if s.topic(number) is .Some(t) { if t.pull is .Some(p) { return p.head.clone() } }
-    for k in 0..s.pull_count() { if s.pull_ix(k) is .Some(p) { if p.number == number { return p.head.clone() } } }
-    ""
+    if s.pulls.numbered(number) is .Some(p) { p.head.clone() } else { "" }
 }
 priv fn is_at(r: codeblood.repo.Review, head: str) -> bool { head.is_empty() || r.tip == head }
 priv fn has_head(r: Option<codeblood.repo.Review>, head: str) -> bool { if r is .Some(x) { is_at(x, head) } else { false } }

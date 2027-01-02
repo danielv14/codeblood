@@ -39,7 +39,7 @@ test "what runs comes first, and those that failed can be had alone" {
     assert s.hub_hits(.Runs, false).len() == 2
     // The first page again keeps what was read after it, and GitHub's silence keeps all.
     on(mut s, .Heard(.Runs { root: "/r", page: 1, all: codeblood.github.Runs { all: [ran(10, .Well), ran(9, .Well), ran(8, .Well)], next: 2 } }), mut c)
-    on(mut s, .Heard(.Runs { root: "/r", page: 1, all: codeblood.github.Runs { off: "x" } }), mut c)
+    on(mut s, .Heard(.Runs { root: "/r", page: 1, all: codeblood.github.Runs { off: .Other("x") } }), mut c)
     assert if s.runs is .Some(l) { [r.id for r in l.all] == [10, 9, 8, 7, 6] && l.next == 0 && l.off.is_empty() } else { false }
 }
 
@@ -57,7 +57,7 @@ test "a run is asked about again only while it runs and is in sight" {
         assert s.jobs.any({ j => j is .Run { id: 7, .. } }) == asks
     }
     // What was known stays when GitHub doesn't answer.
-    on(mut s, .Heard(.Run { root: "/r", page: codeblood.github.RunPage { run: codeblood.github.Run { id: 7 }, off: "x" } }), mut c)
+    on(mut s, .Heard(.Run { root: "/r", page: codeblood.github.RunPage { run: codeblood.github.Run { id: 7 }, off: .Other("x") } }), mut c)
     assert if s.run_page(7) is .Some(p) { p.off.is_empty() } else { false }
 }
 

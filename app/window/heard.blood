@@ -141,11 +141,17 @@ fn State.heard(mut s: State, move n: News) {
             // The hub asks by itself, and says on its page that there is no server.
             if !problem.is_empty() && !(problem == codeblood.repo.NO_SERVER && s.hub_here()) { s.fault(problem) }
         }
-        .Pulls { root: _, after, page, closed } => s.take_pulls(after, page, closed)
-        .Issues { root: _, after, page, closed } => s.take_issues(after, page, closed)
+        .Pulls { root: _, after, page, closed } => {
+            s.pulls.take(after, page, closed)
+            s.hub_hold()
+        }
+        .Issues { root: _, after, page, closed } => {
+            s.issues.take(after, page, closed)
+            s.hub_hold()
+        }
         .Runs { root: _, page, all } => s.take_runs(page, all)
         .Run { root: _, page } => s.take_run(page)
-        .Hunt { root: _, words, pulls, issues } => s.hunted(words, pulls, issues)
+        .Hunt { root: _, words, found } => s.hunted(words, found)
         .Topic { root: _, topic } => s.take_topic(topic)
         .Link { root, number } => s.take_link(root, number)
         .Shifts { root, head, all } => s.take_shifts(root, head, all)
@@ -256,8 +262,8 @@ fn State.heard(mut s: State, move n: News) {
             for i in 0..s.views.len() { if s.views[i].goal.root == root && !s.views[i].list.is_empty() { s.lay(i) } }
             s.check(root, false)
         }
-        .Fixed(problem) => {
-            s.done("Fixing")
+        .Fixed { root, problem } => {
+            s.done("Fixing", root)
             if problem.is_empty() { s.say("Fixed what could be fixed") } else { s.fault(problem) }
             if s.review_here() is .Some(i) { s.refresh(i) }
         }

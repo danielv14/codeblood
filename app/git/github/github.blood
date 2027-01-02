@@ -24,7 +24,6 @@ pub struct Pull {
     /// Its branch lives in a copy of the repository, not on the server that is fetched from.
     pub fork: bool
     pub url: str
-    pub updated: str
     /// The person's review was asked for.
     pub wanted: bool
     /// The person's own.
@@ -47,7 +46,6 @@ pub struct Issue {
     pub title: str
     pub who: str
     pub url: str
-    pub updated: str
     pub labels: Vec<str> = []
     /// It is given to the person.
     pub wanted: bool = false
@@ -58,12 +56,18 @@ pub struct Issue {
     pub age: str = ""
 }
 
+/// One from a copy of the repository is checked out under its number.
+const COPIED: str = "pr-"
+/// What its branch is called in a worktree here.
+pub fn Pull.local_branch(p: Pull) -> str { if p.fork { "$COPIED${p.number}" } else { p.branch.clone() } }
+
 /// A page of a list. `total`: how many there are in all. `next`: what the next page is asked for with, or "". `off`: why there are
 /// none to be had, and what to do about it.
 @derive(Eq)
-pub struct Pulls { pub all: Vec<Pull> = [], pub total: u64 = 0, pub next: str = "", pub off: str = "" }
+pub struct Listed<T> { pub all: Vec<T> = [], pub total: u64 = 0, pub next: str = "", pub off: Off = .Nothing }
+/// What holds some words. `off`: why it couldn't be looked for.
 @derive(Eq)
-pub struct Issues { pub all: Vec<Issue> = [], pub total: u64 = 0, pub next: str = "", pub off: str = "" }
+pub struct Found { pub pulls: Vec<Pull> = [], pub issues: Vec<Issue> = [], pub off: Off = .Nothing }
 
 /// `verdict`: what a review came to, or "".
 @derive(Eq, Show)
@@ -97,7 +101,7 @@ pub struct Topic {
     pub closes: bool = false
     /// How many comments there are that aren't here.
     pub more: u64 = 0
-    pub off: str = ""
+    pub off: Off = .Nothing
 }
 /// How many times somebody has said something.
 pub fn Topic.count(t: Topic) -> u64 {
@@ -106,10 +110,17 @@ pub fn Topic.count(t: Topic) -> u64 {
     n
 }
 
-priv const ASK_PULLS: str = "query($$owner: String!, $$name: String!, $$after: String, $$wanted: String!, $$first: Boolean!) { viewer { login } repository(owner: $$owner, name: $$name) { pullRequests(first: 100, after: $$after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { ...P } } } search(query: $$wanted, type: ISSUE, first: 50) @include(if: $$first) { nodes { ...P } } } fragment P on PullRequest { number title isDraft pullState: state url updatedAt headRefName baseRefName headRefOid isCrossRepository additions deletions reviewDecision viewerDidAuthor author { login } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } } comments { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }"
-priv const ASK_ISSUES: str = "query($$owner: String!, $$name: String!, $$after: String) { viewer { login } repository(owner: $$owner, name: $$name) { issues(first: 100, after: $$after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { ...I } } } } fragment I on Issue { number title state url updatedAt viewerDidAuthor author { login } assignees(first: 10) { nodes { login } } labels(first: 10) { nodes { name } } comments { totalCount } }"
-priv const ASK_FIND: str = "query($$open: String!, $$closed: String!) { viewer { login } open: search(query: $$open, type: ISSUE, first: 50) { nodes { __typename ...P ...I } } closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...P ...I } } } fragment P on PullRequest { number title isDraft pullState: state url updatedAt headRefName baseRefName headRefOid isCrossRepository additions deletions reviewDecision viewerDidAuthor author { login } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } } comments { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } fragment I on Issue { number title state url updatedAt viewerDidAuthor author { login } assignees(first: 10) { nodes { login } } labels(first: 10) { nodes { name } } comments { totalCount } }"
-priv const ASK_TOPIC: str = "query($$owner: String!, $$name: String!, $$number: Int!) { viewer { login } repository(owner: $$owner, name: $$name) { issueOrPullRequest(number: $$number) { __typename ... on Issue { ...I body createdAt said: comments(last: 100) { nodes { ...C } } viewerCanUpdate } ... on PullRequest { ...P body createdAt reviewDecision mergeable said: comments(last: 100) { nodes { ...C } } viewerCanUpdate reviews(last: 100) { nodes { author { login } body state submittedAt } } reviewThreads(last: 100) { nodes { id isResolved isOutdated path line originalLine diffSide comments(first: 50) { nodes { databaseId ...R } } } } checks: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion status detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } } } } } fragment C on IssueComment { author { login } body createdAt } fragment R on PullRequestReviewComment { author { login } body createdAt } fragment P on PullRequest { number title isDraft pullState: state url updatedAt headRefName baseRefName headRefOid isCrossRepository additions deletions reviewDecision viewerDidAuthor author { login } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } } comments { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } } fragment I on Issue { number title state url updatedAt viewerDidAuthor author { login } assignees(first: 10) { nodes { login } } labels(first: 10) { nodes { name } } comments { totalCount } }"
+/// What is asked about each pull request and each issue, whatever the question is.
+priv const PULL: str = "fragment P on PullRequest { number title isDraft pullState: state url updatedAt headRefName baseRefName headRefOid isCrossRepository additions deletions reviewDecision viewerDidAuthor author { login } reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } } comments { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }"
+priv const ISSUE: str = "fragment I on Issue { number title state url updatedAt viewerDidAuthor author { login } assignees(first: 10) { nodes { login } } labels(first: 10) { nodes { name } } comments { totalCount } }"
+priv const ASK_PULLS: str = "query($$owner: String!, $$name: String!, $$after: String, $$wanted: String!, $$first: Boolean!) { viewer { login } repository(owner: $$owner, name: $$name) { pullRequests(first: 100, after: $$after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { ...P } } } search(query: $$wanted, type: ISSUE, first: 50) @include(if: $$first) { nodes { ...P } } }"
+priv const ASK_ISSUES: str = "query($$owner: String!, $$name: String!, $$after: String) { viewer { login } repository(owner: $$owner, name: $$name) { issues(first: 100, after: $$after, states: OPEN, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount pageInfo { hasNextPage endCursor } nodes { ...I } } } }"
+priv const ASK_FIND: str = "query($$open: String!, $$closed: String!) { viewer { login } open: search(query: $$open, type: ISSUE, first: 50) { nodes { __typename ...P ...I } } closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...Q ...I } } }"
+priv const ASK_TOPIC: str = "query($$owner: String!, $$name: String!, $$number: Int!) { viewer { login } repository(owner: $$owner, name: $$name) { issueOrPullRequest(number: $$number) { __typename ... on Issue { ...I body createdAt said: comments(last: 100) { nodes { ...C } } viewerCanUpdate } ... on PullRequest { ...P body createdAt reviewDecision mergeable said: comments(last: 100) { nodes { ...C } } viewerCanUpdate reviews(last: 100) { nodes { author { login } body state submittedAt } } reviewThreads(last: 100) { nodes { id isResolved isOutdated path line originalLine diffSide comments(first: 50) { nodes { databaseId ...R } } } } checks: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name conclusion status detailsUrl } ... on StatusContext { context state targetUrl } } } } } } } } } } } fragment C on IssueComment { author { login } body createdAt } fragment R on PullRequestReviewComment { author { login } body createdAt }"
+fn ask_pulls() -> str { "$ASK_PULLS $PULL" }
+fn ask_issues() -> str { "$ASK_ISSUES $ISSUE" }
+/// The closed ones are asked for as lightly as in their list.
+fn ask_find() -> str { "$ASK_FIND $PULL ${lighter(PULL).replace("fragment P on", "fragment Q on")} $ISSUE" }
 priv const ASK_RESOLVE: str = "mutation($$thread: ID!) { resolveReviewThread(input: {threadId: $$thread}) { thread { isResolved } } }"
 priv const ASK_UNRESOLVE: str = "mutation($$thread: ID!) { unresolveReviewThread(input: {threadId: $$thread}) { thread { isResolved } } }"
 
@@ -125,18 +136,10 @@ priv fn lighter(query: str) -> str {
     for x in OPEN_ONLY { out = out.replace(x, "") }
     out
 }
-/// The search, where the closed ones are asked for as lightly as in their list.
-fn ask_find() -> str {
-    let at = ASK_FIND.find(" fragment P on PullRequest") ?? return ASK_FIND.clone()
-    let end = ASK_FIND.find(" fragment I on Issue") ?? return ASK_FIND.clone()
-    let own = ASK_FIND[at..end].clone()
-    let light = lighter(own).replace("fragment P on", "fragment Q on")
-    "${ASK_FIND.replace("closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...P", "closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...Q")}$light"
-}
 /// The same question about fewer at a time.
 fn of_fewer(query: str) -> str { query.replace("(first: 100, after:", "(first: 25, after:") }
 /// Whether GitHub may have given up since too much was asked for at once.
-fn too_much(why: str) -> bool { reason(why) == DOWN || why.contains("result of a timeout") }
+fn too_much(why: str) -> bool { reason(why) is .Down || why.contains("result of a timeout") }
 /// A page of a list: a shorter one when GitHub can't manage all of it.
 priv fn asked_page(root: str, query: str, more: Vec<str>, after: str) -> codeblood.tools.Answer needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let on = codeblood.repo.on_github(root)
@@ -147,44 +150,46 @@ priv fn asked_page(root: str, query: str, more: Vec<str>, after: str) -> codeblo
 
 /// The open ones, a hundred at a time: first those that wait for the person's review, then the latest. Or the closed ones, the latest
 /// first. `now`: as for `topic`.
-pub fn pulls(root: str, after: str, closed: bool, now: u64) -> Pulls needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn pulls(root: str, after: str, closed: bool, now: u64) -> Listed<Pull> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let on = codeblood.repo.on_github(root) ?? ""
     let first = after.is_empty() && !on.is_empty() && !closed
-    match asked_page(root, if closed { of_closed(ASK_PULLS) } else { ASK_PULLS.clone() }, ["-F", "first=$first", "-f", "wanted=repo:$on is:pr is:open review-requested:@me"], after) {
+    match asked_page(root, if closed { of_closed(ask_pulls()) } else { ask_pulls() }, ["-F", "first=$first", "-f", "wanted=repo:$on is:pr is:open review-requested:@me"], after) {
         .Done(raw) => pulls_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => Pulls { off: reason(why) }
-        .Missing => Pulls { off: NO_GH.clone() }
+        .Failed(why) => Listed { off: reason(why) }
+        .Missing => Listed { off: .NoGh }
     }
 }
 /// The open ones, a hundred at a time: first those that are the person's to solve, then the latest. Or the closed ones, the latest first.
-pub fn issues(root: str, after: str, closed: bool, now: u64) -> Issues needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    match asked_page(root, if closed { of_closed(ASK_ISSUES) } else { ASK_ISSUES.clone() }, [], after) {
+pub fn issues(root: str, after: str, closed: bool, now: u64) -> Listed<Issue> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    match asked_page(root, if closed { of_closed(ask_issues()) } else { ask_issues() }, [], after) {
         .Done(raw) => issues_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
-        .Failed(why) => Issues { off: reason(why) }
-        .Missing => Issues { off: NO_GH.clone() }
+        .Failed(why) => Listed { off: reason(why) }
+        .Missing => Listed { off: .NoGh }
     }
 }
 pub const FOUND_MOST: u64 = 50
 /// The fifty best with these words of those that are open, and of those that are closed. GitHub's own signs work in them, as `label:bug`.
-pub fn find(root: str, words: str, now: u64) -> (Vec<Pull>, Vec<Issue>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let on = codeblood.repo.on_github(root) ?? return ([], [])
-    let said = codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${ask_find()}", "-f", "open=repo:$on is:open $words", "-f", "closed=repo:$on is:closed $words"], codeblood.tools.How { seconds: 30 }).text() ?? return ([], [])
-    found_in(Json { raw: said }, now)
+pub fn find(root: str, words: str, now: u64) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let on = codeblood.repo.on_github(root) ?? return Found { off: .NotThere }
+    match codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${ask_find()}", "-f", "open=repo:$on is:open $words", "-f", "closed=repo:$on is:closed $words"], codeblood.tools.How { seconds: 30 }) {
+        .Done(raw) => found_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, now)
+        .Failed(why) => Found { off: reason(why) }
+        .Missing => Found { off: .NoGh }
+    }
 }
 /// `now`: seconds since 1970, for how long ago things were said.
 pub fn topic(root: str, number: u64, now: u64) -> Topic needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    match asked(root, ASK_TOPIC, codeblood.repo.on_github(root), ["-F", "number=$number"], "") {
+    match asked(root, "$ASK_TOPIC $PULL $ISSUE", codeblood.repo.on_github(root), ["-F", "number=$number"], "") {
         .Done(raw) => topic_in(Json { raw: std.text.from_utf8_lossy(raw.view_of()) }, number, now)
         .Failed(why) => Topic { number, off: reason(why) }
-        .Missing => Topic { number, off: NO_GH.clone() }
+        .Missing => Topic { number, off: .NoGh }
     }
 }
 
 /// The open pull request of the branch that a worktree is on: 0 for none, and None when that can't be found out.
 pub fn pull_of(root: str) -> Option<u64> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let branch = codeblood.repo.branch_there(root) ?? return .Some(0)
-    // One from a copy of the repository is checked out under its number.
-    if branch.starts_with("pr-") { if (try std.num.parse_u64(branch[3..])).ok() is .Some(n) { return .Some(n) } }
+    if branch.starts_with(COPIED) { if (try std.num.parse_u64(branch[COPIED.len()..])).ok() is .Some(n) { return .Some(n) } }
     let on = codeblood.repo.on_github(root) ?? return .Some(0)
     let said = codeblood.tools.run("gh", root, ["api", "--method", "GET", "repos/$on/pulls", "-f", "state=open", "-f", "per_page=1", "-f", "head=${on.split("/")[0]}:$branch"], codeblood.tools.How { seconds: 30 }).text() ?? return .None
     first_number(said)
@@ -195,7 +200,6 @@ fn first_number(said: str) -> Option<u64> {
     .Some(if all.is_empty() { 0 } else { all[0].n("number") })
 }
 
-pub const NO_GH: str = "Install GitHub's command gh first: brew install gh"
 /// Left to itself `gh` may choose the repository that this one was copied from, so it is told which one.
 priv fn asked(root: str, query: str, on: Option<str>, more: Vec<str>, after: str) -> codeblood.tools.Answer needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     let args: Vec<str> = ["api", "graphql", "-f", "query=$query"]
@@ -235,16 +239,16 @@ pub fn post(root: str, number: u64, what: Post) -> str needs { std.sys.Process, 
         .Open(yes) => sent(root, "PATCH", "issues/$number", std.json.encode(SentState { state: if yes { "open" } else { "closed" } }))
         .Settle { thread, done } => match codeblood.tools.run("gh", root, ["api", "graphql", "-f", "query=${if done { ASK_RESOLVE } else { ASK_UNRESOLVE }}", "-f", "thread=$thread"], codeblood.tools.How { seconds: 30 }) {
             .Done(_) => ""
-            .Failed(why) => reason(why)
-            .Missing => NO_GH.clone()
+            .Failed(why) => reason(why).words()
+            .Missing => Off.NoGh.words()
         }
     }
 }
 priv fn sent(root: str, how: str, what: str, body: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
     match codeblood.tools.run("gh", root, ["api", "--method", how.clone(), "repos/${where_in(root)}/$what", "--input", "-"], codeblood.tools.How { input: body.clone(), seconds: 30 }) {
         .Done(_) => ""
-        .Failed(why) => reason(why)
-        .Missing => NO_GH.clone()
+        .Failed(why) => reason(why).words()
+        .Missing => Off.NoGh.words()
     }
 }
 @derive(std.Json)
@@ -257,19 +261,44 @@ priv struct SentState { priv state: str }
 /// Of the server that is fetched from: left to itself `gh` may choose the repository that this one was copied from.
 fn where_in(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { codeblood.repo.on_github(root) ?? "{owner}/{repo}" }
 
-/// The one trouble that may be over the next time.
-pub const NO_ANSWER: str = "GitHub didn't answer."
-pub const NOT_THERE: str = "This repository isn't on GitHub."
-pub const NO_SUCH: str = "GitHub has nothing with that number here."
-pub const DOWN: str = "GitHub has problems right now."
-fn reason(why: str) -> str {
-    if why.contains("gh auth login") || why.contains("HTTP 401") { return "Sign in first: gh auth login" }
-    if why.contains("none of the git remotes") || why.contains("no git remotes") { return NOT_THERE.clone() }
-    if why.contains("error connecting") || why.contains("no such host") || why.contains("timeout") { return NO_ANSWER.clone() }
-    if ["HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504"].any({ x => why.contains(x) }) { return DOWN.clone() }
+/// Why GitHub gave nothing.
+@derive(Eq, Show)
+pub enum Off {
+    /// It did give something.
+    Nothing
+    NoGh
+    SignIn
+    /// The one trouble that may be over the next time.
+    NoAnswer
+    Down
+    NotThere
+    /// Nothing has that number.
+    NoSuch
+    /// What `gh` says itself.
+    Other(str)
+}
+pub fn Off.is_empty(o: Off) -> bool { o is .Nothing }
+/// In one line, where there is no button for what to do about it.
+pub fn Off.words(o: Off) -> str {
+    match o {
+        .Nothing => ""
+        .NoGh => "Install GitHub's command gh first: brew install gh"
+        .SignIn => "Sign in first: gh auth login"
+        .NoAnswer => "GitHub didn't answer."
+        .Down => "GitHub has problems right now."
+        .NotThere => "This repository isn't on GitHub."
+        .NoSuch => "GitHub has nothing with that number here."
+        .Other(why) => why.clone()
+    }
+}
+fn reason(why: str) -> Off {
+    if why.contains("gh auth login") || why.contains("HTTP 401") { return .SignIn }
+    if why.contains("none of the git remotes") || why.contains("no git remotes") { return .NotThere }
+    if why.contains("error connecting") || why.contains("no such host") || why.contains("timeout") { return .NoAnswer }
+    if ["HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504"].any({ x => why.contains(x) }) { return .Down }
     let first = why.split("\n")[0].trim()
     if first.starts_with("gh: ") { first = first[4..].clone() }
-    if first.is_empty() { NO_ANSWER.clone() } else { first }
+    if first.is_empty() { .NoAnswer } else { .Other(first) }
 }
 
 /// A part of an answer. What isn't there is empty.
@@ -309,10 +338,6 @@ priv fn who_in(x: Json) -> str {
     if w.is_empty() { "ghost" } else { w }
 }
 priv fn stand_in(state: str) -> Stand { match state { "OPEN" => .Open, "MERGED" => .Merged, _ => .Closed } }
-priv fn day_in(x: Json) -> str {
-    let at = x.text("updatedAt")
-    if at.len() >= 10 { at[0..10].clone() } else { "" }
-}
 priv fn went_in(state: str) -> Went { match state { "SUCCESS" | "NEUTRAL" | "SKIPPED" => .Well, "" => .Nothing, "PENDING" | "EXPECTED" | "QUEUED" | "IN_PROGRESS" | "WAITING" | "REQUESTED" => .Running, _ => .Badly } }
 
 priv fn decision_in(x: Json) -> str { match x.text("reviewDecision") { "APPROVED" => "Approved", "CHANGES_REQUESTED" => "Changes requested", _ => "" } }
@@ -320,42 +345,42 @@ priv fn pull_in(x: Json, me: str, now: u64) -> Pull {
     let last = x.all("commits.nodes")
     Pull {
         number: x.n("number"), title: x.text("title"), who: who_in(x), branch: x.text("headRefName"), onto: x.text("baseRefName"), head: x.text("headRefOid")
-        draft: x.yes("isDraft"), fork: x.yes("isCrossRepository"), url: x.text("url"), updated: day_in(x)
+        draft: x.yes("isDraft"), fork: x.yes("isCrossRepository"), url: x.text("url")
         wanted: x.text("pullState") == "OPEN" && !me.is_empty() && x.all("reviewRequests.nodes").any({ r => r.text("requestedReviewer.login") == me }), mine: x.yes("viewerDidAuthor")
         stand: stand_in(x.text("pullState")), went: if last.is_empty() { .Nothing } else { went_in(last[0].text("commit.statusCheckRollup.state")) }, talks: x.n("comments.totalCount")
         added: x.n("additions"), gone: x.n("deletions"), age: ago(x.text("updatedAt"), now), decision: decision_in(x)
     }
 }
 priv fn issue_in(x: Json, me: str, now: u64) -> Issue {
-    Issue { mine: !me.is_empty() && who_in(x) == me, number: x.n("number"), title: x.text("title"), who: who_in(x), url: x.text("url"), updated: day_in(x), labels: [l.text("name") for l in x.all("labels.nodes")], wanted: x.text("state") == "OPEN" && !me.is_empty() && x.all("assignees.nodes").any({ a => a.text("login") == me }), stand: stand_in(x.text("state")), talks: x.n("comments.totalCount"), age: ago(x.text("updatedAt"), now) }
+    Issue { mine: !me.is_empty() && who_in(x) == me, number: x.n("number"), title: x.text("title"), who: who_in(x), url: x.text("url"), labels: [l.text("name") for l in x.all("labels.nodes")], wanted: x.text("state") == "OPEN" && !me.is_empty() && x.all("assignees.nodes").any({ a => a.text("login") == me }), stand: stand_in(x.text("state")), talks: x.n("comments.totalCount"), age: ago(x.text("updatedAt"), now) }
 }
-fn pulls_in(j: Json, now: u64) -> Pulls {
+fn pulls_in(j: Json, now: u64) -> Listed<Pull> {
     let me = j.text("data.viewer.login")
     let out: Vec<Pull> = []
     // Those that wait for the person may be far down among the others.
     for x in j.all("data.search.nodes") { out.push(Pull { wanted: true, ..pull_in(x, me, now) }) }
     let all = [pull_in(x, me, now) for x in j.all("data.repository.pullRequests.nodes")]
     for first in [true, false] { for p in all { if p.wanted == first && !out.any({ o => o.number == p.number }) { out.push(p.clone()) } } }
-    Pulls { all: out, total: j.n("data.repository.pullRequests.totalCount"), next: if j.yes("data.repository.pullRequests.pageInfo.hasNextPage") { j.text("data.repository.pullRequests.pageInfo.endCursor") } else { "" } }
+    Listed { all: out, total: j.n("data.repository.pullRequests.totalCount"), next: if j.yes("data.repository.pullRequests.pageInfo.hasNextPage") { j.text("data.repository.pullRequests.pageInfo.endCursor") } else { "" } }
 }
-fn issues_in(j: Json, now: u64) -> Issues {
+fn issues_in(j: Json, now: u64) -> Listed<Issue> {
     let me = j.text("data.viewer.login")
     let out: Vec<Issue> = []
     let all = [issue_in(x, me, now) for x in j.all("data.repository.issues.nodes")]
     for first in [true, false] { for i in all { if i.wanted == first { out.push(i.clone()) } } }
-    Issues { all: out, total: j.n("data.repository.issues.totalCount"), next: if j.yes("data.repository.issues.pageInfo.hasNextPage") { j.text("data.repository.issues.pageInfo.endCursor") } else { "" } }
+    Listed { all: out, total: j.n("data.repository.issues.totalCount"), next: if j.yes("data.repository.issues.pageInfo.hasNextPage") { j.text("data.repository.issues.pageInfo.endCursor") } else { "" } }
 }
-fn found_in(j: Json, now: u64) -> (Vec<Pull>, Vec<Issue>) {
+fn found_in(j: Json, now: u64) -> Found {
     let me = j.text("data.viewer.login")
     let all = j.all("data.open.nodes")
     all.append_move(j.all("data.closed.nodes"))
-    ([pull_in(x, me, now) for x in all if x.text("__typename") == "PullRequest"], [issue_in(x, me, now) for x in all if x.text("__typename") == "Issue"])
+    Found { pulls: [pull_in(x, me, now) for x in all if x.text("__typename") == "PullRequest"], issues: [issue_in(x, me, now) for x in all if x.text("__typename") == "Issue"] }
 }
 
 fn topic_in(j: Json, number: u64, now: u64) -> Topic {
     let me = j.text("data.viewer.login")
     let x = j.at("data.repository.issueOrPullRequest")
-    if x.text("title").is_empty() { return Topic { number, off: NO_SUCH.clone() } }
+    if x.text("title").is_empty() { return Topic { number, off: .NoSuch } }
     let says = [say_in(c, me, now) for c in x.all("said.nodes")]
     let more = x.n("comments.totalCount")
     more -= std.num.min(says.len(), more)

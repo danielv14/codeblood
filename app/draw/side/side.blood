@@ -46,8 +46,7 @@ fn draw_side(mut v: ui.View<Msg>, look: Signs, s: State) {
 }
 priv fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
     let all = s.side_list()
-    // Without a single row that is more than words there is no list, but a word about why.
-    if all.all({ r => r is .Word(_) | .Deed { .. } }) {
+    if all.is_empty() {
         if !s.root().is_empty() { draw_side_empty(mut v, look, s) }
         return
     }
@@ -176,7 +175,7 @@ priv fn draw_tree(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
 }
 /// A pull request that is only on GitHub goes by what it is about, and the words need all the room. How much it changes is told under the pointer.
 priv fn draw_pull(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
-    let p = s.pull_ix(i) ?? return
+    let p = s.pulls.at(i) ?? return
     let on = if s.here() is .Some(h) { s.views[h].goal.is_remote() && s.views[h].number() == .Some(p.number) } else { false }
     v.row_ix(k, ui.Box { h: px(s.side_row()), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
         v.on_click(.SeePull(p.number))
@@ -262,7 +261,7 @@ priv fn pending_rgb(x: Uncommitted, else_: codeblood.look.Hue) -> codeblood.look
 priv fn pending_told(x: Uncommitted) -> str { match x { .New => ", new", .Changed => ", changed", .Nothing => "" } }
 
 /// In the place of the pull requests: why there are none, and what can be done about it.
-priv fn draw_side_trouble(mut v: ui.View<Msg>, s: State, off: str, k: u64) {
+priv fn draw_side_trouble(mut v: ui.View<Msg>, s: State, off: codeblood.github.Off, k: u64) {
     v.col_ix(k, ui.Box { h: px(s.side_row_h(.Trouble(off.clone()))), pad: insets(s.z(8.0)) }) { v =>
         let (why, deeds) = (s.trouble_rows(off), s.trouble_deeds(off))
         for n in 0..why.len() { v.row_ix(n, ui.Box { h: px(s.z(LINE_MORE)), align: .Center }) { v => line(mut v, "t", why[n], .Fill, type_of(s, 12.0, REGULAR, DIM)) } }
@@ -344,11 +343,10 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 if read { sign(mut v, look, s, "i", file_sign(f.path), 14.0, 13.0, FAINT) } else { file_icon(mut v, look, s, "i", f.path) }
                 let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if read { FAINT } else if f.status is .Deleted { DIM } else { TEXT })
                 // The name is worth more than the way to it, which gets what is left.
-                let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }
+                let turns = if s.works_here() { s.turns_of(f.path) } else { Turns {} }
                 // The numbers stand under each other at the edge, and so do the buttons before them. A file without buttons has their place for its folder.
-                let turns = staged || loose
-                let end = if turns { tally } else { tally_of(mut v, s, i, f) }
-                let most = s.side_w() - s.z(EDGE * 2.0 + 8.0 + 40.0 + 6.0) - deep(s, depth).left - end - s.z(6.0 + (if loose { 50.0 } else if staged { 28.0 } else { 0.0 }) + (if staged { 20.0 } else { 0.0 }) + (if wrong || careful { 20.0 } else { 0.0 }) + (if reading is .ChangedSince { 16.0 } else { 0.0 }))
+                let end = if turns.any() { tally } else { tally_of(mut v, s, i, f) }
+                let most = s.side_w() - s.z(EDGE * 2.0 + 8.0 + 40.0 + 6.0) - deep(s, depth).left - end - s.z(6.0 + (if turns.undoes() { 50.0 } else if turns.any() { 28.0 } else { 0.0 }) + (if turns.staged { 20.0 } else { 0.0 }) + (if wrong || careful { 20.0 } else { 0.0 }) + (if reading is .ChangedSince { 16.0 } else { 0.0 }))
                 let shown = short_of(mut v, name, st.font, most)
                 line(mut v, "n", shown, px(wide(mut v, shown, st.font)), st)
                 let far = type_of(s, 12.0, REGULAR, FAINT)
@@ -357,8 +355,8 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 if wrong || careful { sign(mut v, look, s, "bad", if wrong { .Alert } else { .Warning }, 14.0, 12.0, if read { FAINT } else if wrong { GONE } else { AMBER }) }
                 if reading is .ChangedSince { sign(mut v, look, s, "r", .Dot, 10.0, 9.0, ACCENT) }
                 // Beside the button that takes it back.
-                if staged { sign(mut v, look, s, "staged", if loose { .Half } else { .Full }, 14.0, 12.0, ACCENT) }
-                if turns { draw_turns(mut v, look, s, f.path, (staged, loose)) }
+                if turns.staged { sign(mut v, look, s, "staged", if turns.loose { .Half } else { .Full }, 14.0, 12.0, ACCENT) }
+                draw_turns(mut v, look, s, f.path, turns)
                 v.row("tally", ui.Box { w: px(end), h: px(row), gap: gap_, align: .Center, justify: .End }) { v => if read { sign(mut v, look, s, "r", .Check, 14.0, 12.0, ADDED) } else { counts(mut v, s, f.added, f.gone) } }
             }
             let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }
@@ -367,7 +365,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             hinted(mut v, s, about, "", .Some(.Changed(file)))
         }
         .Commit(n) => {
-            let c = s.commits[n]
+            let c = s.commits.all[n]
             let on = if here is .Some(i) { s.views[i].goal.base == .Commit(c.id.clone()) } else { false }
             v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Commit(n))) }) { v =>
                 v.on_click(.Visit { goal: Goal { root: s.root(), base: .Commit(c.id.clone()) }, keep: false })

@@ -80,7 +80,7 @@ priv fn draw_news(mut v: ui.View<Msg>, look: Signs, s: State, room: f32) {
     v.row("news", ui.Box { w: px(room), h: .Fill, gap: s.z(8.0), align: .Center, pad: insets(s.z(EDGE)), style: v.style(ui.Style { clip_children: true }) }) { v =>
         v.space()
         let roomy = room > s.z(300.0)
-        let busy = if s.posting { "Sending to GitHub" } else if s.busy.is_empty() { "" } else { s.busy[s.busy.len() - 1].clone() }
+        let busy = if s.posting { "Sending to GitHub" } else if s.busy.is_empty() { "" } else { s.busy[s.busy.len() - 1].words.clone() }
         if !busy.is_empty() && roomy { line(mut v, "busy", busy, px(std.f32.min(wide(mut v, busy, font_of(s, 12.0)), room - s.z(190.0))), type_of(s, 12.0, REGULAR, ACCENT)) } else if !busy.is_empty() {
             sign(mut v, look, s, "busy", .Clock, 14.0, 13.0, ACCENT)
             hinted(mut v, s, busy)

@@ -137,10 +137,8 @@ fn State.moved(mut s: State, before: str) {
     s.came = if listed { [x.clone() for x in s.came if x != root] } else { [] }
     if !listed {
         s.trees = []
-        s.pulls = .None
-        s.issues = .None
-        s.shut_pulls = .None
-        s.shut_issues = .None
+        s.pulls = no_lists()
+        s.issues = no_lists()
         s.runs = .None
         s.hunt = Hunt {}
         s.branches = []
@@ -150,8 +148,8 @@ fn State.moved(mut s: State, before: str) {
         // How many wait for a review is told in the side bar, also before the page is opened.
         if s.hub_here() { s.ask_hub() } else { s.jobs.push(.Pulls { root: root.clone(), after: "" }) }
     } else { s.ask_lag() }
-    s.commits_busy = false
-    if !listed && !before.is_empty() || s.names_of != root || s.commits_of != root { s.fill_side() }
+    s.commits.busy = false
+    if !listed && !before.is_empty() || s.names_of != root || s.commits.of != root { s.fill_side() }
     s.check(root, false)
 }
 /// How wide a tab is with all of its name in sight: about as wide as its letters, for nothing is drawn yet.

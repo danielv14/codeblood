@@ -33,7 +33,12 @@ fn State.fix(mut s: State) {
         s.say("Trust this branch first, in the list of problems")
         return
     }
-    s.begin("Fixing")
+    let waits = s.waits_in(root)
+    if !waits.is_empty() {
+        s.say(waits)
+        return
+    }
+    s.begin("Fixing", root)
     s.jobs.push(.Fix { root, paths: s.changed_in(root) })
 }
 fn State.trust(mut s: State) {

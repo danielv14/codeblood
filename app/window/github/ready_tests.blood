@@ -57,7 +57,7 @@ test "an issue has no code to fetch, and a pull request in the list is fetched b
     hear(mut s, .Topic { number: 12 })
     hear(mut s, .Heard(.Topic { root: "/r", topic: codeblood.github.Topic { number: 12, title: "I" } }))
     assert reads(s) == 0
-    s.pulls = .Some(codeblood.github.Pulls { all: [listed(12, false, false)] })
+    s.pulls.open = .Some(codeblood.github.Listed { all: [listed(12, false, false)] })
     s.topics = []
     hear(mut s, .Topic { number: 12 })
     assert early(s) == 1

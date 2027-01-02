@@ -65,6 +65,28 @@ test "the other button shows what can be done with a row, and a button in a row 
     }
 }
 
+test "a conflict can only be marked as solved, in its row and in the menu of it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "git checkout -q -b other HEAD~1 && echo 'export const other = 4;' > src/a.ts && git commit -qam third && ! git merge -q fix")
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        let y = row_y(r.s, "src/a.ts")
+        let told: std.Set<str> = std.Set.new()
+        for k in 0..30 {
+            r.turn(.Move { x: r.s.left_w() - 134.0 + k.to_f32() * 4.0, y })
+            if r.s.hint is .Some(h) { let _ = told.insert(h.words.clone()) }
+        }
+        assert told.contains("Mark src/a.ts as solved") && !told.contains("Undo the changes in src/a.ts") && !told.contains("Stage src/a.ts")
+        r.tell(.MenuOn { x: 60.0, y, on: .Changed(r.s.views[r.s.review_here() ?? 0].list.find_index({ f => f.path == "src/a.ts" }) ?? 99) })
+        let all = in_menu(r.s)
+        assert all.contains("Mark as solved") && !all.contains("Undo changes") && !all.contains("Stage")
+        t.close()?
+    }
+}
+
 test "the other button opens what can be done with a name, and a press beside it does nothing else" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

@@ -27,7 +27,7 @@ fn State.beat(mut s: State) {
     } }
     s.size_seen = size
     // Every five minutes. The page looks for itself.
-    if s.beats % (5 * MINUTE) == 0 && !s.root().is_empty() && !s.hub_here() && (if s.pulls is .Some(p) { p.off.is_empty() } else { false }) { s.jobs.push(.Pulls { root: s.root(), after: "" }) }
+    if s.beats % (5 * MINUTE) == 0 && !s.root().is_empty() && !s.hub_here() && (if s.pulls.open is .Some(p) { p.off.is_empty() } else { false }) { s.jobs.push(.Pulls { root: s.root(), after: "" }) }
     // It may stand beside the terminal that an agent writes in, so it goes on then, only not as often.
     if !s.focused && s.beats % 3 != 0 { return }
     let shown = [p.shown() ?? 0 for (p, _) in s.layout.areas(s.stage())]
@@ -58,8 +58,8 @@ fn State.beat(mut s: State) {
         }
         // A pull or an agent makes files and takes them away. The palette lists them too, so they are asked for whatever stands at the side.
         if s.names_of == s.project { s.jobs.push(.Names { root: s.project.clone() }) }
-        if s.side is .Commits && s.commits_of == s.project {
-            busy = busy || s.commits_busy
+        if s.side is .Commits && s.commits.of == s.project {
+            busy = busy || s.commits.busy
             s.ask_commits(false)
         }
         s.stirred = busy

@@ -39,10 +39,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         .Issues { root, after, closed } => .Some(.Issues { root: root.clone(), after: after.clone(), page: codeblood.github.issues(root, after, closed, now()), closed })
         .Runs { root, page } => .Some(.Runs { root: root.clone(), page, all: codeblood.github.runs(root, page, now()) })
         .Run { root, id, known } => .Some(.Run { root: root.clone(), page: codeblood.github.run(root, id, known, now()) })
-        .Hunt { root, words } => {
-            let (pulls, issues) = codeblood.github.find(root, words, now())
-            .Some(.Hunt { root: root.clone(), words: words.clone(), pulls, issues })
-        }
+        .Hunt { root, words } => .Some(.Hunt { root: root.clone(), words: words.clone(), found: codeblood.github.find(root, words, now()) })
         .Topic { root, number } => .Some(.Topic { root: root.clone(), topic: codeblood.github.topic(root, number, now()) })
         .Link { root } => if codeblood.github.pull_of(root) is .Some(n) { .Some(.Link { root: root.clone(), number: n }) } else { .None }
         .Shifts { root, head, paths } => if codeblood.repo.shifts(root, head, paths) is .Some(all) { .Some(.Shifts { root: root.clone(), head: head.clone(), all }) } else { .None }
@@ -155,7 +152,7 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             .Some(.Written { view, print: if done { print_of(text) } else { over }, problem: if done { "" } else { "The file can't be written" } })
         }
         .Check { root, paths, sign, rest, asked } => .Some(.Checked { root: root.clone(), sign, report: codeblood.checks.look(root, paths, home, rest, asked) })
-        .Fix { root, paths } => .Some(.Fixed(codeblood.checks.fix(root, paths)))
+        .Fix { root, paths } => .Some(.Fixed { root: root.clone(), problem: codeblood.checks.fix(root, paths) })
         .Browse(what) => {
             if what.starts_with("https://") || what.starts_with("http://") || what.starts_with("vscode://") { let _ = codeblood.tools.run(if std.os.macos() { "open" } else { "xdg-open" }, "/", [what.clone()], codeblood.tools.How { seconds: 10 }) }
             .None

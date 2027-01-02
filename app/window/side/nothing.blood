@@ -1,0 +1,89 @@
+/// Why a list has nothing in it, and what can be done about that.
+namespace codeblood
+
+/// Why a review has no files.
+fn nothing_in(s: State, x: View, r: codeblood.repo.Review) -> Empty {
+    let commits: Vec<Deed> = if s.side is .Commits { [] } else { [Deed { label: "Show commits", msg: .Side(.Commits) }] }
+    if !r.problem.is_empty() { return Empty { name: "The changes can't be shown", more: r.problem.clone(), deeds: [Deed { label: "Try again", msg: .Again(x.id), main: true }] } }
+    if x.since && !r.files.is_empty() { return Empty { what: .Some(.Check), name: "Nothing new", more: "You have read all of it as it is now.", deeds: [Deed { label: "Show all changes", msg: .ToggleSince }] } }
+    if r.is_unborn() { return Empty { what: .Some(.Branch), name: "Nothing is committed yet", more: "Files that you add to this repository show up here." } }
+    if r.base is .Staged { return Empty { what: .Some(.Check), name: "Nothing is staged" } }
+    Empty { what: .Some(.Check), name: "No changes", more: if r.base is .Uncommitted || r.against == "last commit" { "Everything is committed." } else { "Nothing differs from ${r.against}." }, deeds: commits }
+}
+/// Why the list in the panel is empty, which it is without a single entry.
+fn State.side_nothing(s: State) -> Empty {
+    let root = s.root()
+    let reads = Empty { name: READING.clone(), wait: true }
+    match s.side {
+        .Changes => {
+            let i = s.review_here() ?? {
+                let base: codeblood.repo.Base = if s.here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }
+                return Empty { what: .Some(.Changes), name: "No changes are open here", deeds: [Deed { label: "Show the changes", msg: .Visit { goal: Goal { root, base }, keep: false }, main: true }] }
+            }
+            let r = s.views[i].review ?? return reads
+            let x = nothing_in(s, s.views[i], r)
+            // The pane beside it has the same buttons when it shows the same.
+            if s.here() == .Some(i) { Empty { deeds: [], ..x } } else { x }
+        }
+        .Files => if s.names_of == root { Empty { what: .Some(.File), name: "No files yet", more: "Files that you add to this repository show up here.", deeds: [Deed { label: "New file", msg: .NewFile { dir: "", folder: false }, main: true }] } } else { reads }
+        .Commits => if s.commits.busy { if s.sift.trim().is_empty() { reads } else { Empty { name: "Searching…", wait: true } } } else if s.commits.of != root { reads } else if s.commits.words.is_empty() { Empty { what: .Some(.Commits), name: "Nothing is committed yet", more: "The first commit shows up here when it is made.", deeds: [Deed { label: "Show changes", msg: .Side(.Changes), main: true }] } } else { Empty { what: .Some(.Search), name: "No commits match \u{201c}${s.commits.words}\u{201d}", deeds: [Deed { label: "Clear the search", msg: .Sift("") }] } }
+        .Problems => {
+            if !s.memory.trusts(root) { return Empty { what: .Some(.Warning), name: "Somebody else wrote this branch", more: "Its lint and type checks can run any code.", deeds: [Deed { label: "Trust it and run them", msg: .Trust, main: true }] } }
+            let c = s.report(root) ?? return Empty { what: .Some(.Alert), name: "Nothing is checked yet", more: "Errors in the files that are changed show up here." }
+            let checks = Empty { name: "Checking…", wait: true }
+            let r = c.report ?? return checks
+            if c.busy && !r.slow.is_empty() { return checks }
+            let slow: Vec<Deed> = if r.slow.is_empty() { [] } else { [Deed { label: "Give ${std.text.join(r.slow, " and ")} more time", msg: .Trust }] }
+            if !r.lacks.is_empty() {
+                if !r.cure.is_empty() { slow.push(Deed { label: "Run ${r.cure} in the terminal", msg: .InTerminal(r.cure.clone()), main: true }) }
+                return Empty { what: .Some(.Alert), name: "Not all is checked", more: r.lacks.clone(), deeds: slow }
+            }
+            if r.idle { Empty { what: .Some(.Check), name: "Nothing to check", more: "No files are changed." } } else if r.tools.is_empty() { Empty { what: .Some(.Alert), name: "No checks for these files", more: "This project has none for the kinds of files that are changed." } } else { Empty { what: .Some(.Check), name: "No problems", more: "Checked with ${std.text.join(r.tools, ", ")}.", deeds: slow } }
+        }
+        _ => reads
+    }
+}
+/// The same of the hub.
+fn State.hub_nothing(s: State) -> Empty {
+    let (words, kind, seek) = (s.hub.words.trim(), low(s.hub.kind.label()), !s.hub.words.trim().is_empty())
+    let what = hub_sign(s.hub.kind)
+    let clear_ = Deed { label: "Clear the search", msg: .HubFind("") }
+    let again = Deed { label: "Look again", msg: .Fetch }
+    if s.hub_asks() { return Empty { name: "Asking GitHub…", wait: true } }
+    if !s.hub_off().is_empty() { return trouble(s.hub_off()) }
+    if s.hub.kind is .Runs {
+        if s.hub.reads { return Empty { name: "Looking further back…", wait: true } }
+        let (n, more) = if s.runs is .Some(l) { (l.all.len(), l.next > 0) } else { (0u64, false) }
+        if n == 0 { return Empty { what: .Some(what), name: "Nothing has run", more: "Runs of GitHub Actions show up here.", deeds: [again] } }
+        let deeds: Vec<Deed> = if more { [Deed { label: "Look further back", msg: .HubMore, main: true }] } else { [] }
+        if !seek { return Empty { what: .Some(.Check), name: "No failed runs", more: "Of the latest $n none failed.", deeds } }
+        deeds.push(clear_)
+        return Empty { what: .Some(.Search), name: "No ${if s.hub.failed { "failed " } else { "" }}runs match \u{201c}$words\u{201d}", more: "Only the latest $n runs were searched.", deeds }
+    }
+    if s.hub.kind is .Branches && s.branches.is_empty() { return Empty { what: .Some(what), name: "No branches are fetched yet", deeds: [Deed { label: "Fetch them", msg: .Fetch, main: true }] } }
+    if !seek { return Empty { what: .Some(what), name: "No ${if s.hub.closed { "closed" } else { "open" }} $kind", more: if !s.hub.closed { "They show up here when somebody opens one on GitHub." } else if s.hub.kind is .Pulls { "They show up here when one is merged or closed on GitHub." } else { "They show up here when one is closed on GitHub." }, deeds: [again] } }
+    if s.hunt.busy.is_some() && !(s.hub.kind is .Branches) { return Empty { name: "Searching…", wait: true } }
+    if !s.hunt_off().is_empty() { return trouble(s.hunt_off()) }
+    let deeds: Vec<Deed> = []
+    if s.hub_others() > 0 {
+        let (label, msg) = s.hub_over()
+        deeds.push(Deed { label, msg, main: true })
+    }
+    deeds.push(clear_)
+    Empty { what: .Some(.Search), name: "No ${if s.hub.kind is .Branches { "" } else if s.hub.closed { "closed " } else { "open " }}$kind match \u{201c}$words\u{201d}", more: if s.hunt_cut() { HUNT_CUT.clone() } else { "" }, deeds }
+}
+
+/// Why GitHub gave nothing, and the way out of that.
+fn trouble(off: codeblood.github.Off) -> Empty {
+    let again = Deed { label: "Try again", msg: .Fetch }
+    let only: Vec<Deed> = [Deed { main: true, ..again.clone() }]
+    match off {
+        .SignIn => Empty { what: .Some(.Pull), name: "Sign in to GitHub", more: "What is on GitHub comes through gh, which isn't signed in.", deeds: [Deed { label: "Sign in from the terminal", msg: .SignIn, main: true }, again.clone()] }
+        .NoAnswer => Empty { what: .Some(.Alert), name: "GitHub didn't answer", more: "Check the network and try again.", deeds: only }
+        .NotThere => Empty { what: .Some(.Pull), name: "This repository isn't on GitHub", more: "Its pull requests and issues show up here when it is." }
+        .NoGh => Empty { what: .Some(.Alert), name: "GitHub's command gh isn't installed", more: "What is on GitHub comes through it. Install it with brew install gh, and then try again.", deeds: only }
+        .NoSuch => Empty { what: .Some(.Alert), name: "There is nothing with that number", more: "It may belong to another repository, or have been deleted.", deeds: [Deed { label: "Show pull requests and issues", msg: .Side(.Hub), main: true }, again.clone()] }
+        .Down => Empty { what: .Some(.Alert), name: "GitHub has problems right now", more: "It is nothing here that is wrong. Try again in a moment.", deeds: only }
+        .Nothing | .Other(_) => Empty { what: .Some(.Alert), name: "GitHub couldn't answer", more: off.words(), deeds: only }
+    }
+}

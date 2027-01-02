@@ -209,13 +209,7 @@ pub struct State {
     pub tree_turn: u64 = 0
     /// The main worktree of each one that was seen, whichever repository is in front now.
     pub homes: std.Map<str, str> = std.Map.new()
-    pub commits: Vec<codeblood.repo.Commit> = []
-    pub commits_of: str = ""
-    /// What they were looked through for, whether there are more, and whether some are on their way.
-    pub commits_for: str = ""
-    pub commits_more: bool = false
-    pub commits_page: u64 = 0
-    pub commits_busy: bool = false
+    pub commits: Commits = Commits {}
     /// Its files, and its empty folders, which end with "/".
     pub names: Vec<str> = []
     /// `names` as they are listed: a repository can have too many to go through in every frame. `lay_names` when they or `folders` change.
@@ -225,12 +219,8 @@ pub struct State {
     pub hub: Hub = Hub {}
     /// The graphs that are open, or were a while ago.
     pub charts: Vec<Chart> = []
-    /// A page of each that is open, and what was found beyond that for the words of the hub.
-    pub pulls: Option<codeblood.github.Pulls> = .None
-    pub issues: Option<codeblood.github.Issues> = .None
-    /// The same of those that are closed or merged, once they were asked for.
-    pub shut_pulls: Option<codeblood.github.Pulls> = .None
-    pub shut_issues: Option<codeblood.github.Issues> = .None
+    pub pulls: Lists<codeblood.github.Pull> = no_lists()
+    pub issues: Lists<codeblood.github.Issue> = no_lists()
     /// What GitHub Actions has done, once one looked at that, and those that were looked into.
     pub runs: Option<codeblood.github.Runs> = .None
     pub ran: Vec<Ran> = []
@@ -343,7 +333,7 @@ pub struct State {
     /// Messages that were begun in other worktrees.
     pub unsent: std.Map<str, str> = std.Map.new()
     /// What is being worked on, in words for the bar at the top. The latest is last.
-    pub busy: Vec<str> = []
+    pub busy: Vec<Task> = []
     /// Something that was written is on its way to GitHub.
     pub posting: bool = false
     /// Where the note that is being sent to GitHub is kept, or "".

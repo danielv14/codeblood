@@ -2,15 +2,24 @@
 namespace codeblood
 
 /// Something is on its way that Git or GitHub would only get half of.
-fn State.at_work(s: State) -> bool { s.posting || s.busy.contains(SENDING) || (if s.sending is .Some(x) { !x.busy.is_empty() } else { false }) }
+fn State.at_work(s: State) -> bool { s.posting || s.does(SENDING) || (if s.sending is .Some(x) { !x.busy.is_empty() } else { false }) }
 pub fn count(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
 /// What the bar says while a review is on its way.
 const SENDING: str = "Sending the review"
 const LOOKING: str = "Looking for"
+/// Something that is being worked on. `root`: the worktree whose files it changes, or "".
+pub struct Task { pub words: str, pub root: str = "" }
+fn State.does(s: State, words: str, root: str = "") -> bool { s.busy.any({ x => x.words == words && x.root == root }) }
 /// Several things can be worked on at once. The end of one says nothing of the others.
-fn State.begin(mut s: State, words: str) { if !s.busy.contains(words) { s.busy.push(words.clone()) } }
+fn State.begin(mut s: State, words: str, root: str = "") { if !s.does(words, root) { s.busy.push(Task { words: words.clone(), root: root.clone() }) } }
 /// `start`: how the words of it begin.
-fn State.done(mut s: State, start: str) { if s.busy.find_index({ x => x.starts_with(start) }) is .Some(k) { let _ = (try s.busy.remove(k)).ok() } }
+fn State.done(mut s: State, start: str, root: str = "") { if s.busy.find_index({ x => x.words.starts_with(start) && x.root == root }) is .Some(k) { let _ = (try s.busy.remove(k)).ok() } }
+/// What goes on in a worktree that nothing else there can go on beside, in words for why it has to wait, or "".
+fn State.waits_in(s: State, root: str) -> str {
+    for x in s.busy { if x.root == root { return "Wait for this first: ${x.words}" } }
+    if s.sending is .Some(x) { if x.root == root && (!x.busy.is_empty() || x.waits > 0) { return "Wait for this first: ${if x.busy.is_empty() { "Staging" } else { x.busy }}" } }
+    ""
+}
 /// The toast goes away by itself.
 fn State.say(mut s: State, words: str) {
     // It has one line. Git goes on for several.

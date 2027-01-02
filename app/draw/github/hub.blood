@@ -11,8 +11,8 @@ fn draw_hub(mut v: ui.View<Msg>, look: Signs, s: State) {
         least += wide(mut v, k.brief(), font_of(s, 12.0, MEDIUM)) + s.z(19.0)
         full += wide(mut v, s.hub_tab(k), font_of(s, 12.0, MEDIUM)) + s.z(19.0)
     }
-    v.row("kinds", ui.Box { h: px(s.z(32.0)), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for k in HUB_KINDS { if least > w && k != s.hub.kind { icon(mut v, look, s, k.label(), hub_sign(k), k.label(), .HubTurn(k)) } else { button(mut v, s, k.label(), if full <= w { s.hub_tab(k) } else if bare <= w || least > w { k.label() } else { k.brief() }, .HubTurn(k), Look_ { on: k == s.hub.kind, quiet: k != s.hub.kind }) } } }
-    v.col("find", ui.Box { h: px(s.z(40.0)), pad: insets(s.z(EDGE), s.z(5.0)) }) { v =>
+    v.row("kinds", ui.Box { h: px(s.z(KINDS_H)), gap: s.z(2.0), align: .Center, pad: insets(s.z(EDGE)) }) { v => for k in HUB_KINDS { if least > w && k != s.hub.kind { icon(mut v, look, s, k.label(), hub_sign(k), k.label(), .HubTurn(k)) } else { button(mut v, s, k.label(), if full <= w { s.hub_tab(k) } else if bare <= w || least > w { k.label() } else { k.brief() }, .HubTurn(k), Look_ { on: k == s.hub.kind, quiet: k != s.hub.kind }) } } }
+    v.col("find", ui.Box { h: px(s.z(SEEK_H)), pad: insets(s.z(EDGE), s.z(5.0)) }) { v =>
         let high = s.z(30.0)
         v.row("in", ui.Box { h: px(high), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)) }) }) { v =>
             sign(mut v, look, s, "i", .Search, 16.0, 13.0, FAINT)
@@ -32,8 +32,7 @@ fn draw_hub(mut v: ui.View<Msg>, look: Signs, s: State) {
 
 priv fn draw_hub_rows(mut v: ui.View<Msg>, look: Signs, s: State, room: f32, w: f32) {
     let all = s.hub_rows()
-    // Without a single entry there is no list, but a word about why.
-    if all.all({ r => r is .Word(_) | .Deed { .. } }) {
+    if all.is_empty() {
         draw_hub_empty(mut v, look, s, w)
         return
     }
@@ -65,28 +64,10 @@ priv fn State.hub_tab(s: State, k: HubKind) -> str {
 }
 /// Whether it is what one reads: what is said about it, or its code.
 priv fn State.reads_number(s: State, n: u64) -> bool { if s.here() is .Some(i) { s.views[i].goal.is_remote() && s.views[i].number() == .Some(n) } else { false } }
-priv fn hub_sign(k: HubKind) -> Sign { match k { .Pulls => .Pull, .Issues => .Issue, .Branches => .Branch, .Runs => .Runs } }
+fn hub_sign(k: HubKind) -> Sign { match k { .Pulls => .Pull, .Issues => .Issue, .Branches => .Branch, .Runs => .Runs } }
 priv fn draw_hub_empty(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
-    let off = s.hub_off()
-    let words = s.hub.words.trim()
-    let kind = low(s.hub.kind.label())
-    let what = hub_sign(s.hub.kind)
-    let deeds: Vec<Deed> = []
-    if s.hub.kind is .Runs && off.is_empty() {
-        let n = if s.runs is .Some(l) { l.all.len() } else { 0 }
-        if s.hub.reads { draw_wait(mut v, look, s, "Looking further back…", "", w) } else {
-            if (if s.runs is .Some(l) { l.next > 0 } else { false }) { deeds.push(Deed { label: "Look further back", msg: .HubMore, main: true }) }
-            if !words.is_empty() { deeds.push(Deed { label: "Clear the search", msg: .HubFind("") }) }
-            if n == 0 { draw_empty(mut v, look, s, .Some(what), "Nothing has run", "Runs of GitHub Actions show up here.", w, [Deed { label: "Look again", msg: .Fetch }]) } else if words.is_empty() { draw_empty(mut v, look, s, .Some(.Check), "No failed runs", "Of the latest $n none failed.", w, deeds) } else { draw_empty(mut v, look, s, .Some(.Search), "No ${if s.hub.failed { "failed " } else { "" }}runs match \u{201c}$words\u{201d}", "Only the latest $n runs were searched.", w, deeds) }
-        }
-        return
-    }
-    if s.hub_others() > 0 {
-        let (label, msg) = s.hub_over()
-        deeds.push(Deed { label, msg, main: true })
-    }
-    deeds.push(Deed { label: "Clear the search", msg: .HubFind("") })
-    if off == ASKING { draw_wait(mut v, look, s, "Asking GitHub…", "", w) } else if off == NONE_FETCHED { draw_empty(mut v, look, s, .Some(what), "No branches are fetched yet", "", w, [Deed { label: "Fetch them", msg: .Fetch, main: true }]) } else if !off.is_empty() { draw_trouble(mut v, look, s, off, w) } else if words.is_empty() { draw_empty(mut v, look, s, .Some(what), "No ${if s.hub.closed { "closed" } else { "open" }} $kind", if !s.hub.closed { "They show up here when somebody opens one on GitHub." } else if s.hub.kind is .Pulls { "They show up here when one is merged or closed on GitHub." } else { "They show up here when one is closed on GitHub." }, w, [Deed { label: "Look again", msg: .Fetch }]) } else if s.hunt.busy.is_some() && !(s.hub.kind is .Branches) { draw_wait(mut v, look, s, "Searching…", "", w) } else { draw_empty(mut v, look, s, .Some(.Search), "No ${if s.hub.kind is .Branches { "" } else if s.hub.closed { "closed " } else { "open " }}$kind match \u{201c}$words\u{201d}", "", w, deeds) }
+    let x = s.hub_nothing()
+    if x.wait { draw_wait(mut v, look, s, x.name, "", w) } else { draw_empty(mut v, look, s, x.what, x.name, x.more, w, x.deeds) }
 }
 
 priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u64, keyed: bool) {
@@ -101,7 +82,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             line(mut v, "t", label, .Fill, type_of(s, 13.0, MEDIUM, ACCENT))
         }
         .Pull(n) => {
-            let p = s.pull_ix(n) ?? return
+            let p = s.pulls.at(n) ?? return
             let (what, rgb, stands): (Sign, codeblood.look.Hue, str) = match p.stand { .Merged => (.Merged, ACCENT, "merged"), .Closed => (.Shut, GONE, "closed"), .Open => if p.draft { (.Draft, FAINT, "draft") } else { (.Pull, ADDED, "open") } }
             let open = p.stand is .Open
             let about: Vec<str> = ["#${p.number}", p.who.clone()]
@@ -126,7 +107,7 @@ priv fn draw_hub_row(mut v: ui.View<Msg>, look: Signs, s: State, r: HubRow, k: u
             hinted(mut v, s, std.text.join(more, "  ·  "))
         }
         .Issue(n) => {
-            let x = s.issue_ix(n) ?? return
+            let x = s.issues.at(n) ?? return
             let open = x.stand is .Open
             let about: Vec<str> = ["#${x.number}", x.who.clone()]
             if !x.age.is_empty() { about.push(ago_in(x.age)) }

@@ -15,8 +15,8 @@ pub fn State.topic(s: State, number: u64) -> Option<codeblood.github.Topic> { .S
 pub fn State.topic_title(s: State, number: u64) -> str {
     if s.topic(number) is .Some(t) { if !t.title.is_empty() { return "#$number ${t.title}" } }
     // The list knows it before the conversation is there.
-    for i in 0..s.pull_count() { if s.pull_ix(i) is .Some(x) { if x.number == number { return "#$number ${x.title}" } } }
-    for i in 0..s.issue_count() { if s.issue_ix(i) is .Some(x) { if x.number == number { return "#$number ${x.title}" } } }
+    if s.pulls.numbered(number) is .Some(x) { return "#$number ${x.title}" }
+    if s.issues.numbered(number) is .Some(x) { return "#$number ${x.title}" }
     "#$number"
 }
 /// The pull request or the issue that a tab is about.
@@ -83,7 +83,7 @@ fn State.take_topic(mut s: State, new: codeblood.github.Topic) {
         let other = s.views[i].goal.base != base
         s.views[i].goal.base = base
         if talk || !s.views[i].goal.path.is_empty() { continue }
-        let newer = if s.views[i].review is .Some(r) { !r.tip.is_empty() && !p.head.is_empty() && r.tip != p.head } else { false }
+        let newer = s.views[i].is_behind(p)
         if (newer && !s.views[i].loading) || other { s.load(i) } else { s.lay(i) }
     }
     if s.linked(s.project) == .Some(t.number) { s.ask_shifts(s.project.clone()) }
@@ -107,7 +107,7 @@ priv fn to_line(t: codeblood.github.Thread) -> str { "line:${if t.old { "-" } el
 fn ago_in(age: str) -> str { if age == "now" { "just now" } else if age.is_empty() { "" } else { "$age ago" } }
 fn paper_of(t: codeblood.github.Topic, open: std.Set<str> = std.Set.new()) -> Vec<codeblood.paper.Part> {
     let out: Vec<codeblood.paper.Part> = []
-    if !t.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: t.off.clone(), how: codeblood.paper.How {} }] }] }
+    if !t.off.is_empty() { return [codeblood.paper.Part { kind: .Text, bits: [codeblood.paper.Bit { text: t.off.words(), how: codeblood.paper.How {} }] }] }
     out.push(codeblood.paper.Part { kind: .Head(1), bits: [bit("${t.title} "), codeblood.paper.Bit { text: "#${t.number}", how: codeblood.paper.How { gone: true } }] })
     out.push(codeblood.paper.Part { kind: .Tags(tags_of(t)) })
     let stand: Vec<(codeblood.paper.Mark, Vec<codeblood.paper.Bit>)> = []
@@ -254,8 +254,7 @@ fn State.follow(mut s: State, link: str, mut c: ui.Cmds<Msg>) {
 
 /// What a pull request is compared with. Of an issue, or while it isn't known which of them it is, the main branch.
 fn State.base_of(s: State, number: u64) -> codeblood.repo.Base {
-    let onto: Option<str> = .None
-    for k in 0..s.pull_count() { if s.pull_ix(k) is .Some(p) { if p.number == number { onto = .Some(p.onto.clone()) } } }
+    let onto: Option<str> = if s.pulls.numbered(number) is .Some(p) { .Some(p.onto.clone()) } else { .None }
     if s.topic(number) is .Some(t) { if t.pull is .Some(p) { onto = .Some(p.onto.clone()) } }
     if onto is .Some(x) { .Ref { name: codeblood.repo.pull_ref(number), onto: "origin/$x" } } else { .Branch }
 }

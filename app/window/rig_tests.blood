@@ -114,6 +114,7 @@ fn Rig.listed(r: Rig) -> Vec<str> {
         .Deed { label, .. } => out.push(label.clone())
         _ => {}
     } }
+    if out.is_empty() { out.push(r.s.side_nothing().name.clone()) }
     out
 }
 
@@ -130,12 +131,12 @@ fn Rig.click(mut r: Rig, k: u64, button: str = "") needs { std.sys.Process, std.
 }
 
 fn topic(number: u64, at: str, done: bool) -> codeblood.github.Topic {
-    let p = codeblood.github.Pull { number, title: "T", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted: false }
+    let p = codeblood.github.Pull { number, title: "T", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", wanted: false }
     let x = codeblood.github.Say { who: "bo", words: "See #7", at: at.clone() }
     codeblood.github.Topic { number, title: "T", who: "ada", pull: .Some(p), says: [x.clone()], threads: [codeblood.github.Thread { id: "T1", path: "a.ts", line: 2, old: false, done, reply: 5, says: [x.clone()] }] }
 }
 
-fn listed(number: u64, wanted: bool, mine: bool) -> codeblood.github.Pull { codeblood.github.Pull { number, title: "P$number", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", updated: "", wanted, mine } }
+fn listed(number: u64, wanted: bool, mine: bool) -> codeblood.github.Pull { codeblood.github.Pull { number, title: "P$number", who: "ada", branch: "b", onto: "main", head: "h", draft: false, fork: false, url: "u", wanted, mine } }
 
 fn Rig.press(mut r: Rig, at: ui.Rect) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
     let (x, y) = (at.x + at.w * 0.5, at.y + at.h * 0.5)

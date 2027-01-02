@@ -58,7 +58,7 @@ fn State.base_title(s: State, g: Goal) -> str {
         .Staged => "Staged"
         .Unstaged => "Not staged"
         .Commit(id) => {
-            for c in s.commits { if c.id == id { return c.title.clone() } }
+            for c in s.commits.all { if c.id == id { return c.title.clone() } }
             if s.chart_of(chart_goal(g.root, g.base)) is .Some(k) { if !s.charts[k].graph.about.is_empty() { return s.charts[k].graph.about.clone() } }
             codeblood.repo.brief(id)
         }

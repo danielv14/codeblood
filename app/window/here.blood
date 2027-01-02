@@ -33,7 +33,7 @@ fn State.suit_side(mut s: State, again: bool = false) {
     let to = by ?? s.side_code
     if s.side == to { return }
     s.side = to
-    if to is .Hub && s.pulls.is_some() { return }
+    if to is .Hub && s.pulls.open.is_some() { return }
     s.fill_side()
 }
 /// The worktree on the disk that is read now; "" for a commit or something that isn't checked out.

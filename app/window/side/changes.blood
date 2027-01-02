@@ -66,22 +66,42 @@ fn State.open_changed(mut s: State, mut c: ui.Cmds<Msg>) {
     s.type_into(mut c)
 }
 fn State.lists_changes(s: State) -> bool { s.side_shown && s.side is .Changes }
-/// Whether the side bar tells what isn't committed.
-fn State.shows_pending(s: State) -> bool { s.side_shown && (s.side is .Changes | .Files) }
+/// Whether the side bar tells what isn't committed or pushed.
+fn State.shows_pending(s: State) -> bool { s.side_shown && (s.side is .Changes | .Files | .Commits) }
+/// What can be done with a file that isn't committed: it is staged, or `loose`, or both. In a `clash` it can only be marked as solved, and
+/// to take a `new` one back is to throw it away.
+@derive(Copy)
+pub struct Turns { pub staged: bool = false, pub loose: bool = false, pub clash: bool = false, pub new: bool = false }
+pub fn Turns.any(t: Turns) -> bool { t.staged || t.loose }
+pub fn Turns.undoes(t: Turns) -> bool { t.loose && !t.clash }
+pub fn State.turns_of(s: State, path: str) -> Turns {
+    let (staged, loose) = s.parts_of(path)
+    Turns { staged, loose, clash: loose && s.is_loose(path, "U"), new: loose && s.is_loose(path, "A") }
+}
+/// The same where only what is staged of it is shown, or only what isn't.
+pub fn State.turns_in(s: State, path: str, staged: bool) -> Turns {
+    let t = s.turns_of(path)
+    if staged { Turns { staged: t.staged } } else { Turns { staged: false, ..t } }
+}
 /// Gives the code of a pull request what was heard about it while it had no tab. Whether there are newer commits than it shows.
 fn State.catch_up(mut s: State, i: u64) -> bool {
     if !s.views[i].goal.path.is_empty() { return false }
     let t = s.topic(s.views[i].number() ?? return false) ?? return false
     let p = t.pull ?? return false
     s.views[i].pull = .Some(p.clone())
-    if s.views[i].review is .Some(r) { !r.tip.is_empty() && !p.head.is_empty() && r.tip != p.head } else { false }
+    s.views[i].is_behind(p)
 }
+/// Whether its code is older than the pull request, as far as both are known.
+fn View.is_behind(v: View, p: codeblood.github.Pull) -> bool { if v.review is .Some(r) { !r.tip.is_empty() && !p.head.is_empty() && r.tip != p.head } else { false } }
 fn State.fill_side(mut s: State) {
     let root = s.root()
     if root.is_empty() { return }
     match s.side {
         .Hub => s.ask_hub()
-        .Commits => s.ask_commits(false)
+        .Commits => {
+            s.ask_commits(false)
+            s.ask_standing()
+        }
         .Files => {
             if s.names_of != root { s.jobs.push(.Names { root }) }
             // It may have changed while another list stood there.

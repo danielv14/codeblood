@@ -7,7 +7,7 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
     let main = if s.here() is .Some(i) { s.views[i].pull.is_none() } else { true }
     let (paths, all) = x.takes()
     // What is staged is only a part of it, when there is more.
-    let open = x.open()
+    let open = now.files()
     let told = s.send_told(x)
     let news = x.news()
     let some = !paths.is_empty()
@@ -23,7 +23,7 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
             } }
             v.col("over", ui.Box { h: .Fill, pad: insets(s.z(10.0), s.z(8.0)), style: v.style(ui.Style { blocks_input: false }) }) { v => draw_pad(mut v, s, x.text, "Commit message", s.words_w(), 0, held, WORDS_LEAST, WORDS_MOST) }
         }
-        v.row("do", ui.Box { h: px(s.z(40.0)), gap: s.z(6.0), align: .Center }) { v =>
+        v.row("do", ui.Box { h: px(s.z(COMMIT_H)), gap: s.z(6.0), align: .Center }) { v =>
             // One that can't be pressed tells why.
             let why = if stuck { "Solve the conflict first" } else if !some { "There is nothing to commit" } else if silent { "Write a message first" } else { "" }
             if !x.busy.is_empty() { word(mut v, "busy", x.busy, type_of(s, 13.0, REGULAR, ACCENT)) } else {
@@ -46,13 +46,13 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
                 }
             }
         }
-        if !told.is_empty() { v.stack("problem", ui.Box { h: px(told.len().to_f32() * s.row() + s.z(8.0)) }) { v => for k in 0..told.len() { paint(mut v, s, told[k], s.z(10.0), k.to_f32() * s.row(), s.words_w() + s.cell, if stuck && x.problem.is_empty() { AMBER } else { GONE }, 12.0) } } }
+        if !told.is_empty() { v.stack("problem", ui.Box { h: px(s.problem_h(told.len())) }) { v => for k in 0..told.len() { paint(mut v, s, told[k], s.z(10.0), k.to_f32() * s.row(), s.words_w() + s.cell, if stuck && x.problem.is_empty() { AMBER } else { GONE }, 12.0) } } }
         if s.says_more(x) { v.row("more", ui.Box { h: px(s.z(MORE_H)), gap: s.z(6.0), align: .Center, pad: corner(s.z(INSET), 0.0) }) { v =>
             button(mut v, s, "all", if x.full { "Show less" } else { "Show all of it" }, .SendFull)
             button(mut v, s, "copy", "Copy", .CopyText(x.problem.clone()))
         } }
         if !news.is_empty() {
-            v.row("news", ui.Box { h: px(s.z(32.0)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left: s.z(INSET), top: 0.0, right: 0.0, bottom: 0.0 } }) { v =>
+            v.row("news", ui.Box { h: px(s.z(NEWS_H)), gap: s.z(6.0), align: .Center, pad: ui.Insets { left: s.z(INSET), top: 0.0, right: 0.0, bottom: 0.0 } }) { v =>
                 line(mut v, "w", news, .Fill, type_of(s, 12.0, REGULAR, DIM))
                 if !x.busy.is_empty() || now.branch.is_empty() { return }
                 if now.behind > 0 { button(mut v, s, "pull", "Pull", .PullIn) } else { button(mut v, s, "push", "Push", .Send(.Push), Look_ { main: !some && main }) }
@@ -74,14 +74,12 @@ fn draw_work(mut v: ui.View<Msg>, look: Signs, s: State) {
         if n.behind > 0 { button(mut v, s, "pull", "Pull", .PullIn) } else { button(mut v, s, "push", "Push", .Send(.Push), Look_ { main }) }
     }
 }
-/// What can be done with a file that isn't committed: take its changes back, and stage it or not. `parts`: as `parts_of` has them.
-fn draw_turns(mut v: ui.View<Msg>, look: Signs, s: State, path: str, parts: (bool, bool)) {
-    let (staged, loose) = parts
-    if !staged && !loose { return }
+/// What can be done with a file that isn't committed: take its changes back, and stage it or not.
+fn draw_turns(mut v: ui.View<Msg>, look: Signs, s: State, path: str, t: Turns) {
+    if !t.any() { return }
     v.row("turns", ui.Box { w: .Hug, h: px(s.z(22.0)) }) { v =>
-        if loose { let new = s.is_loose_new(path)
-            icon(mut v, look, s, "undo", if new { .Bin } else { .Undo }, if new { "Move $path to the Trash. Git doesn't have it" } else if s.half_shown(path) { "Undo all changes in $path, also those you have read" } else { "Undo the changes in $path" }, .Undo(path.clone()), 13.0, 22.0) }
-        icon(mut v, look, s, "turn", if loose { .Plus } else { .Minus }, "${if loose { "Stage" } else { "Unstage" }} $path", .Stage { path: path.clone(), on: loose }, 12.0, 22.0)
+        if t.undoes() { icon(mut v, look, s, "undo", if t.new { .Bin } else { .Undo }, if t.new { "Move $path to the Trash. Git doesn't have it" } else if s.half_shown(path) { "Undo all changes in $path, also those you have read" } else { "Undo the changes in $path" }, .Undo(path.clone()), 13.0, 22.0) }
+        icon(mut v, look, s, "turn", if t.loose { .Plus } else { .Minus }, if t.clash { "Mark $path as solved" } else if t.loose { "Stage $path" } else { "Unstage $path" }, .Stage { path: path.clone(), on: t.loose }, 12.0, 22.0)
     }
 }
 
@@ -103,7 +101,7 @@ fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u
             let on = if here is .Some(i) { s.views[i].goal.is_part() && (s.views[i].goal.base is .Staged) == staged && s.file_at_top(i) < s.views[i].list.len() && s.views[i].list[s.file_at_top(i)].path == f.path } else { false }
             v.row_ix(k, ui.Box { h: px(row), gap: s.z(6.0), align: .Center, pad: ends(s), style: row_style(mut v, s, on, v.scope_id().index(k), .Some(.Pending { staged, at })) }) { v =>
                 v.on_click(.Part { path: f.path.clone(), staged })
-                let what: (Sign, codeblood.look.Hue, str) = match f.sign { "A" => (.Came, ADDED, "new"), "D" => (.Went, GONE, "deleted"), "U" => (.Warning, AMBER, "conflict"), "R" => (.Moved, ACCENT, "renamed"), _ => (.Edited, FAINT, "changed") }
+                let what: (Sign, codeblood.look.Hue, str) = match f.sign { "A" => (.Came, ADDED, "new"), "D" => (.Went, GONE, "deleted"), "U" => (.Warning, AMBER, "conflict"), _ => (.Edited, FAINT, "changed") }
                 sign(mut v, look, s, "what", what.0, 14.0, 13.0, what.1)
                 file_icon(mut v, look, s, "i", f.path)
                 let st = type_of(s, 13.0, if on { MEDIUM } else { REGULAR }, if f.sign == "D" { DIM } else { TEXT })
@@ -112,7 +110,7 @@ fn draw_pending_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k: u
                 line(mut v, "n", shown, px(wide(mut v, shown, st.font)), st)
                 line(mut v, "d", codeblood.patch.dir_of(f.path), .Fill, type_of(s, 12.0, REGULAR, FAINT))
                 if f.sign == "U" { word(mut v, "s", "conflict", type_of(s, 12.0, REGULAR, AMBER)) }
-                if f.sign == "U" { icon(mut v, look, s, "turn", .Plus, "Mark ${f.path} as solved", .Stage { path: f.path.clone(), on: true }, 12.0, 22.0) } else { draw_turns(mut v, look, s, f.path, (staged, !staged)) }
+                draw_turns(mut v, look, s, f.path, s.turns_in(f.path, staged))
             }
             let about = "${f.path}, ${if f.sign == "U" { "conflict" } else if staged { "staged" } else { "not staged" }}"
             v.describe_label(about)

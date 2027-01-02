@@ -36,47 +36,25 @@ pub fn Goal.is_remote(g: Goal) -> bool { g.topic().is_some() || g.run().is_some(
 pub fn State.hub_here(s: State) -> bool { s.side_shown && s.side is .Hub }
 
 /// What is known about the list that the hub shows, of the open ones or of the closed, but not those in it. None before GitHub answered.
-struct Page { total: u64, next: str, off: str }
+struct Page { total: u64, next: str, off: codeblood.github.Off }
 priv fn State.hub_page(s: State, k: HubKind) -> Option<Page> {
     match k {
-        .Pulls => if s.hub.closed { page_of(s.shut_pulls) } else { page_of(s.pulls) }
-        .Issues => if s.hub.closed { issue_page_of(s.shut_issues) } else { issue_page_of(s.issues) }
+        .Pulls => if s.hub.closed { page_of(s.pulls.shut) } else { page_of(s.pulls.open) }
+        .Issues => if s.hub.closed { page_of(s.issues.shut) } else { page_of(s.issues.open) }
         .Branches => .None
         .Runs => if s.runs is .Some(l) { .Some(Page { total: l.all.len(), next: if l.next > 0 { "${l.next}" } else { "" }, off: l.off.clone() }) } else { .None }
     }
 }
-priv fn page_of(x: Option<codeblood.github.Pulls>) -> Option<Page> { if x is .Some(p) { .Some(Page { total: p.total, next: p.next.clone(), off: p.off.clone() }) } else { .None } }
-priv fn issue_page_of(x: Option<codeblood.github.Issues>) -> Option<Page> { if x is .Some(p) { .Some(Page { total: p.total, next: p.next.clone(), off: p.off.clone() }) } else { .None } }
+priv fn page_of<T>(x: Option<codeblood.github.Listed<T>>) -> Option<Page> { if x is .Some(p) { .Some(Page { total: p.total, next: p.next.clone(), off: p.off.clone() }) } else { .None } }
 /// Those of a kind that are closed, or open, and have the words in them, by their places.
 fn State.hub_hits(s: State, k: HubKind, closed: bool) -> Vec<u64> {
     let words = low(s.hub.words)
-    let out: Vec<u64> = []
-    let from: u64 = 0
     match k {
-        .Pulls => {
-            if s.pulls is .Some(p) { from = pull_hits(mut out, p.all, from, words, closed) }
-            if s.shut_pulls is .Some(p) { from = pull_hits(mut out, p.all, from, words, closed) }
-            let _ = pull_hits(mut out, s.hunt.pulls, from, words, closed)
-            out
-        }
-        .Issues => {
-            if s.issues is .Some(p) { from = issue_hits(mut out, p.all, from, words, closed) }
-            if s.shut_issues is .Some(p) { from = issue_hits(mut out, p.all, from, words, closed) }
-            let _ = issue_hits(mut out, s.hunt.issues, from, words, closed)
-            out
-        }
+        .Pulls => s.pulls.hits(words, closed)
+        .Issues => s.issues.hits(words, closed)
         .Branches => s.branches_in.clone()
         .Runs => if s.runs is .Some(l) { [i for i in 0..l.all.len() if (!s.hub.failed || l.all[i].went is .Badly) && (words.is_empty() || l.all[i].has(words))] } else { [] }
     }
-}
-/// Answers where the next list begins.
-priv fn pull_hits(mut out: Vec<u64>, all: Vec<codeblood.github.Pull>, from: u64, words: str, closed: bool) -> u64 {
-    for i in 0..all.len() { if !(all[i].stand is .Open) == closed && (words.is_empty() || all[i].has(words)) { out.push(from + i) } }
-    from + all.len()
-}
-priv fn issue_hits(mut out: Vec<u64>, all: Vec<codeblood.github.Issue>, from: u64, words: str, closed: bool) -> u64 {
-    for i in 0..all.len() { if !(all[i].stand is .Open) == closed && (words.is_empty() || all[i].has(words)) { out.push(from + i) } }
-    from + all.len()
 }
 /// How many have the words but are left out, since they are closed and the open ones are shown, or the other way.
 pub fn State.hub_others(s: State) -> u64 { if s.hub.kind is .Branches | .Runs || s.hub.words.trim().is_empty() { 0 } else { s.hub_hits(s.hub.kind, !s.hub.closed).len() } }
@@ -104,7 +82,7 @@ pub fn State.hub_count(s: State, k: HubKind) -> str {
     "${match k { .Pulls | .Issues | .Runs => if s.hub_page(k) is .Some(p) { p.total } else { 0 }, .Branches => s.branches.len() + s.own_trees().len() }}"
 }
 /// How many pull requests wait for the person's review.
-pub fn State.asked_of_me(s: State) -> u64 { if s.pulls is .Some(p) { [1u64 for x in p.all if x.wanted].len() } else { 0 } }
+pub fn State.asked_of_me(s: State) -> u64 { if s.pulls.open is .Some(p) { [1u64 for x in p.all if x.wanted].len() } else { 0 } }
 
 /// Whether a worktree here is on the branch, and the number of the pull request from it, or 0.
 pub fn State.tree_of(s: State, branch: str) -> bool { s.trees.any({ t => t.name == branch }) }
@@ -114,52 +92,47 @@ pub fn State.root_of(s: State, branch: str) -> str {
     ""
 }
 pub fn State.pull_of(s: State, branch: str) -> u64 {
-    if s.pulls is .Some(p) { for x in p.all { if x.branch == branch && !x.fork { return x.number } } }
+    if s.pulls.open is .Some(p) { for x in p.all { if x.branch == branch && !x.fork { return x.number } } }
     0
 }
 
 /// Whether GitHub was asked and hasn't answered yet.
-pub fn State.hub_waits(s: State) -> bool { s.hub_off() == ASKING || s.hub.kind is .Runs && s.hub.reads || !(s.hub.kind is .Branches | .Runs) && s.hunt.busy.is_some() }
-/// Why there is no list, or "".
-pub fn State.hub_off(s: State) -> str {
-    match s.hub.kind {
-        .Pulls | .Issues | .Runs => if s.hub_page(s.hub.kind) is .Some(p) { p.off.clone() } else { ASKING.clone() }
-        .Branches => if s.branches.is_empty() { NONE_FETCHED.clone() } else { "" }
-    }
-}
+pub fn State.hub_waits(s: State) -> bool { s.hub_asks() || s.hub.kind is .Runs && s.hub.reads || !(s.hub.kind is .Branches | .Runs) && s.hunt.busy.is_some() }
+fn State.hub_asks(s: State) -> bool { !(s.hub.kind is .Branches) && s.hub_page(s.hub.kind).is_none() }
+/// Why there is no list.
+fn State.hub_off(s: State) -> codeblood.github.Off { if s.hub_page(s.hub.kind) is .Some(p) { p.off.clone() } else { .Nothing } }
+/// Why GitHub wasn't looked through for the words.
+fn State.hunt_off(s: State) -> codeblood.github.Off { if s.hub.kind is .Branches | .Runs || s.hunt.busy.is_some() || s.hunt.words != s.hub.words.trim() { .Nothing } else { s.hunt.off.clone() } }
+/// Whether GitHub may have more with the words than it answered with.
+fn State.hunt_cut(s: State) -> bool { if s.hub.kind is .Branches | .Runs || s.hub.words.trim().is_empty() { false } else if s.hub.closed { s.hunt.cut_closed } else { s.hunt.cut } }
+/// None without a single entry: `hub_nothing` tells why.
 pub fn State.hub_rows(s: State) -> Vec<HubRow> {
     let out: Vec<HubRow> = []
+    if s.hub_asks() || !s.hub_off().is_empty() || s.hub.kind is .Branches && s.branches.is_empty() { return out }
     let seek = !s.hub.words.trim().is_empty()
-    let off = s.hub_off()
     let more = if s.hub_page(s.hub.kind) is .Some(p) { !p.next.is_empty() } else { false }
-    if !off.is_empty() {
-        out.push(.Word(off.clone()))
-        if off.contains("gh auth login") { out.push(.Deed { label: "Sign in from the terminal", msg: .SignIn }) } else if off == codeblood.github.NO_ANSWER || off == codeblood.github.DOWN { out.push(.Deed { label: "Try again", msg: .Fetch }) }
-        return out
-    }
     let all = s.hub_hits(s.hub.kind, s.hub.closed)
     if s.hub.kind is .Runs {
         let (goes, rest) = (Vec.new<u64>(), Vec.new<u64>())
         if s.runs is .Some(l) { for i in all { if l.all[i].went is .Running { goes.push(i) } else { rest.push(i) } } }
-        if all.is_empty() { out.push(.Word(if seek { "None with these words" } else if s.hub.failed { "None failed" } else { "Nothing has run" })) }
         part(mut out, "Running", goes) { i => .Run(i) }
         part(mut out, if out.is_empty() { "" } else { "Finished" }, rest) { i => .Run(i) }
+        if out.is_empty() { return out }
         // Where only some are shown there may be too few to roll to the end of.
         if s.hub.reads { out.push(.Word("Reading more…")) } else if more { out.push(.Deed { label: "Look further back", msg: .HubMore }) }
         return out
     }
-    if all.is_empty() && !(s.hub.kind is .Branches && !s.own_trees().is_empty()) { out.push(.Word(if !seek { if s.hub.closed { "None are closed" } else { "None are open" } } else if s.hunt.busy.is_some() && !(s.hub.kind is .Branches) { "Searching" } else { "None with these words" })) }
     match s.hub.kind {
         .Pulls => {
             let (asks, mine, rest) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
-            for i in all { if s.pull_ix(i) is .Some(p) { if seek || s.hub.closed { rest.push(i) } else if p.wanted { asks.push(i) } else if p.mine { mine.push(i) } else { rest.push(i) } } }
+            for i in all { if s.pulls.at(i) is .Some(p) { if seek || s.hub.closed { rest.push(i) } else if p.wanted { asks.push(i) } else if p.mine { mine.push(i) } else { rest.push(i) } } }
             part(mut out, "Waiting for your review", asks) { i => .Pull(i) }
             part(mut out, "Yours", mine) { i => .Pull(i) }
             part(mut out, if out.is_empty() { "" } else { "Others" }, rest) { i => .Pull(i) }
         }
         .Issues => {
             let (given, mine, rest) = (Vec.new<u64>(), Vec.new<u64>(), Vec.new<u64>())
-            for i in all { if s.issue_ix(i) is .Some(x) { if seek || s.hub.closed { rest.push(i) } else if x.wanted { given.push(i) } else if x.mine { mine.push(i) } else { rest.push(i) } } }
+            for i in all { if s.issues.at(i) is .Some(x) { if seek || s.hub.closed { rest.push(i) } else if x.wanted { given.push(i) } else if x.mine { mine.push(i) } else { rest.push(i) } } }
             part(mut out, "Assigned to you", given) { i => .Issue(i) }
             part(mut out, "Opened by you", mine) { i => .Issue(i) }
             part(mut out, if out.is_empty() { "" } else { "Others" }, rest) { i => .Issue(i) }
@@ -177,16 +150,21 @@ pub fn State.hub_rows(s: State) -> Vec<HubRow> {
         }
         .Runs => {}
     }
+    if out.is_empty() { return out }
+    let lost = s.hunt_off()
+    if !lost.is_empty() {
+        out.push(.Word(lost.words()))
+        for d in trouble(lost).deeds { out.push(.Deed { label: d.label.clone(), msg: d.msg.clone() }) }
+    }
     if s.hub.kind is .Branches && !seek { out.push(.Deed { label: "Show local branches", msg: .Finder(.Heads) }) }
     if s.hub_others() > 0 {
         let (label, msg) = s.hub_over()
         out.push(.Deed { label, msg })
     }
-    if seek && (if s.hub.closed { s.hunt.cut_closed } else { s.hunt.cut }) && !(s.hub.kind is .Branches) { out.push(.Word("There may be more. Another word narrows it down")) } else if !seek && more { out.push(.Word("Reading more…")) }
+    if s.hunt_cut() { out.push(.Word(HUNT_CUT)) } else if !seek && more { out.push(.Word("Reading more…")) }
     out
 }
-const ASKING: str = "Asking GitHub"
-const NONE_FETCHED: str = "None fetched yet"
+const HUNT_CUT: str = "There may be more. Another word narrows it down"
 priv fn part(mut out: Vec<HubRow>, name: str, all: Vec<u64>, row: (u64) -> HubRow) {
     if all.is_empty() { return }
     if !name.is_empty() { out.push(.Head(name.clone())) }
@@ -195,8 +173,8 @@ priv fn part(mut out: Vec<HubRow>, name: str, all: Vec<u64>, row: (u64) -> HubRo
 /// What a row leads to. Of a pull request that is what it is about: its code is a click from there.
 pub fn State.opens(s: State, r: HubRow) -> Option<Msg> {
     match r {
-        .Pull(n) => if s.pull_ix(n) is .Some(p) { .Some(.Topic { number: p.number }) } else { .None }
-        .Issue(n) => if s.issue_ix(n) is .Some(x) { .Some(.Topic { number: x.number }) } else { .None }
+        .Pull(n) => if s.pulls.at(n) is .Some(p) { .Some(.Topic { number: p.number }) } else { .None }
+        .Issue(n) => if s.issues.at(n) is .Some(x) { .Some(.Topic { number: x.number }) } else { .None }
         .Branch(n) => if n < s.branches.len() { .Some(.Visit { goal: Goal { root: s.root(), base: .Ref { name: "origin/${s.branches[n].name}", onto: "" } }, keep: false }) } else { .None }
         .Tree(n) => if n < s.trees.len() { .Some(.Project(s.trees[n].root.clone())) } else { .None }
         .Run(n) => if s.runs is .Some(l) { if n < l.all.len() { .Some(.Run(l.all[n].id)) } else { .None } } else { .None }
@@ -207,7 +185,9 @@ pub fn State.opens(s: State, r: HubRow) -> Option<Msg> {
 // Where the rows are
 
 /// What stands over the rows: the kinds, the field that looks through them, and the sieve.
-pub fn State.hub_head(s: State) -> f32 { s.z(72.0) + s.hub_sieve() }
+pub const KINDS_H: f32 = 32.0
+pub const SEEK_H: f32 = 40.0
+pub fn State.hub_head(s: State) -> f32 { s.z(KINDS_H + SEEK_H) + s.hub_sieve() }
 /// The row under the tabs, with the choice between open and closed, or between all runs and those that failed. A branch is none of it.
 pub fn State.hub_sieve(s: State) -> f32 { if s.hub.kind is .Branches { 0.0 } else { s.z(32.0) } }
 /// A row of the hub with a title of one line. A title may take two, so the air between rows has to be clearly more than that between lines.
@@ -216,8 +196,8 @@ pub fn State.hub_row_h(s: State, r: HubRow) -> f32 { match r { .Head(_) => s.z(H
 /// The title of a pull request, an issue or a run, in one line or two. `signs`: how many stand at the right of it.
 pub fn State.title_rows(s: State, r: HubRow) -> Vec<str> {
     let (title, signs): (str, u64) = match r {
-        .Pull(n) => if s.pull_ix(n) is .Some(p) { (p.title.clone(), if p.stand is .Open { (if p.decision.is_empty() { 0 } else { 1 }) + (if p.went is .Nothing { 0 } else { 1 }) } else { 0 }) } else { ("", 0) }
-        .Issue(n) => if s.issue_ix(n) is .Some(x) { (x.title.clone(), 0) } else { ("", 0) }
+        .Pull(n) => if s.pulls.at(n) is .Some(p) { (p.title.clone(), if p.stand is .Open { (if p.decision.is_empty() { 0 } else { 1 }) + (if p.went is .Nothing { 0 } else { 1 }) } else { 0 }) } else { ("", 0) }
+        .Issue(n) => if s.issues.at(n) is .Some(x) { (x.title.clone(), 0) } else { ("", 0) }
         .Run(n) => if s.runs is .Some(l) { (if n < l.all.len() { l.all[n].title.clone() } else { "" }, 0) } else { ("", 0) }
         _ => ("", 0)
     }
@@ -252,7 +232,7 @@ fn State.ask_hub(mut s: State) {
     if s.hub.top <= s.side_room() && !s.jobs.any({ j => if j is .Pulls { root: r, .. } { r == root } else { false } }) { s.ask_lists() }
 }
 /// What others do is seen without asking for it.
-fn State.hear_hub(mut s: State) { if s.hub_here() && s.pulls.is_some() { s.ask_hub() } }
+fn State.hear_hub(mut s: State) { if s.hub_here() && s.pulls.open.is_some() { s.ask_hub() } }
 
 fn State.hub_for(mut s: State, words: str) {
     s.hub.words = words.clone()
@@ -323,20 +303,17 @@ fn State.more_hub(mut s: State) {
         s.ask_runs((try std.num.parse_u64(page.next)).ok() ?? return)
         return
     }
-    // It is forgotten until the answer is here, so that it is asked for once.
-    if kind is .Pulls {
-        if closed { if std.mem.replace(mut s.shut_pulls, .None) is .Some(p) { s.shut_pulls = .Some(codeblood.github.Pulls { next: "", ..p }) } } else if std.mem.replace(mut s.pulls, .None) is .Some(p) { s.pulls = .Some(codeblood.github.Pulls { next: "", ..p }) }
-        s.jobs.push(.Pulls { root: s.root(), after: page.next, closed })
-    } else {
-        if closed { if std.mem.replace(mut s.shut_issues, .None) is .Some(p) { s.shut_issues = .Some(codeblood.github.Issues { next: "", ..p }) } } else if std.mem.replace(mut s.issues, .None) is .Some(p) { s.issues = .Some(codeblood.github.Issues { next: "", ..p }) }
-        s.jobs.push(.Issues { root: s.root(), after: page.next, closed })
-    }
+    if kind is .Pulls { s.jobs.push(.Pulls { root: s.root(), after: s.pulls.next_page(closed), closed }) } else { s.jobs.push(.Issues { root: s.root(), after: s.issues.next_page(closed), closed }) }
 }
 
 fn State.fetch(mut s: State) {
     s.begin("Fetching")
     s.jobs.push(.Branches { root: s.root(), fetch: true })
     s.ask_lists()
+    if !s.hunt.off.is_empty() {
+        s.forget_hunt()
+        s.hunt_on()
+    }
     for n in s.topics_open() { s.ask_topic(n) }
     for i in 0..s.views.len() { if s.views[i].goal.run() is .Some(id) { s.ask_run(id) } }
 }

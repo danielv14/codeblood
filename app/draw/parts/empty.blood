@@ -3,8 +3,8 @@ namespace codeblood
 
 /// A way out of it. The first one is the one to press when `main`.
 struct Deed { label: str, msg: Msg, main: bool = false }
-/// `more`: why, or what it takes.
-struct Empty { what: Option<Sign> = .None, name: str, more: str = "", deeds: Vec<Deed> = [] }
+/// `more`: why, or what it takes. `wait`: something is on its way, which `name` tells.
+struct Empty { what: Option<Sign> = .None, name: str, more: str = "", deeds: Vec<Deed> = [], wait: bool = false }
 
 /// In the middle of its place, `w` wide. The name takes as many lines as it needs up to three, and `more` up to four.
 fn draw_empty(mut v: ui.View<Msg>, look: Signs, s: State, what: Option<Sign>, name: str, more: str, w: f32, deeds: Vec<Deed>) {
@@ -84,50 +84,10 @@ fn draw_nothing(mut v: ui.View<Msg>, look: Signs, s: State, x: View) {
     let e = nothing_in(s, x, r)
     draw_empty(mut v, look, s, e.what, e.name, e.more, x.w, e.deeds)
 }
-/// Why a review has no files.
-priv fn nothing_in(s: State, x: View, r: codeblood.repo.Review) -> Empty {
-    let commits: Vec<Deed> = if s.side is .Commits { [] } else { [Deed { label: "Show commits", msg: .Side(.Commits) }] }
-    if !r.problem.is_empty() { return Empty { name: "The changes can't be shown", more: r.problem.clone(), deeds: [Deed { label: "Try again", msg: .Again(x.id), main: true }] } }
-    if x.since && !r.files.is_empty() { return Empty { what: .Some(.Check), name: "Nothing new", more: "You have read all of it as it is now.", deeds: [Deed { label: "Show all changes", msg: .ToggleSince }] } }
-    if r.is_unborn() { return Empty { what: .Some(.Branch), name: "Nothing is committed yet", more: "Files that you add to this repository show up here." } }
-    if r.base is .Staged { return Empty { what: .Some(.Check), name: "Nothing is staged" } }
-    Empty { what: .Some(.Check), name: "No changes", more: if r.base is .Uncommitted || r.against == "last commit" { "Everything is committed." } else { "Nothing differs from ${r.against}." }, deeds: commits }
-}
-
 /// A list in the panel without anything in it.
 fn draw_side_empty(mut v: ui.View<Msg>, look: Signs, s: State) {
-    let w = s.side_w()
-    if s.side is .Commits && s.commits_busy { draw_slow(mut v, look, s, if s.sift.trim().is_empty() { READING } else { "Searching…" }, "", w) } else if s.side is .Problems && s.memory.trusts(s.root()) && (if s.report(s.root()) is .Some(c) { if c.report is .Some(r) { c.busy && !r.slow.is_empty() } else { true } } else { false }) { draw_slow(mut v, look, s, "Checking…", "", w) } else if s.side_nothing() is .Some(x) { draw_empty(mut v, look, s, x.what, x.name, x.more, w, x.deeds) } else { draw_slow(mut v, look, s, READING, "", w) }
-}
-/// Why it is empty. None while it is being read.
-fn State.side_nothing(s: State) -> Option<Empty> {
-    let root = s.root()
-    match s.side {
-        .Changes => {
-            let i = s.review_here() ?? {
-                let base: codeblood.repo.Base = if s.here() is .Some(k) { s.views[k].goal.base.clone() } else { .Branch }
-                return .Some(Empty { what: .Some(.Changes), name: "No changes are open here", deeds: [Deed { label: "Show the changes", msg: .Visit { goal: Goal { root, base }, keep: false }, main: true }] })
-            }
-            let r = s.views[i].review ?? return .None
-            let x = nothing_in(s, s.views[i], r)
-            // The pane beside it has the same buttons when it shows the same.
-            .Some(if s.here() == .Some(i) { Empty { deeds: [], ..x } } else { x })
-        }
-        .Files => if s.names_of == root { .Some(Empty { what: .Some(.File), name: "No files yet", more: "Files that you add to this repository show up here.", deeds: [Deed { label: "New file", msg: .NewFile { dir: "", folder: false }, main: true }] }) } else { .None }
-        .Commits => if s.commits_of != root { .None } else if s.commits_for.is_empty() { .Some(Empty { what: .Some(.Commits), name: "Nothing is committed yet", more: "The first commit shows up here when it is made.", deeds: [Deed { label: "Show changes", msg: .Side(.Changes), main: true }] }) } else { .Some(Empty { what: .Some(.Search), name: "No commits match \u{201c}${s.commits_for}\u{201d}", deeds: [Deed { label: "Clear the search", msg: .Sift("") }] }) }
-        .Problems => {
-            if !s.memory.trusts(root) { return .Some(Empty { what: .Some(.Warning), name: "Somebody else wrote this branch", more: "Its lint and type checks can run any code.", deeds: [Deed { label: "Trust it and run them", msg: .Trust, main: true }] }) }
-            let c = s.report(root) ?? return .Some(Empty { what: .Some(.Alert), name: "Nothing is checked yet", more: "Errors in the files that are changed show up here." })
-            let r = c.report ?? return .None
-            let slow: Vec<Deed> = if r.slow.is_empty() { [] } else { [Deed { label: "Give ${std.text.join(r.slow, " and ")} more time", msg: .Trust }] }
-            if !r.lacks.is_empty() {
-                if !r.cure.is_empty() { slow.push(Deed { label: "Run ${r.cure} in the terminal", msg: .InTerminal(r.cure.clone()), main: true }) }
-                return .Some(Empty { what: .Some(.Alert), name: "Not all is checked", more: r.lacks.clone(), deeds: slow })
-            }
-            .Some(if r.idle { Empty { what: .Some(.Check), name: "Nothing to check", more: "No files are changed." } } else if r.tools.is_empty() { Empty { what: .Some(.Alert), name: "No checks for these files", more: "This project has none for the kinds of files that are changed." } } else { Empty { what: .Some(.Check), name: "No problems", more: "Checked with ${std.text.join(r.tools, ", ")}.", deeds: slow } })
-        }
-        _ => .None
-    }
+    let (x, w) = (s.side_nothing(), s.side_w())
+    if x.wait { draw_slow(mut v, look, s, x.name, "", w) } else { draw_empty(mut v, look, s, x.what, x.name, x.more, w, x.deeds) }
 }
 
 /// Changes are only offered when there can be some.
@@ -178,21 +138,7 @@ fn draw_start(mut v: ui.View<Msg>, look: Signs, s: State, w: f32) {
 }
 
 /// Why GitHub gave nothing, and the way out of that.
-fn draw_trouble(mut v: ui.View<Msg>, look: Signs, s: State, off: str, w: f32) {
+fn draw_trouble(mut v: ui.View<Msg>, look: Signs, s: State, off: codeblood.github.Off, w: f32) {
     let x = trouble(off)
     draw_empty(mut v, look, s, x.what, x.name, x.more, w, x.deeds)
-}
-/// The same in words, for where there is less room too.
-fn trouble(off: str) -> Empty {
-    let again = Deed { label: "Try again", msg: .Fetch }
-    let only: Vec<Deed> = [Deed { main: true, ..again.clone() }]
-    match off {
-        _ if off.contains("gh auth login") => Empty { what: .Some(.Pull), name: "Sign in to GitHub", more: "What is on GitHub comes through gh, which isn't signed in.", deeds: [Deed { label: "Sign in from the terminal", msg: .SignIn, main: true }, again.clone()] }
-        _ if off == codeblood.github.NO_ANSWER => Empty { what: .Some(.Alert), name: "GitHub didn't answer", more: "Check the network and try again.", deeds: only }
-        _ if off == codeblood.github.NOT_THERE => Empty { what: .Some(.Pull), name: "This repository isn't on GitHub", more: "Its pull requests and issues show up here when it is." }
-        _ if off == codeblood.github.NO_GH => Empty { what: .Some(.Alert), name: "GitHub's command gh isn't installed", more: "What is on GitHub comes through it. Install it with brew install gh, and then try again.", deeds: only }
-        _ if off == codeblood.github.NO_SUCH => Empty { what: .Some(.Alert), name: "There is nothing with that number", more: "It may belong to another repository, or have been deleted.", deeds: [Deed { label: "Show pull requests and issues", msg: .Side(.Hub), main: true }, again.clone()] }
-        _ if off == codeblood.github.DOWN => Empty { what: .Some(.Alert), name: "GitHub has problems right now", more: "It is nothing here that is wrong. Try again in a moment.", deeds: only }
-        _ => Empty { what: .Some(.Alert), name: "GitHub couldn't answer", more: off.clone(), deeds: only }
-    }
 }

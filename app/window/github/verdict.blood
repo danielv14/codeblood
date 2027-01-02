@@ -17,7 +17,7 @@ fn State.submit(mut s: State, v: codeblood.github.Verdict) {
     let i = s.review_here() ?? return
     if s.views[i].pull is .Some(p) { if s.views[i].review is .Some(r) {
         // Pressed twice it would be there twice.
-        if s.busy.contains(SENDING) || !(v is .Approve) && s.remark.text().trim().is_empty() && s.memory.notes(s.place(s.views[i].goal)).is_empty() { return }
+        if s.does(SENDING) || !(v is .Approve) && s.remark.text().trim().is_empty() && s.memory.notes(s.place(s.views[i].goal)).is_empty() { return }
         if r.tip != p.head {
             s.verdicts = false
             s.say("There are newer commits than the ones you have read. They are fetched now")

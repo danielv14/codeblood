@@ -251,10 +251,9 @@ test "a worktree without tabs opens one only when something is changed" {
 }
 test "what is staged is told as a part of all that can be committed" {
     let p: fn(str) -> codeblood.repo.Pending = { path => codeblood.repo.Pending { path: path.clone(), sign: "M" } }
-    let x = Sending { root: "/r", text: codeblood.edit.Text.new("") }
-    assert x.open() == 0
-    x.now = .Some(codeblood.repo.Standing { branch: "b", staged: [p("a")], loose: [p("a"), p("b"), p("c")] })
-    assert x.open() == 3 && x.takes() == (["a"], false)
+    let now = codeblood.repo.Standing { branch: "b", staged: [p("a")], loose: [p("a"), p("b"), p("c")] }
+    let x = Sending { root: "/r", now: .Some(now.clone()) }
+    assert now.files() == 3 && x.takes() == (["a"], false)
 }
 test "what isn't committed is new or changed, and so is the folder that has it" {
     let p: fn(str, str) -> codeblood.repo.Pending = { path, sign => codeblood.repo.Pending { path: path.clone(), sign: sign.clone() } }

@@ -16,12 +16,12 @@ fn draw_topic_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, n: u64) {
             right.push(Tool { key: "copy", label: "Copy for Claude", what: .Some(.Copy), msg: .CopyTopic, how: Look_ { quiet: true }, rank: 3, tip: "Copies all of it, to paste into Claude" })
             if t.stand is .Open { if t.pull is .Some(p) { right.push(Tool { key: "end", label: if p.mine { "Comment" } else { "Finish review" }, what: .Some(if p.mine { .Talk } else { .Check }), msg: .Verdicts, how: Look_ { main: true }, rank: 9 }) } }
         }
-    } else if (if s.pulls is .Some(p) { p.all.any({ y => y.number == n }) } else { false }) { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "#$n", what: .Some(s.tab_sign(x.id)), rank: 9 }) }
+    } else if s.pulls.numbered(n).is_some() { left = sides(s, n, x.goal) } else { left.push(Tool { key: "n", label: "#$n", what: .Some(s.tab_sign(x.id)), rank: 9 }) }
     draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
 }
 /// The way to the worktree that has the branch of a pull request, when one does.
 fn tree_tool(s: State, pull: Option<codeblood.github.Pull>) -> Option<Tool> {
-    let tree = if pull is .Some(p) { if p.fork { "" } else { s.root_of(p.branch) } } else { "" }
+    let tree = if pull is .Some(p) { s.root_of(p.local_branch()) } else { "" }
     if tree.is_empty() { .None } else { .Some(Tool { key: "out", label: "Open worktree", what: .Some(.Branch), msg: .Project(tree), how: Look_ { quiet: true }, rank: 3, tip: "Goes to the worktree that has this branch" }) }
 }
 /// The two sides of a pull request: what is said about it and its code. They stand in the same place over both.

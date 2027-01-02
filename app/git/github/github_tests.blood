@@ -12,7 +12,7 @@ test "those that wait for me come first, also when they are far down" {
     let ps = r.all
     assert [p.number for p in ps] == [1, 2, 3] && ps[0].wanted && r.total == 140 && r.next == "Y3"
     assert ps[1].wanted && ps[1].fork && ps[1].who == "ghost" && ps[1].title == "Look \"here\"" && ps[1].went is .Nothing
-    assert ps[2].draft && !ps[2].fork && ps[2].mine && ps[2].updated == "2026-12-30" && ps[2].went is .Badly && ps[2].talks == 4
+    assert ps[2].draft && !ps[2].fork && ps[2].mine && ps[2].went is .Badly && ps[2].talks == 4
     assert ps[2].added == 29 && ps[2].gone == 4 && ps[1].age == "20h"
     assert pulls_in(Json { raw: "oops" }, 0).all.is_empty()
 }
@@ -46,10 +46,10 @@ test "a review comments on lines of the diff and tells the rest" {
 }
 
 test "what gh says is told in a few words" {
-    assert reason("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)") == DOWN
-    assert reason("gh: Something else") == "Something else"
-    assert reason("To get started with GitHub CLI, please run:  gh auth login\nx") == "Sign in first: gh auth login"
-    assert reason("") == "GitHub didn't answer."
+    assert reason("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)") is .Down
+    assert reason("gh: Something else") == .Other("Something else")
+    assert reason("To get started with GitHub CLI, please run:  gh auth login\nx") is .SignIn
+    assert reason("") is .NoAnswer
 }
 
 test "a branch has a pull request, none, or nobody knows" {
@@ -59,24 +59,24 @@ test "a branch has a pull request, none, or nobody knows" {
 }
 
 test "the closed ones are asked for with the same question" {
-    assert of_closed(ASK_PULLS).contains("states: [CLOSED, MERGED],") && of_closed(ASK_ISSUES).contains("states: CLOSED,")
-    assert !of_closed(ASK_PULLS).contains("states: OPEN") && !of_closed(ASK_ISSUES).contains("states: OPEN")
+    assert of_closed(ask_pulls()).contains("states: [CLOSED, MERGED],") && of_closed(ask_issues()).contains("states: CLOSED,")
+    assert !of_closed(ask_pulls()).contains("states: OPEN") && !of_closed(ask_issues()).contains("states: OPEN")
 }
 test "the closed ones are asked for without what only the open ones show" {
-    for x in ["statusCheckRollup", "reviewRequests", "reviewDecision"] { assert ASK_PULLS.contains(x) && !of_closed(ASK_PULLS).contains(x) }
-    for x in ["additions deletions", "comments { totalCount }", "headRefOid"] { assert of_closed(ASK_PULLS).contains(x) }
-    assert of_closed(ASK_PULLS).split("{").len() == of_closed(ASK_PULLS).split("}").len()
+    for x in ["statusCheckRollup", "reviewRequests", "reviewDecision"] { assert ask_pulls().contains(x) && !of_closed(ask_pulls()).contains(x) }
+    for x in ["additions deletions", "comments { totalCount }", "headRefOid"] { assert of_closed(ask_pulls()).contains(x) }
+    assert of_closed(ask_pulls()).split("{").len() == of_closed(ask_pulls()).split("}").len()
     let q = ask_find()
     let light = q.split(" fragment Q on PullRequest")
     assert q.contains("closed: search(query: $$closed, type: ISSUE, first: 50) { nodes { __typename ...Q ...I }") && q.contains("first: 50) { nodes { __typename ...P ...I }")
     assert light.len() == 2 && light[0].contains("reviewDecision") && !light[1].contains("reviewDecision") && light[1].contains("number title") && q.split("{").len() == q.split("}").len()
 }
 test "fewer are asked for when GitHub couldn't manage all" {
-    for q in [ASK_PULLS.clone(), of_closed(ASK_PULLS), ASK_ISSUES.clone(), of_closed(ASK_ISSUES)] { assert of_fewer(q).contains("(first: 25, after: $$after") && !of_fewer(q).contains("first: 100") }
+    for q in [ask_pulls(), of_closed(ask_pulls()), ask_issues(), of_closed(ask_issues())] { assert of_fewer(q).contains("(first: 25, after: $$after") && !of_fewer(q).contains("first: 100") }
     assert too_much("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)") && too_much("gh: Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.")
     assert !too_much("gh: HTTP 401: Bad credentials") && !too_much("error connecting to api.github.com")
 }
 test "what is found is both open and closed" {
-    let (pulls, issues) = found_in(Json { raw: "{\"data\":{\"open\":{\"nodes\":[{\"__typename\":\"Issue\",\"number\":1,\"state\":\"OPEN\"}]},\"closed\":{\"nodes\":[{\"__typename\":\"PullRequest\",\"number\":2,\"pullState\":\"MERGED\"}]}}}" }, 0)
+    let Found { pulls, issues, .. } = found_in(Json { raw: "{\"data\":{\"open\":{\"nodes\":[{\"__typename\":\"Issue\",\"number\":1,\"state\":\"OPEN\"}]},\"closed\":{\"nodes\":[{\"__typename\":\"PullRequest\",\"number\":2,\"pullState\":\"MERGED\"}]}}}" }, 0)
     assert issues.len() == 1 && issues[0].stand is .Open && pulls.len() == 1 && pulls[0].stand is .Merged
 }

@@ -35,22 +35,18 @@ test "the words on a line are written as one, or a page with many of them has ho
     }
 }
 
-priv fn State.ways_out(s: State) -> Vec<str> {
-    let out: Vec<str> = []
-    for r in s.hub_rows() { if r is .Deed { label, .. } { out.push(label.clone()) } }
-    out
-}
+priv fn State.ways_out(s: State) -> Vec<str> { [d.label.clone() for d in s.hub_nothing().deeds] }
 
 test "trouble with GitHub comes with a way out of it" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r" }
     on(mut s, .Visit { goal: Goal { root: "/r" }, keep: true }, mut c)
-    s.pulls = .Some(codeblood.github.Pulls { off: codeblood.github.NO_ANSWER.clone() })
-    s.issues = .Some(codeblood.github.Issues { off: codeblood.github.NO_ANSWER.clone() })
+    s.pulls.open = .Some(codeblood.github.Listed { off: .NoAnswer })
+    s.issues.open = .Some(codeblood.github.Listed { off: .NoAnswer })
     assert s.ways_out() == ["Try again"]
-    s.pulls = .Some(codeblood.github.Pulls { off: "Sign in first: gh auth login" })
-    s.issues = .Some(codeblood.github.Issues { off: "Sign in first: gh auth login" })
-    assert s.ways_out() == ["Sign in from the terminal"]
+    s.pulls.open = .Some(codeblood.github.Listed { off: .SignIn })
+    s.issues.open = .Some(codeblood.github.Listed { off: .SignIn })
+    assert s.ways_out() == ["Sign in from the terminal", "Try again"]
     // The command waits for the shell, and is there for the user to start.
     on(mut s, .SignIn, mut c)
     assert s.term && s.command == "gh auth login" && s.writes_in == "/r"
@@ -82,7 +78,7 @@ test "what others say on GitHub is news until it is looked at" {
     on(mut s, .Topic { number: 12 }, mut c)
     assert s.views.len() == 1 && s.news_in(12) == 0
     // Without an answer from GitHub, what was known stays.
-    on(mut s, .Heard(.Topic { root: "/r", topic: codeblood.github.Topic { number: 12, off: "x" } }), mut c)
+    on(mut s, .Heard(.Topic { root: "/r", topic: codeblood.github.Topic { number: 12, off: .Other("x") } }), mut c)
     assert if s.topic(12) is .Some(t) { t.off.is_empty() } else { false }
 }
 

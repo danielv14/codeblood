@@ -32,8 +32,7 @@ priv fn draw_head(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, f: u64, y:
             if d.gone > 0 && !tight && !tiny { word(mut v, "g", "−${d.gone}", type_of(s, 12.0, MEDIUM, GONE)) }
             if reading is .ChangedSince && !few { word(mut v, "since", if x.w < s.z(620.0) { "changed" } else { "changed since you read it" }, type_of(s, 12.0, REGULAR, ACCENT)) }
             if x.goal.is_here() && !few {
-                let (staged, loose) = s.parts_of(d.path)
-                if part { draw_turns(mut v, look, s, d.path, (staged && x.goal.base is .Staged, loose && x.goal.base is .Unstaged)) } else { draw_turns(mut v, look, s, d.path, (staged, loose)) }
+                draw_turns(mut v, look, s, d.path, if part { s.turns_in(d.path, x.goal.base is .Staged) } else { s.turns_of(d.path) })
             }
             if !(d.status is .Deleted) && !few { icon(mut v, look, s, "open", .Out, if x.goal.is_here() { "Open the file" } else { "Open the file as it is here" }, .OpenFrom { view: id, file: f }, 13.0) }
             if part { return }

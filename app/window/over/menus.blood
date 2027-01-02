@@ -34,7 +34,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }]
             if !gone { out.push(Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }) }
             if !x.goal.is_part() { out.push(if s.memory.reading(s.place(x.goal), x.list[f]) is .Read { Item { label: "Mark as unread", sign: .Some(.Box), msg: .Read { view: x.id, file: f } } } else { Item { label: "Mark as read", sign: .Some(.Boxed), msg: .Read { view: x.id, file: f } } }) }
-            if s.works_here() { out.append_move(turns_of(path, s.parts_of(path), x.list[f].conflict || x.list[f].clashes, s.is_loose_new(path))) }
+            if s.works_here() { out.append_move(turned(path, s.turns_of(path))) }
             out.append_move(s.about_path(path, gone || !x.goal.is_here()))
             out
         }
@@ -46,7 +46,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             let (path, gone) = (all[at].path.clone(), all[at].sign == "D")
             let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .Part { path: path.clone(), staged } }]
             if !gone { out.push(Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }) }
-            out.append_move(turns_of(path, (staged, !staged), all[at].sign == "U", !staged && all[at].sign == "A"))
+            out.append_move(turned(path, s.turns_in(path, staged)))
             out.append_move(s.about_path(path, gone))
             out
         }
@@ -85,8 +85,8 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             out
         }
         .Commit(k) => {
-            if k >= s.commits.len() { return [] }
-            let c = s.commits[k]
+            if k >= s.commits.all.len() { return [] }
+            let c = s.commits.all[k]
             let goal = Goal { root: s.root(), base: .Commit(c.id.clone()) }
             let out: Vec<Item> = [Item { label: "See changes", sign: .Some(.Changes), msg: .Visit { goal: goal.clone(), keep: false } }]
             if !s.look.keep_commits { out.push(Item { label: "Open in a tab that stays", right: "Double-click", sign: .Some(.Window), msg: .Visit { goal, keep: true } }) }
@@ -127,13 +127,12 @@ fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
 priv fn graph_from(at: str) -> Item { Item { label: "Show in the graph", sign: .Some(.Graph), msg: .ChartStart { base: .Branch, at: at.clone() } } }
 priv fn new_in(dir: str) -> Vec<Item> { [Item { label: "New file", part: .New, sign: .Some(.FilePlus), msg: .NewFile { dir: dir.clone(), folder: false } }, Item { label: "New folder", part: .New, sign: .Some(.FolderPlus), msg: .NewFile { dir: dir.clone(), folder: true } }] }
 priv fn other_for(path: str) -> Vec<Item> { [Item { label: "Rename", part: .Change, sign: .Some(.Pen), msg: .Rename(path.clone()) }, Item { label: "Move to Trash", part: .Change, sign: .Some(.Bin), msg: .Trash(path.clone()) }] }
-/// Stage it or not, and take it back, which for a `new` file is to throw it away. `parts`: as `parts_of` has them.
-priv fn turns_of(path: str, parts: (bool, bool), clash: bool, new: bool) -> Vec<Item> {
-    let (staged, loose) = parts
+/// Stage it or not, and take it back.
+priv fn turned(path: str, t: Turns) -> Vec<Item> {
     let out: Vec<Item> = []
-    if loose { out.push(Item { label: if clash { "Mark as solved" } else { "Stage" }, sign: .Some(.Plus), msg: .Stage { path: path.clone(), on: true } }) }
-    if staged { out.push(Item { label: "Unstage", sign: .Some(.Minus), msg: .Stage { path: path.clone(), on: false } }) }
-    if loose && !clash { out.push(Item { label: if new { "Move to Trash" } else { "Undo changes" }, sign: .Some(if new { .Bin } else { .Undo }), msg: .Undo(path.clone()) }) }
+    if t.loose { out.push(Item { label: if t.clash { "Mark as solved" } else { "Stage" }, sign: .Some(.Plus), msg: .Stage { path: path.clone(), on: true } }) }
+    if t.staged { out.push(Item { label: "Unstage", sign: .Some(.Minus), msg: .Stage { path: path.clone(), on: false } }) }
+    if t.undoes() { out.push(Item { label: if t.new { "Move to Trash" } else { "Undo changes" }, sign: .Some(if t.new { .Bin } else { .Undo }), msg: .Undo(path.clone()) }) }
     out
 }
 /// `gone`: it isn't on the disk, or is another one there.
