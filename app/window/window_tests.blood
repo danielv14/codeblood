@@ -136,6 +136,13 @@ test "the field stands in the middle of the bar, and gives way in a narrow windo
         let x = s.top_row()
         assert x.name > 40.0 && x.field_w > 60.0 && x.field_x + x.field_w <= w
         assert x.left + x.name + s.z(WAY) * 2.0 < x.field_x
+        // The button that pulls takes its room from the field, and not from the names.
+        s.project = "/r"
+        s.trees = [codeblood.repo.Worktree { root: "/r", name: "main", main: true }]
+        s.lag = .Some(codeblood.repo.Lag { branch: "main", behind: 100 })
+        let y = s.top_row()
+        assert s.pull_w() > 0.0 && y.name > 40.0 && y.field_w > 50.0 && y.field_x + y.field_w <= w
+        assert y.left + y.name + s.z(WAY) * 2.0 + s.pull_w() < y.field_x
     } } }
 }
 

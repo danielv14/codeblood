@@ -232,6 +232,7 @@ fn window_loop(how: Start, home: str, front: std.sync.Channel<Job>, disk: std.sy
                 if s.glide is .Some(x) { sh.at("glide", x.due, .ChartGlide) }
                 if s.drag_due() is .Some(at) { sh.at("tug", at, .ChartTug) }
                 if s.hint is .Some(x) { if !x.shown && !x.spent { sh.at("hint", x.due, .Pointed) } }
+                if s.synced { sh.at("synced", s.synced_due, .Synced) }
                 if !s.toast.is_empty() { sh.at("toast", s.toast_due, .Quiet) }
             },
             { _id, s, mut v =>

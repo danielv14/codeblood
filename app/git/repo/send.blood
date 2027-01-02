@@ -39,12 +39,26 @@ pub fn standing(root: str) -> Standing needs { std.sys.Process, std.sys.Env, std
         out.ahead = std.num.parse_u64((git(root, ["rev-list", "--count", if main.is_empty() { "HEAD" } else { "$main..HEAD" }]) ?? "").trim()) ?? 0
         return out
     }
-    let n = (git(root, ["rev-list", "--left-right", "--count", "$there...HEAD"]) ?? "").trim().split("\t")
-    if n.len() == 2 {
-        out.behind = std.num.parse_u64(n[0]) ?? 0
-        out.ahead = std.num.parse_u64(n[1]) ?? 0
-    }
+    let (behind, ahead) = apart(root, there)
+    out.behind = behind
+    out.ahead = ahead
     out
+}
+/// How many commits only `there` has, and how many only the worktree.
+priv fn apart(root: str, there: str) -> (u64, u64) needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let n = (git(root, ["rev-list", "--left-right", "--count", "$there...HEAD"]) ?? "").trim().split("\t")
+    if n.len() == 2 { (std.num.parse_u64(n[0]) ?? 0, std.num.parse_u64(n[1]) ?? 0) } else { (0, 0) }
+}
+/// How a branch stands against the one of the same name on the server, as of the last fetch.
+@derive(Eq, Show)
+pub struct Lag { pub branch: str, pub behind: u64 = 0, pub ahead: u64 = 0 }
+/// None when the worktree is on no branch, or on one that the server doesn't have. It looks at no files, so it costs little.
+pub fn lag(root: str) -> Option<Lag> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let branch = branch_of(root)
+    let there = "refs/remotes/origin/$branch"
+    if branch.is_empty() || git(root, ["rev-parse", "--verify", "--quiet", there.clone()]).is_none() { return .None }
+    let (behind, ahead) = apart(root, there)
+    .Some(Lag { branch, behind, ahead })
 }
 priv fn branch_of(root: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } { (git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? "").trim() }
 /// What is staged, and what isn't. A file that was moved is two: the old one is gone, the new one is there.

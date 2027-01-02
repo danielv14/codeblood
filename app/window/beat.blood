@@ -6,6 +6,13 @@ fn State.look_around(mut s: State) {
     let root = s.root()
     if root.is_empty() { return }
     s.jobs.push(.Trees { root: root.clone(), main: s.home(root) })
+    s.ask_lag()
+    // Every five minutes, and at once in another repository. Nothing is pulled by itself: an agent may be at work in the files.
+    if s.lag_of.is_empty() || !s.is_kin(s.lag_of) || s.beats >= s.lag_at + 150 {
+        s.lag_of = root.clone()
+        s.lag_at = s.beats
+        s.jobs.push(.Lag { root, fetch: true })
+    }
 }
 /// So many beats after it was asked last Git is asked again, whatever happened.
 const ASK_BEATS: u64 = 10

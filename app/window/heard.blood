@@ -134,6 +134,7 @@ fn State.heard(mut s: State, move n: News) {
             // Another repository may be in front since.
             if !s.is_kin(root) { return }
             s.branches = all
+            s.ask_lag()
             s.sift_branches()
             // The hub asks by itself, and says on its page that there is no server.
             if !problem.is_empty() && !(problem == codeblood.repo.NO_SERVER && s.hub_here()) { s.fault(problem) }
@@ -219,6 +220,7 @@ fn State.heard(mut s: State, move n: News) {
         .Sent { root, committed, pushed, problem } => s.sent(root, committed, pushed, problem)
         .Updated { done, words } => s.installed(done, words)
         .Latest { all, problem, asked } => s.heard_latest(all, problem, asked)
+        .Lag { root: _, now } => s.lag = now
         .PulledIn { root, problem } => s.pulled_in(root, problem)
         .Submitted { place, sent, problem } => {
             s.done(SENDING)

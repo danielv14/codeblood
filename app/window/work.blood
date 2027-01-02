@@ -21,7 +21,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Check { .. } | .Fix { .. } => .Checks
         // What is said on GitHub doesn't wait for a fetch.
         .Pulls { .. } | .Issues { .. } | .Runs { .. } | .Run { .. } | .Hunt { .. } | .Topic { .. } | .Link { .. } | .Post { .. } | .Submit { .. } | .Latest { .. } => .Hub
-        .Branches { fetch, .. } | .Heads { fetch, .. } => if fetch { .Net } else { .Front }
+        .Branches { fetch, .. } | .Heads { fetch, .. } | .Lag { fetch, .. } => if fetch { .Net } else { .Front }
         .Send { .. } | .PullIn { .. } | .Choose | .Update => .Net
         .Shifts { .. } => .Front
         // Many large ones take their time, and what is said on GitHub shouldn't wait for them.
@@ -43,6 +43,7 @@ pub fn Job.outdone(j: Job, next: Job) -> bool {
         .Runs { root, page } => if next is .Runs { root: r, page: p } { r == root && p == page } else { false }
         .Run { root, id, .. } => if next is .Run { root: r, id: n, .. } { r == root && n == id } else { false }
         .Heads { root, fetch } => if next is .Heads { root: r, fetch: f } { r == root && f == fetch } else { false }
+        .Lag { root, fetch } => if next is .Lag { root: r, fetch: f } { r == root && f == fetch } else { false }
         .Save { .. } => next is .Save { .. }
         .SaveDesk(_) => next is .SaveDesk(_)
         .SaveSize(_) => next is .SaveSize(_)
@@ -158,6 +159,11 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
             let committed = !paths.is_empty() && problem.is_empty()
             if problem.is_empty() && push { problem = codeblood.repo.push(root) }
             .Some(.Sent { root: root.clone(), committed, pushed: push && problem.is_empty(), problem })
+        }
+        .Lag { root, fetch } => {
+            // Nobody asked for it, so nobody is told when the server can't be reached.
+            if fetch { let _ = codeblood.repo.fetch(root) }
+            .Some(.Lag { root: root.clone(), now: codeblood.repo.lag(root) })
         }
         .PullIn { root } => .Some(.PulledIn { root: root.clone(), problem: codeblood.repo.pull(root) })
         .Submit { root, place, pull, tip, verdict, words, notes, files } => .Some(.Submitted { place: place.clone(), sent: notes.clone(), problem: codeblood.github.submit(root, pull, tip, verdict, words, notes, files) })

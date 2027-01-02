@@ -372,8 +372,9 @@ fn State.sent(mut s: State, root: str, committed: bool, pushed: bool, problem: s
 }
 
 fn State.pull_in(mut s: State) {
-    let root = s.disk_root()
-    if root.is_empty() { return }
+    // It is pressed beside the branch too, while something else than the worktree is read.
+    let root = s.root()
+    if root.is_empty() || s.pulls_in() { return }
     let problem = s.hinders(root)
     if !problem.is_empty() {
         s.fault(problem)
@@ -382,9 +383,16 @@ fn State.pull_in(mut s: State) {
     s.begin("Pulling")
     s.jobs.push(.PullIn { root })
 }
+/// How long the sign beside the branch shows that it went well.
+const SYNCED_NS: u64 = 2_000_000_000
 fn State.pulled_in(mut s: State, root: str, problem: str) {
     s.done("Pulling")
     if problem.is_empty() { s.say("Up to date with the server") } else { s.fault(problem) }
+    if problem.is_empty() && root == s.project {
+        if s.lag.clone() is .Some(n) { s.lag = .Some(codeblood.repo.Lag { behind: 0, ..n }) }
+        s.synced = true
+        s.synced_due = s.clock + SYNCED_NS
+    }
     s.after_git(root)
 }
 /// The worktree and what is known of its commits are others now.

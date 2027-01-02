@@ -14,7 +14,7 @@ test "chosen files are committed, sent to a branch of the same name, and brought
         sh(top, "git init -q --bare -b main server && git init -q -b main a && cd a && git config user.name t && git config user.email t@t && git remote add origin ../server && printf 'one\\n' > one.txt && echo x > '[id].ts' && echo y > i.ts && echo old > old.txt && git add . && git commit -qm first && git push -q origin main && git switch -qc fix origin/main")
         sh(root, "echo 2 >> one.txt && echo x2 > '[id].ts' && echo y2 > i.ts && rm old.txt && mkdir src && echo n > 'src/å b.ts' && echo stray > stray.txt && git add stray.txt")
         let now = standing(root)
-        assert now.branch == "fix" && now.new && now.ahead == 0
+        assert now.branch == "fix" && now.new && now.ahead == 0 && lag(root).is_none()
         assert [f.sign.clone() for f in now.loose if f.path == "old.txt"] == ["D"] && [f.sign.clone() for f in now.loose if f.path == "src/å b.ts"] == ["A"]
         assert now.loose.len() == 5 && now.staged == [Pending { path: "stray.txt", sign: "A" }]
         // The brackets of a name are no pattern, and a file that is gone since is passed over.
@@ -51,6 +51,7 @@ test "chosen files are committed, sent to a branch of the same name, and brought
         assert push(root).starts_with("The server has commits")
         assert pull(root).starts_with("Both sides")
         assert standing(root).ahead == 1 && standing(root).behind == 1
+        assert lag(root) == .Some(Lag { branch: "fix", behind: 1, ahead: 1 })
 
         // A hook that says no is heard, and a conflict isn't committed.
         sh(root, "printf '#!/bin/sh\\necho lint failed >&2; exit 1\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo z > z.txt")

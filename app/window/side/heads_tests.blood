@@ -25,6 +25,55 @@ test "the branch of somebody else is switched to, and its checks wait for a yes"
     }
 }
 
+test "what is new on the server is told beside the branch, and a press brings it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh(top, "git clone -q --bare main server.git && git -C server.git branch -qD fix && git -C main remote add origin ../server.git && git clone -q server.git other && cd other && echo 1 > new.txt && git add . && git commit -qm one && echo 2 > new.txt && git commit -qam two && git push -q origin main")
+        let r = rig("$top/own")
+        let button = ui.key("window").child("top").child("in").child("pull")
+        r.open("$top/main", [])
+        // The server was asked at once, and the files are as they were.
+        assert r.s.lag_here() == .Some(codeblood.repo.Lag { branch: "main", behind: 2 })
+        assert !(std.sys.Fs.exists("$top/main/new.txt") ?? false)
+        // Also while something else than the worktree is read.
+        r.tell(.Visit { goal: Goal { root: "$top/main", base: .Commit("HEAD") }, keep: true })
+        r.settle()
+        let at = r.w.rect_of(button)
+        assert at.is_some()
+        if at is .Some(b) { r.press(b) }
+        assert on_disk("$top/main", "new.txt") == "2\n"
+        assert r.s.lag_here() == .Some(codeblood.repo.Lag { branch: "main" }) && !r.s.pulls_in()
+        // It shows for a while that it went well, and then only that there is nothing new.
+        assert r.s.synced
+        r.tell(.Synced)
+        assert r.s.synced
+        r.s.clock = r.s.synced_due
+        r.tell(.Synced)
+        assert !r.s.synced
+
+        // With nothing new it looks at the server first.
+        sh("$top/other", "echo 3 > new.txt && git commit -qam three && git push -q origin main")
+        if r.w.rect_of(button) is .Some(b) { r.press(b) }
+        assert on_disk("$top/main", "new.txt") == "3\n"
+        // By itself it asks again after five minutes, and not before.
+        sh("$top/other", "echo 4 > new.txt && git commit -qam four && git push -q origin main")
+        r.s.look_around()
+        r.settle()
+        assert r.s.lag_here() == .Some(codeblood.repo.Lag { branch: "main" })
+        r.s.beats = r.s.lag_at + 150
+        r.s.look_around()
+        r.settle()
+        assert r.s.lag_here() == .Some(codeblood.repo.Lag { branch: "main", behind: 1 }) && on_disk("$top/main", "new.txt") == "3\n"
+
+        // The server has no such branch.
+        r.open("$top/fix", [])
+        assert r.s.lag_here().is_none() && r.w.rect_of(button).is_none()
+        t.close()?
+    }
+}
+
 test "the local branches are a press away from those on GitHub" {
     let s = State { project: "/r", w: 1280.0, h: 800.0, side: .Hub, branches: [codeblood.repo.Branch { name: "a", who: "ada", age: "1d" }] }
     s.hub.kind = .Branches

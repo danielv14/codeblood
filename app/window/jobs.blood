@@ -59,6 +59,8 @@ pub enum Job {
     /// No `paths`: only pushes. `all`: they have to be staged first. Otherwise `sign` is of what is staged.
     Send { root: str, paths: Vec<str>, all: bool, sign: u64, words: str, push: bool }
     PullIn { root: str }
+    /// What the server has on the branch that isn't here. `fetch`: after a look at the server.
+    Lag { root: str, fetch: bool }
     Submit { root: str, place: str, pull: codeblood.github.Pull, tip: str, verdict: codeblood.github.Verdict, words: str, notes: Vec<codeblood.memory.Note>, files: Vec<codeblood.patch.FileDiff> }
     Save { memory: str }
     SaveLook(str)
@@ -132,6 +134,7 @@ pub enum News {
     /// `committed`: that much was done, even with a `problem` after it.
     Sent { root: str, committed: bool, pushed: bool, problem: str }
     PulledIn { root: str, problem: str }
+    Lag { root: str, now: Option<codeblood.repo.Lag> }
     Submitted { place: str, sent: Vec<codeblood.memory.Note>, problem: str }
     Written { view: u64, print: u64, problem: str }
     Checked { root: str, sign: u64, report: codeblood.checks.Report }
@@ -152,7 +155,7 @@ pub enum Whose {
 /// Every answer says it here, so that a new one can't forget to.
 pub fn News.whose(n: News) -> Whose {
     match n {
-        .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Grep { root, .. } => .Tree(root.clone())
+        .Commits { root, .. } | .Names { root, .. } | .Heads { root, .. } | .Lag { root, .. } | .Grep { root, .. } => .Tree(root.clone())
         .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } => .Any

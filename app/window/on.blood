@@ -11,7 +11,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         return
     }
     // What was pressed needs no telling. What comes by itself says nothing of the pointer.
-    if !(m is .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Agent(_) | .Spin(_) | .Rested | .Roll | .ChartGlide | .ChartTug | .Hover { .. } | .HoverOut | .TermHeld(_) | .SendHeld(_) | .Point { .. } | .PointOut | .Pointed) {
+    if !(m is .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Synced | .Agent(_) | .Spin(_) | .Rested | .Roll | .ChartGlide | .ChartTug | .Hover { .. } | .HoverOut | .TermHeld(_) | .SendHeld(_) | .Point { .. } | .PointOut | .Pointed) {
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
         if !(m is .MenuTake(_)) { s.menu = .None }
     }
@@ -403,6 +403,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         }
         .Send(what) => s.send_now(what, mut c)
         .PullIn => s.pull_in()
+        .Synced => if s.clock + 1_000_000 >= s.synced_due { s.synced = false }
         .Verdicts => s.turn_verdicts(mut c)
         .Submit(v) => s.submit(v)
         .Fetch => s.fetch()

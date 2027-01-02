@@ -326,6 +326,8 @@ pub enum Msg {
     /// A commit takes what is staged, or all when nothing is.
     Send(Errand)
     PullIn
+    /// That it went well was shown long enough.
+    Synced
     Verdicts
     Answer(Answer)
     Submit(codeblood.github.Verdict)

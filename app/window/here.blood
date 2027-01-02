@@ -52,6 +52,7 @@ pub fn State.here(s: State) -> Option<u64> {
 /// Whether a tab is the one in front of its pane.
 /// Whether something is waited for in sight, so that the spinner has to turn.
 pub fn State.waits(s: State) -> bool {
+    if s.pulls_in() { return true }
     if s.finder is .Some(f) { if f.asked.is_some() && f.all.is_empty() || f.kind is .Heads && s.heads.is_empty() { return true } }
     if s.hub_here() && s.hub_waits() { return true }
     for p in s.layout.panes() { if p.shown() is .Some(id) { if s.view_at(id) is .Some(i) {

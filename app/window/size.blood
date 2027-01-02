@@ -16,10 +16,17 @@ pub const WAY_GAP: f32 = 6.0
 /// Where the bar begins, how long the names of the repository and the worktree can be together, and where the field is.
 @derive(Copy, Eq)
 pub struct TopRow { pub left: f32, pub name: f32, pub field_x: f32, pub field_w: f32 }
+/// The button beside the branch that pulls: a sign, and how many commits there are. 0 when it isn't there.
+pub fn State.pull_w(s: State) -> f32 {
+    let .Some(n) = s.lag_here() else { return 0.0 }
+    s.z(24.0) + (if n.behind == 0 { 0.0 } else { s.z(4.0 + 8.0 * n.told().len().to_f32()) })
+}
+/// Three letters at most.
+pub fn codeblood.repo.Lag.told(n: codeblood.repo.Lag) -> str { if n.behind > 99 { "99+" } else { "${n.behind}" } }
 /// The field is in the middle of the window, unless what is before it needs the room.
 pub fn State.top_row(s: State) -> TopRow {
     let left = if s.lights > 0.0 { s.lights } else { s.z(EDGE) }
-    let ways = s.z(WAY) * 2.0 + s.z(WAY_GAP)
+    let ways = s.z(WAY) * 2.0 + s.z(WAY_GAP) + s.pull_w()
     let wish = std.f32.clamp(std.f32.round(s.w * 0.36), s.z(220.0), s.z(560.0))
     let field_x = std.f32.max(std.f32.round((s.w - wish) * 0.5), left + std.f32.clamp(std.f32.round(s.w * 0.3), s.z(150.0), s.z(250.0)) + ways)
     TopRow { left, name: field_x - ways - left - s.z(84.0), field_x, field_w: std.f32.max(std.f32.min(wish, s.w - field_x - s.z(EDGE)), 0.0) }

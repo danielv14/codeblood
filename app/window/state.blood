@@ -249,6 +249,14 @@ pub struct State {
     pub heads: Vec<codeblood.repo.Head> = []
     pub heads_of: str = ""
     pub heads_loose: u64 = 0
+    /// How the branch in front stands against the server. Read it with `State.lag_here`. And the worktree that the server was asked
+    /// for last by itself, and at which beat.
+    pub lag: Option<codeblood.repo.Lag> = .None
+    pub lag_of: str = ""
+    pub lag_at: u64 = 0
+    /// It was just pulled, which the sign shows until `synced_due`.
+    pub synced: bool = false
+    pub synced_due: u64 = 0
     /// The worktree that is being put on another branch.
     pub switching: str = ""
     pub pictures: std.Map<codeblood.picture.Place, Hung> = std.Map.new()

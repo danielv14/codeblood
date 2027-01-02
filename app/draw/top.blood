@@ -35,6 +35,7 @@ fn draw_top(mut v: ui.View<Msg>, look: Signs, s: State) {
                 v.describe_label("Switch branch, now $tree")
                 hinted(mut v, s, if pull is .Some(p) { "Switch branch  ·  You read ${p.branch} from GitHub. The worktree is still on ${s.branch(s.project)}" } else { "Switch branch" })
             }
+            draw_lag(mut v, look, s)
             v.space()
             // One click goes into the code, and another one out of it.
             // An arrow that leads nowhere listens to nothing, so that Tab goes past it.
@@ -52,6 +53,27 @@ fn draw_top(mut v: ui.View<Msg>, look: Signs, s: State) {
             draw_news(mut v, look, s, s.w - at.field_x - at.field_w)
         }
     }
+}
+/// Beside the branch: what the server has on it that isn't here.
+priv fn draw_lag(mut v: ui.View<Msg>, look: Signs, s: State) {
+    let .Some(n) = s.lag_here() else { return }
+    if s.pulls_in() {
+        // All of them are asked for at once, or the first turn would blink.
+        for k in 0..SPINS { let _ = look.get(Want { sign: .Sync(k.to_u8()), rgb: s.look.theme.rgb(AMBER), side: (s.z(13.0) * 2.0).to_u64().to_u32() }) }
+        v.row("pulls", ui.Box { w: px(s.pull_w()), h: px(s.z(24.0)), align: .Center, pad: insets(s.z(5.0)) }) { v => sign(mut v, look, s, "i", .Sync((s.spin % SPINS).to_u8()), 14.0, 13.0, AMBER) }
+        v.describe_label("Pulling")
+        return
+    }
+    let some = n.behind > 0
+    let words = if !some { "Pull  ·  Nothing new since the last look" } else if n.ahead > 0 { "${count(n.behind, "new commit")} on the server, and ${n.ahead} here not pushed" } else { "Pull ${count(n.behind, "new commit")}" }
+    let rgb = if some { AMBER } else if s.synced { ADDED } else { DIM }
+    v.row("pull", ui.Box { w: px(s.pull_w()), h: px(s.z(24.0)), gap: s.z(4.0), align: .Center, pad: insets(s.z(5.0)), style: v.style(ringed(s, ui.Style { radius: s.z(6.0), hover_bg: .Some(s.veil(0.18)) })) }) { v =>
+        v.on_click(.PullIn)
+        sign(mut v, look, s, "i", .Sync(0), 14.0, 13.0, rgb)
+        if some { line(mut v, "t", n.told(), .Fill, type_of(s, 12.0, MEDIUM, rgb)) }
+    }
+    v.describe_label(words)
+    hinted(mut v, s, words)
 }
 /// What goes on, and what was written for Claude, after the field. In a narrow window only signs fit there.
 priv fn draw_news(mut v: ui.View<Msg>, look: Signs, s: State, room: f32) {
