@@ -37,7 +37,7 @@ look() {
         return
     fi
     say "Last release: $last. Next patch: v$("$work/main/tools/next.sh" "$last" patch). Next minor: v$("$work/main/tools/next.sh" "$last" minor)."
-    for commit in $(git rev-list --first-parent "$last..origin/main"); do
+    for commit in $(git rev-list --no-merges "$last..origin/main"); do
         pulls=$(gh api "$REPO/commits/$commit/pulls" --jq '.[] | select(.merged_at) | .number')
         if [ -z "$pulls" ]; then git log -1 --format='%n=== %h, without a pull request: %s' "$commit"; fi
         for pull in $pulls; do
@@ -64,12 +64,21 @@ check() {
     [ "$count" -gt 0 ] || stop "There is no point in $1."
 }
 
-# The app on main as the tests on Linux last saw it. They don't run for the news or the site.
+# The app on main as the tests on Linux last saw it. They don't run for the news or the site, so an earlier commit counts that only
+# lacks those. A commit keeps what was said of it in its pull request, and needn't wait for the same tests again on main.
 tested() {
-    local sha how
-    read -r sha how < <(gh api "$REPO/actions/workflows/test.yml/runs?branch=main&event=push&per_page=1" --jq '.workflow_runs[0] | "\(.head_sha) \(.conclusion)"')
-    [ "$how" = success ] || stop "NOT RELEASED: the tests on main are not green, but ${how/null/still running}."
-    git -C "$work/main" diff --quiet "$sha" HEAD -- . ':!site' || stop "NOT RELEASED: the tests have not run on the latest main yet."
+    local sha how i
+    for i in $(seq 40); do
+        for sha in $(git -C "$work/main" rev-list --first-parent -n 20 HEAD); do
+            git -C "$work/main" diff --quiet "$sha" HEAD -- . ':!site' || break
+            how=$(gh api "$REPO/commits/$sha/check-runs?check_name=test&filter=all" --jq '[.check_runs[] | .conclusion // "running"] | if any(. == "success") then "green" elif any(. == "running") then "running" else (.[0] // "") end')
+            case "$how" in green) return ;; running) break ;; "") ;; *) stop "NOT RELEASED: the tests on main are not green, but $how." ;; esac
+        done
+        [ "$how" = running ] || stop "NOT RELEASED: the tests have not run on the latest main yet."
+        [ "$i" != 1 ] || say "The tests still run on main. Waiting for them."
+        sleep 15
+    done
+    stop "NOT RELEASED: the tests on main still run after ten minutes."
 }
 
 publish() {

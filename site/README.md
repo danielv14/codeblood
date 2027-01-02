@@ -5,10 +5,20 @@ One page and a 404, built by a small program in Blood with its package `html`. T
 ```
 ./build.sh                  puts the site in dist
 npx wrangler dev            shows what is in dist on this computer, as Cloudflare would
-npx wrangler deploy         puts what is in dist on codeblood.wernberg.dev
+./publish.sh look           says what in dist is other than what is out now, and to which account it would go
+./publish.sh go             puts what is in dist on codeblood.wernberg.dev, and sees that it is there
 ```
 
-Before `deploy`, set `CLOUDFLARE_ACCOUNT_ID` to the account that has the domain. Then it can't end up in another one that the computer is logged in to.
+Both need `CLOUDFLARE_ACCOUNT_ID`, the account that has the domain. Then it can't end up in another one that the computer is logged in to. They need nothing of Blood, so a computer without it can be given this folder with a `dist` that was built elsewhere.
+
+## Putting it out
+
+1. Land the pull request first. What is put out from a branch is taken back by the next one who does it from main.
+2. Get all the way to `./publish.sh look` on the computer that is logged in to Cloudflare.
+3. Ask the owner there, once, with what `look` said: "Put these files on codeblood.wernberg.dev?", and what is removed from the computer afterwards, if anything is. A yes that was given before this, or to somebody else who tells of it, isn't enough where it is done, so asking earlier only makes it two questions.
+4. `./publish.sh go`.
+
+## What is where
 
 It needs Blood 0.0.30 and Clang, as the app does.
 

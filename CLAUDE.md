@@ -8,7 +8,7 @@ On Linux, `tools/linux.sh` puts Blood and all it needs in place, in half a minut
 
 ## Done
 
-`tools/check.sh` passes. It is all that GitHub runs for the app, and takes one to two minutes. For the site, `site/build.sh` has to get through. While you work, run `blood test FOLDER` in `app`, which takes seconds.
+`tools/check.sh` passes. It is all that GitHub runs for the app, and takes one to two minutes. For the site, `site/build.sh` has to get through, and "Putting it out" in `site/README.md` says how it is published. While you work, run `blood test FOLDER` in `app`, which takes seconds.
 
 What is drawn or pressed is also looked at, with `tools/shots.sh`, in the smallest window (`SIZE=640x420`, `LEAST` in `app/system/own/own.blood`) and with large letters (`size=18,18`) too. Its steps send messages straight to the window, so what the pointer does needs a test with `r.turn(...)` as well, and not with `r.tell(...)`.
 
@@ -34,6 +34,8 @@ No file of code is longer than 600 lines, which `tools/size.sh` checks. Divide o
 
 Tests of the window stand in the folder of what they try, such as `window/side/side_tests.blood`, and share the window of `window/rig_tests.blood`. Put a new one beside those it is like, and not last in the file, where that of every other branch goes.
 
+In "What it does" in `README.md` each sentence has a line of its own, so that two branches seldom meet there.
+
 `tools/get.sh` stays where it is: the site, the README and people's notes fetch it from main by that address.
 
 ## The window
@@ -46,7 +48,7 @@ A pull request needs no version. When asked for one, use the skill `release` (`.
 
 GitHub's Mac only builds the app for a release. Don't put tests there, of the installation, the update, the pointer or anything else: they failed on the tests and not on the app, and each failure is a mail. The released version is tried by hand on a Mac. What is wrong there is looked into on that Mac, in a remote session, once its owner has agreed.
 
-`test.yml` on Linux has to be green on main before a release, and `release.sh` refuses otherwise. Nothing that changes `.github/workflows` goes to main while a release is built, since GitHub then refuses to publish it. A failed release isn't started again to see whether it helps: find out why first.
+`test.yml` on Linux has to be green for what is on main before a release, and `release.sh` waits for it and refuses otherwise. Nothing that changes `.github/workflows` goes to main while a release is built, since GitHub then refuses to publish it. A failed release isn't started again to see whether it helps: find out why first.
 
 ## This repository is public
 
@@ -55,6 +57,8 @@ So is every commit, pull request, picture and log, for good. Nothing from a priv
 ## Merging
 
 GitHub writes the private address of the account in every commit that it merges, so never merge with its button or its API. `tools/land.sh FILE` does it instead, with the message of the commit in FILE: one commit by Claude on top of main, pushed to the branch, and to main when its checks are green. GitHub marks the pull request as merged by itself. Run it once before you open the pull request and once after, and land as soon as it is green, since others build on main.
+
+Don't wait in line behind other pull requests. When more than one is ready, whoever gets there first lands them all with `tools/land.sh 102 103 104`, their own among them: the checks run once for all, and no branch but your own is touched. One that is `LEFT OUT` has a conflict, and its own branch merges main and is landed after. While that runs, the others leave main alone.
 
 Main often moves while you work. Merge it into your branch before you begin on something large and before `tools/check.sh`.
 

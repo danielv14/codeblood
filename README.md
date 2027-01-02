@@ -30,22 +30,69 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 
 ## What it does
 
-- **Changes:** all that a branch has done, or only what isn't committed, in groups with the code first. Mark files as read, and see what is new since then.
-- **Graph:** what uses a place in the code, and what it uses. It starts at the file or the changes in front, and the button with its name lets you start at another folder or file, or at one of the packages. What uses it stands to the left and what it uses to the right, folder by folder. Each file is a small box, and the arrows point at the files that are used. Rest the pointer on a box to see which file it is and what it has to do with, and press it to keep that in sight. The sight on a folder starts there, and the arrow back at the top goes to where you were. "All" also follows those that use it through others, and "Tests" counts the tests too. Amber says that two folders use each other. "Show in the graph" is also there for what you press with the other button in the list of files. It reads TypeScript, JavaScript, Python, C and Blood.
+- **Changes:** all that a branch has done, or only what isn't committed, in groups with the code first.
+  Mark files as read, and see what is new since then.
+- **Graph:** what uses a place in the code, and what it uses.
+  It starts at the file or the changes in front, and the button with its name lets you start at another folder or file, or at one of the packages.
+  What uses it stands to the left and what it uses to the right, folder by folder.
+  Each file is a small box, and the arrows point at the files that are used.
+  Rest the pointer on a box to see which file it is and what it has to do with, and press it to keep that in sight.
+  The sight on a folder starts there, and the arrow back at the top goes to where you were.
+  "All" also follows those that use it through others, and "Tests" counts the tests too.
+  Amber says that two folders use each other.
+  "Show in the graph" is also there for what you press with the other button in the list of files.
+  It reads TypeScript, JavaScript, Python, C and Blood.
 - **Notes:** write on the lines, and copy them as one message for Claude or send them as a review on GitHub.
-- **Branches and worktrees:** all in one list, with what Claude Code is doing in each. Each keeps its own tabs and terminal.
-- **Repositories:** the name at the top left lists those you have had open. Give one a star to have it first, or take it off the list. Its folder stays where it is.
-- **Commit, push and pull:** stage files or single changes, and undo them. A push is never forced, and a pull never merges. The sign beside the branch at the top turns yellow when the server has new commits, which is looked for every five minutes, and a press there pulls them.
-- **GitHub:** read, review and answer pull requests and issues, open or closed, with nothing checked out. See what GitHub Actions runs and has run, and for what failed its steps and the end of its log. All of it is listed in the panel to the left, and the one you choose is beside it. The files of a pull request stand as a tree beside its changes, and "Files" hides them.
-- **Files:** all of the project, where the other button of the pointer, or the buttons over the list, make new files and folders, rename them, and move them to the Trash. Write `a/b.ts` to make the folder too. Pull a file or a folder to another folder to move it there: what is open goes along, one with the same name is asked about first, and "Undo" or `⌘Z` takes it back. Pull a file to the code to open it there, at an edge of it to have both side by side, or among the tabs. Imports of what is moved are updated in TypeScript and JavaScript. Hold `⌘` or `⇧` and press to choose several and move, copy or trash them together, and hold `⌥` while you pull to make a copy. The magnifier over the list shows only the files with some words in their path. `⌘1` puts the keyboard in the list: arrows, `Space` to look, `Enter` to open, and letters to look for a file.
-- **Code:** definitions and references, and editing with many carets. Rest the pointer on a name to see its type, where it is imported from and what is written about it. Press it with the other button to rename it everywhere: in one file it is a step like any other, and several files are saved at once and go back at once, also with `⌘Z`. Lines down through the code show how far in it is, with a clearer one for the block that the caret is in, and the brackets around the caret are marked. You can turn the lines off in the settings. Beside the numbers you see which lines are new (green), changed (striped yellow) or removed (red) since the branch left main, also before you save. Press a mark to see what was there, and to undo that change.
-- **Search:** in a file or in the whole project, for words or a regular expression, and only in the folders you choose. Replace one place, a file or all of it. You see what would change first, and can put it back afterwards.
-- **Who and when:** behind the line you are at stands who changed it last, when, and in which commit. Rest the pointer there for the whole message, and the way to the commit and to the pull request that it came with. "History" over a file lists all commits that changed it, also under the names it had before, and follows you to the next file. "Compare with your copy" shows what has become of the file since one of them. The sign on another row compares it with the one in front. In the settings you can turn the words behind the line off, or make them fainter or clearer.
-- **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along. In a call, what it takes is shown over the line. You can turn off either of them in the settings, and also the error messages and the marks for changed lines. There you also set how strong the colors of errors and of Git changes are.
-- **Saving:** a file is formatted with the project's own Prettier or [oxfmt](https://oxc.rs/docs/guide/usage/formatter), whichever it has settings for, when you save it, unless you turn that off in the settings. There you can also have a file saved by itself when you go from it to another tab, the terminal or another app. What somebody else has written in the file meanwhile is never replaced that way.
-- **Problems:** type errors under the code as you write, and the project's own type check, ESLint, oxlint, Prettier and oxfmt, run on what changed. Where something can be done, a bulb stands beside the line with the caret and shows the quick fixes of TypeScript, ESLint and oxlint.
-- **Side bar:** drag the icons at the left edge to the order you like, between the large ones at the top and the small ones at the bottom. The settings show both as lists, and put them back as they were.
-- **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha. They colour everything, also the terminal. Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
+- **Branches and worktrees:** all in one list, with what Claude Code is doing in each.
+  Each keeps its own tabs and terminal.
+- **Repositories:** the name at the top left lists those you have had open.
+  Give one a star to have it first, or take it off the list.
+  Its folder stays where it is.
+- **Commit, push and pull:** stage files or single changes, and undo them.
+  A push is never forced, and a pull never merges.
+  The sign beside the branch at the top turns yellow when the server has new commits, which is looked for every five minutes, and a press there pulls them.
+- **GitHub:** read, review and answer pull requests and issues, open or closed, with nothing checked out.
+  See what GitHub Actions runs and has run, and for what failed its steps and the end of its log.
+  All of it is listed in the panel to the left, and the one you choose is beside it.
+  The files of a pull request stand as a tree beside its changes, and "Files" hides them.
+- **Files:** all of the project, where the other button of the pointer, or the buttons over the list, make new files and folders, rename them, and move them to the Trash.
+  Write `a/b.ts` to make the folder too.
+  Pull a file or a folder to another folder to move it there: what is open goes along, one with the same name is asked about first, and "Undo" or `⌘Z` takes it back.
+  Pull a file to the code to open it there, at an edge of it to have both side by side, or among the tabs.
+  Imports of what is moved are updated in TypeScript and JavaScript.
+  Hold `⌘` or `⇧` and press to choose several and move, copy or trash them together, and hold `⌥` while you pull to make a copy.
+  The magnifier over the list shows only the files with some words in their path.
+  `⌘1` puts the keyboard in the list: arrows, `Space` to look, `Enter` to open, and letters to look for a file.
+- **Code:** definitions and references, and editing with many carets.
+  Rest the pointer on a name to see its type, where it is imported from and what is written about it.
+  Press it with the other button to rename it everywhere: in one file it is a step like any other, and several files are saved at once and go back at once, also with `⌘Z`.
+  Lines down through the code show how far in it is, with a clearer one for the block that the caret is in, and the brackets around the caret are marked.
+  You can turn the lines off in the settings.
+  Beside the numbers you see which lines are new (green), changed (striped yellow) or removed (red) since the branch left main, also before you save.
+  Press a mark to see what was there, and to undo that change.
+- **Search:** in a file or in the whole project, for words or a regular expression, and only in the folders you choose.
+  Replace one place, a file or all of it.
+  You see what would change first, and can put it back afterwards.
+- **Who and when:** behind the line you are at stands who changed it last, when, and in which commit.
+  Rest the pointer there for the whole message, and the way to the commit and to the pull request that it came with.
+  "History" over a file lists all commits that changed it, also under the names it had before, and follows you to the next file.
+  "Compare with your copy" shows what has become of the file since one of them.
+  The sign on another row compares it with the one in front.
+  In the settings you can turn the words behind the line off, or make them fainter or clearer.
+- **Suggestions while you write**, from the project's own TypeScript: one from another file brings its import along.
+  In a call, what it takes is shown over the line.
+  You can turn off either of them in the settings, and also the error messages and the marks for changed lines.
+  There you also set how strong the colors of errors and of Git changes are.
+- **Saving:** a file is formatted with the project's own Prettier or [oxfmt](https://oxc.rs/docs/guide/usage/formatter), whichever it has settings for, when you save it, unless you turn that off in the settings.
+  There you can also have a file saved by itself when you go from it to another tab, the terminal or another app.
+  What somebody else has written in the file meanwhile is never replaced that way.
+- **Problems:** type errors under the code as you write, and the project's own type check, ESLint, oxlint, Prettier and oxfmt, run on what changed.
+  Where something can be done, a bulb stands beside the line with the caret and shows the quick fixes of TypeScript, ESLint and oxlint.
+- **Side bar:** drag the icons at the left edge to the order you like, between the large ones at the top and the small ones at the bottom.
+  The settings show both as lists, and put them back as they were.
+- **Themes:** its own dark one, and the four of [Catppuccin](https://catppuccin.com): Latte, which is light, Frappé, Macchiato and Mocha.
+  They colour everything, also the terminal.
+  Choose a light or a dark one whatever the Mac is set to, or have it change with the Mac.
 - **Terminal, tabs and panes**, and previews of Markdown, SVG and pictures.
 
 The tools and Git hooks of a project can run any code. So they are off in the branches of others that you switch to from GitHub, until you turn them on. A branch that you checked out in another way counts as your own.

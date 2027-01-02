@@ -17,7 +17,7 @@ run() {
         test) timeout 400 blood test ;;
         lint) "$here/lint.sh" ;;
         size) "$here/size.sh" ;;
-        scripts) "$here/next_test.sh" && "$here/bundle.sh" --parts ;;
+        scripts) "$here/next_test.sh" && "$here/land_test.sh" && "$here/bundle.sh" --parts ;;
     esac
 }
 pids=()

@@ -43,6 +43,6 @@ What the user notices, in their words, the most important first. The app shows t
 .claude/skills/release/release.sh publish minor FILE
 ```
 
-It pushes a commit to main that has no files, only the version and the news in its message, and waits until GitHub has built and published the version. That takes about four minutes, so give the command ten.
+It pushes a commit to main that has no files, only the version and the news in its message, and waits until GitHub has built and published the version. That takes about four minutes, and longer when the tests still run on main. Run it in the background, or give it ten minutes.
 
 `RELEASED`: tell the user the version and the news, in a line or two. `NOT RELEASED`: read the log of the run it links to, and tell them what went wrong. Once that is mended, publish again. `STILL WAITING`: GitHub has no Mac free, which can take three quarters of an hour. Look at the run later instead of publishing again.

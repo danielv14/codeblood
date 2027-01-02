@@ -15,11 +15,15 @@ here=$(cd "$(dirname "$0")/.." && pwd -P)
 size=${SIZE:-1280x800}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-# In `app`, where the fonts are beside it. --dev takes half the time.
-(cd "$here/app" && blood build --dev -o codeblood codeblood.main) >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 1; }
 if [ -z "${REPO:-}" ]; then
     "$here/tools/demo/repo.sh" "$work/demo"
     REPO=$work/demo/split-totals
     PATH="$here/tools/demo:$PATH"
 fi
+# A file that isn't there is no error in the app, only a picture of something else.
+for step in "$@"; do
+    case "$step" in goto=*|history=*) file=${step#*=}; [ -e "$REPO/$file" ] || { echo "$step: there is no $file in the project, which has:" >&2; git -C "$REPO" ls-files >&2; exit 1; } ;; esac
+done
+# In `app`, where the fonts are beside it. --dev takes half the time.
+(cd "$here/app" && blood build --dev -o codeblood codeblood.main) >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 1; }
 CODEBLOOD_HOME="$work/home" timeout 120 "$here/app/codeblood" --shots "${size%x*}" "${size#*x}" "open=$REPO" wait wait "$@"
