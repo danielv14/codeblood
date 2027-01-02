@@ -97,6 +97,18 @@ test "a comment is sent once and stays until it is there" {
     assert !s.views[0].is_dirty()
 }
 
+test "the caret goes through the words of a comment as through any other" {
+    let s = State { project: "/r" }
+    hear(mut s, .Topic { number: 12 })
+    hear(mut s, .Heard(.Topic { root: "/r", topic: topic(12, "1", false) }))
+    hear(mut s, .Type(.Put("Hello there")))
+    for way in [codeblood.edit.Way.Left, .WordLeft, .Home, .End] { hear(mut s, .Type(.Go { way, keep: false })) }
+    hear(mut s, .PadAt { view: s.views[0].id, place: codeblood.edit.Place { at: 2 }, clicks: 2, keep: false })
+    // They are no code, so there is nowhere to go from a word.
+    hear(mut s, .Define)
+    assert s.toast.starts_with("There is no name there") && s.pad() is .Some(t) && t.text() == "Hello there" && t.chosen() == "Hello"
+}
+
 test "a note on its way to GitHub is kept when its tab is closed" {
     for problem in ["no net", ""] {
         let c = ui.Cmds.new<Msg>()

@@ -17,6 +17,8 @@ priv fn is_keyword(l: codeblood.patch.Line, at: u64) -> bool {
 /// The name at the caret, or the one that was pressed.
 fn State.word_here(s: State, i: u64) -> Option<Word> {
     if s.views[i].text is .Some(t) {
+        // What one writes in a conversation is no code.
+        if s.views[i].list.is_empty() { return .None }
         let l = t.lines[t.caret.line]
         let at = if codeblood.find.name_at(l, t.caret.at).is_none() && t.caret.at > 0 { t.caret.at - 1 } else { t.caret.at }
         let (a, z) = codeblood.find.name_at(l, at) ?? return .None
