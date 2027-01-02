@@ -71,6 +71,7 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
   Press it with the other button to rename it everywhere: in one file it is a step like any other, and several files are saved at once and go back at once, also with `⌘Z`.
   Lines down through the code show how far in it is, with a clearer one for the block that the caret is in, and the brackets around the caret are marked.
   You can turn the lines off in the settings.
+  There you also choose whether the caret is a line or a block, and whether it blinks.
   Beside the numbers you see which lines are new (green), changed (striped yellow) or removed (red) since the branch left main, also before you save.
   Press a mark to see what was there, and to undo that change.
 - **Search:** in a file or in the whole project, for words or a regular expression, and only in the folders you choose.

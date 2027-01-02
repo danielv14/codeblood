@@ -180,6 +180,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                 if real {
                     sh.on_close(.Leave)
                     sh.every("beat", std.time.millis(1000), .Beat)
+                    if s.blinks() { sh.at("blink", s.caret_due, .Blink) }
                 }
                 if s.rest is .Some(x) { sh.at("rest", x.due, .Rested) }
                 if s.card is .Some(x) { if !x.shown || x.left { sh.at("card", x.due, .CardDue) } }

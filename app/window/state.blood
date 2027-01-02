@@ -287,6 +287,9 @@ pub struct State {
     /// What can be done about the line with the caret. `bulb_due`: when to look for it. And the menu with it that is waited for.
     pub bulb: Option<Bulb> = .None
     pub bulb_due: Option<u64> = .None
+    /// The caret blinks: whether it is out now, and when that changes.
+    pub caret_out: bool = false
+    pub caret_due: u64 = 0
     pub bulb_wish: Option<Wish> = .None
     /// Something in the code that is to get another name.
     pub new_name: Option<NewName> = .None

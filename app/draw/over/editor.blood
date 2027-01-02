@@ -34,6 +34,21 @@ priv fn type_switches(s: State) -> Vec<(str, str, bool, Msg)> {
 }
 /// The pictures of those, in the same order.
 priv const TYPE_HELPS: [Help; 4] = [.Names, .Params, .Form, .Leave]
+priv fn blink_switch(s: State) -> (str, str, bool, Msg) {
+    let l = s.look
+    ("Blinking", "When off, the cursor stays lit", l.blink, .SetLook(codeblood.look.Look { blink: !l.blink, ..l.clone() }))
+}
+priv const SHAPE_H: f32 = 40.0
+/// What the caret looks like.
+priv fn draw_shape(mut v: ui.View<Msg>, s: State) {
+    let l = s.look
+    v.row("shape", ui.Box { h: px(s.z(SHAPE_H)), gap: s.z(12.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
+        // As wide as the box of a switch, so that the words stand under each other.
+        v.spacer("in", px(s.z(18.0)), px(1.0))
+        line(mut v, "t", "Shape", .Fill, type_of(s, 13.0, MEDIUM, TEXT))
+        choices(mut v, s, [(c.label(), c == l.caret, Msg.SetLook(codeblood.look.Look { caret: c, ..l.clone() })) for c in codeblood.look.CARETS])
+    }
+}
 priv fn map_switch(s: State) -> (str, str, bool, Msg) {
     let l = s.look
     ("Minimap", "Shows the whole file in miniature. Click in it to go there", l.map, .SetLook(codeblood.look.Look { map: !l.map, ..l.clone() }))
@@ -45,10 +60,10 @@ priv fn guide_switch(s: State) -> (str, str, bool, Msg) {
 
 fn editor_h(mut v: ui.View<Msg>, s: State, room: f32) -> f32 {
     let (w, under) = (in_group(s, room), slides_under(s, room))
-    let out = group_h(mut v, s, "", room) * 6.0 + s.z(GROUP_GAP) * 5.0 + switches_h(mut v, s, [error_switch(s)], w) + switches_h(mut v, s, [marks_switch(s)], w)
+    let out = group_h(mut v, s, "", room) * 7.0 + s.z(GROUP_GAP) * 6.0 + s.z(SHAPE_H) + switches_h(mut v, s, [error_switch(s)], w) + switches_h(mut v, s, [marks_switch(s)], w)
     // The lines between them.
-    out += 3.0
-    for x in [blame_switch(s), guide_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
+    out += 4.0
+    for x in [blame_switch(s), blink_switch(s), guide_switch(s), map_switch(s)] { out += pictured_h(mut v, s, x.1, w, under) }
     for x in type_switches(s) { out += pictured_h(mut v, s, x.1, w, under) }
     for about in [ERRORS_ABOUT, MARKS_ABOUT, BLAME_ABOUT, COMMENTS_ABOUT] { out += if under { s.z(SWITCH_H + 28.0) + more_h(mut v, s, about, w - s.z(46.0)) } else { s.z(SWITCH_H) + more_h(mut v, s, about, w - s.z(SLIDE_W + PART_W + 70.0)) } }
     out + s.row() * 7.0 + s.z(SHOWN_H) * 12.0 + s.z(6.0)
@@ -89,6 +104,11 @@ fn draw_editor(mut v: ui.View<Msg>, look: Signs, s: State, rolls: bool, room: f3
         group(mut v, s, "comments", "Comments", "") { v =>
             sample(mut v, s, 2) { v => for (k, code, hue) in [(0u64, "// Each line counts once", codeblood.look.Hue.Comment), (1, "sum += line.price", TEXT)] { letters(mut v, s, std.bytes.of_str(code), s.z(38.0), k.to_f32() * s.row(), 400.0, hue) } }
             draw_strength(mut v, s, "comments strength", "Color strength", COMMENTS_ABOUT, long, l.comment_part, codeblood.look.PART_LEAST, { n => .Strength(codeblood.look.Look { comment_part: n, ..l.clone() }) })
+        }
+        group(mut v, s, "cursor", "Cursor", "") { v =>
+            draw_shape(mut v, s)
+            parted(mut v, s, "line")
+            draw_switch(mut v, look, s, blink_switch(s), .Some(.Caret), under)
         }
         // Two that help while one writes, and two about when it is saved.
         let all = type_switches(s)

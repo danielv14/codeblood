@@ -199,6 +199,7 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "weight" => .SetLook(codeblood.look.Look { code_weight: match with { "medium" => .Medium, "half" => .Half, _ => .Regular }, ..s.look.clone() })
         "order" => .ToggleOrder
         "lines" => .SetLook(codeblood.look.Look { lines: with != "no", ..s.look.clone() })
+        "caret" => .SetLook(codeblood.look.Look { caret: if with == "block" { .Block } else { .Line }, ..s.look.clone() })
         "smooth" => .SetLook(codeblood.look.Look { smooth: with != "no", ..s.look.clone() })
         "guides" => .SetLook(codeblood.look.Look { guides: with != "no", ..s.look.clone() })
         "tinted" => .SetLook(codeblood.look.Look { tinted: with != "no", ..s.look.clone() })

@@ -13,6 +13,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     s.untry_theme()
     // What was pressed needs no telling. What comes by itself says nothing of the pointer.
     if !(after is .Quiet) {
+        s.light_caret()
         if s.hint is .Some(h) { s.hint = .Some(Hint { shown: false, spent: true, ..h.clone() }) }
         if !(m is .MenuTake(_) | .MenuMove(_) | .MenuRoll(_) | .MenuOver(_)) { s.menu = .None }
         s.card = .None
@@ -241,6 +242,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Rested => s.rest_done()
         .SeekFaults => s.ask_faults()
         .SeekBulb => s.seek_bulb()
+        .Blink => s.blink()
         .Fixes => s.open_fixes()
         .FixesAt { path, wish } => s.wish_fixes(wish, path)
         .Remedy(k) => s.heal(k)
@@ -449,6 +451,7 @@ fn State.save(mut s: State) { s.jobs.push(.Save { memory: s.memory.text() }) }
 
 fn State.resize(mut s: State, w: f32, h: f32, focused: bool) {
     if focused && !s.focused {
+        s.light_caret()
         s.look_around()
         s.stirred = true
     }

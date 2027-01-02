@@ -1,0 +1,27 @@
+/// The caret in the code goes on and off, as in other editors, unless the settings say that it stays.
+namespace codeblood
+
+/// So long it is there, and as long it is out.
+const BLINK_NS: u64 = 530_000_000
+
+/// Whether it goes on and off now: where one writes, and in the settings that show it. Elsewhere nothing is drawn for its sake.
+pub fn State.blinks(s: State) -> bool {
+    if !s.look.blink || !s.focused || s.unseen { return false }
+    if s.settings is .Some(p) { return p is .Editor }
+    let i = s.here() ?? return false
+    s.views[i].text.is_some() && s.types_in(s.views[i].id) && s.finder.is_none()
+}
+/// Whether it is to be drawn. One that doesn't blink is always there.
+fn State.caret_lit(s: State) -> bool { !s.caret_out || !s.blinks() }
+/// After everything that one does it is there, and as long as ever.
+fn State.light_caret(mut s: State) {
+    s.caret_out = false
+    s.caret_due = s.clock + BLINK_NS
+}
+fn State.blink(mut s: State) {
+    // It didn't blink for a while, and begins anew.
+    if s.clock > s.caret_due + BLINK_NS { s.light_caret() } else {
+        s.caret_out = !s.caret_out
+        s.caret_due = s.clock + BLINK_NS
+    }
+}

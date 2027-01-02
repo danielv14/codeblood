@@ -154,6 +154,8 @@ pub enum Msg {
     SeekFaults
     /// The caret has rested, so it is looked for what can be done on its line.
     SeekBulb
+    /// The caret goes out, or comes back.
+    Blink
     /// The menu with the quick fixes, for the caret or for another place.
     Fixes
     FixesAt { path: str, wish: Wish }

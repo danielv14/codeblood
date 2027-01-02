@@ -283,8 +283,8 @@ priv fn draw_side_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, key: st
         }
         if x.text is .Some(t) {
             let at = LEAD - s.left(x, 0)
-            for c in t.carets() { draw_caret(mut v, s, i, c.at, at, .Caret) }
-            if s.carry is .Some(c) { if c.to is .Some(p) { draw_caret(mut v, s, i, p, at, TEXT) } }
+            if s.caret_lit() { for c in t.carets() { draw_caret(mut v, s, i, c.at, at) } }
+            if s.carry is .Some(c) { if c.to is .Some(p) { draw_stroke(mut v, s, i, p, at, TEXT) } }
         }
         // Last, since it is a part of its own: the toolkit paints nothing beside one that has begun, and says so only by `false`.
         if !x.goal.path.is_empty() { draw_past(mut v, look, s, i, from) }
@@ -435,7 +435,27 @@ priv fn draw_add(mut v: ui.View<Msg>, s: State, x: View, k: Columns) {
     box(mut v, left + mid - 0.75, y + std.f32.round((side - long) * 0.5), 1.5, long, s.ink(ON_ACCENT))
 }
 
-priv fn draw_caret(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32, rgb: codeblood.look.Hue) {
+/// As the settings have it.
+priv fn draw_caret(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32) {
+    if s.look.caret is .Line { return draw_stroke(mut v, s, i, p, at, .Caret) }
+    if !s.types_in(s.views[i].id) || s.finder.is_some() { return }
+    let (row, col) = s.caret_spot(i, p) ?? return
+    let (x, y) = (at + col.to_f32() * s.cell, row.to_f32() * s.row() - s.views[i].top)
+    if y <= -s.row() || y >= s.views[i].h { return }
+    // The letter is written again over it, since it can't be read on so strong a ground. Behind the line, and on a tab, there is none.
+    let letter = if s.views[i].text is .Some(t) { letter_at(t.lines[p.line], p.at) } else { "" }
+    let w = std.num.max(codeblood.patch.between_cols(letter, 0, letter.len()), 1).to_f32() * s.cell
+    box(mut v, x, y + 1.0, w, s.row() - 2.0, s.ink(.Caret), 1.0)
+    if !letter.is_empty() { letters(mut v, s, std.bytes.of_str(letter), x, y, w + s.cell, BACK) }
+}
+priv fn letter_at(l: str, at: u64) -> str {
+    if at >= l.len() || l.byte(at) == '\t' { return "" }
+    let end = at + 1
+    while end < l.len() && !l.is_char_boundary(end) { end += 1 }
+    l[at..end].clone()
+}
+/// A line before the letter.
+priv fn draw_stroke(mut v: ui.View<Msg>, s: State, i: u64, p: codeblood.edit.Place, at: f32, rgb: codeblood.look.Hue) {
     if !s.types_in(s.views[i].id) || s.finder.is_some() { return }
     let (row, col) = s.caret_spot(i, p) ?? return
     let y = row.to_f32() * s.row() - s.views[i].top

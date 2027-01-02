@@ -22,6 +22,12 @@ pub enum Mode { Light, Dark, Mac }
 pub const MODES: [Mode; 3] = [.Light, .Dark, .Mac]
 pub fn Mode.label(m: Mode) -> str { match m { .Light => "Light", .Dark => "Dark", .Mac => "Same as the Mac" } }
 
+/// What the caret in the code looks like: a line before the letter, or a ground under it.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Caret { Line, Block }
+pub const CARETS: [Caret; 2] = [.Line, .Block]
+pub fn Caret.label(c: Caret) -> str { match c { .Line => "Line", .Block => "Block" } }
+
 @derive(Eq, Show, std.Json)
 pub struct Look {
     /// The one that is on. It is always `light` or `dark`.
@@ -39,6 +45,9 @@ pub struct Look {
     pub code_weight: Weight = .Regular
     /// All letters are drawn a little thicker and softer, as most programs on a Mac have them.
     pub smooth: bool = true
+    pub caret: Caret = .Line
+    /// It goes on and off while nothing is done.
+    pub blink: bool = true
     /// Old and new beside each other.
     pub split: bool = false
     /// Files in the order they are best read.
