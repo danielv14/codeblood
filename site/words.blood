@@ -47,8 +47,8 @@ fn parts() -> Vec<Part> {
         Part {
             id: "graph"
             title: "Check the circulation"
-            words: ["The graph shows how the code is built, in layers, with each folder above those that it uses. Changed folders light up in it.", "It also shows links that are new or gone, and what goes against the flow."]
-            shot: Shot { name: "graph", w: 1440, h: 1476, alt: "The folder src is open, with the folders in it in layers and arrows between them. Middleware is lit: 4 of its 36 files are changed." }
+            words: ["Start at a file, a folder or the changes. What uses it stands to the left, and what it uses to the right.", "Every file is a small box, and the arrows point at the right one. Press a box to see what it has to do with, or go on from there."]
+            shot: Shot { name: "graph", w: 1904, h: 1080, alt: "The file context.ts in the middle. To the left the folders that use it, with 40 files in all, and to the right the 8 files that it uses. Each file is a small box, and arrows go between them." }
         }
     ]
 }

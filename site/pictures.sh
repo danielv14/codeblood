@@ -27,7 +27,7 @@ take changes 1160 600 read wait read
 take note 1200 760 hover=300,451 note wait "say=Does the new Response keep the status text? Add a test for that."
 wait
 take refs 1112 760 "open=$hono src/types.ts:83:14" wait wait refer wait wait ref=112
-take graph 1000 1150 side=graph graph wait wait graph-open=src wait sidebar wait graph-fit
+take graph 1000 700 graph-from=src/context.ts wait wait sidebar
 wait
 
 python3 - "$work" "$here/public/img" <<'P'
@@ -35,7 +35,7 @@ import sys
 from PIL import Image
 work, out = sys.argv[1:]
 # What is cut out of each, as left, top, right and bottom. Then the width and height in words.blood are those of the cut.
-cuts = dict(hero=(0, 0, 2400, 1520), changes=(96, 80, 2320, 1160), note=(704, 252, 2400, 1520), refs=(68, 78, 2156, 1290), graph=(330, 720, 1770, 2196))
+cuts = dict(hero=(0, 0, 2400, 1520), changes=(96, 80, 2320, 1160), note=(704, 252, 2400, 1520), refs=(68, 78, 2156, 1290), graph=(96, 256, 2000, 1336))
 for name, cut in cuts.items():
     for theme, called in (("own", "dark"), ("latte", "light")):
         i = Image.open(f"{work}/{name}-{theme}.png").convert("RGB").crop(cut)
