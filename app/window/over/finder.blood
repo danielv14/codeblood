@@ -87,7 +87,7 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
         .Actions => f.all = ranked(text, s.deeds(text), SHOWN_MOST)
         .All => {
             if s.names_of != root && !root.is_empty() { s.ask_names(root) }
-            let (changed, others) = s.file_items()
+            let changed = s.changed_items()
             let number = if text.starts_with("#") { (try std.num.parse_u64(text[1..].trim())).ok() } else { Option<u64>.None }
             if number is .Some(n) { f.all = [Item { label: "Pull request or issue #$n", group: "GitHub", msg: .Topic { number: n } }] } else if text.starts_with("#") && text.len() > 1 {
                 // As VS Code has it. With a number it is one on GitHub.
@@ -107,8 +107,7 @@ fn State.open_finder(mut s: State, kind: FinderKind, text: str) {
                 // With the changes in front, one means the place of a file in them.
                 if s.review_here() == s.here() && s.here().is_some() { recent.retain({ x => x.tally.is_none() }) }
                 let old = ranked(text, recent, 8, text.contains("/"))
-                let rest = [x.clone() for x in others if !old.any({ r => r.label == x.label && r.detail == x.detail && r.right.is_empty() })]
-                for list in [old, ranked(text, without_those(changed, old), 8), ranked(text, s.deeds(text), 6), ranked(text, rest, 60)] {
+                for list in [old, ranked(text, without_those(changed, old), 8), ranked(text, s.deeds(text), 6), s.other_files(text, changed, old, 60)] {
                     let (a, b): (Vec<Item>, Vec<Item>) = ([], [])
                     for x in list { if std.text.ascii_lower_str(x.label).contains(has) { a.push(x.clone()) } else { b.push(x.clone()) } }
                     if a.is_empty() { weak.append_move(move b) } else {
@@ -130,12 +129,18 @@ priv fn first_of(all: Vec<Item>, n: u64) -> Vec<Item> { [all[i].clone() for i in
 /// `far`: also by the folders that they lie in.
 fn ranked(text: str, all: Vec<Item>, most: u64, far: bool = true) -> Vec<Item> {
     if text.trim().is_empty() { return first_of(all, most) }
-    let m = fuzzy.Matcher.new(.Smart)
-    // What has it in its name goes before what only lies in a folder of that name.
-    let order = [r.index for r in m.rank_lines(text, [x.label.clone() for x in all], most, .Fuzzy)]
-    if far { for r in m.rank_lines(text, [if x.detail.is_empty() { x.label.clone() } else { "${x.detail}/${x.label}" } for x in all], most, .Fuzzy) { if order.len() < most && !order.contains(r.index) { order.push(r.index) } } }
-    [all[i].clone() for i in order]
+    [all[i].clone() for i in order_of(text, [x.label.clone() for x in all], if far { [full(x) for x in all] } else { [] }, most)]
 }
+/// The places of those that fit best. What has it in its name goes before what only lies in a folder of that name. `paths`: none when
+/// the folders don't count.
+priv fn order_of(text: str, names: Vec<str>, paths: Vec<str>, most: u64) -> Vec<u64> {
+    let m = fuzzy.Matcher.new(.Smart)
+    let order = [r.index for r in m.rank_lines(text, names, most, .Fuzzy)]
+    if order.len() < most && !paths.is_empty() { for r in m.rank_lines(text, paths, most, .Fuzzy) { if order.len() < most && !order.contains(r.index) { order.push(r.index) } } }
+    order
+}
+/// What it is called, with the folder that it lies in.
+priv fn full(x: Item) -> str { if x.detail.is_empty() { x.label.clone() } else { "${x.detail}/${x.label}" } }
 
 /// What can be done that has all of these words in its name. An action that only has the letters somewhere is never what was meant.
 priv fn State.deeds(s: State, text: str) -> Vec<Item> {
@@ -150,17 +155,23 @@ fn State.through_changed(s: State, i: u64, f: codeblood.patch.FileDiff -> bool) 
         if s.look.smart { for (k, _) in r.order { if k < r.files.len() && !f(r.files[k]) { return } } } else { for x in r.files { if !f(x) { return } } }
     } else { for x in s.views[i].list { if !f(x) { return } } }
 }
-/// The changed files, for these are what one is here for, and all others.
-priv fn State.file_items(s: State) -> (Vec<Item>, Vec<Item>) {
-    let (out, rest): (Vec<Item>, Vec<Item>) = ([], [])
-    let seen: std.Set<str> = std.Set.new()
+/// The changed files, for these are what one is here for.
+priv fn State.changed_items(s: State) -> Vec<Item> {
+    let out: Vec<Item> = []
     if s.review_here() is .Some(i) { s.through_changed(i) { f =>
-        let _ = seen.insert(f.path.clone())
         out.push(Item { label: codeblood.patch.name_of(f.path), detail: codeblood.patch.dir_of(f.path), tally: .Some((f.added, f.gone)), group: "Changed files", sign: .Some(file_sign(f.path)), msg: .ToFile(f.path.clone()) })
         true
     } }
-    if s.names_of == s.root() { for p in s.names { if !seen.contains(p) && !p.ends_with("/") { rest.push(Item { label: codeblood.patch.name_of(p), detail: codeblood.patch.dir_of(p), group: "Files", sign: .Some(file_sign(p)), msg: .OpenNow { path: p.clone(), line: 1, col: 1 } }) } } }
-    (out, rest)
+    out
+}
+/// All other files that fit. There may be tens of thousands, so only those that are listed become rows.
+priv fn State.other_files(s: State, text: str, changed: Vec<Item>, old: Vec<Item>, most: u64) -> Vec<Item> {
+    if s.names_of != s.root() { return [] }
+    let seen: std.Set<str> = std.Set.new()
+    for x in changed { let _ = seen.insert(full(x)) }
+    for x in old { if x.right.is_empty() { let _ = seen.insert(full(x)) } }
+    let paths = [p.clone() for p in s.names if !p.ends_with("/") && !seen.contains(p)]
+    [Item { label: codeblood.patch.name_of(paths[i]), detail: codeblood.patch.dir_of(paths[i]), group: "Files", sign: .Some(file_sign(paths[i])), msg: .OpenNow { path: paths[i].clone(), line: 1, col: 1 } } for i in order_of(text, [codeblood.patch.name_of(p) for p in paths], paths, most)]
 }
 /// In the order that they have in the side bar.
 priv fn State.tree_items(s: State) -> Vec<Item> { [tree_item(t, t.root == s.project) for t in s.trees] }
