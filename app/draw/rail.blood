@@ -56,7 +56,7 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
 priv fn State.panel(s: State, t: Tab, name: str, what: Sign, keys: str, n: u64, rgb: codeblood.look.Hue, more: str = "") -> Stop {
     let open = s.side_shown && s.side == t
     // From a page of GitHub, a commit or a pull request one goes back to the code with it.
-    let back = open && t is .Changes && (s.page_side().is_some() || !s.changes_of().is_empty()) && !s.project.is_empty()
+    let back = open && t is .Changes && (s.page_side().is_some() && s.has_changes() || !s.changes_of().is_empty()) && !s.project.is_empty()
     Stop { name: name.clone(), what, msg: if back { .Project(s.project.clone()) } else if open { .ToggleSide } else { .Side(t) }, keys: keys.clone(), tip: "${if open && !back { "Hide ${std.text.ascii_lower_str(name)}" } else if back { "Show the changes of the branch" } else { "Show ${std.text.ascii_lower_str(name)}" }}${if more.is_empty() { "" } else { "  ·  $more" }}", open, front: open && s.settings.is_none(), n, rgb }
 }
 priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {

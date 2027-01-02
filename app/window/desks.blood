@@ -179,7 +179,10 @@ fn State.to_project(mut s: State, move root: str, mut c: ui.Cmds<Msg>) {
         s.turn_to(root)
         s.side = .Changes
         s.side_top = 0.0
-        if !reads { s.visit(Goal { root }, false, .None) }
+        if done || !reads && s.has_changes() { s.visit(Goal { root }, false, .None) } else if s.here() is .Some(i) {
+            // The list is about the commit or the pull request in front then, and doesn't tell it.
+            if s.views[i].goal.base is .Commit(_) | .Ref { .. } { s.say("No changes in ${s.branch(root)}") }
+        }
         if done { if s.review_here() is .Some(i) { s.refresh(i) } }
     } else {
         s.turn_to(root)

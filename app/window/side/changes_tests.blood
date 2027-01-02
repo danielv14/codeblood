@@ -188,6 +188,38 @@ test "the panel tells whose changes it shows, and the number at the left is that
         t.close()?
     }
 }
+test "without changes the sign at the left opens no tab, and with some it goes to them" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/main", ["README.md"])
+        let pages: Vec<Msg> = [.Chart(.Branch), .Topic { number: 12 }, .Visit { goal: Goal { root: "$top/main", base: .Ref { name: codeblood.repo.pull_ref(13), onto: "main" }, path: "#13", shown: true }, keep: true }, .Visit { goal: Goal { root: "$top/main", base: .Commit("HEAD") }, keep: true }]
+        for m in pages {
+            // Beside a commit the list is of that one already, and the sign leads from there to the branch.
+            if !(m is .Visit { goal: Goal { base: .Commit(_), .. }, .. }) { r.tell(.Side(.Files)) }
+            r.tell(m.clone())
+            r.settle()
+            let (tabs, front) = (r.s.layout.focused().tabs.clone(), r.front().id)
+            r.press(r.w.rect_of(ui.key("window").child("rail").child("in").child("Changes").child("b")) ?? ui.Rect.zero())
+            r.settle()
+            assert r.s.lists_changes() && r.s.layout.focused().tabs == tabs && r.front().id == front
+            // Only where the list is about something else it has to be said.
+            assert r.s.toast == (if m is .Visit { .. } { "No changes in main" } else { "" })
+        }
+        r.tell(.Chart(.Branch))
+        r.settle()
+        sh("$top/main", "echo 1 > new.ts")
+        r.s.stirred = true
+        r.tell(.Beat)
+        r.settle()
+        r.tell(.Side(.Changes))
+        r.settle()
+        assert r.front().goal == Goal { root: "$top/main" } && r.front().list[0].path == "new.ts"
+        t.close()?
+    }
+}
 test "what is staged is told as a part of all that can be committed" {
     let p: fn(str) -> codeblood.repo.Pending = { path => codeblood.repo.Pending { path: path.clone(), sign: "M" } }
     let x = Sending { root: "/r", text: codeblood.edit.Text.new("") }

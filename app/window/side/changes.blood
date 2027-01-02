@@ -37,6 +37,11 @@ fn State.ask_changed(mut s: State) {
     if s.project.is_empty() { return }
     if s.review_of(.Branch) is .Some(i) { s.refresh(i) } else { s.jobs.push(.Read { root: s.project.clone(), base: .Branch, known: if s.changed_in == s.project { s.changed_sign } else { 0 }, pull: 0 }) }
 }
+/// Whether there is something to go to: a tab that says that nothing is changed isn't opened for that.
+pub fn State.has_changes(s: State) -> bool {
+    if s.review_of(.Branch) is .Some(k) { if s.has_tab(s.views[k].id) { return true } }
+    s.changed_in == s.project && s.changed > 0
+}
 fn State.lists_changes(s: State) -> bool { s.side_shown && s.side is .Changes }
 /// Whether the side bar tells what isn't committed.
 fn State.shows_pending(s: State) -> bool { s.side_shown && (s.side is .Changes | .Files) }
