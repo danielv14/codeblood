@@ -343,6 +343,8 @@ priv fn State.take_text(mut s: State, i: u64, text: Option<str>, exact: bool, go
         return
     }
     let g = s.views[i].goal.clone()
+    // By the lines that the page is still of. The new text may be shorter than where one reads.
+    let anchor = s.anchor_of(i)
     // One that is opened anew may be another one since.
     if first { s.faults.retain({ f => f.root != g.root || f.path != g.path }) }
     if text is .Some(t) { s.move_faults(i, t.replace("\r\n", "\n").split("\n")) }
@@ -360,7 +362,7 @@ priv fn State.take_text(mut s: State, i: u64, text: Option<str>, exact: bool, go
         s.views[i].text = .Some(new)
         if s.faults_due.is_none() { s.faults_due = .Some(s.clock) }
     } } else { s.views[i].text = .None }
-    s.lay(i)
+    s.lay_at(i, anchor)
     if first { s.go_in(i, g) }
 }
 pub fn print_of(text: str) -> u64 { std.hash.xxh64(std.bytes.of_str(text), 1) }

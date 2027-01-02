@@ -21,6 +21,23 @@ priv fn in_a_row(r: Rig, row: ui.Id, keys: Vec<str>) -> bool {
     at <= all.x + all.w + 0.5
 }
 
+test "the buttons that send a review have room for their words in a small window" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let r = smallest("/tmp/none")
+        r.s.project = "/r"
+        r.tell(.Visit { goal: Goal { root: "/r", base: .Ref { name: codeblood.repo.pull_ref(1234), onto: "origin/main" } }, keep: true })
+        r.tell(.Verdicts)
+        r.s.jobs = []
+        r.show()
+        let row = ui.key("window").child("verdicts").child("panel").child("in").child("over").child("do")
+        assert in_a_row(r, row, ["say", "no", "yes"]) && r.w.rect_of(row.child("cancel")).is_none()
+        for k in ["say", "no", "yes"] {
+            let (all, words) = (r.w.rect_of(row.child(k)) ?? ui.Rect.zero(), r.w.rect_of(row.child(k).child("t")) ?? ui.Rect.zero())
+            assert words.w > 0.0 && words.x + words.w <= all.x + all.w + 0.5
+        }
+    }
+}
+
 test "in a small window with large letters no button lies on another" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

@@ -301,6 +301,21 @@ test "larger letters leave the same line at the top" {
     assert s.views[0].top / s.row() == was
 }
 
+test "a file that somebody makes shorter than where one reads is shown to its end" {
+    let s = two_tabs()
+    hear(mut s, .Resized { w: 1280.0, h: 400.0, focused: true })
+    let all = ["line $k" for k in 0..300]
+    let (long, short) = (std.text.join(all, "\n"), std.text.join(all[0..20].to_vec(), "\n"))
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: 10, text: .Some(long.clone()), exact: true }))
+    let i = s.here() ?? 9
+    s.scroll_to(i, 200.0 * s.row())
+    // One stays where one was as long as there is something there.
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: 11, text: .Some("new\n$long"), exact: true }))
+    assert s.views[i].top == 200.0 * s.row()
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "b.ts", asked: 12, text: .Some(short), exact: true }))
+    assert s.views[i].list[0].lines.len() == 20 && s.views[i].top == s.top_most(s.views[i])
+}
+
 test "what went wrong stays until it is closed" {
     let c = ui.Cmds.new<Msg>()
     let s = State { project: "/r", clock: 5 }

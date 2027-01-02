@@ -70,7 +70,7 @@ priv fn State.unread_in(s: State, i: u64, r: codeblood.repo.Review) -> Vec<codeb
     }
     out
 }
-priv fn State.anchor_of(s: State, i: u64) -> Option<codeblood.page.Anchor> { s.views[i].page.anchor(s.views[i].list, (s.views[i].top / s.row()).to_u64()) }
+fn State.anchor_of(s: State, i: u64) -> Option<codeblood.page.Anchor> { s.views[i].page.anchor(s.views[i].list, (s.views[i].top / s.row()).to_u64()) }
 /// Lays the page anew, for another width or other notes.
 fn State.lay(mut s: State, i: u64) { s.lay_at(i, s.anchor_of(i)) }
 fn State.gauge(s: State, i: u64) -> Gauge {
