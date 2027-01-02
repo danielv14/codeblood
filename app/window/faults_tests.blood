@@ -69,6 +69,29 @@ test "a wrong type shows while one writes, follows its words, and goes when it i
 }
 
 priv fn asked_types(s: State) -> u64 { [1u64 for j in s.jobs if (if j is .Faults { lint, .. } { !lint } else { false })].len() }
+test "what is wrong stays at its line when a file that is open twice is saved" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-faults")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let top = t.path()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/c.ts"])
+        r.tell(.Split(.Right))
+        r.settle()
+        r.tell(.SeekFaults)
+        r.s.jobs = []
+        let root = r.s.root()
+        r.tell(.Heard(.Faults { root, path: "src/c.ts", lint: false, print: r.front().print(), all: .Some([codeblood.checks.Problem { path: "src/c.ts", line: 1, col: 1, end: 5, grave: .Wrong, words: "No", by: "TS1" }]) }))
+        r.tell(.Type(.Put("a\nb\n")))
+        assert r.found() == [(3, 1, 5)]
+        r.tell(.Write)
+        r.settle()
+        assert [v.list[0].lines.len() for v in r.s.views if v.goal.path == "src/c.ts"] == [3, 3]
+        assert r.found() == [(3, 1, 5)]
+    }
+}
+
 test "a file is asked about once for each text, and not where nothing of the project may run" {
     let s = two_tabs()
     let g = Goal { root: "/r", path: "b.ts" }

@@ -135,22 +135,23 @@ pub fn fix(root: str, paths: Vec<str>) -> str needs { std.sys.Process, std.sys.E
         done = true
         for (path, now) in eslint_fixes(x.out, root) { for k in 0..own.len() { if own[k] == path && !codeblood.repo.swap(root, path, was[k], now) { let _ = missed.insert(path.clone()) } } }
     }
+    // Why the first of them couldn't. The others are written all the same.
+    let wrong = ""
     for l in listers(root, [p.clone() for p in there if is_formed(p)]) {
         let .Some(x) = codeblood.tools.report(l.program, root, l.args, how) else { return "${l.former.name()} took too long." }
         done = true
-        let wrong = ""
         for p in l.read(x.out) {
             let was = codeblood.repo.text(root, p.path) ?? continue
             match form(root, p.path, was) {
                 .Done(now) => if !codeblood.repo.swap(root, p.path, was, now) { let _ = missed.insert(p.path.clone()) }
-                .Failed(why) => wrong = why
+                .Failed(why) => if wrong.is_empty() { wrong = why }
                 .Missing(_) | .Idle | .Left(_) => {}
             }
         }
         // It ends badly also when it only found something to do.
         if wrong.is_empty() && !x.ok && !x.err.trim().is_empty() { wrong = why_of(l.former.name(), x.err) }
-        if !wrong.is_empty() { return wrong }
     }
+    if !wrong.is_empty() { return wrong }
     if missed.len() > 0 { return "${codeblood.count(missed.len(), "file")} changed meanwhile and ${if missed.len() == 1 { "was" } else { "were" }} left alone. Fix again when nobody writes there" }
     if done { "" } else { "This worktree has no Prettier, oxfmt or ESLint ready to use." }
 }
@@ -173,9 +174,12 @@ priv fn Report.run(mut r: Report, name: str, root: str, dir: str, program: str, 
     if !r.tools.contains(name) { r.tools.push(name.clone()) }
     for p in found { if !r.problems.contains(p) { r.problems.push(p.clone()) } }
 }
-/// oxfmt draws a picture of the place, where the file stands.
+/// oxfmt draws a picture of the place, where the file stands, and Prettier puts a sign before it.
 fn why_of(name: str, err: str) -> str {
-    if name != "oxfmt" { return first_line(err) }
+    if name != "oxfmt" {
+        let why = first_line(err)
+        return if why.starts_with("[error] ") { why[8..].clone() } else { why }
+    }
     let .Failed(why) = read_oxfmt(err) else { return first_line(err) }
     for sign in [",-[", "╭─["] { if (try err.find(sign)).ok() is .Some(i) {
         let file = err[i + sign.len()..].clone().split(":")

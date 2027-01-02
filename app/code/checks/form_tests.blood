@@ -81,11 +81,26 @@ test "a file is formatted by oxfmt where the project has settings for that" {
         t.close()?
     }
 }
+test "a file that can't be read keeps none of the others from being fixed" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "mkdir -p web node_modules/.bin node_modules/prettier && echo '{}' > .prettierrc && touch web/.prettierignore && echo '{\"version\":\"3.1.0\"}' > node_modules/prettier/package.json && printf throw > a.ts && printf x > b.ts && printf x > web/c.ts")
+        assert (try std.sys.write_text("$root/node_modules/prettier/index.js", FAKE)).ok().is_some()
+        // It lists all that it is asked about.
+        assert (try std.sys.write_text("$root/node_modules/.bin/prettier", "#!/bin/sh\nwhile [ $$1 != -- ]; do shift; done\nshift\nfor x in \"$$@\"; do echo $$x; done\nexit 1\n")).ok().is_some()
+        sh(root, "chmod +x node_modules/.bin/prettier")
+        assert fix(root, ["a.ts", "b.ts", "web/c.ts"]) == "No plugin"
+        assert codeblood.repo.text(root, "b.ts") == .Some("$root/b.ts x") && codeblood.repo.text(root, "web/c.ts") == .Some("$root/web/c.ts x")
+        t.close()?
+    }
+}
+
 test "what oxfmt can't do is told in a line" {
     assert read_oxfmt("hi\n\n  × Syntax error: unexpected EOF\n   ╭─[a:b/x y.toml:12:2]\n 1 │ a") == .Failed("Line 12: unexpected EOF")
     assert read_oxfmt("Failed to load configuration file.\n/r/oxfmt.config.ts\nboom\nEnsure it") == .Failed("Its settings can't be read: boom")
     assert read_oxfmt("Failed to load configuration file.\nFailed to load config in /r/web: /r/web/oxfmt.config.ts\nboom") == .Failed("Its settings can't be read: boom")
-    assert why_of("oxfmt", "\n  x Expected `}`\n   ,-[web/bad.ts:1:6]\n 1 | let {") == "bad.ts: Line 1: Expected `}`" && why_of("Prettier", "no\nmore") == "no"
+    assert why_of("oxfmt", "\n  x Expected `}`\n   ,-[web/bad.ts:1:6]\n 1 | let {") == "bad.ts: Line 1: Expected `}`" && why_of("Prettier", "no\nmore") == "no" && why_of("Prettier", "[error] a.ts: Bad\n[error] x") == "a.ts: Bad"
     assert read_oxfmt("Failed to parse configuration.\ninvalid type") == .Failed("Its settings can't be read: invalid type")
     assert read_oxfmt("Unsupported file type for stdin-filepath") == .Left(.Oxfmt) && read_oxfmt("") is .Failed(_)
     assert read_oxfmt("Error: `--stdin-filepath` is not expected in this context") is .Failed(_)

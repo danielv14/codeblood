@@ -353,7 +353,9 @@ priv fn State.take_text(mut s: State, i: u64, text: Option<str>, exact: bool, go
     let anchor = s.anchor_of(i)
     // One that is opened anew may be another one since.
     if first { s.faults.retain({ f => f.root != g.root || f.path != g.path }) }
-    if text is .Some(t) { s.move_faults(i, t.replace("\r\n", "\n").split("\n")) }
+    // In another tab with the same file they came with the text already.
+    let moved = s.views.any({ v => v.id != s.views[i].id && v.goal.root == g.root && v.goal.path == g.path && v.goal.is_here() && (if v.text is .Some(x) { text == .Some(x.text()) } else { false }) })
+    if !moved && text is .Some(t) { s.move_faults(i, t.replace("\r\n", "\n").split("\n")) }
     s.views[i].disk = print
     s.views[i].gone = gone
     s.views[i].list = if gone { [] } else { [codeblood.patch.whole(g.path, text)] }
