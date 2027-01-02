@@ -9,7 +9,7 @@ priv fn draw_term(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms,
         v.stack("all", ui.Box { w: px(r.w), h: px(r.h) }) { v =>
             v.col("in", ui.Box { w: px(r.w), h: px(r.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true, blocks_input: true }) }) { v =>
                 if !tab { box(mut v, 0.0, 0.0, r.w, 1.0, s.veil(0.24)) }
-                if !tab { v.row("head", ui.Box { h: px(head), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: codeblood.term.PAD, top: 0.0, right: s.z(8.0), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
+                if !tab { v.row("head", ui.Box { h: px(head), gap: s.z(8.0), align: .Center, pad: ui.Insets { left: codeblood.term.PAD, top: 0.0, right: s.z(EDGE), bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(s.ink(RAISED)) }) }) { v =>
                     sign(mut v, look, s, "i", .Terminal, 14.0, 13.0, DIM)
                     // The buttons come first in a narrow one.
                     if r.w >= s.z(260.0) { word(mut v, "t", "Terminal", type_of(s, 12.0, MEDIUM, if s.held is .Term { TEXT } else { DIM })) }

@@ -12,7 +12,10 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
     let news = x.news()
     let some = !paths.is_empty()
     let (stuck, silent) = (x.clashes(), x.text.text().trim().is_empty())
-    v.col("commit", ui.Box { h: px(s.send_h()), pad: insets(s.z(EDGE)) }) { v =>
+    // What has to be done before anything else stands before it. What went wrong stands under the buttons that did it.
+    let first = stuck && x.problem.is_empty()
+    v.col("commit", ui.Box { h: px(s.send_h()), pad: ui.Insets { top: s.z(SEND_TOP), ..insets(s.z(EDGE)) } }) { v =>
+        if first { draw_what_first(mut v, s, told, AMBER) }
         v.stack("words", ui.Box { h: px(s.words_h(x)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.veil(0.14)), border_w: 1.0, border: .Some(if s.held is .Send { s.ink(ACCENT, 0.55) } else { clear() }) }) }) { v =>
             unseen(mut v, s, "f", "Commit message", .SendHeld(true))
             let held = s.held is .Send
@@ -27,13 +30,14 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
             // One that can't be pressed tells why.
             let why = if stuck { "Solve the conflict first" } else if !some { "There is nothing to commit" } else if silent { "Write a message first" } else { "" }
             if !x.busy.is_empty() { word(mut v, "busy", x.busy, type_of(s, 13.0, REGULAR, ACCENT)) } else {
-                let full = if !some { "Commit" } else if all && paths.len() > 1 { "Commit all ${paths.len()} files" } else if open > paths.len() { "Commit ${paths.len()} of $open files" } else { "Commit ${count(paths.len(), "file")}" }
+                let full = if !some { "Commit" } else if all && paths.len() > 1 { "Commit all ${paths.len()} files" } else if open > paths.len() { "Commit ${count(paths.len(), "staged file")}" } else { "Commit ${count(paths.len(), "file")}" }
                 // In a narrow panel there is no room for the last word, in a narrower one not for the whole name of the other button, and with large
                 // letters in a small window not for how many there are either. The hints say it all.
                 let (font, two) = (font_of(s, 13.0, MEDIUM), some && !now.branch.is_empty())
                 let (label, both) = (full.clone(), "Commit and push")
                 let few = if open > paths.len() { "Commit ${paths.len()}" } else { "Commit" }
-                for (a, b) in [(if open > paths.len() { "$few of $open" } else { few.clone() }, both.clone()), (if open > paths.len() { "$few of $open" } else { few.clone() }, "And push"), (few.clone(), "And push")] {
+                let part = if open > paths.len() { "$few staged" } else { few.clone() }
+                for (a, b) in [(part.clone(), both.clone()), (part.clone(), "And push"), (few.clone(), "And push")] {
                     if !two || wide(mut v, label, font) + wide(mut v, both, font) + s.z(EDGE * 2.0 + 52.0) <= s.side_w() { break }
                     label = a.clone()
                     both = b.clone()
@@ -46,7 +50,7 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
                 }
             }
         }
-        if !told.is_empty() { v.stack("problem", ui.Box { h: px(s.problem_h(told.len())) }) { v => for k in 0..told.len() { paint(mut v, s, told[k], s.z(10.0), k.to_f32() * s.row(), s.words_w() + s.cell, if stuck && x.problem.is_empty() { AMBER } else { GONE }, 12.0) } } }
+        if !first { draw_what_first(mut v, s, told, GONE) }
         if s.says_more(x) { v.row("more", ui.Box { h: px(s.z(MORE_H)), gap: s.z(6.0), align: .Center, pad: corner(s.z(INSET), 0.0) }) { v =>
             button(mut v, s, "all", if x.full { "Show less" } else { "Show all of it" }, .SendFull)
             button(mut v, s, "copy", "Copy", .CopyText(x.problem.clone()))
@@ -61,6 +65,11 @@ fn draw_sending(mut v: ui.View<Msg>, look: Signs, s: State, x: Sending) {
     }
 }
 
+/// What went wrong, or what has to be done first.
+priv fn draw_what_first(mut v: ui.View<Msg>, s: State, told: Vec<str>, rgb: codeblood.look.Hue) {
+    if told.is_empty() { return }
+    v.stack("problem", ui.Box { h: px(s.problem_h(told.len())) }) { v => for k in 0..told.len() { paint(mut v, s, told[k], s.z(INSET), k.to_f32() * s.row(), s.words_w() + s.cell, rgb, 12.0) } }
+}
 /// In its place while there is nothing to commit: what can be sent or fetched.
 fn draw_work(mut v: ui.View<Msg>, look: Signs, s: State) {
     let told = s.work_told()

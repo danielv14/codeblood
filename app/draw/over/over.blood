@@ -167,7 +167,7 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
                         if !f.all.is_empty() && at_all {
                             v.row("sum", ui.Box { w: .Hug, h: px(s.z(24.0)), align: .Center, pad: insets(s.z(8.0)) }) { v => word(mut v, "t", f.sum(), type_of(s, 12.0, REGULAR, DIM)) }
                         }
-                        if f.kind is .Project { draw_match(mut v, s, s.match_) { how => .SeekHow(how) } }
+                        if f.kind is .Project { draw_match(mut v, s, s.match_, true) { how => .SeekHow(how) } }
                     }
                 }
             }

@@ -3,10 +3,10 @@
 /// the panel beside them shows.
 namespace codeblood
 
-/// One of them, and what pressing it does in words. `open`: it is in the window, in the panel or somewhere else, which its brighter sign tells. `front`: it is what
-/// one looks at, which the ground behind it tells, and only one is. `n`: how many wait there, or `mark` instead, in the colour `rgb`.
+/// One of them, and what pressing it does in words. `open`: it is in the window, in the panel or somewhere else, which its brighter sign and a faint ground tell. `front`: it is what
+/// one looks at, which a stronger ground tells, and only one is. `n`: how many wait there, in the colour `rgb`, or with `mark` only a dot: something is to be known there.
 /// `small`: one of those at the foot.
-struct Stop { name: str, what: Sign, msg: Msg, keys: str, tip: str, open: bool = false, front: bool = false, n: u64 = 0, mark: str = "", rgb: codeblood.look.Hue = DIM, small: bool = false }
+struct Stop { name: str, what: Sign, msg: Msg, keys: str, tip: str, open: bool = false, front: bool = false, n: u64 = 0, mark: bool = false, rgb: codeblood.look.Hue = DIM, small: bool = false }
 
 /// How high each is. In a low window they move together rather than fall out of it.
 priv fn State.stop_h(s: State, small: bool) -> f32 {
@@ -42,7 +42,7 @@ fn draw_rail(mut v: ui.View<Msg>, look: Signs, s: State) {
                 draw_stop(mut v, look, s, Stop { small: true, ..s.panel(.Commits, "Commits", .Commits, key("5"), 0, DIM) })
                 // Checks that can't be run say nothing about the code, and that is worth knowing too.
                 let lacks = if s.report(s.root()) is .Some(c) { if c.report is .Some(r) { r.lacks.clone() } else { "" } } else { "" }
-                draw_stop(mut v, look, s, Stop { small: true, mark: if !lacks.is_empty() { "!" } else { "" }, ..s.panel(.Problems, "Problems", .Alert, key("6"), s.trouble(), if s.trouble() > 0 { s.trouble_rgb() } else { DIM }, lacks) })
+                draw_stop(mut v, look, s, Stop { small: true, mark: !lacks.is_empty(), ..s.panel(.Problems, "Problems", .Alert, key("6"), s.trouble(), if s.trouble() > 0 { s.trouble_rgb() } else { DIM }, lacks) })
                 if !s.project.is_empty() { draw_stop(mut v, look, s, Stop { small: true, name: "Terminal", what: .Terminal, msg: if s.term { .TermHide } else { .Term }, keys: key("J"), tip: if s.term { "Hide the terminal" } else { "Show the terminal" }, open: s.term }) }
             }
             draw_stop(mut v, look, s, Stop { small: true, name: "Settings", what: .Gear, msg: .Settings, keys: key(","), tip: if s.settings.is_some() { "Close the settings" } else { "Open the settings" }, open: s.settings.is_some(), front: s.settings.is_some() })
@@ -62,15 +62,22 @@ priv fn draw_stop(mut v: ui.View<Msg>, look: Signs, s: State, x: Stop) {
     let (w, rgb) = (s.rail_w() - s.z(8.0), if x.open { TEXT } else { DIM })
     let face = h - s.z(if x.small { 2.0 } else { 4.0 })
     v.stack(x.name, ui.Box { w: px(w), h: px(h) }) { v =>
-        v.col("b", ui.Box { w: px(w), h: px(face), align: .Center, justify: .Center, style: row_style(mut v, s, x.front) }) { v =>
+        v.col("b", ui.Box { w: px(w), h: px(face), align: .Center, justify: .Center, style: if x.open && !x.front { v.style(ringed(s, ui.Style { radius: s.z(5.0), bg: .Some(s.veil(0.1)), hover_bg: .Some(s.veil(ROW_OVER)), pressed_bg: .Some(s.veil(codeblood.look.ROW_BOTH)) })) } else { row_style(mut v, s, x.front) } }) { v =>
             v.on_click(x.msg.clone())
             sign(mut v, look, s, "i", x.what, if x.small { 18.0 } else { 21.0 }, if x.small { 16.0 } else { 20.0 }, rgb)
         }
         v.describe_label(if x.n > 0 { "${x.name}, ${x.n}" } else { x.name.clone() })
         hinted(mut v, s, x.tip, x.keys)
-        if x.n > 0 || !x.mark.is_empty() {
+        if x.n == 0 && x.mark {
+            let dot = s.z(7.0)
+            v.col("n", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+                box(mut v, std.f32.round(w * 0.5 + s.z(6.0)), s.z(5.0), dot, dot, s.ink(AMBER), dot * 0.5)
+                v.decorative()
+            }
+        }
+        if x.n > 0 {
             let font = font_of(s, 11.0, MEDIUM)
-            let words = if x.n == 0 { x.mark.clone() } else if x.n > 99 { "99+" } else { "${x.n}" }
+            let words = if x.n > 99 { "99+" } else { "${x.n}" }
             let (bw, bh) = (std.f32.max(wide(mut v, words, font) + s.z(8.0), s.z(16.0)), s.z(16.0))
             // Over the corner of the sign, and further in when it is long, so it stays in the rail.
             let at = std.f32.min(w * 0.5 + s.z(3.0), w - bw)

@@ -23,7 +23,7 @@ fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
                 if !lay.few { draw_found(mut v, s, x, k) }
                 v.spacer("apart", px(s.z(4.0)), px(1.0))
                 if !lay.under {
-                    draw_match(mut v, s, s.match_) { how => .SeekHow(how) }
+                    draw_match(mut v, s, s.match_, true) { how => .SeekHow(how) }
                     draw_lined(mut v, look, s, k, swaps, lined)
                 }
                 if k.hits.is_empty() {
@@ -36,7 +36,7 @@ fn draw_seek(mut v: ui.View<Msg>, look: Signs, s: State, x: View, k: Seek) {
                 icon(mut v, look, s, "x", .Close, "Close the search", .SeekEnd, 11.0)
             }
             if lay.under { v.row("how", ui.Box { h: px(row), gap: s.z(2.0), align: .Center, pad: insets(s.z(8.0)) }) { v =>
-                draw_match(mut v, s, s.match_) { how => .SeekHow(how) }
+                draw_match(mut v, s, s.match_, true) { how => .SeekHow(how) }
                 if !lay.apart { draw_lined(mut v, look, s, k, swaps, lined) }
                 if lay.few {
                     v.space()
@@ -85,10 +85,10 @@ priv fn draw_lined(mut v: ui.View<Msg>, look: Signs, s: State, k: Seek, swaps: b
     if swaps { signed(mut v, look, s, "swap", .Swap, "Replace", .SeekSwap(!s.instead.open), Look_ { on: s.instead.open, quiet: !s.instead.open }, swap_key()) }
 }
 
-/// How the words that are searched for have to be met. `to`: what each button does.
-fn draw_match(mut v: ui.View<Msg>, s: State, how: codeblood.seek.How, to: codeblood.seek.How -> Msg) {
+/// How the words that are searched for have to be met. `bare`: without a ground, where they stand in a field. `to`: what each button does.
+fn draw_match(mut v: ui.View<Msg>, s: State, how: codeblood.seek.How, bare: bool, to: codeblood.seek.How -> Msg) {
     for (key, label, tip, on, next) in [("case", "Aa", "Capitals count", how.capitals, codeblood.seek.How { capitals: !how.capitals, ..how }), ("whole", "Word", "Only whole words", how.whole, codeblood.seek.How { whole: !how.whole, ..how }), ("pattern", ".*", "A pattern (regular expression)", how.pattern, codeblood.seek.How { pattern: !how.pattern, ..how })] {
-        button(mut v, s, key, label, to(next), Look_ { on, quiet: !on })
+        button(mut v, s, key, label, to(next), Look_ { on, quiet: bare && !on })
         v.describe_label(tip)
         hinted(mut v, s, tip)
     }

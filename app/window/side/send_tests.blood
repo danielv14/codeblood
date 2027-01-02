@@ -97,6 +97,9 @@ test "what Git or a hook said begins with what is wrong, and the rest can be had
     // What is short is told whole.
     let z = Sending { root: "/r", problem: "Not committed\nlint\nno" }
     assert s.send_told(z).len() == 3 && !s.says_more(z)
+    // A conflict has to be solved first, unless something else went wrong since.
+    let torn = codeblood.repo.Standing { branch: "b", loose: [codeblood.repo.Pending { path: "a", sign: "U" }] }
+    assert s.send_told(Sending { root: "/r", now: .Some(torn.clone()) })[0].starts_with("Choose a side") && s.send_told(Sending { now: .Some(torn), ..z })[0] == "Not committed"
 }
 
 test "what Git said before something was staged is old" {

@@ -416,6 +416,7 @@ const WORDS_LEAST: u64 = 1
 pub fn State.words_w(s: State) -> f32 { s.side_w() - s.z(44.0) }
 /// What went wrong: what became of it, and the line that says why. All of it when that is asked for, or is short.
 pub fn State.send_told(s: State, x: Sending) -> Vec<str> {
+    if x.problem.trim().is_empty() && x.clashes() { return s.broken("Choose a side in each conflict, and then press + on the file to mark it as solved", 12.0, s.words_w(), TOLD_FEW) }
     let lines = x.problem_lines()
     if lines.is_empty() { return [] }
     let all = s.told_in(lines)
@@ -439,15 +440,15 @@ const TOLD_FEW: u64 = 6
 pub const MORE_H: f32 = 32.0
 /// The row with what commits, and the one with how the branch stands against the server.
 pub const COMMIT_H: f32 = 40.0
+/// As far under the name of the panel as the fields of the other lists.
+pub const SEND_TOP: f32 = 2.0
 /// With air over it: what is on GitHub is another matter than what is committed.
 pub const NEWS_H: f32 = 40.0
 /// What went wrong, in so many lines.
 pub fn State.problem_h(s: State, lines: u64) -> f32 { if lines == 0 { 0.0 } else { lines.to_f32() * s.row() + s.z(8.0) } }
 priv fn State.told_in(s: State, lines: Vec<str>) -> Vec<str> { [lines[l][a..z].clone() for (l, a, z) in codeblood.page.broken(lines, std.num.max((s.words_w() / s.cell).to_u64(), 10))] }
 priv fn Sending.problem_lines(x: Sending) -> Vec<str> {
-    let lines = [l.clone() for l in x.problem.split("\n") if !l.trim().is_empty()]
-    if lines.is_empty() && x.clashes() { lines.push("Choose a side in each conflict, and then press + on the file to mark it as solved") }
-    lines
+    [l.clone() for l in x.problem.split("\n") if !l.trim().is_empty()]
 }
 /// Whether there is more to it than what is shown at first.
 pub fn State.says_more(s: State, x: Sending) -> bool { s.told_in(x.problem_lines()).len() > TOLD_FEW }
@@ -455,7 +456,7 @@ pub fn State.words_h(s: State, x: Sending) -> f32 { std.num.clamp(pad_rows(s, x.
 pub fn State.send_h(s: State) -> f32 {
     if !s.writes() { return 0.0 }
     let .Some(x) = s.sending else { return 0.0 }
-    s.words_h(x) + s.z(COMMIT_H) + s.problem_h(s.send_told(x).len()) + (if s.says_more(x) { s.z(MORE_H) } else { 0.0 }) + (if x.news().is_empty() { 0.0 } else { s.z(NEWS_H) })
+    s.z(SEND_TOP) + s.words_h(x) + s.z(COMMIT_H) + s.problem_h(s.send_told(x).len()) + (if s.says_more(x) { s.z(MORE_H) } else { 0.0 }) + (if x.news().is_empty() { 0.0 } else { s.z(NEWS_H) })
 }
 /// How the branch stands against the server, when that is something to do; "" when it isn't.
 pub fn Sending.news(x: Sending) -> str {

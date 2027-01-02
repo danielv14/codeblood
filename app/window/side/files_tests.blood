@@ -55,6 +55,22 @@ test "folders of the files open and close, and each worktree has its own" {
         t.close()?
     }
 }
+test "the folders open down to a file that comes in front, also in a new tab" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", [])
+        r.tell(.Side(.Files))
+        r.settle()
+        assert r.files() == ["README.md"]
+        r.tell(.Open { path: "src/a.ts", line: 0, col: 0 })
+        r.settle()
+        assert r.front().goal.path == "src/a.ts" && r.files().contains("src/a.ts")
+        t.close()?
+    }
+}
 test "a file that lies deep is opened from the whole of its row" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

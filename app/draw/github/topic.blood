@@ -151,7 +151,7 @@ priv fn draw_pad(mut v: ui.View<Msg>, s: State, t: codeblood.edit.Text, hint: st
     let shown = std.num.clamp(all.len(), least, most)
     let first = if at >= shown { at + 1 - shown } else { 0 }
     v.stack("pad", ui.Box { w: px(w), h: px(shown.to_f32() * row), style: v.style(ui.Style { clip_children: true }) }) { v =>
-        if t.lines.len() == 1 && t.lines[0].is_empty() { paint(mut v, s, hint, 3.0, 0.0, w, FAINT, 13.0) }
+        if t.lines.len() == 1 && t.lines[0].is_empty() { paint(mut v, s, hint, 1.0, 0.0, w, FAINT, 13.0) }
         let (from, to) = t.span()
         for k in first..std.num.min(first + shown, all.len()) {
             let (l, a, z) = all[k]

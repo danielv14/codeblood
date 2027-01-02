@@ -38,7 +38,7 @@ fn State.side_nothing(s: State) -> Empty {
             let slow: Vec<Deed> = if r.slow.is_empty() { [] } else { [Deed { label: "Give ${std.text.join(r.slow, " and ")} more time", msg: .Trust }] }
             if !r.lacks.is_empty() {
                 if !r.cure.is_empty() { slow.push(Deed { label: "Run ${r.cure} in the terminal", msg: .InTerminal(r.cure.clone()), main: true }) }
-                return Empty { what: .Some(.Alert), name: "Not all is checked", more: r.lacks.clone(), deeds: slow }
+                return Empty { what: .Some(.Alert), name: "Some checks didn't run", more: r.lacks.clone(), deeds: slow }
             }
             if r.idle { Empty { what: .Some(.Check), name: "Nothing to check", more: "No files are changed." } } else if r.tools.is_empty() { Empty { what: .Some(.Alert), name: "No checks for these files", more: "This project has none for the kinds of files that are changed." } } else { Empty { what: .Some(.Check), name: "No problems", more: "Checked with ${std.text.join(r.tools, ", ")}.", deeds: slow } }
         }

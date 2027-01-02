@@ -71,7 +71,7 @@ test "in a small window with large letters no button lies on another" {
     }
 }
 
-test "in a small window with large letters a long name leaves the buttons and the numbers of its file alone" {
+test "in a small window with large letters a long name leaves the buttons of its file alone, and its numbers give way" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
         let top = t.path().clone()
@@ -83,7 +83,12 @@ test "in a small window with large letters a long name leaves the buttons and th
         r.settle()
         r.show()
         let k = r.s.side_list().find_index({ x => if x is .Changed { name, .. } { name == "a-rather-long-name.ts" } else { false } }) ?? 99
-        assert in_a_row(r, ui.key("window").child("side").child("list").index(k), ["n", "staged", "turns", "tally"])
+        assert in_a_row(r, ui.key("window").child("side").child("list").index(k), ["n", "staged", "turns"])
+        // They are told under the pointer instead.
+        let row = ui.key("window").child("side").child("list").index(k)
+        let at = r.w.rect_of(row) ?? ui.Rect.zero()
+        r.turn(.Move { x: at.x + 60.0, y: at.y + at.h * 0.5 })
+        assert r.w.rect_of(row.child("tally")).is_none() && (if r.s.hint is .Some(h) { h.words.contains("+2001") } else { false })
         t.close()?
     }
 }

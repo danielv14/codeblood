@@ -218,7 +218,7 @@ test "a problem and a title go on in a second line when they need it" {
         r.show()
         let all = r.s.side_list()
         let k = all.find_index({ x => x is .Problem(0) }) ?? 99
-        assert r.s.problem_rows(0).len() == 2 && r.s.problem_rows(1) == ["Short"]
+        assert r.s.problem_rows(0).len() == 3 && r.s.problem_rows(1) == ["Short"]
         assert r.s.side_row_h(all[k]) > r.s.side_row_h(all[k + 1]) && r.rows_stand() == all.len()
     }
 }

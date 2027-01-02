@@ -352,13 +352,13 @@ pub fn State.trouble_deeds(s: State, off: codeblood.github.Off) -> Vec<Vec<Deed>
 }
 fn State.trouble_h(s: State, off: codeblood.github.Off) -> f32 { s.trouble_rows(off).len().to_f32() * s.z(LINE_MORE) + s.trouble_deeds(off).len().to_f32() * s.z(TROUBLE_DO) }
 pub const TROUBLE_DO: f32 = 34.0
-/// What a problem is, in one line or two.
+/// What a problem is, in at most three lines: what matters often stands last.
 pub fn State.problem_rows(s: State, n: u64) -> Vec<str> {
     let root = s.root()
     if s.report(root) is .Some(c) { if c.report is .Some(r) { if n < r.problems.len() {
         let p = r.problems[n]
         let right = if p.grave is .Form { 0.0 } else { s.long("line ${p.line}", 12.0) + s.z(8.0) }
-        return s.broken(p.words, 12.0, s.side_w() - s.z(EDGE * 2.0 + 48.0) - right, 2)
+        return s.broken(p.words, 12.0, s.side_w() - s.z(EDGE * 2.0 + 48.0) - right, 3)
     } } }
     [""]
 }

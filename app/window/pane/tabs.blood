@@ -72,6 +72,7 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     s.layout.put(id, pane.id, if pane.tabs == [TERM_TAB] { .Left } else { .Middle }, at)
     if taken is .Some(t) { s.close_view(t) }
     s.arrange()
+    s.unfold_here()
     let i = s.view_at(id) ?? return
     if goal.topic() is .Some(n) {
         s.see_topic(n)

@@ -172,9 +172,10 @@ priv fn draw_tree(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
     if asks { taken += wide(mut v, "Review", small) + s.z(8.0) }
     if t.clashes { taken += s.z(20.0) }
     let room = s.side_w() - s.z(EDGE * 2.0 + 16.0 + 20.0) - taken
-    // Only where next to nothing of the name would be left it gives way for the name, or the rows would look as if some lacked it.
+    // Only where next to nothing of the name would be left it gives way for the name, or the rows would look as if some lacked it. Beside a
+    // review that one is asked for it is told under the pointer.
     let sizes = counts_w(mut v, s, t.added, t.gone)
-    let sized = !waits && room - sizes >= s.z(80.0)
+    let sized = !waits && !asks && room - sizes >= s.z(80.0)
     if sized { room -= sizes }
     v.row_ix(k, ui.Box { h: px(s.side_row()), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, lit, v.scope_id().index(k), .Some(.Tree(i))) }) { v =>
         v.on_click(.Project(to))
@@ -201,6 +202,7 @@ priv fn draw_tree(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, k: u64) {
     let more: Vec<str> = if long || pull.is_some() || t.clashes { [t.name.clone()] } else { [] }
     if t.clashes { more.push("Conflicts to solve") }
     if pull is .Some(p) { more.push("#${p.number} ${p.title}${if p.wanted { ", waits for your review" } else { "" }}${went_told(p)}") }
+    if asks && t.added + t.gone > 0 { more.push("+${t.added} −${t.gone}") }
     v.describe_label("Worktree ${t.name}${match s.claude_in(t.root) { .Some(.Works) => ", Claude works", .Some(.Waits) => ", Claude waits for you", .Some(.Done) => ", Claude is done", .None => if s.came.contains(t.root) { ", new" } else { "" } }}${if t.clashes { ", conflicts to solve" } else { "" }}${if pull is .Some(p) { ", pull request ${p.number}${went_told(p)}" } else { "" }}")
     hinted(mut v, s, std.text.join(more, "  ·  "), "", .Some(.Tree(i)))
 }
@@ -235,6 +237,10 @@ fn counts_w(mut v: ui.View<Msg>, s: State, added: u64, gone: u64) -> f32 {
     out
 }
 
+/// Whether the names of the changed files need the room that their numbers would take. Then these are told under the pointer.
+priv fn State.is_slim(s: State) -> bool { s.works_here() && s.has_turns() && s.side_w() < s.z(SLIM) }
+const SLIM: f32 = 250.0
+
 /// How wide the numbers are at most on the files that have buttons, which so stand under each other. All of them count, or the buttons would move as the list is rolled.
 priv fn tally_w(mut v: ui.View<Msg>, s: State) -> f32 {
     if !s.works_here() { return 0.0 }
@@ -246,6 +252,7 @@ priv fn tally_w(mut v: ui.View<Msg>, s: State) -> f32 {
     for p in n.loose { let _ = open.insert(p.path.clone()) }
     // The sign of a file that is read needs its room too.
     let (out, most) = (s.z(14.0), 0u64)
+    if s.is_slim() { return if s.views[i].list.any({ f => s.memory.reading(s.place(s.views[i].goal), f) is .Read }) { out } else { 0.0 } }
     for f in s.views[i].list {
         // Only what has as many letters as the longest can be wider.
         let long = (if f.added > 0 { "+${f.added}" } else { "" }).len() + (if f.gone > 0 { "-${f.gone} " } else { "" }).len()
@@ -255,8 +262,18 @@ priv fn tally_w(mut v: ui.View<Msg>, s: State) -> f32 {
     }
     out
 }
+/// As much of the way to a file as there is room for. What tells two files with the same name apart stands last in it, so the folders before that go first.
+fn dir_in(mut v: ui.View<Msg>, s: State, dir: str, font: ui.Font, most: f32) -> str {
+    if wide(mut v, dir, font) <= most { return dir.clone() }
+    let all = dir.split("/")
+    for k in 1..all.len() {
+        let out = "…/${std.text.join(all.slice(k, all.len()), "/")}"
+        if wide(mut v, out, font) <= most { return out }
+    }
+    ""
+}
 /// How wide what ends the row of a file is: its numbers, or the sign that it is read.
-priv fn tally_of(mut v: ui.View<Msg>, s: State, i: u64, f: codeblood.patch.FileDiff) -> f32 { if s.memory.reading(s.place(s.views[i].goal), f) is .Read { s.z(14.0) } else { std.f32.max(counts_w(mut v, s, f.added, f.gone) - s.z(6.0), 0.0) } }
+priv fn tally_of(mut v: ui.View<Msg>, s: State, i: u64, f: codeblood.patch.FileDiff) -> f32 { if s.memory.reading(s.place(s.views[i].goal), f) is .Read { s.z(14.0) } else if s.is_slim() { 0.0 } else { std.f32.max(counts_w(mut v, s, f.added, f.gone) - s.z(6.0), 0.0) } }
 
 /// How far in a row starts, by how deep it lies.
 priv fn deep(s: State, d: u64) -> ui.Insets { ui.Insets { left: s.z(8.0) + d.to_f32() * s.z(12.0), top: 0.0, right: s.z(8.0), bottom: 0.0 } }
@@ -379,19 +396,18 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                 let shown = short_of(mut v, name, st.font, most)
                 line(mut v, "n", shown, px(wide(mut v, shown, st.font)), st)
                 let far = type_of(s, 12.0, REGULAR, FAINT)
-                // A few letters of it say nothing.
-                if most - wide(mut v, shown, st.font) >= std.f32.min(wide(mut v, dir, far.font), s.z(34.0)) { line(mut v, "d", dir, .Fill, far) } else { v.space() }
+                line(mut v, "d", dir_in(mut v, s, dir, far.font, most - wide(mut v, shown, st.font)), .Fill, far)
                 if wrong || careful { sign(mut v, look, s, "bad", if wrong { .Alert } else { .Warning }, 14.0, 12.0, if read { FAINT } else if wrong { GONE } else { AMBER }) }
                 if reading is .ChangedSince { sign(mut v, look, s, "r", .Dot, 10.0, 9.0, ACCENT) }
                 // Beside the button that takes it back.
                 if turns.staged { sign(mut v, look, s, "staged", if turns.loose { .Half } else { .Full }, 14.0, 12.0, ACCENT) }
                 draw_turns(mut v, look, s, f.path, turns)
-                v.row("tally", ui.Box { w: px(end), h: px(row), gap: gap_, align: .Center, justify: .End }) { v => if read { sign(mut v, look, s, "r", .Check, 14.0, 12.0, ADDED) } else { counts(mut v, s, f.added, f.gone) } }
+                if end > 0.0 { v.row("tally", ui.Box { w: px(end), h: px(row), gap: gap_, align: .Center, justify: .End }) { v => if read { sign(mut v, look, s, "r", .Check, 14.0, 12.0, ADDED) } else if !s.is_slim() { counts(mut v, s, f.added, f.gone) } } }
             }
             let (staged, loose) = if s.works_here() { s.parts_of(f.path) } else { (false, false) }
             let about = "${f.path}, ${status_sign(f).2}${if staged && loose { ", partly staged" } else if staged { ", staged" } else if loose { ", not staged" } else { "" }}${read_told(reading)}"
             v.describe_label(about)
-            hinted(mut v, s, about, "", .Some(.Changed(file)))
+            hinted(mut v, s, if s.is_slim() { "$about  ·  +${f.added} −${f.gone}" } else { about }, "", .Some(.Changed(file)))
         }
         .Commit(n) => {
             let c = s.commits.all[n]
@@ -409,7 +425,6 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
                     let name = short_of(mut v, c.who.split(" ")[0], st.font, room * 0.3)
                     word(mut v, "who", name, st)
                 }
-                if s.unpushed(n) { sign(mut v, look, s, "up", .Up, 14.0, 11.0, ACCENT) }
                 if other is .Some(g) { icon(mut v, look, s, "with", .Against, s.between_told(), .Visit { goal: g, keep: false }, 12.0, 20.0) }
                 word(mut v, "a", c.age, type_of(s, 12.0, REGULAR, FAINT))
             }
@@ -435,10 +450,12 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
         .Bad { name, dir, count: n } => v.row_ix(k, ui.Box { h: px(row), gap: gap_, align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false, v.scope_id().index(k)) }) { v =>
             v.on_click(.OpenNow { path: if dir.is_empty() { name.clone() } else { "$dir/$name" }, line: 0, col: 0 })
             let st = type_of(s, 13.0, MEDIUM, TEXT)
-            let shown = short_of(mut v, name, st.font, s.side_w() - s.z(90.0))
+            let far = type_of(s, 12.0, REGULAR, FAINT)
+            let room = s.side_w() - s.z(90.0)
+            let shown = short_of(mut v, name, st.font, room)
             file_icon(mut v, look, s, "i", name)
             word(mut v, "n", shown, st)
-            line(mut v, "d", dir, .Fill, type_of(s, 12.0, REGULAR, FAINT))
+            line(mut v, "d", dir_in(mut v, s, dir, far.font, room - wide(mut v, shown, st.font)), .Fill, far)
             word(mut v, "c", "$n", type_of(s, 12.0, REGULAR, FAINT))
         }
         .Problem(n) => if s.report(s.root()) is .Some(c) { if c.report is .Some(rep) {

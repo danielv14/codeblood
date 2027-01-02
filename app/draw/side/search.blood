@@ -11,19 +11,19 @@ priv fn SearchField.told(x: SearchField, move t: str, like: bool) -> Msg {
 /// `out`: how far the fields stand from the edges of what they are in.
 fn draw_search(mut v: ui.View<Msg>, look: Signs, s: State, out: f32) {
     let x = s.search
-    v.col("search", ui.Box { h: px(s.search_fields()), pad: insets(out, s.z(2.0)) }) { v =>
+    v.col("search", ui.Box { h: px(s.search_fields()), pad: insets(out) }) { v =>
         draw_asked(mut v, look, s, .Find, "find", .Search, "Search in all files", x.text)
         let (all, row) = (s.search_wide(), s.search_row())
-        v.row("how", ui.Box { h: px(row), gap: s.z(2.0), align: .Center }) { v =>
-            draw_match(mut v, s, x.how) { how => .Search(.How(how)) }
+        v.row("how", ui.Box { h: px(row), gap: s.z(6.0), align: .Center }) { v =>
+            draw_match(mut v, s, x.how, false) { how => .Search(.How(how)) }
             if all { draw_ways(mut v, look, s) }
         }
-        if !all { v.row("ways", ui.Box { h: px(row), gap: s.z(2.0), align: .Center }) { v => draw_ways(mut v, look, s) } }
+        if !all { v.row("ways", ui.Box { h: px(row), gap: s.z(6.0), align: .Center }) { v => draw_ways(mut v, look, s) } }
         if x.near {
             draw_asked(mut v, look, s, .Only, "only", .Folder, "Only in (src, *.ts)", x.where_.only)
             draw_asked(mut v, look, s, .Not, "not", .Minus, "Not in (dist, *.json)", x.where_.not)
             v.row("too", ui.Box { h: px(row), align: .Center }) { v =>
-                button(mut v, s, "built", "Built and ignored files too", .Search(.Built), Look_ { on: x.where_.built, quiet: !x.where_.built })
+                signed(mut v, look, s, "built", if x.where_.built { .Boxed } else { .Box }, "Built and ignored files too", .Search(.Built), Look_ { on: x.where_.built, quiet: !x.where_.built })
                 hinted(mut v, s, "Also what Git ignores, lock files, and what was made by a program")
             }
         }
@@ -32,7 +32,7 @@ fn draw_search(mut v: ui.View<Msg>, look: Signs, s: State, out: f32) {
             v.row("puts", ui.Box { h: px(row), gap: s.z(6.0), align: .Center }) { v =>
                 let (can, n) = (s.can_put(), x.many().0)
                 let every = s.can_put_all()
-                button(mut v, s, "all", if x.with.text.is_empty() { "Remove all" } else { "Replace all" }, .Search(.Put(.All)), Look_ { main: every, off: !every })
+                button(mut v, s, "all", "${if x.with.text.is_empty() { "Remove" } else { "Replace" }} all${if n > 1 { " $n" } else { "" }}", .Search(.Put(.All)), Look_ { main: every, off: !every })
                 hinted(mut v, s, if every { "All $n, after a question" } else if can { "Not all of it could be searched" } else { "" })
                 button(mut v, s, "see", "See changes", .Search(.See), Look_ { off: !can })
                 if can { hinted(mut v, s, "What would be replaced, beside what is there now") }
@@ -62,11 +62,11 @@ priv fn draw_asked(mut v: ui.View<Msg>, look: Signs, s: State, what: SearchField
 /// What else the search can do, each with fields of its own.
 priv fn draw_ways(mut v: ui.View<Msg>, look: Signs, s: State) {
     let x = s.search
-    signed(mut v, look, s, "swap", .Swap, "Replace", .Search(.Swaps), Look_ { on: x.swaps, quiet: !x.swaps })
+    signed(mut v, look, s, "swap", .Swap, "Replace", .Search(.Swaps), Look_ { on: x.swaps })
     // It tells of itself when it is at work and nobody sees the fields.
     let few = !x.where_.only.trim().is_empty() || !x.where_.not.trim().is_empty()
     let set = few || x.where_.built
-    signed(mut v, look, s, "near", .Folder, "Folders", .Search(.Near), Look_ { on: x.near, quiet: !x.near, rgb: if set { ACCENT } else { DIM } })
+    signed(mut v, look, s, "near", .Folder, "Folders", .Search(.Near), Look_ { on: x.near, rgb: if set { ACCENT } else { DIM } })
     hinted(mut v, s, if few { "Only some folders are searched" } else if set { "Built and ignored files are searched too" } else { "Choose which folders to search" })
 }
 
@@ -105,8 +105,7 @@ priv fn draw_hit_file(mut v: ui.View<Msg>, look: Signs, s: State, n: u64, k: u64
         let room = s.side_w() - s.z(EDGE * 2.0 + 16.0 + 36.0 + 12.0 + 22.0 + (if puts { 26.0 } else { 0.0 })) - wide(mut v, many, far.font)
         let shown = short_of(mut v, name, st.font, room)
         word(mut v, "n", shown, st)
-        // A few letters of it say nothing.
-        if room - wide(mut v, shown, st.font) >= std.f32.min(wide(mut v, dir, far.font), s.z(34.0)) { line(mut v, "d", dir, .Fill, far) } else { v.space() }
+        line(mut v, "d", dir_in(mut v, s, dir, far.font, room - wide(mut v, shown, st.font)), .Fill, far)
         word(mut v, "c", many, far)
         if puts { icon(mut v, look, s, "put", .Swap, "Replace all in this file", .Search(.Put(.File(n))), 13.0, 22.0) }
         icon(mut v, look, s, "x", .Close, "Take out of the list", .Search(.Drop(.File(n))), 10.0, 22.0)
@@ -137,8 +136,9 @@ priv fn draw_hit(mut v: ui.View<Msg>, look: Signs, s: State, file: u64, at: u64,
         let y = std.f32.round((h - high) * 0.5)
         let (a, b) = (brief_of(old), brief_of(new))
         let (wa, wb) = (v.measure_text(a, font), if b.is_empty() { 0.0 } else { v.measure_text(b, font) + 3.0 })
-        // The place takes what it needs, and then a third of the room is for what comes before.
-        let before = last_of(mut v, p.before, font, std.f32.max(std.f32.min(room - wa - wb, room * 0.4), s.z(20.0)))
+        // The place takes what it needs, and what comes before it a good part of the rest, or all that what comes after leaves.
+        let left_ = room - wa - wb
+        let before = last_of(mut v, p.before, font, std.f32.max(std.f32.max(std.f32.min(left_, room * 0.4), left_ - v.measure_text(brief_of(p.after), font)), s.z(20.0)))
         let x = left
         ink_words(mut v, s, before, x, y, room, high, font, DIM)
         x += v.measure_text(before, font)
