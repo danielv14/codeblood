@@ -392,6 +392,8 @@ pub struct State {
     pub sent_from: str = ""
     pub toast: str = ""
     pub toast_due: u64 = 0
+    /// The pointer is on it, and it stays.
+    pub toast_held: bool = false
     /// It tells of something that went wrong.
     pub toast_bad: bool = false
     /// The latest is the last. `gives_back`: the one that the words at the bottom have a button for, or 0.

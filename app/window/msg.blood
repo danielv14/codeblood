@@ -15,6 +15,8 @@ pub enum Msg {
     Heard(News)
     /// What was said at the bottom has stood there long enough.
     Quiet
+    /// The pointer is on it, or has left it.
+    ToastHold(bool)
     /// It is closed by hand.
     Hush
 

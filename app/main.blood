@@ -190,7 +190,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                 if s.pulled is .Some(x) { sh.at("roll", x.due, .Roll) }
                 if s.hint is .Some(x) { if !x.shown && !x.spent { sh.at("hint", x.due, .Pointed) } }
                 if s.synced { sh.at("synced", s.synced_due, .Synced) }
-                if !s.toast.is_empty() { sh.at("toast", s.toast_due, .Quiet) }
+                if !s.toast.is_empty() && !s.toast_held { sh.at("toast", s.toast_due, .Quiet) }
             },
             { _id, s, mut v =>
                 let t = std.time.Timer.start()

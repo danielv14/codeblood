@@ -20,14 +20,23 @@ fn State.waits_in(s: State, root: str) -> str {
     if s.sending is .Some(x) { if x.root == root && (!x.busy.is_empty() || x.waits > 0) { return "Wait for this first: ${if x.busy.is_empty() { "Staging" } else { x.busy }}" } }
     ""
 }
-/// The toast goes away by itself.
+/// How long words at the bottom stand there, those with a button beside them, and either once the pointer has left them.
+const SAID_NS: u64 = 3_000_000_000
+const OFFERED_NS: u64 = 5_000_000_000
+const SAID_ON_NS: u64 = 1_500_000_000
+/// The toast goes away by itself, but not from under the pointer.
 fn State.say(mut s: State, words: str) {
     // It has one line. Git goes on for several.
     s.toast = words.trim().split("\n")[0].clone()
     s.toast_bad = false
     s.gives_back = 0
     s.undoes = 0
-    s.toast_due = s.clock + 3_500_000_000
+    s.toast_held = false
+    s.toast_due = s.clock + SAID_NS
+}
+fn State.hold_toast(mut s: State, held: bool) {
+    if s.toast_held && !held { s.toast_due = std.num.max(s.toast_due, s.clock + SAID_ON_NS) }
+    s.toast_held = held && !s.toast.is_empty()
 }
 /// Something went wrong. It stays until it is closed, or something else is said.
 fn State.fault(mut s: State, words: str) {
@@ -35,6 +44,7 @@ fn State.fault(mut s: State, words: str) {
     s.toast_bad = !s.toast.is_empty()
 }
 fn State.hush(mut s: State) {
+    s.toast_held = false
     s.toast = ""
     s.toast_bad = false
 }

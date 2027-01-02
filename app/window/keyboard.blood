@@ -87,7 +87,7 @@ pub enum After {
 /// There is no `_` here, so that nobody makes a button that keeps the keyboard without knowing it.
 pub fn Msg.after(m: Msg) -> After {
     match m {
-        .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .Synced | .Agent(_) => .Quiet
+        .Nothing | .Resized { .. } | .Cell(_) | .Letters(_) | .Beat | .Stir(_) | .Heard(_) | .Quiet | .ToastHold(_) | .Synced | .Agent(_) => .Quiet
         .Rested | .SeekFaults | .SeekBulb | .TipHold | .TipLeave | .TipPress | .TipRoll { .. } | .TipLate | .TipGone | .Roll | .Hover { .. } | .HoverOut | .Point { .. } | .PointOut | .Pointed | .CardDue | .OnCard(_) => .Quiet
         .TermHeld(_) | .SendHeld(_) => .Quiet
 

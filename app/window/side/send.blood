@@ -189,8 +189,8 @@ fn State.can_go_back(mut s: State, root: str, path: str, all: Vec<codeblood.repo
 }
 fn State.offer_back(mut s: State, id: u64) {
     s.gives_back = id
-    // Long enough to see what became of it.
-    s.toast_due = s.clock + 12_000_000_000
+    // ⌘P has it afterwards too.
+    s.toast_due = s.clock + OFFERED_NS
 }
 /// What couldn't be put back is kept, for it may work once the file is out of the way.
 fn State.is_back(mut s: State, root: str, id: u64, problem: str) {

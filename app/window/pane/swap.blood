@@ -105,7 +105,7 @@ fn State.swap(mut s: State, all: bool) {
         s.write(i, .Swap { all: edits, stay: true })
         s.say("Replaced ${count(n, "place")}")
         s.undoes = x.view
-        s.toast_due = s.clock + 12_000_000_000
+        s.toast_due = s.clock + OFFERED_NS
         return
     }
     let (from, to, _) = edits[at]

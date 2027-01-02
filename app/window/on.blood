@@ -73,7 +73,8 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             // What came may have opened a tab, sent what was written, or given the new name.
             if was && !(s.held is .Send) || s.refs_open() && !had || calls && s.new_name.is_none() || s.layout.focused().shown() != s.typed { s.type_into(mut c) }
         }
-        .Quiet => if !s.toast_bad && s.clock + 1_000_000 >= s.toast_due { s.hush() }
+        .Quiet => if !s.toast_bad && !s.toast_held && s.clock + 1_000_000 >= s.toast_due { s.hush() }
+        .ToastHold(on_) => s.hold_toast(on_)
         .Hush => s.hush()
 
         .Visit { goal, keep } => s.go(goal, keep, .None)

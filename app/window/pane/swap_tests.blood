@@ -65,8 +65,21 @@ test "with the pointer one opens the field, writes in it, replaces all and takes
         r.type_("let")
         r.press(r.w.rect_of(panel.child("with").child("all")) ?? ui.Rect.zero())
         assert words(r.s) == was.replace("const", "let") && r.s.back_told() == "Undo"
-        // The button slides in, so it is only looked for here.
-        assert r.w.rect_of(ui.key("window").child("toast").child("p").child("back")).is_some()
+        // It slides in, which takes no time here.
+        r.w.prefer(.Instant)
+        r.show()
+        let at = r.w.rect_of(ui.key("window").child("toast").child("p").child("back")) ?? ui.Rect.zero()
+        // It stays for as long as the pointer is on it, also on its button, and a little after.
+        r.turn(.Move { x: at.x + at.w * 0.5, y: at.y + at.h * 0.5 })
+        assert r.s.toast_held
+        r.s.clock = r.s.toast_due + 9_000_000_000
+        r.tell(.Quiet)
+        assert r.s.back_told() == "Undo"
+        r.turn(.Move { x: 4.0, y: 4.0 })
+        assert !r.s.toast_held && r.s.toast_due > r.s.clock
+        r.s.clock = r.s.toast_due
+        r.tell(.Quiet)
+        assert r.s.toast.is_empty()
         r.tell(.SeekUndo)
         assert words(r.s) == was
         t.close()?

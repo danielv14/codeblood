@@ -470,5 +470,10 @@ priv fn draw_toast(mut v: ui.View<Msg>, look: Signs, s: State) {
             if s.toast_bad { icon(mut v, look, s, "x", .Close, "Close", .Hush, 11.0, 22.0) }
             if !back.is_empty() { button(mut v, s, "back", back, if s.undoes > 0 { .SeekUndo } else { .PutBack(s.gives_back) }) }
         }
+        v.on_input { move e => match e.kind {
+            .Move => if s.toast_held { .Pass } else { .Send(.ToastHold(true)) }
+            .Leave => .Send(.ToastHold(false))
+            _ => .Pass
+        } }
     }
 }
