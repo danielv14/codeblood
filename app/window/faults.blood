@@ -48,7 +48,11 @@ fn State.heard_faults(mut s: State, root: str, path: str, lint: bool, print: u64
         return
     }
     // Of a text that is gone by now. It is asked about the new one when nobody writes.
-    if s.faults[k].print != print || s.views.any({ v => v.goal.root == root && v.goal.path == path && v.text.is_some() && v.print() != print }) { return }
+    if s.faults[k].print != print || s.views.any({ v => v.goal.root == root && v.goal.path == path && v.text.is_some() && v.print() != print }) {
+        // Or about this one, when what was written since is undone.
+        if s.faults[k].print == print { s.faults[k].sign = 0 }
+        return
+    }
     if lint { s.faults[k].lint = .Some(found.clone()) } else { s.faults[k].all = .Some(found.clone()) }
     for i in 0..s.views.len() { if s.views[i].goal.root == root && s.views[i].goal.path == path && !s.views[i].list.is_empty() { s.lay(i) } }
 }

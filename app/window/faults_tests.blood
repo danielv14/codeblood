@@ -102,6 +102,21 @@ test "a file is asked about once for each text, and not where nothing of the pro
     assert !other.jobs.any({ j => j is .Faults { .. } })
 }
 
+test "a file is asked about anew when the answer came while something stood there that was undone" {
+    let s = two_tabs()
+    s.ask_faults()
+    let print = s.faults[0].print
+    let i = s.here() ?? 0
+    hear(mut s, .Type(.Put("x")))
+    assert s.views[i].is_dirty()
+    hear(mut s, .Heard(.Faults { root: "/r", path: "b.ts", lint: false, print, all: .Some([codeblood.checks.Problem { path: "b.ts", ..problem(1, "Old") }]) }))
+    assert s.problems(s.views[i].goal, "b.ts").is_empty()
+    hear(mut s, .Type(.Undo))
+    assert !s.views[i].is_dirty()
+    s.ask_faults()
+    assert asked_types(s) == 2
+}
+
 priv fn moved(now: str) -> Option<(u64, u64)> { if in_line(codeblood.checks.Problem { col: 5, end: 8, ..problem(1, "No") }, "let abc = 1", now) is .Some(x) { .Some((x.col, x.end)) } else { .None } }
 test "in its line a fault moves with what is written before it, and goes when its words change" {
     assert moved("let abc = 12") == .Some((5, 8))
