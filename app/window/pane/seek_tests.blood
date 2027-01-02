@@ -69,6 +69,9 @@ test "a search can count capitals and only whole words" {
     assert seek_in("Cart cart carts", "cart") == [0, 5, 10]
     assert seek_in("Cart cart carts", "cart", Match { capitals: true }) == [5, 10]
     assert seek_in("Cart cart carts", "cart", Match { whole: true }) == [0, 5]
+    // As what is chosen by hand is looked for, where `$` is no letter of a word.
+    assert seek_in("Äpple och äpple", "äpple") == [0, 11] && seek_in("Äpple och äpple", "Äpple") == [0]
+    assert seek_in("$$cart cart", "cart", Match { whole: true }) == [1, 6]
     let s = two_tabs()
     hear(mut s, .Seek)
     hear(mut s, .SeekText("LINE"))

@@ -33,6 +33,72 @@ test "a folder opens as a review, and the palette goes to another worktree, a fi
     }
 }
 
+/// A key as the palette writes it. One letter by itself is written, not pressed.
+priv fn key_of(words: str) -> ui.Input {
+    let m = ui.Mods { cmd: words.contains("⌘") || words.contains("Ctrl "), opt: words.contains("⌥") || words.contains("Alt "), shift: words.contains("⇧"), ctrl: words.contains("⌃") }
+    let rest = words.clone()
+    for sign in ["Ctrl ", "Alt ", "⌘", "⌥", "⇧", "⌃"] { rest = rest.replace(sign, "") }
+    match rest {
+        "Enter" => .Key { key: .Enter, mods: m }
+        "F12" => .Key { key: .F { n: 12 }, mods: m }
+        "↑" => .Key { key: .Up, mods: m }
+        "↓" => .Key { key: .Down, mods: m }
+        "←" => .Key { key: .Left, mods: m }
+        "→" => .Key { key: .Right, mods: m }
+        _ => if words == rest { .Commit { text: std.text.ascii_lower_str(rest) } } else { .Key { key: .Char { ch: std.text.ascii_lower_str(rest).byte(0).to_u32() }, mods: m } }
+    }
+}
+/// What is seen of what was done, as far as a key of the palette can change it.
+priv fn outcome(s: State) -> str {
+    let out = "${s.look} ${s.layout} ${s.side} ${s.side_shown} ${s.term} ${s.copied} ${s.paste} ${s.toast} ${s.jobs.len()} ${s.busy.len()} ${s.seek.is_some()} ${s.settings.is_some()} ${s.verdicts} ${s.ask.is_some()} ${s.held} ${s.looking}"
+    if s.finder is .Some(f) { out.push(" ${f.kind}") }
+    for v in s.views {
+        out.push("\n${v.goal.path} ${v.goal.shown} ${v.top} ${v.page.rows.len()} ${v.since}")
+        if v.text is .Some(t) { out.push("${t.text()} ${t.carets().len()} ${t.caret} ${t.mark}") }
+    }
+    out
+}
+/// As `Rig.turn`, but what it asks the disk for isn't done.
+priv fn feed(mut r: Rig, ev: ui.Input) needs { pty.PtySys, std.os.Libc } {
+    let look = Signs.new()
+    defer look.close()
+    let terms = codeblood.term.Terms.new()
+    defer terms.close()
+    r.w.input_with(mut r.s, ev, { s, mut v => draw(mut v, look, terms, s) }, { mut s, move m, move c =>
+        on(mut s, move m, mut c)
+        move c
+    })
+    r.show()
+}
+test "the keys that the palette tells of do what it says" {
+    provide { pty.PtySys, std.os.Libc } {
+        let wrong: Vec<str> = []
+        for file in [false, true] {
+            // Something is left to do for each of them: other changes before and after, a list beside, what isn't saved and what is chosen.
+            let s = two_tabs()
+            let (part, change) = ("", "")
+            for n in 0..40 { part.push(" line $n\n") }
+            for p in ["a.ts", "b.ts", "c.ts"] { change.push("diff --git a/$p b/$p\n--- a/$p\n+++ b/$p\n@@ -1,40 +1,42 @@\n+one\n$part+two\n") }
+            hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: codeblood.patch.parse(change), tip: "i" })))
+            hear(mut s, .Side(.Files))
+            hear(mut s, .Front(s.views[if file { 1 } else { 0 }].id))
+            if file {
+                for d in [codeblood.edit.Step.Go { way: .Down, keep: false }, .Go { way: .End, keep: false }, .Letter(" line"), .Wider(true)] { hear(mut s, .Type(d.clone())) }
+            } else { hear(mut s, .Scroll { view: s.views[0].id, dy: s.row() * 60.0 }) }
+            for a in s.actions() { if !a.right.is_empty() {
+                let r = Rig { w: ui.Scene.open<Msg>(1024, 1280.0, 800.0), s: s.clone(), home: "" }
+                r.show()
+                feed(mut r, .Focus { id: code_id(r.front().id) })
+                feed(mut r, key_of(a.right))
+                let done = s.clone()
+                hear(mut done, a.msg.clone())
+                if outcome(r.s) != outcome(done) || outcome(done) == outcome(s) { wrong.push("$file ${a.label}, ${a.right}") }
+            } }
+        }
+        assert std.text.join(wrong, "; ") == ""
+    }
+}
+
 test "the palette stands in groups, each of them once, and only offers actions that have the words" {
     let s = State { project: "/r", look: codeblood.look.Look { smart: false }, names_of: "/r", names: ["src/settle.ts", "lib/other.ts"] }
     hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })

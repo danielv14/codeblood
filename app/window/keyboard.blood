@@ -104,7 +104,7 @@ pub fn Msg.after(m: Msg) -> After {
         .NewFile { .. } | .Trash(_) | .Naming(_) | .NamingDone | .Sift(_) | .SiftTake | .SiftEnd => .Itself
         .InTerminal(_) | .TermMove | .Term | .AskReview | .SignIn | .TermHide | .TermReady | .TermClear | .TermGrow(_) | .TermTall | .TermKeys(_) | .TermWheel { .. } | .TermWish(_) => .Itself
         .Choose | .LeaveNow(_) | .Leave | .Restart | .Answer(_) | .Close | .Fonts { .. } => .Itself
-        .OpenFrom { .. } | .Press { .. } | .Plant { .. } | .Frame { .. } | .Sweep { .. } | .Release | .Let { .. } => .Itself
+        .OpenFrom { .. } | .Press { .. } | .RollWith { .. } | .Plant { .. } | .Frame { .. } | .Sweep { .. } | .Release | .Let { .. } => .Itself
         .Menu { .. } | .MenuTake(_) | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Itself
         .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) | .PadAt { .. } => .Itself
         .Seek | .SeekText(_) | .SeekHow(_) | .SeekNext(_) | .ToNumber | .ToName | .Define | .Refer | .RefsRoll { .. } | .Back | .Ahead => .Itself

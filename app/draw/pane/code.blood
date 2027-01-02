@@ -10,10 +10,9 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     let id = x.id
     v.stack("code", ui.Box { w: if x.tree > 0.0 { px(x.w) } else { .Fill }, h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
         let row = s.row()
+        let (first, end) = s.rows_seen(x)
         // In a part of its own: the toolkit goes through what is over the keys again whenever the pointer moves.
         v.stack("ink", ui.Box { w: px(x.w), h: px(x.h) }) { v =>
-            let first = (x.top / row).to_u64()
-            let end = std.num.min(first + (x.h / row).to_u64() + 2, x.page.rows.len())
             let k = s.columns(x)
             if k.half > 0.0 && !x.page.rows.is_empty() { box(mut v, k.half, 0.0, 1.0, x.h, s.veil(0.2)) }
             for n in first..end {
@@ -21,9 +20,9 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                 let y = n.to_f32() * row - x.top
                 match r.kind {
                     .Line => if k.half > 0.0 {
-                        draw_ground(mut v, s, i, r, r.a, 0.0, k.half, y, k)
-                        draw_ground(mut v, s, i, r, r.b, k.half, x.w - k.half, y, k)
-                    } else { draw_ground(mut v, s, i, r, if r.a == codeblood.patch.NONE { r.b } else { r.a }, 0.0, x.w, y, k) }
+                        draw_ground(mut v, s, i, r, r.on(false), 0.0, k.half, y, k)
+                        draw_ground(mut v, s, i, r, r.on(true), k.half, x.w - k.half, y, k)
+                    } else { draw_ground(mut v, s, i, r, r.on(false), 0.0, x.w, y, k) }
                     .Fold => {
                         let hot = s.hover == .Some((id, n))
                         box(mut v, 0.0, y + 1.0, x.w, row - 2.0, s.veil(if hot { 0.2 } else { 0.1 }))
@@ -75,13 +74,13 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         if writes { v.cursor(.Text) }
         draw_map(mut v, s, x, same)
         let file: u64 = codeblood.patch.NONE
-        for n in (x.top / row).to_u64()..std.num.min(((x.top + x.h) / row).to_u64() + 1, x.page.rows.len()) {
+        for n in first..end {
             let r = x.page.rows[n]
             if !(r.kind is .Picture) || r.file == file { continue }
             file = r.file
             draw_changed(mut v, s, x, file, (n - r.part).to_f32() * row - x.top)
         }
-        for n in (x.top / row).to_u64()..std.num.min(((x.top + x.h) / row).to_u64() + 1, x.page.rows.len()) {
+        for n in first..end {
             if !(x.page.rows[n].kind is .Fold) { continue }
             let (side, y) = (row / s.look.scale(), n.to_f32() * row - x.top)
             if y < 0.0 { continue }
@@ -99,12 +98,12 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             }
         }
         let turns = s.has_block_turns(x)
-        for n in (x.top / row).to_u64()..std.num.min(((x.top + x.h) / row).to_u64() + 1, x.page.rows.len()) {
+        for n in first..end {
             let (r, y) = (x.page.rows[n], n.to_f32() * row - x.top)
             if r.kind is .Head && r.part == 0 && y >= 0.0 { draw_head(mut v, look, s, i, r.file, y, false) }
             // What can be done with one change stands at the right of its first row.
             if !turns || !(r.kind is .Line) || r.part > 0 || y < cover || y + row > x.h || clashes(x, r) { continue }
-            let l = if r.a != codeblood.patch.NONE { r.a } else { r.b }
+            let l = r.line(false) ?? continue
             if s.block_at(i, r.file, l).is_some() { draw_block_turns(mut v, look, s, x, r.file, l, n, y) }
         }
         draw_talk_deeds(mut v, look, s, x, cover)
@@ -134,15 +133,15 @@ fn lineless(f: codeblood.patch.FileDiff) -> str {
 priv fn clashes(x: View, r: codeblood.page.Row) -> bool { r.b != codeblood.patch.NONE && x.list[r.file].lines[r.b].clash != .No || r.a != codeblood.patch.NONE && x.list[r.file].lines[r.a].clash != .No }
 /// What can be chosen in a conflict, on the lines where Git marks its two sides.
 priv fn draw_sides(mut v: ui.View<Msg>, s: State, x: View, cover: f32) {
-    let first = (x.top / s.row()).to_u64()
-    for n in first..std.num.min(first + (x.h / s.row()).to_u64() + 1, x.page.rows.len()) {
+    let (first, end) = s.rows_seen(x)
+    for n in first..end {
         let r = x.page.rows[n]
-        if !(r.kind is .Line) || r.part > 0 || !x.list[r.file].clashes || s.only_new(x, r.file) || n.to_f32() * s.row() - x.top < cover { continue }
-        let l = if r.b != codeblood.patch.NONE { r.b } else { r.a }
+        let l = r.line(true) ?? continue
+        if r.part > 0 || !x.list[r.file].clashes || s.only_new(x, r.file) || n.to_f32() * s.row() - x.top < cover { continue }
         let lines = x.list[r.file].lines
         let ln = lines[l]
-        let (top, end) = (ln.text.starts_with("<<<<<<< "), ln.text.starts_with(">>>>>>> "))
-        if !(ln.clash is .Mark) || !top && !end { continue }
+        let top = ln.text.starts_with("<<<<<<< ")
+        if !(ln.clash is .Mark) || !top && !ln.text.starts_with(">>>>>>> ") { continue }
         let (at, to) = (l, l)
         while at > 0 && !lines[at].text.starts_with("<<<<<<< ") { at -= 1 }
         while to + 1 < lines.len() && !lines[to].text.starts_with(">>>>>>> ") { to += 1 }
@@ -205,11 +204,11 @@ fn letters(mut v: ui.View<Msg>, s: State, words: [u8], x: f32, y: f32, w: f32, r
 /// How many letters there are between two bytes of a line.
 priv fn cols_in(ln: codeblood.patch.Line, a: u64, b: u64) -> u64 { codeblood.patch.between_cols(ln.text, a, b) }
 
-/// What stays where it is on one side of a row when the code is rolled sideways: the colour of the line `l`, and its number.
-priv fn draw_ground(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, l: u64, x0: f32, w: f32, y: f32, k: Columns) {
+/// What stays where it is on one side of a row when the code is rolled sideways: the colour of the line, and its number.
+priv fn draw_ground(mut v: ui.View<Msg>, s: State, i: u64, r: codeblood.page.Row, line: Option<u64>, x0: f32, w: f32, y: f32, k: Columns) {
     let row = s.row()
     let x = s.views[i]
-    if l == codeblood.patch.NONE {
+    let l = line ?? {
         box(mut v, x0, y, w, row, s.veil(0.07))
         return
     }
@@ -265,8 +264,7 @@ priv fn draw_side_of(mut v: ui.View<Msg>, s: State, i: u64, key: str, x0: f32, w
                 known = if k.half > 0.0 && x0 == 0.0 { [] } else { s.problems(x.goal, x.list[of].path) }
                 left = s.left(x, of)
             }
-            let l = if k.half > 0.0 { if x0 > 0.0 { r.b } else { r.a } } else if r.a == codeblood.patch.NONE { r.b } else { r.a }
-            if l != codeblood.patch.NONE { draw_line(mut v, s, i, r, l, x0 > 0.0, left, wide, n.to_f32() * s.row() - x.top, known, same) }
+            if r.on(x0 > 0.0) is .Some(l) { draw_line(mut v, s, i, r, l, x0 > 0.0, left, wide, n.to_f32() * s.row() - x.top, known, same) }
         }
         if x.text is .Some(t) {
             let at = LEAD - s.left(x, 0)
@@ -476,10 +474,9 @@ priv fn draw_slides(mut v: ui.View<Msg>, s: State, i: u64, first: u64, end: u64,
             box(mut v, 0.0, x.h - 11.0, x.w, 11.0, s.ink(SIDE))
             box(mut v, 0.0, x.h - 11.0, x.w, 1.0, s.veil(0.2))
         }
-        let long = std.f32.max(k.room * k.room / (most + k.room), 28.0)
-        let at = k.code + s.left(x, f) / most * (k.room - long)
-        box(mut v, at, y, long, 4.0, s.veil(0.32), 2.0)
-        if k.half > 0.0 { box(mut v, k.half + at, y, long, 4.0, s.veil(0.32), 2.0) }
+        let t = thumb_of(k.room, most, s.left(x, f))
+        box(mut v, k.code + t.at, y, t.long, 4.0, s.veil(0.32), 2.0)
+        if k.half > 0.0 { box(mut v, k.half + k.code + t.at, y, t.long, 4.0, s.veil(0.32), 2.0) }
     }
 }
 
@@ -502,7 +499,7 @@ priv fn draw_ruler(mut v: ui.View<Msg>, s: State, i: u64, same: Vec<Spot>) {
     } }
     v.col("at", ui.Box { w: px(x.w), h: px(x.h), pad: corner(left, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("strip", ui.Box { w: px(RULER), h: px(x.h) }) { v => v.col("in", ui.Box { w: px(RULER), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(RULER - 4.0), h: px(thumb), style: v.style(ui.Style { radius: 3.0, bg: .Some(s.veil(0.32)), hover_bg: .Some(s.veil(0.55)) }) }) } }
-        v.on_input { move e => roll_input(e, id, left, sweeps) }
+        v.on_input { move e => roll_input(e, id, left, .Strip, sweeps) }
     }
 }
 

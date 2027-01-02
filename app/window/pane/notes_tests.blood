@@ -89,12 +89,12 @@ test "the page makes room for the box of a note, and a note that is kept can be 
     let id = s.views[0].id
     hear(mut s, .Front(id))
     hear(mut s, .NoteAt { view: id, row: 5, right: true })
-    let at = s.views[0].page.room(1) ?? 0
+    let at = s.views[0].page.room() ?? 0
     assert at == 6 && s.views[0].page.rows[at + s.draft_rows(s.views[0])].kind is .Line
     for _ in 0..8 { hear(mut s, .Type(.Put("more\n"))) }
     assert s.views[0].page.rows[at + s.draft_rows(s.views[0])].kind is .Line && s.draft_rows(s.views[0]) > 9
     hear(mut s, .NoteDone)
-    assert s.views[0].page.room(1).is_none() && s.views[0].page.rows[6].kind is .Note
+    assert s.views[0].page.room().is_none() && s.views[0].page.rows[6].kind is .Note
     hear(mut s, .NoteEdit { view: id, note: 0 })
     // While it is written in only its box is there.
     assert s.views[0].page.rows[6].kind is .Room && (if s.draft is .Some(d) { !d.new } else { false })

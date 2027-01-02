@@ -1,39 +1,7 @@
 /// The list that the other button of the pointer opens.
 namespace codeblood
 
-priv fn sign_of(what: str) -> Sign {
-    match what {
-        "define" => .After
-        "refer" => .Search
-        "every" => .Same
-        "comment" => .Slashes
-        "drop" => .Bin
-        "twice" => .Twice
-        "path" => .Link
-        "next" => .Down
-        "note" => .Talk
-        "open" => .Out
-        "cut" => .Scissors
-        "paste" => .File
-        _ => .Copy
-    }
-}
-
-/// What belongs together in the menu of the code and in that of a file. A line goes between the parts.
-priv fn part_of(what: str) -> u64 {
-    match what {
-        "copy" | "cut" | "paste" => 1
-        "every" | "next" => 2
-        "comment" | "twice" | "drop" => 3
-        "define" | "refer" => 4
-        "note" => 5
-        "open" | "path" => 6
-        "new" => 7
-        "one" => 8
-        _ => 0
-    }
-}
-priv fn Menu.parts(m: Menu, k: u64) -> bool { k > 0 && part_of(m.all[k].group) != part_of(m.all[k - 1].group) }
+priv fn Menu.parts(m: Menu, k: u64) -> bool { k > 0 && m.all[k].part != m.all[k - 1].part }
 
 fn draw_menu(mut v: ui.View<Msg>, look: Signs, s: State, m: Menu) {
     // A press beside it takes it away, and the other button opens the list of what is there.
@@ -62,7 +30,7 @@ fn draw_menu(mut v: ui.View<Msg>, look: Signs, s: State, m: Menu) {
                 if m.parts(k) { v.col_at("part", k, ui.Box { h: px(between), pad: insets(s.z(8.0), s.z(4.0)) }) { v => v.rect("l", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(s.veil(0.16)) }) }) } }
                 v.row_ix(k, ui.Box { h: px(row), gap: s.z(8.0), align: .Center, pad: insets(s.z(8.0)), style: row_style(mut v, s, false) }) { v =>
                     v.on_click(.MenuTake(k))
-                    sign(mut v, look, s, "i", a.sign ?? sign_of(a.group), 14.0, 13.0, s.tint(a.sign ?? sign_of(a.group), DIM))
+                    if a.sign is .Some(x) { sign(mut v, look, s, "i", x, 14.0, 13.0, s.tint(x, DIM)) } else { v.spacer("i", px(s.z(14.0)), px(1.0)) }
                     line(mut v, "t", a.label, .Fill, type_of(s, 13.0, REGULAR, TEXT))
                     if !a.right.is_empty() { word(mut v, "k", a.right, type_of(s, 12.0, REGULAR, FAINT)) }
                 }

@@ -12,15 +12,7 @@ pub struct Seek { pub view: u64, pub text: str = "", pub hits: Vec<Hit> = [], pu
 
 /// Where `text` stands in a line. Capitals count when there are any in it.
 pub fn seek_in(line: str, text: str, how: Match = Match {}) -> Vec<u64> {
-    let out: Vec<u64> = []
-    if text.is_empty() { return out }
-    let all = if !how.capitals && std.text.ascii_lower_str(text) == text { std.text.ascii_lower_str(line) } else { line.clone() }
-    let i: u64 = 0
-    loop {
-        i = all.find_from(text, i) ?? return out
-        if !how.whole || !(i > 0 && is_part(all.byte(i - 1))) && !(i + text.len() < all.len() && is_part(all.byte(i + text.len()))) { out.push(i) }
-        i += text.len()
-    }
+    codeblood.edit.all_of(line, codeblood.edit.Sought { text: text.clone(), cased: how.capitals || codeblood.edit.lower(text) != text, whole: how.whole })
 }
 /// As much of a line as `cols` letters have room for, with the first place where `text` stands in it. No more goes before that than it
 /// takes, and whole words: half of "neither" says the opposite. Only where a word is very long is it cut in the middle.
@@ -49,7 +41,6 @@ fn around_hit(line: str, text: str, how: Match, cols: u64) -> str {
     if to < all.len() { out.push("…") }
     out
 }
-priv fn is_part(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$' || c >= 128 }
 pub fn State.seek_in_view(s: State, v: View) -> Option<Seek> {
     if s.seek is .Some(x) { if x.view == v.id { return .Some(x.clone()) } }
     .None
@@ -141,9 +132,14 @@ priv fn State.to_hit(mut s: State, i: u64, k: u64) {
     }
     let path = s.views[i].list[h.file].path.clone()
     let row = s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path, old, line, into: 0 }) ?? return
-    let y = row.to_f32() * s.row()
     s.slide_to(i, h.file, h.line, h.at, h.at + long)
-    if y < s.views[i].top + s.row() * 4.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
+    s.see_row(i, row)
+}
+/// Rolls to a row with some of what is before it. What is in sight already, and not at the edge, stays where it is.
+fn State.see_row(mut s: State, i: u64, row: u64) {
+    let (y, air) = (row.to_f32() * s.row(), s.row() * 3.0)
+    let (top, h) = (s.views[i].top, s.views[i].h)
+    if y < top + s.cover(s.views[i]) + air || y > top + h - air { s.scroll_to(i, y - std.f32.min(h * 0.35, y)) }
 }
 
 fn State.seek_how(mut s: State, how: Match) {

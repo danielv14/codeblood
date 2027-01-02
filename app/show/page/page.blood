@@ -24,12 +24,19 @@ pub enum Kind {
     /// What a tool found wrong in line `a`, when the line leaves no room behind it. `part` counts the rows that the words
     /// were broken into. Side by side `b` is 1: it belongs to the right.
     Wrong
-    /// Kept free for something that lies there; `a` tells what.
+    /// Kept free for something that lies there.
     Room
 }
 
 @derive(Copy, Eq, Show)
 pub struct Row { pub kind: Kind, pub file: u64, pub a: u64 = codeblood.patch.NONE, pub b: u64 = codeblood.patch.NONE, pub part: u64 = 0 }
+/// The line of code in a row on that side. Where the two aren't beside each other all stand on the left.
+pub fn Row.on(r: Row, right: bool) -> Option<u64> {
+    let l = if right { r.b } else { r.a }
+    if !(r.kind is .Line) || l == codeblood.patch.NONE { .None } else { .Some(l) }
+}
+/// The same, or else the one on the other side.
+pub fn Row.line(r: Row, right: bool) -> Option<u64> { if r.on(right) is .Some(l) { .Some(l) } else { r.on(!right) } }
 
 /// `cols`: how many letters a row has room for, on its side when they stand beside each other. Notes and comments break there.
 /// `bare`: no rows are kept for the name of the file, since that stands over the page.
@@ -279,17 +286,17 @@ priv fn fill(mut out: Vec<Told>, bits: Vec<codeblood.paper.Bit>, like: Told, roo
     out.push(now)
 }
 
-/// Keeps `n` rows free from row `at` on, for `what`.
-pub fn Page.free(mut p: Page, at: u64, n: u64, what: u64) {
+/// Keeps `n` rows free from row `at` on.
+pub fn Page.free(mut p: Page, at: u64, n: u64) {
     let file = p.file_at(std.num.max(at, 1) - 1)
     let rest = [p.rows[i] for i in at..p.rows.len()]
     p.rows.truncate(at)
-    for part in 0..n { p.rows.push(Row { kind: .Room, file, part, a: what }) }
+    for part in 0..n { p.rows.push(Row { kind: .Room, file, part }) }
     p.rows.append_move(move rest)
     for f in file + 1..p.heads.len() { p.heads[f] += n }
 }
 /// Where these rows begin.
-pub fn Page.room(p: Page, what: u64) -> Option<u64> { p.rows.find_index({ r => r.kind is .Room && r.a == what }) }
+pub fn Page.room(p: Page) -> Option<u64> { p.rows.find_index({ r => r.kind is .Room }) }
 
 /// The file that a row belongs to; the gap before a file belongs to the one above.
 pub fn Page.file_at(p: Page, row: u64) -> u64 {
@@ -317,8 +324,7 @@ priv fn Page.changes(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64) ->
     let r = p.rows[row]
     if r.kind is .Note | .Said | .Wrong { return row > 0 && p.changes(files, row - 1) }
     if r.kind is .Picture { return true }
-    if !(r.kind is .Line) { return false }
-    let l = if r.a != codeblood.patch.NONE { r.a } else { r.b }
+    let l = r.line(false) ?? return false
     !(files[r.file].lines[l].kind is .Same)
 }
 
@@ -333,8 +339,7 @@ pub fn Page.anchor(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64) -> O
     // The nearest line above, within the file.
     let i = at
     loop {
-        if p.rows[i].kind is .Line {
-            let l = if p.rows[i].b != codeblood.patch.NONE { p.rows[i].b } else { p.rows[i].a }
+        if p.rows[i].line(true) is .Some(l) {
             let (old, line) = place_of(files[file].lines[l])
             return .Some(Anchor { path: files[file].path.clone(), old, line, into: at - i })
         }

@@ -2,17 +2,19 @@
 namespace codeblood
 
 /// What the keyboard and the pointer do in the code. In a review letters are commands; in a file they are written.
-priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: bool) -> ui.Reply<Msg> {
+priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: bool, mac: bool = std.os.macos()) -> ui.Reply<Msg> {
     let cmd = e.mods.cmd || e.mods.ctrl
     let keep = e.mods.shift
+    // A letter with Control is one of those that `written` knows on a Mac.
+    let asks = if mac { e.mods.cmd } else { cmd }
     match e.kind {
         .Down { button: .Right, .. } => .Send(.Menu { view: id, x: e.x, y: e.y })
-        .Down { button: .Left, .. } if std.os.macos() && e.mods.ctrl && !e.mods.cmd => .Send(.Menu { view: id, x: e.x, y: e.y })
+        .Down { button: .Left, .. } if mac && e.mods.ctrl && !e.mods.cmd => .Send(.Menu { view: id, x: e.x, y: e.y })
         .Down { button: .Left, .. } if writes && e.mods.opt && keep && !cmd => .Send(.Frame { view: id, x: e.x, y: e.y })
         .Down { button: .Left, clicks } if writes && e.mods.opt && !cmd => .Send(.Plant { view: id, x: e.x, y: e.y, clicks })
         .Down { button: .Left, clicks } => .Send(.Press { view: id, x: e.x, y: e.y, clicks, follow: cmd, keep })
         .Move => if sweeps { .Send(.Sweep { view: id, x: e.x, y: e.y }) } else { .Send(.Hover { view: id, x: e.x, y: e.y }) }
-        .Up { button: .Left } if sweeps => .Send(.Let { copy: if std.os.macos() { e.mods.opt } else { e.mods.ctrl } })
+        .Up { button: .Left } if sweeps => .Send(.Let { copy: if mac { e.mods.opt } else { e.mods.ctrl } })
         .Cancel if sweeps => .Send(.Release)
         .Leave => .Send(.HoverOut)
         // Two fingers never go quite straight. What they do most counts. A wheel has one way, and Shift turns it.
@@ -21,20 +23,20 @@ priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: 
             if keep && dx == 0.0 || std.f32.abs(dx) > std.f32.abs(dy) { .Send(.Slide { view: id, y: e.y, dx: across }) } else { .Send(.Scroll { view: id, dy }) }
         }
         .Text { text } if held => if writes { .Send(.Type(.Letter(text.clone()))) } else { letter(text) }
-        .Key { key: .Char { ch: 'd' }, .. } if held && writes && cmd && !keep => .Send(.Type(.Next))
-        .Key { key: .Char { ch: 'l' }, .. } if held && writes && cmd => .Send(.Type(if keep { .Every } else { .Rows }))
+        .Key { key: .Char { ch: 'd' }, .. } if held && writes && asks && !keep => .Send(.Type(.Next))
+        .Key { key: .Char { ch: 'l' }, .. } if held && writes && asks => .Send(.Type(if keep { .Every } else { .Rows }))
         .Key { key: .Up, .. } if held && writes && cmd && e.mods.opt => .Send(.Type(.Stack(false)))
         .Key { key: .Down, .. } if held && writes && cmd && e.mods.opt => .Send(.Type(.Stack(true)))
-        .Key { key: .Char { ch: 'k' }, .. } if held && writes && e.mods.cmd && keep => .Send(.Type(.Drop))
-        .Key { key: .Char { ch: 'u' }, .. } if held && writes && cmd && !keep => .Send(.Type(.Before))
-        .Key { key: .Left, .. } if held && writes && keep && widens(e.mods) => .Send(.Type(.Wider(false)))
-        .Key { key: .Right, .. } if held && writes && keep && widens(e.mods) => .Send(.Type(.Wider(true)))
-        .Key { key, .. } if held => if writes { written(key, e.mods) } else { read_key(key, id, e.mods) }
+        .Key { key: .Char { ch: 'k' }, .. } if held && writes && asks && keep => .Send(.Type(.Drop))
+        .Key { key: .Char { ch: 'u' }, .. } if held && writes && asks && !keep => .Send(.Type(.Before))
+        .Key { key: .Left, .. } if held && writes && keep && widens(e.mods, mac) => .Send(.Type(.Wider(false)))
+        .Key { key: .Right, .. } if held && writes && keep && widens(e.mods, mac) => .Send(.Type(.Wider(true)))
+        .Key { key, .. } if held => if writes { written(key, e.mods, mac) } else { read_key(key, id, e.mods) }
         _ => .Pass
     }
 }
 /// What goes with Shift and an arrow to choose what is around.
-priv fn widens(m: ui.Mods) -> bool { if std.os.macos() { m.cmd && m.ctrl } else { m.opt && !m.ctrl } }
+priv fn widens(m: ui.Mods, mac: bool) -> bool { if mac { m.cmd && m.ctrl } else { m.opt && !m.ctrl } }
 /// The commands of a review.
 priv fn letter(t: str) -> ui.Reply<Msg> {
     match t {
@@ -67,16 +69,15 @@ fn read_key(key: ui.KeyIn, id: u64, mods: ui.Mods) -> ui.Reply<Msg> {
         _ => .Pass
     }
 }
-fn written(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
+fn written(key: ui.KeyIn, mods: ui.Mods, mac: bool = std.os.macos()) -> ui.Reply<Msg> {
     let (cmd, keep, opt) = (mods.cmd || mods.ctrl, mods.shift, mods.opt)
     // What every field for words on a Mac knows.
-    if std.os.macos() && mods.ctrl && !mods.cmd && !opt { if key is .Char { ch } {
+    if mac && mods.ctrl && !mods.cmd && !opt { if key is .Char { ch } {
         let way: Option<codeblood.edit.Way> = match ch { 'a' => .Some(.Edge), 'e' => .Some(.End), 'f' => .Some(.Right), 'b' => .Some(.Left), 'n' => .Some(.Down), 'p' => .Some(.Up), _ => .None }
         if way is .Some(w) { return .Send(.Type(.Go { way: w, keep })) }
         return if keep { .Pass } else { match ch { 'h' => .Send(.Type(.Back)), 'd' => .Send(.Type(.Delete)), 'k' => .Send(.Type(.DeleteLine)), 'j' => .Send(.Type(.Join)), _ => .Pass } }
     } }
     // A Mac goes by words with Option and to the edges with Command; others go by words with Ctrl.
-    let mac = std.os.macos()
     let by_word = if mac { opt } else { cmd }
     let far = mac && cmd
     match key {
@@ -96,7 +97,7 @@ fn written(key: ui.KeyIn, mods: ui.Mods) -> ui.Reply<Msg> {
         .Home => .Send(.Type(.Go { way: if cmd { .Top } else { .Home }, keep }))
         .End => .Send(.Type(.Go { way: if cmd { .Bottom } else { .End }, keep }))
         .Char { ch } if cmd => match ch {
-            99 => .Send(.Copy)
+            99 => if keep { .Pass } else { .Send(.Copy) }
             120 => .Send(.Cut)
             118 => if keep { .Pass } else { .Send(.Paste) }
             122 => .Send(.Type(if keep { .Redo } else { .Undo }))

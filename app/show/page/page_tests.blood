@@ -67,8 +67,8 @@ test "a place is found again on another page" {
 test "room under a line moves all that comes after it" {
     let fs = codeblood.patch.parse(DIFF)
     let p = build(fs, [false, false], [], Shape { split: false, cols: 10 })
-    p.free(9, 2, 1)
-    assert told(p) == "HH~llllllPPl~lll_HHW" && p.heads == [0, 17] && p.room(1) == .Some(9)
+    p.free(9, 2)
+    assert told(p) == "HH~llllllPPl~lll_HHW" && p.heads == [0, 17] && p.room() == .Some(9)
     // The place is found where it was.
     assert p.rows[p.find(fs, Anchor { path: "a.ts", old: false, line: 9, into: 0 }).unwrap_or(0)].kind is .Line
 }

@@ -87,7 +87,7 @@ fn State.lay_at(mut s: State, i: u64, anchor: Option<codeblood.page.Anchor>) {
     s.views[i].page = codeblood.page.build(s.views[i].list, shut, notes, codeblood.page.Shape { split: g.split, cols: g.cols, bare: s.views[i].has_name() }, s.threads_in(s.views[i]), s.views[i].turned.items_view().to_vec(), [s.picture_rows(s.views[i], f) for f in s.views[i].list], [s.remarks(s.views[i], f.path) for f in s.views[i].list])
     if g.draft > 0 { if s.draft is .Some(d) { if s.under_line(s.views[i], d) is .Some(at) {
         let page = std.mem.replace(mut s.views[i].page, codeblood.page.Page {})
-        page.free(at + 1, g.draft, 1)
+        page.free(at + 1, g.draft)
         s.views[i].page = move page
     } } }
     s.views[i].laid = .Some(g)
@@ -153,9 +153,7 @@ fn State.go_in(mut s: State, i: u64, g: Goal) {
         s.views[i].text = .Some(move t)
     }
     if s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path: g.path.clone(), old: false, line: g.line, into: 0 }) is .Some(row) {
-        // What is in sight already stays where it is.
-        let y = row.to_f32() * s.row()
-        if y < s.views[i].top + s.row() * 3.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
+        s.see_row(i, row)
         let l = s.views[i].page.rows[row].a
         if l < s.views[i].list[0].lines.len() {
             let at = unit_to_byte(s.views[i].list[0].lines[l].text, std.num.max(g.col, 1) - 1)

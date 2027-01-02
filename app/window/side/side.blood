@@ -271,16 +271,9 @@ fn State.roll_side(mut s: State, to: f32) {
         }
     }
 }
-/// The thumb beside the list, as high as the part of it that is in sight.
-pub fn State.side_thumb(s: State) -> f32 {
-    let (room, most) = (s.side_room(), s.side_most())
-    std.f32.max(room * room / (most + room), 28.0)
-}
+pub fn State.side_thumb(s: State) -> Thumb { thumb_of(s.side_room(), s.side_most(), s.side_at()) }
 /// Rolls the list so that its thumb begins at `y`.
-fn State.roll_side_to(mut s: State, y: f32) {
-    let most = s.side_most()
-    s.roll_side(y / std.f32.max(s.side_room() - s.side_thumb(), 1.0) * most)
-}
+fn State.roll_side_to(mut s: State, y: f32) { s.roll_side(s.side_thumb().top(y)) }
 /// The room for the rows.
 pub fn State.side_room(s: State) -> f32 { std.f32.max(s.h - s.top_h() - s.side_head_h() - s.sift_h() - s.send_h() - s.work_h(), s.side_row()) }
 

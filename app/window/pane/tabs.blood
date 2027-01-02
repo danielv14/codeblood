@@ -211,7 +211,7 @@ pub fn State.landing(s: State, h: Hold) -> Option<(u64, codeblood.panes.Side, u6
 /// What the pointer or a key began in a tab ends when the tab isn't in front any more. The button is let go of over another one
 /// then, and nobody tells.
 priv fn State.let_go(mut s: State) {
-    if s.sweep is .Some((id, _)) { if id != 0 && !s.in_sight(id) { s.sweep = .None } }
+    if s.sweep is .Some((id, _)) { if id != 0 && !s.in_sight(id) { s.unhand() } }
     if s.hover is .Some((id, _)) { if !s.in_sight(id) { s.hover = .None } }
     if s.hold is .Some(h) { if s.layout.pane_of(h.view).is_none() { s.hold = .None } }
     if s.verdicts && !(if s.here() is .Some(i) { s.views[i].id == s.verdicts_in } else { false }) { s.verdicts = false }

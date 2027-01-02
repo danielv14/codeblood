@@ -273,6 +273,25 @@ test "another line comes under the pointer when the page rolls" {
     assert (s.hover ?? (0, 0)).1 == was.1 + 5
 }
 
+test "what can be chosen in a conflict is there as soon as a part of its row is" {
+    provide { pty.PtySys, std.os.Libc } {
+        let r = Rig { w: ui.Scene.open<Msg>(1024, 1280.0, 800.0), s: two_tabs(), home: "" }
+        let text = ""
+        for n in 0..100 { text.push(if n == 60 { "<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> other\n" } else { "line $n\n" }) }
+        r.tell(.Visit { goal: Goal { root: "/r", path: "c.ts" }, keep: true })
+        r.tell(.Heard(.Text { root: "/r", at: "", path: "c.ts", asked: 99, text: .Some(text), exact: true }))
+        r.show()
+        let v = r.front()
+        let row = r.s.row()
+        // Half of what is left of a whole number of rows.
+        let part = (v.h - std.f32.floor(v.h / row) * row) * 0.5
+        assert part > 0.0
+        r.tell(.Scroll { view: v.id, dy: 60.0 * row - v.h + part })
+        r.show()
+        assert r.w.rect_of(ui.key("window").child("stage").index(v.id).child("code").child("sides").index(60)).is_some()
+    }
+}
+
 test "larger letters leave the same line at the top" {
     let s = two_tabs()
     hear(mut s, .Front(s.views[0].id))

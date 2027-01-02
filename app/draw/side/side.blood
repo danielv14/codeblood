@@ -66,21 +66,20 @@ priv fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
 
 /// What the list is rolled with, at the edge of the side bar.
 fn draw_side_thumb(mut v: ui.View<Msg>, s: State) {
-    let (room, most) = (s.side_room(), s.side_most())
-    if most <= 0.0 { return }
-    let thumb = s.side_thumb()
+    let t = s.side_thumb()
+    if t.most <= 0.0 { return }
+    let room = t.room
     let y = s.h - room
-    let at = std.f32.min(s.side_at(), most) / most * (room - thumb)
     let held = s.side_hold
     let w: f32 = 9.0
     let x = s.left_w() - w
     v.col("side thumb", ui.Box { w: px(x + w), h: px(y + room), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("strip", ui.Box { w: px(w), h: px(room) }) { v =>
-            v.col("at", ui.Box { w: px(w), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(5.0), h: px(thumb), style: v.style(ui.Style { radius: 2.5, bg: .Some(s.veil(if held.is_some() { 0.5 } else { 0.3 })), hover_bg: .Some(s.veil(0.5)) }) }) }
+            v.col("at", ui.Box { w: px(w), h: px(t.at + t.long), pad: corner(2.0, t.at) }) { v => v.rect("thumb", ui.Box { w: px(5.0), h: px(t.long), style: v.style(ui.Style { radius: 2.5, bg: .Some(s.veil(if held.is_some() { 0.5 } else { 0.3 })), hover_bg: .Some(s.veil(0.5)) }) }) }
             v.decorative()
         }
         v.on_input { move e => match e.kind {
-            .Down { button: .Left, .. } => .Send(.HoldSide(.Some(if e.y >= at && e.y <= at + thumb { e.y - at } else { thumb * 0.5 }), e.y))
+            .Down { button: .Left, .. } => .Send(.HoldSide(.Some(t.grip(e.y)), e.y))
             .Move => if held.is_some() { .Send(.PullSide(e.y - (held ?? 0.0))) } else { .Pass }
             .Up { button: .Left } | .Cancel => if held.is_some() { .Send(.HoldSide(.None, 0.0)) } else { .Pass }
             .Wheel { dy, .. } => .Send(.RollSide { dy, x: e.rect.x + e.x, y: e.rect.y + e.y })

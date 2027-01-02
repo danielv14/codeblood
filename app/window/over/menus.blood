@@ -19,6 +19,10 @@ pub enum Thing {
     Commit(u64)
 }
 
+/// What belongs together in a menu. A line goes between two parts.
+@derive(Copy, Eq)
+pub enum MenuPart { Other, Clip, Same, Lines, Names, Note, File, New, Change }
+
 pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
     match t {
         .Tab(id) => s.on_tab(id)
@@ -31,7 +35,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             if !gone { out.push(Item { label: "Open file", sign: .Some(.File), msg: .Open { path: path.clone(), line: 0, col: 0 } }) }
             if !x.goal.is_part() { out.push(if s.memory.reading(s.place(x.goal), x.list[f]) is .Read { Item { label: "Mark as unread", sign: .Some(.Box), msg: .Read { view: x.id, file: f } } } else { Item { label: "Mark as read", sign: .Some(.Boxed), msg: .Read { view: x.id, file: f } } }) }
             if s.works_here() { out.append_move(turns_of(path, s.parts_of(path), x.list[f].conflict || x.list[f].clashes, s.is_loose_new(path))) }
-            out.append_move(s.about_path(path, gone))
+            out.append_move(s.about_path(path, gone || !x.goal.is_here()))
             out
         }
         .Pending { staged, at } => {
@@ -121,8 +125,8 @@ fn State.thing_at(s: State, x: f32, y: f32) -> Option<Thing> {
 }
 /// `at`: as `Start.code` has it.
 priv fn graph_from(at: str) -> Item { Item { label: "Show in the graph", sign: .Some(.Graph), msg: .ChartStart { base: .Branch, at: at.clone() } } }
-priv fn new_in(dir: str) -> Vec<Item> { [Item { label: "New file", group: "new", sign: .Some(.FilePlus), msg: .NewFile { dir: dir.clone(), folder: false } }, Item { label: "New folder", group: "new", sign: .Some(.FolderPlus), msg: .NewFile { dir: dir.clone(), folder: true } }] }
-priv fn other_for(path: str) -> Vec<Item> { [Item { label: "Rename", group: "one", sign: .Some(.Pen), msg: .Rename(path.clone()) }, Item { label: "Move to Trash", group: "one", sign: .Some(.Bin), msg: .Trash(path.clone()) }] }
+priv fn new_in(dir: str) -> Vec<Item> { [Item { label: "New file", part: .New, sign: .Some(.FilePlus), msg: .NewFile { dir: dir.clone(), folder: false } }, Item { label: "New folder", part: .New, sign: .Some(.FolderPlus), msg: .NewFile { dir: dir.clone(), folder: true } }] }
+priv fn other_for(path: str) -> Vec<Item> { [Item { label: "Rename", part: .Change, sign: .Some(.Pen), msg: .Rename(path.clone()) }, Item { label: "Move to Trash", part: .Change, sign: .Some(.Bin), msg: .Trash(path.clone()) }] }
 /// Stage it or not, and take it back, which for a `new` file is to throw it away. `parts`: as `parts_of` has them.
 priv fn turns_of(path: str, parts: (bool, bool), clash: bool, new: bool) -> Vec<Item> {
     let (staged, loose) = parts
@@ -132,6 +136,7 @@ priv fn turns_of(path: str, parts: (bool, bool), clash: bool, new: bool) -> Vec<
     if loose && !clash { out.push(Item { label: if new { "Move to Trash" } else { "Undo changes" }, sign: .Some(if new { .Bin } else { .Undo }), msg: .Undo(path.clone()) }) }
     out
 }
+/// `gone`: it isn't on the disk, or is another one there.
 priv fn State.about_path(s: State, path: str, gone: bool) -> Vec<Item> {
     let out: Vec<Item> = [Item { label: "Copy path", sign: .Some(.Copy), msg: .CopyText(path.clone()) }]
     if !gone && !s.project.is_empty() { out.push(Item { label: "Open in VS Code", sign: .Some(.Out), msg: .Browse(elsewhere_of("${s.project}/$path")) }) }
@@ -145,7 +150,7 @@ priv fn State.on_tab(s: State, id: u64) -> Vec<Item> {
     if at is .Some(i) {
         let g = s.views[i].goal
         if !s.stays(s.views[i]) { out.push(Item { label: "Keep this tab", right: "Double-click", sign: .Some(.Check), msg: .Pin(id) }) }
-        if !g.path.is_empty() { out.append_move(s.about_path(g.path, false)) }
+        if g.file_path() is .Some(path) { out.append_move(s.about_path(path, !g.is_here())) }
     }
     out.push(Item { label: "Close", sign: .Some(.Close), msg: .CloseTab(id) })
     if p.tabs.len() > 1 { out.push(Item { label: "Close the others", sign: .Some(.Close), msg: .CloseOthers(id) }) }

@@ -35,6 +35,18 @@ pub fn State.top_row(s: State) -> TopRow {
 pub fn State.tab_row(s: State, r: codeblood.panes.Rect) -> (f32, f32) { (r.x + s.z(EDGE), r.w - s.z(EDGE)) }
 pub fn State.tabs_h(s: State) -> f32 { s.z(36.0) }
 pub fn State.bar_h(s: State) -> f32 { s.z(52.0) }
+/// What something that is rolled is pulled with, in a strip as high as the `room` for it: how far down it is, and how long, which is as
+/// much as is in sight. `most`: how far it can be rolled.
+@derive(Copy)
+pub struct Thumb { pub at: f32, pub long: f32, pub room: f32, pub most: f32 }
+pub fn thumb_of(room: f32, most: f32, top: f32, least: f32 = 28.0) -> Thumb {
+    let long = std.f32.max(room * room / (most + room), least)
+    Thumb { at: if most > 0.0 { std.f32.min(top, most) / most * (room - long) } else { 0.0 }, long, room, most }
+}
+/// How far it is rolled when the thumb begins at `y`.
+pub fn Thumb.top(t: Thumb, y: f32) -> f32 { std.f32.clamp(y / std.f32.max(t.room - t.long, 1.0) * t.most, 0.0, t.most) }
+/// Where the thumb is held when one presses at `y`: where it was taken, or else in the middle.
+pub fn Thumb.grip(t: Thumb, y: f32) -> f32 { if y >= t.at && y <= t.at + t.long { y - t.at } else { t.long * 0.5 } }
 /// The line over a file by itself, with where it lies and what can be done with it. As thin as its buttons allow.
 pub fn State.name_h(s: State) -> f32 { s.z(28.0) }
 /// What the name of a file covers of its lines in the pane. By itself it has that in the line over them.

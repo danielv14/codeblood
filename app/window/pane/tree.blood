@@ -38,8 +38,7 @@ pub fn State.tree_air(s: State) -> f32 { s.z(TREE_AIR) }
 /// How far it can be rolled, with so many rows, and how far it is.
 pub fn State.tree_most(s: State, v: View, rows: u64) -> f32 { std.f32.max(rows.to_f32() * s.side_row() + s.tree_air() * 2.0 - v.h, 0.0) }
 pub fn State.tree_at(s: State, v: View, rows: u64) -> f32 { std.f32.clamp(v.tree_top, 0.0, s.tree_most(v, rows)) }
-/// The thumb beside it, as high as the part that is in sight.
-pub fn State.tree_thumb(s: State, v: View, rows: u64) -> f32 { std.f32.max(v.h * v.h / (s.tree_most(v, rows) + v.h), 28.0) }
+pub fn State.tree_thumb(s: State, v: View, rows: u64) -> Thumb { thumb_of(v.h, s.tree_most(v, rows), s.tree_at(v, rows)) }
 
 fn State.roll_tree(mut s: State, view: u64, dy: f32) {
     let i = s.view_at(view) ?? return
@@ -50,9 +49,7 @@ fn State.roll_tree(mut s: State, view: u64, dy: f32) {
 fn State.pull_tree(mut s: State, y: f32) {
     let (view, from) = s.tree_hold ?? return
     let i = s.view_at(view) ?? return
-    let n = s.tree_rows(s.views[i]).len()
-    let most = s.tree_most(s.views[i], n)
-    s.views[i].tree_top = std.f32.clamp((y - from) / std.f32.max(s.views[i].h - s.tree_thumb(s.views[i], n), 1.0) * most, 0.0, most)
+    s.views[i].tree_top = s.tree_thumb(s.views[i], s.tree_rows(s.views[i]).len()).top(y - from)
 }
 fn State.tree_file(mut s: State, view: u64, file: u64) {
     let i = s.view_at(view) ?? return

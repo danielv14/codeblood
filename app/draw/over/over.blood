@@ -217,9 +217,10 @@ fn draw_finder(mut v: ui.View<Msg>, look: Signs, s: State, f: Finder) {
         // There is more than what is in sight, and how much.
         if shown < f.all.len() {
             let room = list - s.z(16.0)
-            let thumb = std.f32.max(room * shown.to_f32() / f.all.len().to_f32(), s.z(24.0))
-            let at = first.to_f32() / (f.all.len() - shown).to_f32() * (room - thumb)
-            v.col("more", ui.Box { w: px(w - s.z(3.0)), h: px(ask + turns + at + thumb), pad: corner(w - s.z(7.0), ask + turns + at), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(thumb), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
+            let one = room / shown.to_f32()
+            let t = thumb_of(room, (f.all.len() - shown).to_f32() * one, first.to_f32() * one, s.z(24.0))
+            let y = ask + turns + t.at
+            v.col("more", ui.Box { w: px(w - s.z(3.0)), h: px(y + t.long), pad: corner(w - s.z(7.0), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(t.long), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
         }
     }
 }

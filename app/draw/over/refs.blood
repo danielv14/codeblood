@@ -39,11 +39,10 @@ fn draw_refs(mut v: ui.View<Msg>, look: Signs, s: State, r: Refs) {
             }
         }
         // There is more than what is in sight, and how much.
-        let (most, room) = (s.refs_most(r), s.refs_room(r))
-        if most > 0.0 {
-            let thumb = std.f32.max(room * room / (most + room), s.z(24.0))
-            let y = s.refs_head_h(r) + std.f32.min(r.top, most) / most * (room - thumb)
-            v.col("more", ui.Box { w: px(list - s.z(2.0)), h: px(y + thumb), pad: corner(list - s.z(6.0), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(thumb), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
+        let t = thumb_of(s.refs_room(r), s.refs_most(r), r.top, s.z(24.0))
+        if t.most > 0.0 {
+            let y = s.refs_head_h(r) + t.at
+            v.col("more", ui.Box { w: px(list - s.z(2.0)), h: px(y + t.long), pad: corner(list - s.z(6.0), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("t", ui.Box { w: px(s.z(4.0)), h: px(t.long), style: v.style(ui.Style { radius: 2.0, bg: .Some(s.veil(0.34)) }) }) }
         }
     }
 }

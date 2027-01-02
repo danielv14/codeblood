@@ -43,7 +43,7 @@ fn State.ask_run(mut s: State, id: u64) {
     if s.jobs.any({ j => if j is .Run { id: n, .. } { n == id } else { false } }) { return }
     s.jobs.push(.Run { root, id, known: if s.run_page(id) is .Some(p) { p.works } else { [] } })
 }
-/// Asks often only while something runs, and only about what is in sight of somebody. A beat is two seconds.
+/// Asks often only while something runs, and only about what is in sight of somebody.
 fn State.hear_runs(mut s: State) {
     if !s.focused { return }
     let goes = if s.runs is .Some(l) { l.all.any({ r => r.went is .Running }) } else { false }

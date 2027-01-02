@@ -12,8 +12,8 @@ pub enum FinderKind { All, Actions, Changes, Project, Trees, Repos, Heads, Make,
 @derive(Eq, Show)
 pub struct Word { pub name: str, pub path: str, pub line: u64, pub col: u64 = 0, pub old: u64 = 0 }
 
-/// `group`: what it stands under in a list; of a line of code the file that it is in. `tally`: lines that came and went.
-pub struct Item { pub label: str, pub detail: str = "", pub right: str = "", pub group: str = "", pub code: bool = false, pub sign: Option<Sign> = .None, pub tally: Option<(u64, u64)> = .None, pub msg: Msg }
+/// `group`: what it stands under in a list; of a line of code the file that it is in. `part`: in a menu. `tally`: lines that came and went.
+pub struct Item { pub label: str, pub detail: str = "", pub right: str = "", pub group: str = "", pub part: MenuPart = .Other, pub code: bool = false, pub sign: Option<Sign> = .None, pub tally: Option<(u64, u64)> = .None, pub msg: Msg }
 /// The palette. `asked`: the text that the project is being searched for. `from`: no row after it is the first in sight before one below
 /// has to be seen. `held`: the pointer chose the row, so that nothing moves under it.
 pub struct Finder { pub kind: FinderKind, pub text: str = "", pub all: Vec<Item> = [], pub at: u64 = 0, pub from: u64 = 0, pub held: bool = false, pub asked: Option<str> = .None, pub found: Vec<codeblood.find.Place> = [], pub found_for: str = "", pub how: Match = Match {} }

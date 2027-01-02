@@ -94,6 +94,28 @@ test "the other button opens what can be done with a name, and a press beside it
     }
 }
 
+test "only a file has a path to copy, and only one on the disk is opened elsewhere" {
+    for (goal, path, opens) in [
+        (Goal { root: "/r", path: "b.ts" }, true, true)
+        (Goal { root: "/r", path: "b.ts", base: .Staged }, true, true)
+        (Goal { root: "/r", path: "b.ts", base: .Commit("c1") }, true, false)
+        (Goal { root: "/r", path: "#12", shown: true }, false, false)
+        (Goal { root: "/r", path: "#graph", shown: true }, false, false)
+    ] {
+        let s = two_tabs()
+        hear(mut s, .Visit { goal: goal.clone(), keep: true })
+        let all = [x.label.clone() for x in s.things_to_do(.Tab(s.here_id()))]
+        assert all.contains("Close") && all.contains("Copy path") == path && all.contains("Open in VS Code") == opens
+    }
+    // Nor is what a commit changed.
+    let s = two_tabs()
+    hear(mut s, .Visit { goal: Goal { root: "/r", base: .Commit("c1") }, keep: true })
+    let files = codeblood.patch.parse("diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -0,0 +1,1 @@\n+one\n")
+    hear(mut s, .Heard(.Read(codeblood.repo.Review { root: "/r", base: .Commit("c1"), against: "", files, tip: "h" })))
+    let all = [x.label.clone() for x in s.things_to_do(.Listed { view: s.here_id(), file: 0 })]
+    assert all.contains("Copy path") && !all.contains("Open in VS Code")
+}
+
 test "the list behind the dots ends under them" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

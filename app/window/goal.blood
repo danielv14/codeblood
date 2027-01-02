@@ -35,6 +35,8 @@ pub fn Goal.review(g: Goal) -> Goal { Goal { root: g.root.clone(), base: g.base.
 pub fn Goal.file(g: Goal, move path: str, line: u64, col: u64) -> Goal { Goal { root: g.root.clone(), base: g.base.clone(), path, line, col } }
 /// The same tab, wherever in it.
 pub fn Goal.same(a: Goal, b: Goal) -> bool { a.root == b.root && a.base == b.base && a.path == b.path && a.shown == b.shown }
+/// The file that it is about. A conversation, a run and the graph have something else in `path`.
+pub fn Goal.file_path(g: Goal) -> Option<str> { if g.path.is_empty() || g.is_talk() { .None } else { .Some(g.path.clone()) } }
 /// Whether it is about work in a worktree that is checked out here, staged or not.
 pub fn Goal.is_here(g: Goal) -> bool { g.at().is_empty() || g.base is .Staged }
 /// One of the two parts that the panel for commits shows. Marks are for the whole of a file, so these have none.

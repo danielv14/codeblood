@@ -11,7 +11,7 @@ priv fn long_file(rows: u64) -> State {
 }
 priv fn seen(s: State) -> View { if s.here() is .Some(i) { s.views[i].clone() } else { View { id: 0, goal: Goal { root: "" } } } }
 priv fn small(s: State) -> Mini { s.map_of(seen(s)) ?? Mini { left: 0.0, w: 0.0, h: 0.0, row: 1.0, letter: 1.0, roll: 0.0, from: 0.0, long: 0.0, pull: 0.0 } }
-priv fn press_at(mut s: State, x: f32, y: f32, clicks: u32 = 1) { hear(mut s, .Press { view: seen(s).id, x, y, clicks, follow: false, keep: false }) }
+priv fn press_at(mut s: State, x: f32, y: f32, clicks: u32) { hear(mut s, .Press { view: seen(s).id, x, y, clicks, follow: false, keep: false }) }
 
 test "a file has a map, and a review, a narrow pane and one who doesn't want it have none" {
     let s = long_file(300)
@@ -37,7 +37,7 @@ test "a press on the map goes there, and the part in sight follows the pointer" 
     for rows in [100u64, 3000] {
         let s = long_file(rows)
         let m = small(s)
-        press_at(mut s, m.left + 9.0, 150.0)
+        hear(mut s, .RollWith { view: seen(s).id, y: 150.0, by: .Map })
         let line = (m.roll + 150.0) / m.row
         let mid = (seen(s).top + seen(s).h * 0.5) / s.row()
         assert std.f32.abs(line - mid) < 1.0
@@ -47,6 +47,22 @@ test "a press on the map goes there, and the part in sight follows the pointer" 
         assert std.f32.abs(small(s).from - was - 40.0) < 1.0
         hear(mut s, .Release)
         assert s.sweep.is_none()
+    }
+}
+
+test "the pointer takes hold of the map and of the strip beside it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        for (left, by) in [(small(long_file(3000)).left + 9.0, Roller.Map), (seen(long_file(3000)).w - 3.0, .Strip)] {
+            let r = Rig { w: ui.Scene.open<Msg>(1024, 1400.0, 900.0), s: long_file(3000), home: "" }
+            // There is no such folder to read from.
+            r.s.jobs = []
+            r.show()
+            let v = r.front()
+            r.turn(.Down { x: v.x + left, y: v.y + 150.0 })
+            assert r.front().top > 0.0 && r.s.map_hold.is_some() == (by is .Map)
+            r.turn(.Up { x: v.x + left, y: v.y + 150.0 })
+            assert r.s.sweep.is_none()
+        }
     }
 }
 
@@ -70,6 +86,6 @@ test "a press on a mark of the strip goes to its row" {
     let v = seen(s)
     assert s.strip_y(v, 0) == 0.0
     let y = s.strip_y(v, 1500)
-    press_at(mut s, v.w - 3.0, y)
+    hear(mut s, .RollWith { view: v.id, y, by: .Strip })
     assert std.f32.abs(1500.0 * s.row() - seen(s).top - v.h * 0.5) < 2.0
 }

@@ -16,8 +16,7 @@ fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>) {
         let first = (m.roll / m.row).to_u64()
         for n in first..std.num.min(first + (m.h / m.row).to_u64() + 1, x.page.rows.len()) {
             let r = x.page.rows[n]
-            let l = if r.b != codeblood.patch.NONE { r.b } else { r.a }
-            if !(r.kind is .Line) || l == codeblood.patch.NONE { continue }
+            let l = r.line(true) ?? continue
             let y = n.to_f32() * m.row - m.roll
             if y >= 0.0 && y + m.row <= m.h { draw_strokes(mut v, s, x.list[r.file].lines[l], left, y, all, m) }
         }
@@ -35,7 +34,7 @@ fn draw_map(mut v: ui.View<Msg>, s: State, x: View, same: Vec<Spot>) {
         v.col("at", ui.Box { w: px(m.left + m.w), h: px(m.h), pad: corner(m.left, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
             v.stack("all", ui.Box { w: px(m.w), h: px(m.h) }) { v => if !fits { v.col("in", ui.Box { w: px(m.w), h: px(std.f32.min(from + m.long, m.h)), pad: corner(0.0, from) }) { v => v.rect("seen", ui.Box { w: px(m.w), h: px(std.f32.min(m.long, m.h - from)), style: v.style(ui.Style { bg: .Some(s.veil(if sweeps { 0.32 } else { 0.2 })), hover_bg: .Some(s.veil(0.3)) }) }) } } }
             v.cursor(.Default)
-            v.on_input { move e => roll_input(e, id, m.left, sweeps) }
+            v.on_input { move e => roll_input(e, id, m.left, .Map, sweeps) }
         }
     }
 }
@@ -55,11 +54,11 @@ priv fn draw_strokes(mut v: ui.View<Msg>, s: State, ln: codeblood.patch.Line, le
     }
 }
 /// What the pointer does on something that a page is rolled with, which begins `left` in the pane, at its top.
-fn roll_input(e: ui.InputEvent, id: u64, left: f32, sweeps: bool) -> ui.Reply<Msg> {
+fn roll_input(e: ui.InputEvent, id: u64, left: f32, by: Roller, sweeps: bool) -> ui.Reply<Msg> {
     let (x, y) = (left + e.x, e.y)
     match e.kind {
         .Down { button: .Right, .. } => .Send(.Menu { view: id, x, y })
-        .Down { button: .Left, clicks } => .Send(.Press { view: id, x, y, clicks, follow: false, keep: false })
+        .Down { button: .Left, .. } => .Send(.RollWith { view: id, y, by })
         .Move if sweeps => .Send(.Sweep { view: id, x, y })
         .Up { button: .Left } | .Cancel if sweeps => .Send(.Release)
         .Wheel { dy, .. } => .Send(.Scroll { view: id, dy })

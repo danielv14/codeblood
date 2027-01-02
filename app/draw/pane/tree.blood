@@ -17,7 +17,7 @@ fn draw_tree_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                 v.col_at("row", k, ui.Box { w: px(w - s.z(EDGE)), h: px(y + row), pad: corner(s.z(EDGE), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => draw_file_row(mut v, look, s, x, rows[k], at) }
             }
             box(mut v, w - 1.0, 0.0, 1.0, x.h, s.veil(0.2))
-            draw_tree_thumb(mut v, s, x, rows.len(), top)
+            draw_tree_thumb(mut v, s, x, rows.len())
         }
         v.on_input { move e => if e.kind is .Wheel { dy, .. } { .Send(.RollTree { view: id, dy }) } else { .Pass } }
     }
@@ -66,20 +66,19 @@ priv fn draw_file_row(mut v: ui.View<Msg>, look: Signs, s: State, x: View, r: Si
         _ => {}
     }
 }
-priv fn draw_tree_thumb(mut v: ui.View<Msg>, s: State, x: View, rows: u64, top: f32) {
-    let most = s.tree_most(x, rows)
-    if most <= 0.0 { return }
-    let (w, thumb, id) = (9.0f32, s.tree_thumb(x, rows), x.id)
-    let at = top / most * (x.h - thumb)
+priv fn draw_tree_thumb(mut v: ui.View<Msg>, s: State, x: View, rows: u64) {
+    let t = s.tree_thumb(x, rows)
+    if t.most <= 0.0 { return }
+    let (w, id) = (9.0f32, x.id)
     let held = s.tree_hold.is_some()
     let left = x.tree - w - 1.0
     v.col("thumb", ui.Box { w: px(left + w), h: px(x.h), pad: corner(left, 0.0), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("strip", ui.Box { w: px(w), h: px(x.h) }) { v =>
-            v.col("at", ui.Box { w: px(w), h: px(at + thumb), pad: corner(2.0, at) }) { v => v.rect("thumb", ui.Box { w: px(5.0), h: px(thumb), style: v.style(ui.Style { radius: 2.5, bg: .Some(s.veil(if held { 0.5 } else { 0.3 })), hover_bg: .Some(s.veil(0.5)) }) }) }
+            v.col("at", ui.Box { w: px(w), h: px(t.at + t.long), pad: corner(2.0, t.at) }) { v => v.rect("thumb", ui.Box { w: px(5.0), h: px(t.long), style: v.style(ui.Style { radius: 2.5, bg: .Some(s.veil(if held { 0.5 } else { 0.3 })), hover_bg: .Some(s.veil(0.5)) }) }) }
             v.decorative()
         }
         v.on_input { move e => match e.kind {
-            .Down { button: .Left, .. } => .Send(.HoldTree { view: id, from: if e.y >= at && e.y <= at + thumb { e.y - at } else { thumb * 0.5 }, y: e.y })
+            .Down { button: .Left, .. } => .Send(.HoldTree { view: id, from: t.grip(e.y), y: e.y })
             .Move => if held { .Send(.PullTree(e.y)) } else { .Pass }
             .Up { button: .Left } | .Cancel => if held { .Send(.LetTree) } else { .Pass }
             .Wheel { dy, .. } => .Send(.RollTree { view: id, dy })

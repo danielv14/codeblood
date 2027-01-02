@@ -191,7 +191,7 @@ fn State.fit_draft(mut s: State) {
         if g.draft == now || !s.in_sight(s.views[i].id) { continue }
         s.lay(i)
         if now <= g.draft { continue }
-        let at = s.views[i].page.room(1) ?? continue
+        let at = s.views[i].page.room() ?? continue
         let (from, to) = ((at - std.num.min(at, 4)).to_f32() * s.row(), (at + now).to_f32() * s.row())
         if to > s.views[i].top + s.views[i].h { s.scroll_to(i, std.f32.min(to - s.views[i].h, from)) }
     }

@@ -1,6 +1,8 @@
-/// What is looked after by itself, every other second and when something changed on the disk.
+/// What is looked after by itself, at every beat and when something changed on the disk.
 namespace codeblood
 
+/// The beats of a minute. `main.blood` gives one each second.
+const MINUTE: u64 = 60
 /// The window is in front again, or was opened.
 fn State.look_around(mut s: State) {
     let root = s.root()
@@ -8,7 +10,7 @@ fn State.look_around(mut s: State) {
     s.jobs.push(.Trees { root: root.clone(), main: s.home(root) })
     s.ask_lag()
     // Every five minutes, and at once in another repository. Nothing is pulled by itself: an agent may be at work in the files.
-    if s.lag_of.is_empty() || !s.is_kin(s.lag_of) || s.beats >= s.lag_at + 150 {
+    if s.lag_of.is_empty() || !s.is_kin(s.lag_of) || s.beats >= s.lag_at + 5 * MINUTE {
         s.lag_of = root.clone()
         s.lag_at = s.beats
         s.jobs.push(.Lag { root, fetch: true })
@@ -25,7 +27,7 @@ fn State.beat(mut s: State) {
     } }
     s.size_seen = size
     // Every five minutes. The page looks for itself.
-    if s.beats % 150 == 0 && !s.root().is_empty() && !s.hub_here() && (if s.pulls is .Some(p) { p.off.is_empty() } else { false }) { s.jobs.push(.Pulls { root: s.root(), after: "" }) }
+    if s.beats % (5 * MINUTE) == 0 && !s.root().is_empty() && !s.hub_here() && (if s.pulls is .Some(p) { p.off.is_empty() } else { false }) { s.jobs.push(.Pulls { root: s.root(), after: "" }) }
     // It may stand beside the terminal that an agent writes in, so it goes on then, only not as often.
     if !s.focused && s.beats % 3 != 0 { return }
     let shown = [p.shown() ?? 0 for (p, _) in s.layout.areas(s.stage())]

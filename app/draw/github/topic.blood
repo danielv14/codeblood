@@ -107,7 +107,7 @@ fn draw_draft(mut v: ui.View<Msg>, look: Signs, s: State, d: Draft) {
     let x = s.views[i]
     let (w, h) = (s.draft_w(x), s.draft_h(x, d))
     let inner = w - s.z(24.0)
-    let row = x.page.room(1) ?? (s.under_line(x, d) ?? 0) + 1
+    let row = x.page.room() ?? (s.under_line(x, d) ?? 0) + 1
     let y = std.f32.clamp(x.y + row.to_f32() * s.row() - x.top + s.z(6.0), x.y, std.f32.max(x.y + x.h - h - 8.0, x.y))
     let note = d.to.is_none()
     let pull = x.pull.is_some()

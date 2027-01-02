@@ -178,6 +178,18 @@ test "a file is written in at several places at once, by the pointer and by keys
     }
 }
 
+/// What a key with a letter does in a file that is written in.
+priv fn key_with(ch: u32, mods: ui.Mods, mac: bool) -> ui.Reply<Msg> {
+    code_input(ui.InputEvent { kind: .Key { key: .Char { ch }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods, time_ns: 0 }, 1, true, true, false, mac)
+}
+test "the keys with Control that every field on a Mac knows are kept there" {
+    let (ctrl, cmd) = (ui.Mods { ctrl: true }, ui.Mods { cmd: true })
+    assert key_with('d', ctrl, true) is .Send(.Type(.Delete))
+    assert key_with('l', ctrl, true) is .Pass && key_with('u', ctrl, true) is .Pass
+    assert key_with('d', cmd, true) is .Send(.Type(.Next)) && key_with('l', cmd, true) is .Send(.Type(.Rows)) && key_with('u', cmd, true) is .Send(.Type(.Before))
+    assert key_with('d', ctrl, false) is .Send(.Type(.Next)) && key_with('l', ctrl, false) is .Send(.Type(.Rows)) && key_with('u', ctrl, false) is .Send(.Type(.Before))
+}
+
 test "what is chosen in a file is pulled, and a line is copied without being chosen" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
@@ -239,6 +251,30 @@ test "what is chosen in a file is pulled, and a line is copied without being cho
         assert r.front().top > top_
         t.close()?
     }
+}
+
+/// A press in the code of the tab in front, at the letter `col` of the first line.
+priv fn press_in(mut s: State, col: f32, clicks: u32) -> (u64, f32) {
+    let v = s.views[s.here() ?? 0].clone()
+    let x = s.columns(v).code + s.cell * col
+    hear(mut s, .Press { view: v.id, x, y: 4.0, clicks, follow: false, keep: false })
+    (v.id, x)
+}
+test "what was pressed on is let go of when its tab isn't in front any more" {
+    let s = two_tabs()
+    hear(mut s, .Visit { goal: Goal { root: "/r", path: "c.ts" }, keep: true })
+    hear(mut s, .Heard(.Text { root: "/r", at: "", path: "c.ts", asked: 99, text: .Some("alpha\nbeta\n"), exact: true }))
+    let _ = press_in(mut s, 1.0, 2)
+    hear(mut s, .Let { copy: false })
+    let _ = press_in(mut s, 1.0, 1)
+    assert s.carry.is_some()
+    hear(mut s, .NextTab(false))
+    assert s.carry.is_none()
+    // What is pulled in the other file is chosen there.
+    let (view, x) = press_in(mut s, 0.0, 1)
+    hear(mut s, .Sweep { view, x: x + s.cell * 3.0, y: 4.0 })
+    hear(mut s, .Let { copy: false })
+    assert if s.views[s.here() ?? 0].text is .Some(t) { t.chosen() == "one" } else { false }
 }
 
 test "what is chosen is pulled over the edge, and the code rolls until the button is let go" {

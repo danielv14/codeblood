@@ -60,7 +60,7 @@ pub struct How { pub cased: bool = false, pub words: bool = false }
 @derive(Eq, Show)
 pub struct Sought { pub text: str = "", pub cased: bool = true, pub whole: bool = true }
 /// Small letters, each with as many bytes as the one it was.
-fn lower(s: str) -> str {
+pub fn lower(s: str) -> str {
     let raw = std.bytes.of_str(std.text.ascii_lower_str(s))
     for i in 1..raw.len() { if raw[i - 1] == 0xc3 && raw[i] >= 0x80 && raw[i] <= 0x9e && raw[i] != 0x97 { raw[i] += 0x20 } }
     std.text.from_utf8_lossy(raw)

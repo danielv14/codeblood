@@ -19,7 +19,7 @@ fn State.turn_to(mut s: State, root: str) {
     s.hover = .None
     s.rest = .None
     s.tip = .None
-    s.sweep = .None
+    s.unhand()
     s.hold = .None
     s.refs = .None
     s.seek = .None

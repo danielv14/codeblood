@@ -9,14 +9,18 @@ const ROLL_NS: u64 = 16_000_000
 const RIM: f32 = 4.0
 /// How soon a second press counts as a double one.
 const DOUBLE_NS: u64 = 700_000_000
+/// Whether the word at a byte is one of the language. `const` is no name of anything.
+priv fn is_keyword(l: codeblood.patch.Line, at: u64) -> bool {
+    for r in l.runs { if r.end.to_u64() > at { return r.tone is .Keyword } }
+    false
+}
 /// The name at the caret, or the one that was pressed.
 fn State.word_here(s: State, i: u64) -> Option<Word> {
     if s.views[i].text is .Some(t) {
         let l = t.lines[t.caret.line]
         let at = if codeblood.find.name_at(l, t.caret.at).is_none() && t.caret.at > 0 { t.caret.at - 1 } else { t.caret.at }
         let (a, z) = codeblood.find.name_at(l, at) ?? return .None
-        // `const` is no name of anything.
-        if t.caret.line < s.views[i].list[0].lines.len() { for r in s.views[i].list[0].lines[t.caret.line].runs { if r.end.to_u64() > a { if r.tone is .Keyword { return .None } else { break } } } }
+        if t.caret.line < s.views[i].list[0].lines.len() && is_keyword(s.views[i].list[0].lines[t.caret.line], a) { return .None }
         return .Some(Word { name: l[a..z].clone(), path: s.views[i].goal.path.clone(), line: t.caret.line + 1, col: byte_to_unit(l, a) + 1 })
     }
     s.views[i].word.clone()
@@ -28,12 +32,9 @@ priv fn State.under(s: State, i: u64, x: f32, y: f32) -> Option<Under> {
     let row = s.row_at(i, y)
     if row >= s.views[i].page.rows.len() { return .None }
     let r = s.views[i].page.rows[row]
-    if !(r.kind is .Line) { return .None }
     let k = s.columns(s.views[i])
     let right = k.half > 0.0 && x >= k.half
-    let l = if right { r.b } else { r.a }
-    if l == codeblood.patch.NONE { if k.half > 0.0 { return .None } else { l = r.b } }
-    if l == codeblood.patch.NONE { return .None }
+    let l = r.on(right) ?? return .None
     let from = if right { k.half + k.code } else { k.code }
     let col = std.f32.max(std.f32.round((std.f32.max(x - from, 0.0) + s.left(s.views[i], r.file)) / s.cell), 0.0).to_u64()
     let line = s.views[i].list[r.file].lines[l]
@@ -46,8 +47,7 @@ priv fn State.word_at(s: State, i: u64, x: f32, y: f32) -> Option<Word> {
     let f = s.views[i].list[u.file]
     let line = f.lines[u.line]
     let (a, z) = codeblood.find.name_at(line.text, u.at) ?? return .None
-    // `const` is no name of anything.
-    for r in line.runs { if r.end.to_u64() > a { if r.tone is .Keyword { return .None } else { break } } }
+    if is_keyword(line, a) { return .None }
     .Some(Word { name: line.text[a..z].clone(), path: f.path.clone(), line: line.new, old: line.old, col: if line.kind is .Gone { 0 } else { byte_to_unit(line.text, a) + 1 } })
 }
 /// The place in the text of a file. Beside its lines it is the nearest one.
@@ -94,6 +94,8 @@ fn State.frame_to(mut s: State, i: u64, x: f32, y: f32) {
 }
 fn State.unhand(mut s: State) {
     s.sweep = .None
+    s.side_hold = .None
+    s.tree_hold = .None
     s.pulled = .None
     s.frame = .None
     s.carry = .None
@@ -104,33 +106,25 @@ priv fn State.unit_at(s: State, i: u64, u: Under, line: bool) -> (codeblood.edit
     let (a, z) = if line { (0u64, text.len()) } else { codeblood.edit.word_in(text, u.at) }
     (codeblood.edit.Place { line: u.line, at: a }, codeblood.edit.Place { line: u.line, at: z })
 }
-/// Chooses code that can only be read, as far as the pointer. It stays in the file, and on the side, where it began.
-/// The line in a row of the page that something was chosen on the side of; none where no code is.
-priv fn line_of(r: codeblood.page.Row, p: Picked, split: bool) -> Option<u64> {
-    if !(r.kind is .Line) { return .None }
-    let l = if p.right { r.b } else { r.a }
-    if l == codeblood.patch.NONE && !split { l = r.b }
-    if l == codeblood.patch.NONE { .None } else { .Some(l) }
-}
 /// Where what is chosen ends when the pointer is on a row without code, or beyond the file: at the code next to it, on the side that
 /// it was pulled from.
 priv fn State.end_near(s: State, i: u64, p: Picked, row: u64) -> Option<codeblood.edit.Place> {
     let (first, end) = span_of(s.views[i].page, p.file)
-    let split = s.columns(s.views[i]).half > 0.0
     let rows = s.views[i].page.rows
-    let begun = for n in first..end { if line_of(rows[n], p, split) == .Some(p.from.line) { break n } } else { first }
+    let begun = for n in first..end { if rows[n].on(p.right) == .Some(p.from.line) { break n } } else { first }
     if row > begun {
-        for k in 0..std.num.min(row + 1, end) - begun { if line_of(rows[std.num.min(row, end - 1) - k], p, split) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: s.views[i].list[p.file].lines[l].text.len() }) } }
-    } else { for n in std.num.max(row, first)..begun + 1 { if line_of(rows[n], p, split) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: 0 }) } } }
+        for k in 0..std.num.min(row + 1, end) - begun { if rows[std.num.min(row, end - 1) - k].on(p.right) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: s.views[i].list[p.file].lines[l].text.len() }) } }
+    } else { for n in std.num.max(row, first)..begun + 1 { if rows[n].on(p.right) is .Some(l) { return .Some(codeblood.edit.Place { line: l, at: 0 }) } } }
     .None
 }
+/// Chooses code that can only be read, as far as the pointer. It stays in the file, and on the side, where it began.
 fn State.pick_to(mut s: State, i: u64, x: f32, y: f32) {
     let p = s.picked.clone() ?? return
     if p.view != s.views[i].id || p.file >= s.views[i].list.len() { return }
     let k = s.columns(s.views[i])
     let (first, end) = span_of(s.views[i].page, p.file)
     let row = s.row_at(i, y)
-    if row < first || row >= end || line_of(s.views[i].page.rows[row], p, k.half > 0.0).is_none() {
+    if row < first || row >= end || s.views[i].page.rows[row].on(p.right).is_none() {
         let to = s.end_near(i, p, row) ?? return
         let (from, to) = if p.grip is .Some(g) { codeblood.edit.stretch((g.0, g.1), (to, to), to) } else { (p.from, to) }
         s.picked = .Some(Picked { from, to, ..p })
@@ -154,18 +148,7 @@ fn State.press(mut s: State, view: u64, x: f32, y: f32, clicks: u32, follow: boo
     let i = s.here() ?? return
     let row = s.row_at(i, y)
     let v = s.views[i].id
-    let strip = x > s.views[i].w - RULER - 2.0 && s.views[i].page.rows.len().to_f32() * s.row() > s.views[i].h
-    let map = !strip && s.on_map(s.views[i], x)
-    s.sweep = .Some((v, strip || map))
-    s.map_hold = .None
-    if map {
-        s.press_map(i, y)
-        return
-    }
-    if strip {
-        s.scroll_to_part(i, y)
-        return
-    }
+    s.sweep = .Some((v, false))
     s.picked = .None
     let writes = s.views[i].text.is_some()
     if row < s.views[i].page.rows.len() {
@@ -232,32 +215,32 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
     let named = if word is .Some(w) { !chosen || w.name == same } else { false }
     let all: Vec<Item> = []
     let picked = s.picked_in(s.views[i]).is_some()
-    if chosen || picked { all.push(Item { label: "Copy", right: key("C"), group: "copy", msg: .Copy }) }
+    if chosen || picked { all.push(Item { label: "Copy", right: key("C"), part: .Clip, sign: .Some(.Copy), msg: .Copy }) }
     if chosen {
-        all.push(Item { label: "Cut", right: key("X"), group: "cut", msg: .Cut })
+        all.push(Item { label: "Cut", right: key("X"), part: .Clip, sign: .Some(.Scissors), msg: .Cut })
     }
-    if s.views[i].text.is_some() { all.push(Item { label: "Paste", right: key("V"), group: "paste", msg: .Paste }) }
+    if s.views[i].text.is_some() { all.push(Item { label: "Paste", right: key("V"), part: .Clip, sign: .Some(.File), msg: .Paste }) }
     if s.views[i].text.is_some() && !same.is_empty() && !s.drafting() {
-        all.push(Item { label: "Select all occurrences", right: key("⇧L"), group: "every", msg: .Type(.Every) })
-        all.push(Item { label: "Select next occurrence", right: key("D"), group: "next", msg: .Type(.Next) })
+        all.push(Item { label: "Select all occurrences", right: key("⇧L"), part: .Same, sign: .Some(.Same), msg: .Type(.Every) })
+        all.push(Item { label: "Select next occurrence", right: key("D"), part: .Same, sign: .Some(.Down), msg: .Type(.Next) })
     }
     if s.in_code() {
         let n = if s.views[i].text is .Some(t) { t.count_rows() } else { 1 }
         let what = if n > 1 { "$n lines" } else { "the line" }
-        all.push(Item { label: "Comment or uncomment", right: key("/"), group: "comment", msg: .Comment })
-        all.push(Item { label: "Duplicate $what", right: if std.os.macos() { "⌥⇧↓" } else { "Alt ⇧↓" }, group: "twice", msg: .Type(.Twice(true)) })
-        all.push(Item { label: "Delete $what", right: key("⇧K"), group: "drop", msg: .Type(.Drop) })
+        all.push(Item { label: "Comment or uncomment", right: key("/"), part: .Lines, sign: .Some(.Slashes), msg: .Comment })
+        all.push(Item { label: "Duplicate $what", right: if std.os.macos() { "⌥⇧↓" } else { "Alt ⇧↓" }, part: .Lines, sign: .Some(.Twice), msg: .Type(.Twice(true)) })
+        all.push(Item { label: "Delete $what", right: key("⇧K"), part: .Lines, sign: .Some(.Bin), msg: .Type(.Drop) })
     }
     if named {
-        all.push(Item { label: "Go to definition", right: "F12", group: "define", msg: .Define })
-        all.push(Item { label: "Find all references", right: "⇧F12", group: "refer", msg: .Refer })
+        all.push(Item { label: "Go to definition", right: "F12", part: .Names, sign: .Some(.After), msg: .Define })
+        all.push(Item { label: "Find all references", right: "⇧F12", part: .Names, sign: .Some(.Search), msg: .Refer })
     }
     if !own {
-        all.push(Item { label: "Write a note here", right: "C", group: "note", msg: .NoteAt { view: v, row: u.row, right: u.right } })
-        if !gone { all.push(Item { label: "Open the file here", group: "open", msg: .Open { path: path.clone(), line, col: byte_to_unit(l.text, u.at) + 1 } }) }
+        all.push(Item { label: "Write a note here", right: "C", part: .Note, sign: .Some(.Talk), msg: .NoteAt { view: v, row: u.row, right: u.right } })
+        if !gone { all.push(Item { label: "Open the file here", part: .File, sign: .Some(.Out), msg: .Open { path: path.clone(), line, col: byte_to_unit(l.text, u.at) + 1 } }) }
     }
-    all.push(Item { label: "Copy path and line", right: if own { "" } else { "Y" }, group: "path", msg: .CopyText("$path:$line") })
-    if g.is_here() && !gone { all.push(Item { label: "Open in VS Code", right: if own { "" } else { "V" }, group: "open", msg: .Browse(elsewhere(g, line)) }) }
+    all.push(Item { label: "Copy path and line", right: if own { "" } else { "Y" }, part: .File, sign: .Some(.Link), msg: .CopyText("$path:$line") })
+    if g.is_here() && !gone { all.push(Item { label: "Open in VS Code", right: if own { "" } else { "V" }, part: .File, sign: .Some(.Out), msg: .Browse(elsewhere(g, line)) }) }
     s.menu = .Some(Menu { x: s.views[i].x + x, y: s.views[i].y + y, all })
 }
 /// What the tools found wrong in the line of a name.

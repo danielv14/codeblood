@@ -8,7 +8,7 @@ pub enum Msg {
     Cell(f32)
     /// The same of the letters of the program, as `State.letters` has them.
     Letters(Vec<f32>)
-    /// Every other second, to see what the agents have done since.
+    /// Every second, to see what the agents have done since.
     Beat
     /// Something changed in the worktree in front, or it is watched from now on, or it isn't any more.
     Stir(codeblood.stir.Stir)
@@ -100,6 +100,8 @@ pub enum Msg {
     ReadOn
     /// The pointer in the code, from the corner of the pane.
     Press { view: u64, x: f32, y: f32, clicks: u32, follow: bool, keep: bool }
+    /// On what the page is rolled with, so far down in the pane.
+    RollWith { view: u64, y: f32, by: Roller }
     /// One more caret, or one less where there is one.
     Plant { view: u64, x: f32, y: f32, clicks: u32 }
     /// The corner of a box that is pulled up over the lines.

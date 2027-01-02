@@ -38,13 +38,27 @@ pub fn State.map_of(s: State, v: View) -> Option<Mini> {
 /// in the middle what a place on it stands for.
 pub fn State.strip_y(s: State, v: View, row: u64) -> f32 { row.to_f32() / v.page.rows.len().to_f32() * v.h }
 pub fn State.strip_to(s: State, v: View, y: f32) -> f32 { y / v.h * v.page.rows.len().to_f32() * s.row() - v.h * 0.5 }
+/// The rows of the page that are in sight, also those of which only a part is: the first, and the one after the last.
+pub fn State.rows_seen(s: State, v: View) -> (u64, u64) { ((v.top / s.row()).to_u64(), std.num.min(((v.top + v.h) / s.row()).to_u64() + 1, v.page.rows.len())) }
 /// How far down a page can be rolled.
 pub fn State.top_most(s: State, v: View) -> f32 { std.f32.max((v.page.rows.len().to_f32() - ABOVE.to_f32() - 1.0) * s.row(), 0.0) }
 
+/// What a page is rolled with beside its code: the map, or the strip at the edge.
+@derive(Copy, Eq)
+pub enum Roller { Map, Strip }
+fn State.roll_with(mut s: State, view: u64, y: f32, by: Roller) {
+    s.untip()
+    s.front(view)
+    s.hold(.Code)
+    let i = s.here() ?? return
+    s.sweep = .Some((view, true))
+    s.map_hold = .None
+    if by is .Map { s.press_map(i, y) } else { s.scroll_to_part(i, y) }
+}
 /// Whether a place in the pane is on its map.
 fn State.on_map(s: State, v: View, x: f32) -> bool { if s.map_of(v) is .Some(m) { x >= m.left && x < m.left + m.w } else { false } }
 /// A press on the part that is in sight takes hold of it. Anywhere else it goes there first.
-fn State.press_map(mut s: State, i: u64, y: f32) {
+priv fn State.press_map(mut s: State, i: u64, y: f32) {
     let m = s.map_of(s.views[i]) ?? return
     if y < m.from || y > m.from + m.long { s.scroll_to(i, (y + m.roll) / m.row * s.row() - s.views[i].h * 0.5) }
     s.map_hold = .Some((y, s.views[i].top))
@@ -63,8 +77,7 @@ pub fn State.same_spots(s: State, v: View) -> Vec<Spot> {
     if v.goal.path.is_empty() || same.text.is_empty() || v.page.rows.len() >= 20_000 { return out }
     for n in 0..v.page.rows.len() {
         let r = v.page.rows[n]
-        let l = if r.b != codeblood.patch.NONE { r.b } else { r.a }
-        if !(r.kind is .Line) || l == codeblood.patch.NONE { continue }
+        let l = r.line(true) ?? continue
         let text = v.list[r.file].lines[l].text
         for at in codeblood.edit.all_of(text, same) { out.push(Spot { row: n, col: codeblood.patch.between_cols(text, 0, at), cols: codeblood.patch.between_cols(text, at, at + same.text.len()) }) }
     }

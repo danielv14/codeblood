@@ -155,11 +155,10 @@ pub fn Layout.put(mut l: Layout, tab: u64, pane: u64, side: Side, before: u64 = 
 pub fn Layout.close(mut l: Layout, tab: u64) { l.take_out(tab) }
 
 /// The next pane, round and round, gets the keyboard.
-pub fn Layout.next_pane(mut l: Layout, back: bool = false) {
+pub fn Layout.next_pane(mut l: Layout) {
     let all = l.panes()
-    let n = all.len()
-    for i in 0..n { if all[i].id == l.focus {
-        l.focus = all[(i + (if back { n - 1 } else { 1 })) % n].id
+    for i in 0..all.len() { if all[i].id == l.focus {
+        l.focus = all[(i + 1) % all.len()].id
         return
     } }
 }

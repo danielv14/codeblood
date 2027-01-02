@@ -62,7 +62,11 @@ test "what is new on the server is told beside the branch, and a press brings it
         r.s.look_around()
         r.settle()
         assert r.s.lag_here() == .Some(codeblood.repo.Lag { branch: "main" })
-        r.s.beats = r.s.lag_at + 150
+        r.s.beats = r.s.lag_at + 5 * MINUTE - 1
+        r.s.look_around()
+        r.settle()
+        assert r.s.lag_here() == .Some(codeblood.repo.Lag { branch: "main" })
+        r.s.beats += 1
         r.s.look_around()
         r.settle()
         assert r.s.lag_here() == .Some(codeblood.repo.Lag { branch: "main", behind: 1 }) && on_disk("$top/main", "new.txt") == "3\n"

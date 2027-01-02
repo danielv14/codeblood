@@ -217,7 +217,7 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, "Search on this page", key("F"), .Seek)
         act(mut out, "Go to a name in this file", key("⇧O"), .ToName)
         act(mut out, "Preview Markdown or SVG", key("⇧V"), .Preview)
-        act(mut out, if s.look.split { "One column" } else { "Old and new side by side" }, "S", .ToggleSplit)
+        act(mut out, if s.look.split { "One column" } else { "Old and new side by side" }, v.letter("S"), .ToggleSplit)
         if v.has_tree() { act(mut out, if s.look.tree { "Hide the files beside the changes" } else { "Show the files beside the changes" }, "", .ToggleTree) }
         act(mut out, if s.look.smart { "Order files by name" } else { "Order files for reading" }, "", .ToggleOrder)
         act(mut out, "Go to definition", "F12", .Define)
@@ -227,8 +227,8 @@ fn State.actions(s: State) -> Vec<Item> {
         act(mut out, "Split down", key("⇧\\"), .Split(.Down))
         act(mut out, "Close tab", key("W"), .CloseTab(v.id))
         act(mut out, "Fix with Prettier and ESLint", "", .Fix)
-        act(mut out, "Copy path and line", "Y", .CopyPlace)
-        act(mut out, "Open in VS Code", "V", .Elsewhere)
+        act(mut out, "Copy path and line", v.letter("Y"), .CopyPlace)
+        act(mut out, "Open in VS Code", v.letter("V"), .Elsewhere)
     }
     act(mut out, "Search the project", key("⇧F"), .Finder(.Project))
     act(mut out, "Search the changes", "", .Finder(.Changes))
@@ -281,6 +281,8 @@ fn State.actions(s: State) -> Vec<Item> {
     if i is .Some(n) { if !s.memory.notes(s.place(s.views[n].goal)).is_empty() { act(mut out, "Delete all notes here", "", .ClearNotes) } }
     out
 }
+/// A letter as a key, where it isn't written instead.
+priv fn View.letter(v: View, k: str) -> str { if v.text.is_some() { "" } else { k.clone() } }
 /// A key with the one that commands are given with on this computer.
 pub fn key(k: str) -> str { if std.os.macos() { "⌘$k" } else { "Ctrl $k" } }
 
