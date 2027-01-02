@@ -6,13 +6,14 @@ pub fn home() -> html.Html fails { html.Error } {
     let blood = stream()
     let tube = vial()?
     let shown = [part(p)? for p in parts()]
+    let settings = tune()?
     let beats = pulse()?
     let claims = [html"<span>$c</span> " for c in claim()]
-    let reasons = short(why())
-    let more = short(also())
+    let reasons = short(why())?
+    let more = short(also())?
     frame(NAME, html.strict"""
 <section class="hero">
-<div class="say"><h1><span>Agents write the code.</span> <span>Sometimes you check its pulse.</span></h1>
+<div class="say"><h1><span>A fast, simple text editor.</span> <span>And a diff tool at heart.</span></h1>
 <p class="lead">$LEAD</p>
 <pre class="install"><code>$INSTALL</code></pre>
 <p class="needs">$NEEDS</p></div>
@@ -31,11 +32,13 @@ $beats
 $tube
 $shown
 </section>
-<section class="agent">
-<div><h2>Hook your agent up to it</h2>
-<p>Then it can show you the line that you should look at, in the window you already have. Put this in your <code>~/.claude/CLAUDE.md</code>.</p></div>
-<pre><code>To show me code, run `$COMMAND &lt;path of the worktree&gt;`
-or `$COMMAND &lt;path&gt;:&lt;line&gt;`. It opens in my editor.</code></pre>
+$settings
+<section class="open">
+<div><h2>Straight into a vein</h2>
+<p>One command in the terminal opens a project, a file at a line or a pull request, in the window you already have. Scripts and agents can use it too.</p></div>
+<pre><code>$COMMAND ~/code/shop-api
+$COMMAND src/orders.ts:120
+$COMMAND pr 12</code></pre>
 </section>
 <section class="also">
 <h2>Also in its veins</h2>
@@ -56,7 +59,15 @@ pub fn missing() -> html.Html fails { html.Error } {
 """?)?
 }
 
-fn short(all: Vec<Also>) -> Vec<html.Html> { [html"<div><dt>${a.title}</dt><dd>${a.words}</dd></div>" for a in all] }
+fn short(all: Vec<Also>) -> Vec<html.Html> fails { html.Error } { [one(a)? for a in all] }
+fn one(a: Also) -> html.Html fails { html.Error } {
+    if a.shot.is_empty() { return html"<div><dt>${a.title}</dt><dd>${a.words}</dd></div>" }
+    let (light, dark) = (html.Srcset.new().width(small(a.shot, "light")?, 600), small(a.shot, "dark")?)
+    html.strict"""
+<div><dt>${a.title}</dt><dd>${a.words}</dd><dd class="small"><picture><source media="(prefers-color-scheme: light)" srcset="$light"><img src="$dark" width="600" height="450" loading="lazy" alt="${a.alt}"></picture></dd></div>
+"""?
+}
+fn small(name: str, theme: str) -> html.Url fails { html.Error } { html.Url.parse("/img/small/$name-$theme.webp")? }
 
 fn part(p: Part) -> html.Html fails { html.Error } {
     let words = [html"<p>$w</p>" for w in p.words]

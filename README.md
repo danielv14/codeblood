@@ -1,6 +1,6 @@
 # Codeblood
 
-A fast, lightweight Mac app for the times when you need to look at the code that your agents write. It looks and works like VS Code where that helps, and leaves out the rest. It is written in [Blood](https://github.com/anomalyco/blood).
+A fast, simple text editor and a diff tool for the Mac, for the times when you need to get at the code. It is opinionated, looks and works like VS Code where that helps, and leaves out the rest. It is written in [Blood](https://github.com/anomalyco/blood).
 
 ## Install
 
@@ -22,7 +22,7 @@ codeblood src/cli.ts:120      a file, at a line
 codeblood pr 12               a pull request
 ```
 
-It opens in the window you already have, so an agent can use it too. Put this in your `~/.claude/CLAUDE.md`:
+There is no agent in it. Work with yours in another app. It can open code for you here, in the window you already have, if you put this in your `~/.claude/CLAUDE.md`:
 
 ```
 To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<line>`. It opens in my editor.

@@ -8,8 +8,10 @@ const SOURCE: str = "https://github.com/danielv14/codeblood"
 /// Where the site is. Those who show a link to it want the whole address of the picture.
 const HOME: str = "https://codeblood.wernberg.dev"
 const INSTALL: str = "curl -fsSL https://raw.githubusercontent.com/danielv14/codeblood/main/tools/get.sh | bash"
-const LEAD: str = "You no longer review every little change an agent makes. But sometimes you need to, and Codeblood is a fast, lightweight Mac app for those times. It feels familiar from the first minute, and is far simpler than a big IDE or a bloated text editor."
+const LEAD: str = "Codeblood is a lightweight Mac app for the times you need to get at the code, to look through a change or to fix a line. It is opinionated, feels familiar from the first minute, and is far simpler than a big IDE."
 const NEEDS: str = "Paste it in Terminal. For Macs with Apple Silicon and macOS 14.4 or later."
+const TUNE: str = "No transfusions needed"
+const TUNE_ABOUT: str = "Codeblood is opinionated. What you would go looking for extensions for is already in there, and set up the way we think it should be. Where tastes differ there is a switch. Try some of them here: they begin as they do in the app."
 const KIT: str = "Most days you won’t need it. It is a download of less than 10 MB, and it is there when you do."
 
 /// Lights up a line at a time as the page is scrolled.
@@ -19,8 +21,8 @@ fn claim() -> Vec<str> { ["Most changes you just let through.", "Now and then, o
 struct Part { id: str, title: str, words: Vec<str>, shot: Shot }
 /// `public/img/NAME-dark.webp` and its three siblings: light, and both in a smaller size.
 struct Shot { name: str, alt: str, w: u32, h: u32 }
-/// A short text with a title, without a picture.
-struct Also { title: str, words: str }
+/// A short text with a title. `shot`: its small picture, `public/img/small/SHOT-dark.webp` and the light one, which `small.sh` takes.
+struct Also { title: str, words: str, shot: str = "", alt: str = "" }
 
 fn hero() -> Shot { Shot { name: "hero", w: 2400, h: 1520, alt: "The window of the app: changed files to the left, with code before tests, and the old and new code of a file side by side." } }
 
@@ -29,13 +31,13 @@ fn parts() -> Vec<Part> {
         Part {
             id: "changes"
             title: "Take it in small doses"
-            words: ["When a change does need your eyes, you get all that the branch has done, in groups with the code first and the tests after.", "Mark a file as read and it folds away. When the agent has been there again, you see only what is new since then."]
+            words: ["When a change does need your eyes, you get all that the branch has done, in groups with the code first and the tests after.", "Mark a file as read and it folds away. When it has been changed again, you see only what is new since then."]
             shot: Shot { name: "changes", w: 2224, h: 1080, alt: "Two files are marked as read and ticked off in the list. The next ones are open, with removed lines in red and added lines in green." }
         }
         Part {
             id: "notes"
             title: "Say where it hurts"
-            words: ["Write notes where you have them. Then copy them all as one message for Claude, or send them as a review on GitHub."]
+            words: ["Write notes where you have them. Then copy them all as one message, or send them as a review on GitHub."]
             shot: Shot { name: "note", w: 1696, h: 1268, alt: "A note is being written under line 242: Does the new Response keep the status text? Add a test for that." }
         }
         Part {
@@ -58,19 +60,20 @@ fn why() -> Vec<Also> {
     [
         Also { title: "You know it already", words: "Files to the left, tabs at the top, old and new code side by side. It looks and works like VS Code where that helps." }
         Also { title: "There is less of it", words: "It is made for looking at code, and for small fixes. What a big IDE has beyond that is left out." }
-        Also { title: "In and out", words: "Open a branch, a pull request or a single line, see what you came for, and go back to what you were doing." }
+        Also { title: "It has opinions", words: "Code comes before tests, a push is never forced, and the defaults are chosen with care. There are settings, but not for everything." }
+        Also { title: "No agents in here", words: "There is no chat and no assistant. Work with your agents in another app, and open this when there is a big change to look through." }
     ]
 }
 
 fn also() -> Vec<Also> {
     [
-        Also { title: "Branches and worktrees", words: "All in one list, with what Claude Code is doing in each. Every one keeps its own tabs and terminal." }
-        Also { title: "Pull requests and issues", words: "Read, review and answer them, with nothing checked out." }
-        Also { title: "Commit, push and pull", words: "Stage files or single changes, and undo them. A push is never forced, and a pull never merges." }
-        Also { title: "Search", words: "On the page or in the whole project. ⌘P finds files and actions." }
-        Also { title: "Problems", words: "The project’s own type check, ESLint and Prettier, run on what changed." }
-        Also { title: "A terminal and an editor", words: "For the small things that are quicker to fix than to ask for." }
-        Also { title: "Five themes", words: "Its own dark one, and the four of Catppuccin. This page is in two of them: change your Mac to light or dark to see the other." }
-        Also { title: "No keys to learn", words: "Everything can be done with the pointer. The quick way is in the hints, for when you want it." }
+        Also { title: "Branches and worktrees", words: "All in one list, with their pull requests. Every one keeps its own tabs and terminal.", shot: "branches", alt: "Five branches in a list, two of them with a pull request. One waits for a review." }
+        Also { title: "Pull requests and issues", words: "Read, review and answer them, with nothing checked out.", shot: "pulls", alt: "Pull requests by whose turn it is: one waits for your review, and one is yours." }
+        Also { title: "Commit, push and pull", words: "Stage files or single changes, and undo them. A push is never forced, and a pull never merges.", shot: "commit", alt: "A message is written over the changed files, and the button says: Commit 1 of 3 files." }
+        Also { title: "Search", words: "On the page or in the whole project. ⌘P finds files and actions.", shot: "search", alt: "A search for total in the project, with 9 results in 4 files." }
+        Also { title: "Problems", words: "The project’s own type check, ESLint and Prettier, run on what changed.", shot: "problems", alt: "Two errors in refunds.ts with their lines, and a button that fixes formatting and lint errors." }
+        Also { title: "A terminal and an editor", words: "For the small things that are quicker to fix than to ask for. Names are suggested as you write, and bring their import along.", shot: "editor", alt: "A file with code, and under it a terminal where git status has been run." }
+        Also { title: "Your font, your size", words: "Geist Mono and Fira Code come along, or take one that is on your Mac. Set its size, weight and line height.", shot: "fonts", alt: "The settings for the code: size, weight, line height and font." }
+        Also { title: "No keys to learn", words: "Everything can be done with the pointer. The quick way is in the hints, for when you want it.", shot: "pointer", alt: "A menu on a changed file, with Open file, See changes, File history and Show in the graph." }
     ]
 }
