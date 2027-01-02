@@ -210,7 +210,9 @@ pub fn State.opens(s: State, r: HubRow) -> Option<Msg> {
 pub fn State.hub_head(s: State) -> f32 { s.z(72.0) + s.hub_sieve() }
 /// The row under the tabs, with the choice between open and closed, or between all runs and those that failed. A branch is none of it.
 pub fn State.hub_sieve(s: State) -> f32 { if s.hub.kind is .Branches { 0.0 } else { s.z(32.0) } }
-pub fn State.hub_row_h(s: State, r: HubRow) -> f32 { match r { .Head(_) => s.z(HEAD_H), .Pull(_) | .Issue(_) | .Run(_) => s.z(46.0) + (s.title_rows(r).len() - 1).to_f32() * s.z(LINE_MORE), .Branch(_) | .Tree(_) => s.z(46.0), .Word(_) | .Deed { .. } => s.z(28.0) } }
+/// A row of the hub with a title of one line. A title may take two, so the air between rows has to be clearly more than that between lines.
+priv const HUB_ROW: f32 = 58.0
+pub fn State.hub_row_h(s: State, r: HubRow) -> f32 { match r { .Head(_) => s.z(HEAD_H), .Pull(_) | .Issue(_) | .Run(_) => s.z(HUB_ROW) + (s.title_rows(r).len() - 1).to_f32() * s.z(LINE_MORE), .Branch(_) | .Tree(_) => s.z(HUB_ROW), .Word(_) | .Deed { .. } => s.z(28.0) } }
 /// The title of a pull request, an issue or a run, in one line or two. `signs`: how many stand at the right of it.
 pub fn State.title_rows(s: State, r: HubRow) -> Vec<str> {
     let (title, signs): (str, u64) = match r {
