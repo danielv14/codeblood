@@ -271,13 +271,14 @@ priv fn draw_side_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64, key: st
             }
             if r.on(x0 > 0.0) is .Some(l) { draw_line(mut v, s, i, r, l, x0 > 0.0, left, wide, n.to_f32() * s.row() - x.top, known, same) }
         }
-        if !x.goal.path.is_empty() { draw_past(mut v, look, s, i, from) }
         if x.text is .Some(t) {
             let at = LEAD - s.left(x, 0)
             if t.couple(t.caret) is .Some((a, z)) { for p in [a, z] { draw_bracket(mut v, s, i, p, at) } }
             for c in t.carets() { draw_caret(mut v, s, i, c.at, at, .Caret) }
             if s.carry is .Some(c) { if c.to is .Some(p) { draw_caret(mut v, s, i, p, at, TEXT) } }
         }
+        // Last, since it is a part of its own: the toolkit paints nothing beside one that has begun, and says so only by `false`.
+        if !x.goal.path.is_empty() { draw_past(mut v, look, s, i, from) }
     } }
 }
 /// The code of the line `l` in a part that is `w` wide, rolled by `left`. Only what is in sight of it is drawn.

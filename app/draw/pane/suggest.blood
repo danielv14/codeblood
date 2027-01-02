@@ -40,7 +40,10 @@ priv fn draw_ideas(mut v: ui.View<Msg>, look: Signs, s: State, g: Suggest, b: Id
         if g.rows.len() > b.rows {
             let (room, all) = (b.h - pad * 2.0, g.rows.len().to_f32())
             let long = std.f32.max(room * b.rows.to_f32() / all, s.z(16.0))
-            box(mut v, b.w - 5.0, pad + (room - long) * g.first.to_f32() / (g.rows.len() - b.rows).to_f32(), 3.0, long, s.veil(0.4), 1.5)
+            v.stack("thumb", ui.Box { w: px(b.w), h: px(b.h), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+                v.decorative()
+                box(mut v, b.w - 5.0, pad + (room - long) * g.first.to_f32() / (g.rows.len() - b.rows).to_f32(), 3.0, long, s.veil(0.4), 1.5)
+            }
         }
         v.describe_label("Suggestions")
     }

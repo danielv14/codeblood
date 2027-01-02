@@ -83,6 +83,8 @@ test "the pointer takes a name from the list and rolls it, and the keyboard stay
         assert offered_in(r).len() == 30
         let list = ui.key("window").child("ideas").child("panel").child("in")
         let at = r.w.rect_of(list.index(1)) ?? ui.Rect.zero()
+        // How far down it is, painted over its rows.
+        assert r.w.slab.v.decl.paints.any({ p => p.mark.at.w == 3.0 && p.mark.radius == 1.5 })
         r.turn(.Wheel { x: at.x + 9.0, y: at.y + 9.0, dx: 0.0, dy: at.h * 3.0 })
         assert r.w.rect_of(list.index(1)).is_none() && chosen_idea(r) == "zone0"
         // One that is out of sight comes back into it.

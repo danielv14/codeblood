@@ -8,6 +8,7 @@ fn draw_tree_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     let (row, air, top) = (s.side_row(), s.tree_air(), s.tree_at(x, rows.len()))
     v.col_at("tree", id, ui.Box { w: px(left + w), h: px(x.y + x.h), pad: corner(left, x.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.stack("in", ui.Box { w: px(w), h: px(x.h), style: v.style(ui.Style { bg: .Some(s.ink(BACK)), clip_children: true }) }) { v =>
+            box(mut v, w - 1.0, 0.0, 1.0, x.h, s.veil(0.2))
             let first = (std.f32.max(top - air, 0.0) / row).to_u64()
             let end = std.num.min(first + (x.h / row).to_u64() + 2, rows.len())
             let at = if x.page.heads.is_empty() { codeblood.patch.NONE } else { s.file_at_top(i) }
@@ -16,7 +17,6 @@ fn draw_tree_of(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
                 // What is rolled out at the top begins over the edge, which a place of its own can't.
                 v.col_at("row", k, ui.Box { w: px(w - s.z(EDGE)), h: px(y + row), pad: corner(s.z(EDGE), y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => draw_file_row(mut v, look, s, x, rows[k], at) }
             }
-            box(mut v, w - 1.0, 0.0, 1.0, x.h, s.veil(0.2))
             draw_tree_thumb(mut v, s, x, rows.len())
         }
         v.on_input { move e => if e.kind is .Wheel { dy, .. } { .Send(.RollTree { view: id, dy }) } else { .Pass } }

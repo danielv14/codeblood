@@ -55,6 +55,37 @@ test "behind the line with the caret stands who changed it, also while one write
     }
 }
 
+/// How many carets are painted. Each is two points wide.
+fn Rig.carets_seen(r: Rig) -> u64 {
+    let (fill, high) = (r.s.ink(.Caret), r.s.row() - 2.0)
+    r.w.slab.v.decl.paints.filter({ p => p.mark.fill.r == fill.r && p.mark.fill.g == fill.g && p.mark.fill.b == fill.b && p.mark.at.w == 2.0 && p.mark.at.h == high }).len()
+}
+
+test "the caret is painted, whether or not the line says who changed it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = told_rig(t.path())
+        assert !r.told().is_empty() && r.carets_seen() == 1
+        r.hit(.Down)
+        r.type_("x")
+        assert !r.told().is_empty() && r.carets_seen() == 1
+        for theme in codeblood.look.THEMES {
+            r.tell(.SetLook(codeblood.look.Look { theme, ..r.s.look.clone() }))
+            r.show()
+            assert r.carets_seen() == 1
+        }
+        r.tell(.SetLook(codeblood.look.Look { blame: false, ..r.s.look.clone() }))
+        r.show()
+        assert r.told().is_empty() && r.carets_seen() == 1
+        // What lies over the code has the keyboard as long as it is there.
+        r.cmd('p')
+        assert r.s.finder.is_some() && r.carets_seen() == 0
+        r.hit(.Escape)
+        assert r.s.finder.is_none() && r.carets_seen() == 1
+        t.close()?
+    }
+}
+
 test "the pointer brings the card, gets to its buttons, and leaves it" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
