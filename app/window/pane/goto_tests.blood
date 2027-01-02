@@ -1,0 +1,54 @@
+namespace codeblood
+
+/// What stands at the top of the page in front.
+priv fn Rig.top(r: Rig) -> Option<codeblood.page.Anchor> { r.front().page.anchor(r.front().list, (r.front().top / r.s.row()).to_u64()) }
+
+test "back comes to the line that was left, also when a file came above it, the rows are higher or the app was started again" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        sh("$top/fix", "seq 1 300 > long.txt")
+        let r = rig("$top/own")
+        r.s.look.smart = false
+        r.open("$top/fix", [])
+        let review = r.front().id
+        r.tell(.ToLine { path: "long.txt", old: false, line: 200 })
+        r.settle()
+        let left = r.top()
+        assert if left is .Some(a) { a.path == "long.txt" && a.line > 190 } else { false }
+        r.tell(.OpenNow { path: "README.md", line: 0, col: 0 })
+        r.settle()
+        sh("$top/fix", "seq 1 90 > above.txt")
+        r.s.refresh(r.s.view_at(review) ?? 9)
+        r.settle()
+        r.tell(.SetLook(codeblood.look.Look { code_size: r.s.look.code_size + 3, ..r.s.look.clone() }))
+        r.settle()
+        r.tell(.Back)
+        r.settle()
+        assert r.front().id == review && r.names().contains("above.txt") && r.top() == left
+        let text = r.s.desk_text()
+        sh("$top/fix", "seq 1 90 > about.txt")
+        let next = rig("$top/own")
+        next.s.look = r.s.look.clone()
+        assert next.s.come_back(text)
+        next.settle()
+        assert next.names().contains("about.txt") && next.top() == left
+        t.close()?
+    }
+}
+
+test "one comes back from the graph" {
+    let s = two_tabs()
+    let was = s.here_id()
+    hear(mut s, .Chart(.Branch))
+    assert s.here_id() != was
+    hear(mut s, .Back)
+    assert s.here_id() == was
+}
+
+test "tabs that an earlier version kept are there, each from its top" {
+    let s = State {}
+    let old = two_tabs().desk_text().replace("\"line\":0", "\"line\":41")
+    assert s.come_back(old) && s.views.len() == 2
+}

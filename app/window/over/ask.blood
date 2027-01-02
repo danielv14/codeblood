@@ -71,7 +71,7 @@ priv fn State.go_on(mut s: State, what: Asks) {
         .Tree(root) => s.drop_tree(root)
         .Trash { root, path } => s.jobs.push(.Trash { root: root.clone(), path: path.clone() })
         .Look(root) => {
-            s.visit(Goal { root: root.clone(), base: .Uncommitted }, false, .None)
+            s.go(Goal { root: root.clone(), base: .Uncommitted }, false, .None)
             s.side = .Changes
         }
     }

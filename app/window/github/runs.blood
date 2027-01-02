@@ -83,8 +83,7 @@ fn State.take_run(mut s: State, new: codeblood.github.RunPage) {
     } }
 }
 fn State.open_run(mut s: State, id: u64) {
-    s.keep_spot()
-    s.visit(Goal { root: s.root(), path: "$RUN$id", shown: true }, false, .None)
+    s.go(Goal { root: s.root(), path: "$RUN$id", shown: true }, false, .None)
 }
 /// The run that an address is of, when it is of the same repository as this pull request or issue.
 fn run_at(link: str, topic: str) -> Option<u64> {

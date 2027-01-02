@@ -109,7 +109,7 @@ test "a tab with the list of pull requests from an earlier version is left out" 
     on(mut s, .Visit { goal: Goal { root: "/r", path: "#", shown: true }, keep: true }, mut c)
     let back = State {}
     assert back.come_back(s.desk_text())
-    assert back.views.len() == 1 && back.layout.focused().tabs.len() == 1 && back.views[back.here() ?? 9].goal == Goal { root: "/r", line: back.views[0].goal.line }
+    assert back.views.len() == 1 && back.layout.focused().tabs.len() == 1 && back.views[back.here() ?? 9].goal == Goal { root: "/r", spot: back.views[0].goal.spot.clone() }
 }
 
 test "a tab is called the same and has the same sign after a start" {

@@ -441,10 +441,9 @@ fn State.show_side(mut s: State, t: Tab, mut c: ui.Cmds<Msg>) {
 fn State.see_pull(mut s: State, n: u64, mut c: ui.Cmds<Msg>) {
     for p in s.branch_pulls() { if p.number == n {
         s.keep_side()
-        s.keep_spot()
         s.side = .Changes
         s.side_top = 0.0
-        s.visit(Goal { root: s.root(), base: .Ref { name: codeblood.repo.pull_ref(n), onto: "origin/${p.onto}" } }, false, .None)
+        s.go(Goal { root: s.root(), base: .Ref { name: codeblood.repo.pull_ref(n), onto: "origin/${p.onto}" } }, false, .None)
         s.type_into(mut c)
         return
     } }

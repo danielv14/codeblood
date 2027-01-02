@@ -221,8 +221,7 @@ fn State.follow(mut s: State, link: str, mut c: ui.Cmds<Msg>) {
         let rest = link[6..].clone()
         let n = rest.find(":") ?? return
         let i = s.here() ?? return
-        s.keep_spot()
-        s.visit(Goal { path: "", shown: false, line: 0, ..s.views[i].goal.clone() }, false, s.views[i].pull.clone())
+        s.go(s.views[i].goal.review(), false, s.views[i].pull.clone())
         if s.here() is .Some(k) { s.to_line(k, codeblood.page.Anchor { path: rest[n + 1..].clone(), old: link.byte(5) == '-', line: std.num.parse_u64(rest[0..n]) ?? 0, into: 0 }) }
         s.type_into(mut c)
         return
@@ -249,8 +248,7 @@ fn State.follow(mut s: State, link: str, mut c: ui.Cmds<Msg>) {
     let dir = codeblood.patch.dir_of(g.path)
     let path = if codeblood.picture.named(link, codeblood.picture.From { root: g.root.clone(), dir: dir.clone() }) is .Some(.File { path: p, .. }) { p.clone() } else { std.path.normalize(std.path.join(dir, link.split("#")[0])) }
     if path.starts_with("..") || path.starts_with("/") { return }
-    s.keep_spot()
-    s.visit(Goal { path: path.clone(), shown: has_preview(path), line: 0, col: 0, ..s.views[i].goal.clone() }, false, .None)
+    s.go(Goal { shown: has_preview(path), ..s.views[i].goal.file(path.clone(), 0, 0) }, false, .None)
     s.type_into(mut c)
 }
 
@@ -263,8 +261,7 @@ fn State.base_of(s: State, number: u64) -> codeblood.repo.Base {
 }
 /// To the conversation with this number.
 fn State.open_topic(mut s: State, number: u64) {
-    s.keep_spot()
-    s.visit(Goal { root: s.root(), base: s.base_of(number), path: "#$number", shown: true }, false, .None)
+    s.go(Goal { root: s.root(), base: s.base_of(number), path: "#$number", shown: true }, false, .None)
 }
 fn State.press_said(mut s: State, i: u64, n: u64) {
     let d = s.views[i].page.said[n].clone()

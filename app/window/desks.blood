@@ -117,9 +117,9 @@ pub fn State.desk_text(s: State) -> str {
     let all: Vec<KeptDesk> = []
     for k in (s.desks.len() - std.num.min(s.desks.len(), DESKS_MOST))..s.desks.len() {
         let d = s.desks[k]
-        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout, { v => v.label.clone() }), open: d.folders.items_view().to_vec() })
+        all.push(KeptDesk { root: d.root.clone(), home: d.home.clone(), layout: without(d.layout), views: kept(d.views, d.layout, s.row(), { v => v.label.clone() }), open: d.folders.items_view().to_vec() })
     }
-    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout, { v => s.label_of(v) }), open: s.folders.items_view().to_vec() })
+    all.push(KeptDesk { root: s.project.clone(), home: s.home(s.project), layout: without(s.layout), views: kept(s.views, s.layout, s.row(), { v => s.label_of(v) }), open: s.folders.items_view().to_vec() })
     std.json.encode(KeptDesks { project: s.project.clone(), desks: all, next: s.next, side: s.side_shown })
 }
 /// At the next start no shell is there.
@@ -129,14 +129,12 @@ priv fn without(l: codeblood.panes.Layout) -> codeblood.panes.Layout {
     out
 }
 /// `label`: what stands on a tab.
-priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout, label: (View) -> Label) -> Vec<Kept> {
+priv fn kept(all: Vec<View>, tabs: codeblood.panes.Layout, row: f32, label: (View) -> Label) -> Vec<Kept> {
     let out: Vec<Kept> = []
     for v in all {
         if tabs.pane_of(v.id).is_none() { continue }
-        let line = if v.goal.path.is_empty() { v.top.to_u64() + 1 } else if v.text is .Some(t) { t.caret.line + 1 } else { 0 }
         let l = label(v)
-        // One that was never looked at is where it was.
-        out.push(Kept { title: l.title.clone(), kind: l.kind, id: v.id, goal: if v.list.is_empty() { v.goal.clone() } else { Goal { line, ..v.goal.clone() } }, pinned: v.pinned })
+        out.push(Kept { title: l.title.clone(), kind: l.kind, id: v.id, goal: v.left_at(row), pinned: v.pinned })
     }
     out
 }

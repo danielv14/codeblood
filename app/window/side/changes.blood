@@ -4,7 +4,7 @@ namespace codeblood
 /// Brings the review that the side bar lists to the front.
 fn State.show_review(mut s: State) -> Option<u64> {
     let i = s.review_here() ?? return .None
-    if s.has_tab(s.views[i].id) { s.front(s.views[i].id) } else { s.visit(Goal { line: 0, ..s.views[i].goal.clone() }, false, .None) }
+    if s.has_tab(s.views[i].id) { s.front(s.views[i].id) } else { s.visit(s.views[i].goal.review(), false, .None) }
     s.review_here()
 }
 /// What the worktree in front has changed is read for the side bar, whether it has a tab or not.

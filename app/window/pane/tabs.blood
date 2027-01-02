@@ -36,6 +36,7 @@ fn State.visit(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood
     v.pinned = keep
     v.goal.line = goal.line
     v.goal.col = goal.col
+    v.goal.spot = goal.spot.clone()
     v.laid = .None
     let id = v.id
     let pane = s.layout.focused()

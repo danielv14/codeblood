@@ -32,9 +32,19 @@ fn State.place_here(s: State) -> Option<(Goal, u64)> {
 /// Where the reader is now, to come back to.
 fn State.spot(s: State) -> Option<Goal> {
     let i = s.here() ?? return .None
-    let v = s.views[i]
-    let line = if v.goal.path.is_empty() { v.top.to_u64() + 1 } else if v.text is .Some(t) { t.caret.line + 1 } else if v.page.anchor(v.list, (v.top / s.row()).to_u64() + ABOVE) is .Some(a) { a.line } else { 1 }
-    .Some(Goal { line, col: 0, ..v.goal.clone() })
+    .Some(s.views[i].left_at(s.row()))
+}
+/// The place in a tab that it is opened at again. One that was never looked at is where it was.
+fn View.left_at(v: View, row: f32) -> Goal {
+    if v.list.is_empty() { return v.goal.clone() }
+    let top = (v.top / row).to_u64()
+    if v.goal.path.is_empty() { return Goal { spot: v.page.anchor(v.list, top), ..v.goal.clone() } }
+    Goal { line: if v.text is .Some(t) { t.caret.line + 1 } else if v.page.anchor(v.list, top + ABOVE) is .Some(a) { a.line } else { 1 }, col: 0, ..v.goal.clone() }
+}
+/// Goes to a place, from where one can come back. `visit` alone is for what isn't a way of the reader, such as back itself.
+fn State.go(mut s: State, move goal: Goal, keep: bool, pull: Option<codeblood.github.Pull>) {
+    s.keep_spot()
+    s.visit(move goal, keep, pull)
 }
 fn State.keep_spot(mut s: State) {
     let now = s.spot() ?? return
@@ -71,17 +81,15 @@ fn State.to_line_of(mut s: State, move path: str, old: bool, line: u64) {
     s.to_line(i, codeblood.page.Anchor { path, old, line, into: 0 })
 }
 fn State.open_file(mut s: State, move path: str, line: u64, col: u64, mut c: ui.Cmds<Msg>) {
-    s.keep_spot()
     // From the side bar also when no tab is open.
-    if s.here() is .Some(i) { s.visit(Goal { path, line, col, shown: false, ..s.views[i].goal.clone() }, false, s.views[i].pull.clone()) } else { s.visit(Goal { root: s.root(), path, line, col }, false, .None) }
+    if s.here() is .Some(i) { s.go(s.views[i].goal.file(path, line, col), false, s.views[i].pull.clone()) } else { s.go(Goal { root: s.root(), path, line, col }, false, .None) }
     s.type_into(mut c)
 }
 fn State.open_now(mut s: State, move path: str, line: u64, col: u64, mut c: ui.Cmds<Msg>) {
-    s.keep_spot()
     s.went_path = path.clone()
     s.went_line = line
     let base: codeblood.repo.Base = if s.here() is .Some(i) { if s.views[i].goal.is_here() && s.views[i].goal.root == s.root() { s.views[i].goal.base.clone() } else { .Branch } } else { .Branch }
-    s.visit(Goal { root: s.root(), base, path, line, col }, false, .None)
+    s.go(Goal { root: s.root(), base, path, line, col }, false, .None)
     s.type_into(mut c)
 }
 fn State.open_from(mut s: State, view: u64, file: u64, mut c: ui.Cmds<Msg>) {
@@ -106,8 +114,7 @@ fn State.turn_preview(mut s: State) {
     }
     g.shown = !g.shown
     g.line = 0
-    s.keep_spot()
-    s.visit(g, false, s.views[i].pull.clone())
+    s.go(g, false, s.views[i].pull.clone())
 }
 fn State.go_back(mut s: State, mut c: ui.Cmds<Msg>) {
     if s.chart_past() is .Some(view) {

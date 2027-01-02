@@ -87,8 +87,7 @@ fn State.term_wish(mut s: State, move w: codeblood.term.Wish, mut c: ui.Cmds<Msg
                 s.say("$path is not in this worktree")
                 return
             }
-            s.keep_spot()
-            s.visit(Goal { root: s.project.clone(), path: p, line, col }, true, .None)
+            s.go(Goal { root: s.project.clone(), path: p, line, col }, true, .None)
             s.hold(.Code)
             s.type_into(mut c)
         }

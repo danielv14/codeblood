@@ -9,9 +9,12 @@ pub struct Goal {
     pub path: str = ""
     /// The Markdown file as it is meant to look.
     pub shown: bool = false
-    /// Where in it; a review can also be gone to at the place where it was left.
+    /// Where in the file.
     pub line: u64 = 0
     pub col: u64 = 0
+    /// Where a review was left: what stood at the top. Files may come above it meanwhile.
+    @std.Json(omit_empty)
+    pub spot: Option<codeblood.page.Anchor> = .None
     /// In the graph: the folder that is looked into.
     @std.Json(omit_empty)
     pub folder: str = ""
@@ -26,6 +29,10 @@ pub fn Goal.kind(g: Goal) -> TabKind {
     if !g.path.is_empty() { return .File }
     match g.base { .Commit(_) => .Commit, .Ref { .. } => .Pull, _ => .Own }
 }
+/// The review that it is of, wherever that was left.
+pub fn Goal.review(g: Goal) -> Goal { Goal { root: g.root.clone(), base: g.base.clone() } }
+/// A file as it is there.
+pub fn Goal.file(g: Goal, move path: str, line: u64, col: u64) -> Goal { Goal { root: g.root.clone(), base: g.base.clone(), path, line, col } }
 /// The same tab, wherever in it.
 pub fn Goal.same(a: Goal, b: Goal) -> bool { a.root == b.root && a.base == b.base && a.path == b.path && a.shown == b.shown }
 /// Whether it is about work in a worktree that is checked out here, staged or not.

@@ -77,8 +77,7 @@ fn State.made(mut s: State, root: str, x: Fresh, problem: str) {
     }
     if s.name_rows.find_index({ r => r.path == path }) is .Some(k) { s.roll_to_row(k) }
     if !folder {
-        s.keep_spot()
-        s.visit(Goal { root: root.clone(), path: path.clone() }, false, .None)
+        s.go(Goal { root: root.clone(), path: path.clone() }, false, .None)
     }
 }
 

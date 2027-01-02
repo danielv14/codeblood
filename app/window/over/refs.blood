@@ -239,8 +239,7 @@ fn State.open_ref(mut s: State, k: u64, line: u64) {
     // Another line may have the name as well.
     let col = if to == p.line { col_of(p, name) } else if r.file is .Some(f) { if to <= f.lines.len() { col_of(codeblood.find.place(p.path, to, f.lines[to - 1].text, name), name) } else { 0 } } else { 0 }
     s.refs = .Some(move r)
-    s.keep_spot()
-    s.visit(Goal { path: p.path.clone(), line: to, col, shown: false, ..goal }, false, pull)
+    s.go(goal.file(p.path.clone(), to, col), false, pull)
     if s.here() is .Some(j) { s.views[j].word = .Some(Word { name, path: p.path, line: to, col }) }
 }
 /// Rolls the list, or the code beside it.

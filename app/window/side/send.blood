@@ -101,10 +101,9 @@ pub fn State.send_list(s: State) -> Vec<SideRow> {
 
 /// The part of a file that is staged, or the one that isn't, in the pane in front.
 fn State.show_part(mut s: State, path: str, staged: bool) {
-    s.keep_spot()
     let part = if s.here() is .Some(i) { s.views[i].goal.is_part() } else { false }
     if !part { if std.mem.replace(mut s.sending, .None) is .Some(x) { s.sending = .Some(Sending { from: s.spot(), ..x }) } }
-    s.visit(Goal { root: s.project.clone(), base: if staged { .Staged } else { .Unstaged } }, false, .None)
+    s.go(Goal { root: s.project.clone(), base: if staged { .Staged } else { .Unstaged } }, false, .None)
     let i = s.here() ?? return
     let a = codeblood.page.Anchor { path: path.clone(), old: false, line: 0, into: 0 }
     if s.views[i].list.any({ f => f.path == path }) { s.to_line(i, a) } else {

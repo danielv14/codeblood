@@ -135,30 +135,30 @@ fn State.hold_head(mut s: State, i: u64, f: u64) {
     let y = s.head_y(i, f)
     if y < s.views[i].top { s.scroll_to(i, y) }
 }
-/// To the line that a goal names, when it names one.
+/// To the place that a goal names, when it names one.
 fn State.go_in(mut s: State, i: u64, g: Goal) {
     if g.is_chart() { return }
-    if g.line == 0 || s.views[i].list.is_empty() { return }
-    if !g.path.is_empty() {
-        if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
-            let line = std.num.min(g.line, t.lines.len()) - 1
-            let _ = t.do(.To { place: codeblood.edit.Place { line, at: unit_to_byte(t.lines[line], std.num.max(g.col, 1) - 1) }, keep: false })
-            s.views[i].text = .Some(move t)
-        }
-        if s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path: g.path.clone(), old: false, line: g.line, into: 0 }) is .Some(row) {
-            // What is in sight already stays where it is.
-            let y = row.to_f32() * s.row()
-            if y < s.views[i].top + s.row() * 3.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
-            let l = s.views[i].page.rows[row].a
-            if l < s.views[i].list[0].lines.len() {
-                let at = unit_to_byte(s.views[i].list[0].lines[l].text, std.num.max(g.col, 1) - 1)
-                s.slide_to(i, 0, l, at, at)
-            }
-        }
+    if s.views[i].list.is_empty() { return }
+    if g.path.is_empty() {
+        if g.spot is .Some(a) { if s.views[i].page.find(s.views[i].list, a) is .Some(row) { s.scroll_to(i, row.to_f32() * s.row()) } }
         return
     }
-    // A review remembers where in which file: `col` is the row there.
-    s.scroll_to(i, (g.line - 1).to_f32())
+    if g.line == 0 { return }
+    if std.mem.replace(mut s.views[i].text, .None) is .Some(t) {
+        let line = std.num.min(g.line, t.lines.len()) - 1
+        let _ = t.do(.To { place: codeblood.edit.Place { line, at: unit_to_byte(t.lines[line], std.num.max(g.col, 1) - 1) }, keep: false })
+        s.views[i].text = .Some(move t)
+    }
+    if s.views[i].page.find(s.views[i].list, codeblood.page.Anchor { path: g.path.clone(), old: false, line: g.line, into: 0 }) is .Some(row) {
+        // What is in sight already stays where it is.
+        let y = row.to_f32() * s.row()
+        if y < s.views[i].top + s.row() * 3.0 || y > s.views[i].top + s.views[i].h - s.row() * 3.0 { s.scroll_to(i, y - std.f32.min(s.views[i].h * 0.35, y)) }
+        let l = s.views[i].page.rows[row].a
+        if l < s.views[i].list[0].lines.len() {
+            let at = unit_to_byte(s.views[i].list[0].lines[l].text, std.num.max(g.col, 1) - 1)
+            s.slide_to(i, 0, l, at, at)
+        }
+    }
 }
 /// `print`: of the file as it was when somebody asked. Another one has other hunks.
 fn State.reveal(mut s: State, i: u64, path: str, hunk: u64, print: u64, text: str) {

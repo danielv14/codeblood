@@ -183,8 +183,7 @@ fn State.heard(mut s: State, move n: News) {
             let made: Vec<codeblood.find.Place> = [p.clone() for p in all if p.makes]
             if go && made.len() == 1 && (made[0].path != word.path || made[0].line != word.line) {
                 let i = s.here() ?? return
-                s.keep_spot()
-                s.visit(Goal { path: made[0].path.clone(), line: made[0].line, col: col_of(made[0], word.name), shown: false, ..s.views[i].goal.clone() }, false, s.views[i].pull.clone())
+                s.go(s.views[i].goal.file(made[0].path.clone(), made[0].line, col_of(made[0], word.name)), false, s.views[i].pull.clone())
                 return
             }
             // Asked where it is made at that very place, one wants to know who uses it.

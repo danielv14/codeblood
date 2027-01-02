@@ -4,7 +4,7 @@ namespace codeblood
 fn State.turn_verdicts(mut s: State, mut c: ui.Cmds<Msg>) {
     if s.verdicts { s.verdicts = false } else if s.here() is .Some(i) {
         // From what is said about it to the code: that is what one has an opinion of.
-        if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { if t.pull is .Some(p) { s.visit(Goal { path: "", shown: false, line: 0, ..s.views[i].goal.clone() }, false, .Some(p.clone())) } } }
+        if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { if t.pull is .Some(p) { s.go(s.views[i].goal.review(), false, .Some(p.clone())) } } }
         let now = s.review_here() ?? return
         if s.views[now].number().is_none() { return }
         if s.verdicts_in != s.views[now].id { s.remark = codeblood.edit.Text.new("") }

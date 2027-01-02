@@ -68,10 +68,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Quiet => if !s.toast_bad && s.clock + 1_000_000 >= s.toast_due { s.hush() }
         .Hush => s.hush()
 
-        .Visit { goal, keep } => {
-            s.keep_spot()
-            s.visit(goal, keep, .None)
-        }
+        .Visit { goal, keep } => s.go(goal, keep, .None)
         .Project(root) => s.to_project(move root, mut c)
         .Topic { number } => s.open_topic(number)
         .Say => {
@@ -283,7 +280,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             turn(mut s.views[i].turned, thread)
             if s.views[i].goal.topic() is .Some(n) { if s.topic(n) is .Some(t) { s.views[i].paper = paper_of(t, s.views[i].turned) } } else if s.views[i].goal.run() is .Some(id) { if s.run_page(id) is .Some(p) { s.views[i].paper = paper_of_run(p, s.views[i].turned) } } else { s.lay(i) }
         }
-        .Chart(base) => s.visit(chart_goal(s.root(), base), true, .None)
+        .Chart(base) => s.go(chart_goal(s.root(), base), true, .None)
         .ChartOpen { view, path } => {
             if s.chart_in(view) is .Some(at) { s.chart_keep(at.1) }
             s.chart_open(view, path)

@@ -323,7 +323,7 @@ priv fn Page.changes(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64) ->
 }
 
 /// A place that is found again after the page was laid out anew, or read anew.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Anchor { pub path: str, pub old: bool, pub line: u64, pub into: u64 }
 
 pub fn Page.anchor(p: Page, files: Vec<codeblood.patch.FileDiff>, row: u64) -> Option<Anchor> {
