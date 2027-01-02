@@ -290,7 +290,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
         loop { tell(mut r, mut s, .Stir(std.Result.ok(stirs.try_recv()) ?? break)) }
         if !s.copied.is_empty() { let _ = ui.engine.host_clipboard_write(window, std.mem.replace(mut s.copied, "")) }
         if std.mem.replace(mut s.paste, false) { if ui.engine.host_clipboard_read(window) is .Some(x) { tell(mut r, mut s, .Pasted(x)) } }
-        for n in lanes.news() { tell(mut r, mut s, .Heard(n.clone())) }
+        for n in move lanes.news() { tell(mut r, mut s, .Heard(move n)) }
         if real { if codeblood.own.left(home) is .Some(a) { s.jobs.push(.Enter { cwd: a.cwd.clone(), words: a.words.clone() }) } }
         for j in std.mem.replace(mut s.jobs, []) { lanes.put(j) }
 

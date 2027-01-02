@@ -5,6 +5,13 @@ test "a line that makes a name is told from one that uses it" {
     for x in ["const b = readBranch(p)", "if (readBranch(p)) {", "await readBranch(p, {", "x.readBranch(p)", "return readBranch(p) {", "readBranches(x) {", "const readBranchOf = 1"] { assert !makes(x, "readBranch") }
 }
 
+test "the names that a line makes" {
+    assert made_in("  export function readBranch(path: string): string {") == ["readBranch"]
+    assert made_in("async readBranch(path) {") == ["readBranch"]
+    assert made_in("function* each(of) { const one = of }") == ["each", "one"]
+    for x in ["import { readBranch } from './repo'", "type: string, const", "readBranch(path)", "if (readBranch(path)) {"] { assert made_in(x).is_empty() }
+}
+
 test "places come made, used, imported, and the near ones first" {
     let out = "z/far.ts\x004\x00  readBranch(p)\na/x.ts\x001\x00import { readBranch } from \"./y\"\na/x.ts\x009\x00  readBranch(q)\na/y.ts\x003\x00export const readBranch = 1\n"
     let ps = sorted(places_in(codeblood.repo.hits(out, ""), "readBranch"), "a/x.ts")

@@ -31,8 +31,9 @@ priv fn find_clashes(mut f: FileDiff) {
         i = end + 1
     }
 }
-priv fn finish(mut f: FileDiff) {
-    colour(mut f, language(f.path))
+/// `unsettled`: `settle` follows, so what that colours isn't coloured twice.
+priv fn finish(mut f: FileDiff, unsettled: bool = false) {
+    if !unsettled || !f.begins_late() { colour(mut f, language(f.path)) }
     find_clashes(mut f)
     pair(mut f)
 }
@@ -58,11 +59,16 @@ priv fn colour(mut f: FileDiff, lang: str) {
     }
 }
 /// Whether a part of it begins further down in the file, so that it may begin in the middle of something.
-pub fn FileDiff.begins_late(f: FileDiff) -> bool { f.hunks.any({ h => h.hidden > 0 }) && !language(f.path).is_empty() }
-/// Colours it anew with `text`, the new file. What the diff leaves out is the same in both files, so this one text is enough.
+pub fn FileDiff.begins_late(f: FileDiff) -> bool { (f.hunks.len() > 1 || f.hunks.any({ h => h.hidden > 0 })) && !language(f.path).is_empty() }
+/// Colours it with `text`, the new file. What the diff leaves out is the same in both files, so this one text is enough. With ""
+/// each part of the diff is coloured by itself.
 pub fn FileDiff.settle(mut f: FileDiff, text: str) {
-    // Most files have nothing that goes on over several lines.
-    if !["/*", "`", "\"\"\"", "'''", "<!--", "<<", "~~~"].any({ x => text.contains(x) }) && !text.starts_with("---") { return }
+    if !goes_on(text) || !f.colour_within(text) { colour(mut f, language(f.path)) }
+}
+/// Most files have nothing that goes on over several lines.
+priv fn goes_on(text: str) -> bool { text.starts_with("---") || ["/*", "`", "\"\"\"", "'''", "<!--", "<<", "~~~"].any({ x => text.contains(x) }) }
+/// False when the diff isn't of this text.
+priv fn FileDiff.colour_within(mut f: FileDiff, text: str) -> bool {
     let all = lines_of(text)
     let lang = language(f.path)
     let (was, now) = (codeblood.tint.start(lang, true), codeblood.tint.start(lang, true))
@@ -71,7 +77,7 @@ pub fn FileDiff.settle(mut f: FileDiff, text: str) {
     for h in f.hunks {
         let same = was == now
         for n in next..next + h.hidden {
-            if n > all.len() { return }
+            if n > all.len() { return false }
             if !same { was.line(all[n - 1], mut spans) }
             now.line(all[n - 1], mut spans)
         }
@@ -82,16 +88,16 @@ pub fn FileDiff.settle(mut f: FileDiff, text: str) {
             if f.lines[i].new > 0 { next = f.lines[i].new + 1 }
         }
     }
+    true
 }
 priv fn FileDiff.colour_line(mut f: FileDiff, i: u64, mut was: codeblood.tint.Tint, mut now: codeblood.tint.Tint, mut spans: Vec<syntax.Span>) {
-    let t = f.lines[i].text.clone()
     match f.lines[i].kind {
-        .Gone => was.line(t, mut spans)
-        .Added => now.line(t, mut spans)
+        .Gone => was.line(f.lines[i].text, mut spans)
+        .Added => now.line(f.lines[i].text, mut spans)
         .Same => {
             let one = was == now
-            if !one { was.line(t, mut spans) }
-            now.line(t, mut spans)
+            if !one { was.line(f.lines[i].text, mut spans) }
+            now.line(f.lines[i].text, mut spans)
             if one { was = now.clone() }
         }
     }
@@ -120,8 +126,7 @@ priv fn pair(mut f: FileDiff) {
             let b = i
             while i < end && f.lines[i].kind is .Added { i += 1 }
             for k in 0..std.num.min(b - a, i - b) {
-                let (x, y) = (f.lines[a + k].text.clone(), f.lines[b + k].text.clone())
-                let (from, x_to, y_to) = differs(x, y)
+                let (from, x_to, y_to) = differs(f.lines[a + k].text, f.lines[b + k].text)
                 f.lines[a + k].mate = b + k
                 f.lines[b + k].mate = a + k
                 f.lines[a + k].from = from

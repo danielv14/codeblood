@@ -149,7 +149,7 @@ pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Optio
     for path in news { h.update(std.bytes.of_str("$path\0${if (try std.sys.Fs.lstat(std.path.join(root, path))).ok() is .Some(x) { "${x.len} ${x.modified.ns} ${x.changed.ns} ${x.inode}" } else { "" }}\0")) }
     out.sign = std.num.max(h.finish(), 1)
     if out.sign == known { return .None }
-    let found = codeblood.patch.parse(diff)
+    let found = codeblood.patch.parse(diff, true)
     settle(root, to, mut found)
     for path in news {
         let f = codeblood.patch.untracked(path, text(root, path))
@@ -157,7 +157,7 @@ pub fn read(root: str, base: Base, known: u64 = 0, only: Vec<str> = []) -> Optio
         found.push(move f)
     }
     let paths = [f.path.clone() for f in found]
-    for i in codeblood.tree.order(paths) { out.files.push(found[i].clone()) }
+    for i in codeblood.tree.order(paths) { out.files.push(std.mem.replace(mut found[i], codeblood.patch.whole("", .None))) }
     .Some(out)
 }
 
@@ -185,7 +185,7 @@ priv fn settle(root: str, to: str, mut files: Vec<codeblood.patch.FileDiff>) nee
     let late = [i for i in 0..files.len() if files[i].begins_late()]
     if late.is_empty() { return }
     let texts: Vec<Option<str>> = if to.is_empty() { [text(root, files[i].path) for i in late] } else { texts_at(root, to, [files[i].path.clone() for i in late]) }
-    for k in 0..late.len() { if texts[k] is .Some(t) { files[late[k]].settle(t) } }
+    for k in 0..late.len() { if texts[k] is .Some(t) { files[late[k]].settle(t) } else { files[late[k]].settle("") } }
 }
 /// Between the texts, so that they can be told apart.
 const SEAM: str = "\u{1}codeblood-seam\u{1}"

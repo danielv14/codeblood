@@ -239,6 +239,19 @@ test "what Claude does is on its worktree, and one that is done leads to what is
     }
 }
 
+test "of two tabs with the same review it is the first one that leads to what is new" {
+    let s = two_tabs()
+    let one = codeblood.patch.untracked("one.ts", .Some("one"))
+    let r = codeblood.repo.Review { root: "/r", base: .Branch, against: "main", files: [one, codeblood.patch.untracked("two.ts", .Some("two"))] }
+    hear(mut s, .Heard(.Read(r.clone())))
+    s.mark(0, 0)
+    s.views.push(View { id: 99, goal: Goal { root: "/r" } })
+    s.fresh = "/r"
+    hear(mut s, .Heard(.Read(r)))
+    assert [v.since for v in s.views if v.goal.path.is_empty()] == [true, false]
+    assert s.views[s.views.len() - 1].list.len() == 2
+}
+
 test "the other worktrees are still listed when the one in front is taken away" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

@@ -39,9 +39,10 @@ priv fn State.load_review(mut s: State, i: u64) {
     if s.views[i].number() is .Some(n) { s.ask_topic(n) }
     if g.base is .Branch { s.ask_link(g.root) }
     let pull = if g.base is .Ref { name, .. } { codeblood.repo.pull_number(name) ?? 0 } else { 0 }
-    if s.take_ready(g) is .Some(r) {
-        s.show_read(i, r)
-        if !r.problem.is_empty() { s.say(r.problem) }
+    if move s.take_ready(g) is .Some(r) {
+        let problem = r.problem.clone()
+        s.show_read(i, move r)
+        if !problem.is_empty() { s.say(problem) }
         return
     }
     // One that was on its way may give way to this.
@@ -96,15 +97,18 @@ fn State.heard(mut s: State, move n: News) {
                 s.changed_in = r.root.clone()
             }
             let known = s.views.any({ v => v.goal.root == r.root && v.goal.base == r.base && (if v.review is .Some(old) { old.problem == r.problem } else { false }) })
-            for i in 0..s.views.len() { if s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root && s.views[i].goal.base == r.base {
-                s.show_read(i, r)
-            } }
+            let (root, says) = (r.root.clone(), if known || r.files.is_empty() { "" } else { r.problem.clone() })
+            let about = r.about.is_some()
+            let to = [i for i in 0..s.views.len() if s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root && s.views[i].goal.base == r.base]
+            // A copy of a large one takes time, and mostly only one view wants it.
+            for k in 1..to.len() { s.show_read(to[k - 1], r.clone()) }
+            if !to.is_empty() { s.show_read(to[to.len() - 1], move r) }
             // Files by themselves are others now as well, as far as they are in sight.
-            for i in 0..s.views.len() { if !s.views[i].goal.path.is_empty() && s.views[i].goal.root == r.root { s.refresh(i) } }
-            if r.about.is_some() { s.arrange() }
-            if !known && !r.problem.is_empty() && !r.files.is_empty() { s.say(r.problem) }
-            if r.root == s.root() { s.check(r.root, false) }
-            s.ask_shifts(r.root)
+            for i in 0..s.views.len() { if !s.views[i].goal.path.is_empty() && s.views[i].goal.root == root { s.refresh(i) } }
+            if about { s.arrange() }
+            if !says.is_empty() { s.say(says) }
+            if root == s.root() { s.check(root, false) }
+            s.ask_shifts(root)
         }
         .Same { root, base } => for i in 0..s.views.len() { if s.views[i].goal.root == root && s.views[i].goal.base == base && s.views[i].goal.path.is_empty() {
             s.views[i].loading = false
@@ -303,9 +307,9 @@ priv fn View.written(mut v: View, print: u64, done: bool, asked: u64) {
     }
 }
 /// Shows what was read, and asks for what goes with it.
-fn State.show_read(mut s: State, i: u64, r: codeblood.repo.Review) {
+fn State.show_read(mut s: State, i: u64, move r: codeblood.repo.Review) {
     s.views[i].loading = false
-    s.take(i, r.clone())
+    s.take(i, move r)
     s.look_for(i, true)
     s.show_fresh(i)
     s.ask_since(i)

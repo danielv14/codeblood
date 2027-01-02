@@ -6,15 +6,17 @@ namespace codeblood.order
 pub enum Group { Code, Tests, Docs, Settings, Pictures, Generated }
 pub fn Group.label(g: Group) -> str { match g { .Code => "Code", .Tests => "Tests", .Docs => "Docs", .Settings => "Settings", .Pictures => "Images and other files", .Generated => "Generated" } }
 
+/// Names with fewer letters say nothing.
+priv const SHORT: u64 = 4
 /// The places of `files` in reading order, each with its group. A file comes after the ones that make names it uses; between
 /// equals the one that more depend on, then the one with more changes, comes first.
 pub fn reading(files: Vec<codeblood.patch.FileDiff>) -> Vec<(u64, Group)> {
     let n = files.len()
     // Who makes each name in lines that are new. A name that two files make says nothing.
     let maker: std.Map<str, u64> = std.Map.new()
-    for i in 0..n { if kind_of(files[i]) is .Code { for l in files[i].lines { if l.kind is .Added && l.cols < 400 { for name in codeblood.find.made_in(l.text) {
+    for i in 0..n { if kind_of(files[i]) is .Code { for l in files[i].lines { if l.kind is .Added && l.cols < 400 && indent(l.text) <= 4 { for name in codeblood.find.made_in(l.text) {
         // Local names are indented further than what a file offers.
-        if name.len() < 4 || indent(l.text) > 4 { continue }
+        if name.len() < SHORT { continue }
         let was = maker.get_cloned(name)
         if was.is_none() { maker.insert(name.clone(), i) } else if was != .Some(i) { maker.insert(name.clone(), n) }
     } } } } }
@@ -22,29 +24,40 @@ pub fn reading(files: Vec<codeblood.patch.FileDiff>) -> Vec<(u64, Group)> {
     let users: Vec<u64> = Vec.filled(n, 0)
     for i in 0..n {
         let own: std.Set<u64> = std.Set.new()
-        if kind_of(files[i]) is .Code { for l in files[i].lines { if l.kind is .Added && l.cols < 400 { for name in codeblood.find.names_in(l.text) {
-            let j = maker.get_cloned(name) ?? continue
-            if j != i && j < n && own.insert(j) { users[j] += 1 }
-        } } } }
+        if kind_of(files[i]) is .Code { for l in files[i].lines { if l.kind is .Added && l.cols < 400 {
+            let at: u64 = 0
+            while at < l.text.len() {
+                let (a, z) = codeblood.find.name_at(l.text, at) ?? {
+                    at += 1
+                    continue
+                }
+                at = z
+                if z - a < SHORT { continue }
+                // Not as a string of its own: there is one for each word of the change.
+                let j = maker.get_cloned(l.text[a..z]) ?? continue
+                if j != i && j < n && own.insert(j) { users[j] += 1 }
+            }
+        } } }
         uses.push(own)
     }
     let order: Vec<(u64, bool)> = []
+    // How many that it uses aren't done yet.
+    let waits = [u.len() for u in uses]
     let done: Vec<bool> = [!(kind_of(f) is .Code) for f in files]
     loop {
         // The one that waits for the fewest; in a ring somebody has to begin.
         let best = n
         let least = std.u64.MAX
         for i in 0..n { if !done[i] {
-            let waits: u64 = 0
-            for j in uses[i].items_view() { if !done[j] { waits += 1 } }
-            let better = if best == n || waits < least { true } else if waits > least { false } else if users[i] != users[best] { users[i] > users[best] } else { size(files[i]) > size(files[best]) }
+            let better = if best == n || waits[i] < least { true } else if waits[i] > least { false } else if users[i] != users[best] { users[i] > users[best] } else { size(files[i]) > size(files[best]) }
             if better {
                 best = i
-                least = waits
+                least = waits[i]
             }
         } }
         if best == n { break }
         done[best] = true
+        for i in 0..n { if uses[i].contains(best) { waits[i] -= 1 } }
         order.push((best, uses[best].len() != 0))
     }
     // What stands on its own comes before all that uses something, also where it had to wait for its turn.

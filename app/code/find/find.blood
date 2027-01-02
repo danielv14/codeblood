@@ -106,42 +106,43 @@ pub fn is_brought(lines: Vec<str>, line: u64) -> bool {
 /// The words that stand right before a name that is being made.
 const MAKERS: [str; 27] = ["function", "function*", "class", "interface", "type", "enum", "const", "let", "var", "def", "fn", "func", "struct", "trait", "impl", "mod", "module", "namespace", "service", "layer", "macro", "object", "protocol", "union", "val", "static", "record"]
 
+/// What looks like a method with what follows it, and isn't one.
+priv const BEFORE: [str; 8] = ["if", "for", "while", "switch", "return", "await", "catch", "else"]
+
 fn makes(code: str, name: str) -> bool {
-    for i in all_in(code, name) {
-        let before = std.text.trim(code[0..i])
-        let after = std.text.trim(code[i + name.len()..])
-        let words = before.split(" ")
-        for x in MAKERS { if words[words.len() - 1] == x { return true } }
-        // A method in a class: its name, what it takes, and the brace that opens it.
-        if after.starts_with("(") && code.ends_with("{") && !before.ends_with(".") && !before.contains("(") && !before.contains("=") {
-            let held = ["if", "for", "while", "switch", "return", "await", "catch", "else"]
-            if !held.any({ w => before == w || before.ends_with(" $w") }) { return true }
-        }
-    }
-    false
+    all_in(code, name).any({ i => makes_at(code, i, i + name.len()) })
+}
+/// Whether the name from byte `a` to `z` is made there. It is asked for every name of a change, so what most fail at comes first.
+priv fn makes_at(code: str, a: u64, z: u64) -> bool {
+    let end = a
+    while end > 0 && is_space(code.byte(end - 1)) { end -= 1 }
+    let from = end
+    while from > 0 && !is_space(code.byte(from - 1)) { from -= 1 }
+    if end > from && (is_part(code.byte(end - 1)) || code.byte(end - 1) == '*') && MAKERS.any({ x => code[from..end] == x }) { return true }
+    // A method in a class: its name, what it takes, and the brace that opens it.
+    let next = z
+    while next < code.len() && is_space(code.byte(next)) { next += 1 }
+    if next >= code.len() || code.byte(next) != '(' || !code.ends_with("{") { return false }
+    let before = std.text.trim(code[0..end])
+    if before.ends_with(".") || before.contains("(") || before.contains("=") { return false }
+    !BEFORE.any({ w => before == w || before.ends_with(" $w") })
 }
 /// The names that a line makes.
 pub fn made_in(code: str) -> Vec<str> {
     let line = code.trim()
     let out: Vec<str> = []
     if is_import(line) { return out }
-    for name in names_in(line) { if !out.contains(name) && makes(line, name) { out.push(name.clone()) } }
-    out
-}
-
-/// Every name in a line.
-pub fn names_in(line: str) -> Vec<str> {
-    let out: Vec<str> = []
     let i: u64 = 0
     while i < line.len() {
         if name_at(line, i) is .Some((a, z)) {
-            out.push(line[a..z].clone())
+            if makes_at(line, a, z) && !out.contains(line[a..z]) && !BEFORE.any({ w => line[a..z] == w }) { out.push(line[a..z].clone()) }
             i = z
         } else { i += 1 }
     }
     out
 }
 
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\t' || c == '\r' }
 priv fn is_part(c: u8) -> bool { c == '_' || c == '$' || c >= 128 || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
 /// The name around byte `at` of a line, as where it begins and ends. None between names, and on a plain number.

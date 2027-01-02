@@ -1,8 +1,8 @@
 /// Reading what `git diff` writes.
 namespace codeblood.patch
 
-/// Reads the output of `git diff` with prefixes `a/` and `b/`.
-pub fn parse(out: str) -> Vec<FileDiff> {
+/// Reads the output of `git diff` with prefixes `a/` and `b/`. `unsettled`: the files that begin late have no colours until `settle`.
+pub fn parse(out: str, unsettled: bool = false) -> Vec<FileDiff> {
     let files: Vec<FileDiff> = []
     let rows = out.split("\n")
     // What follows the last line break is no line. With it the last file would get another `print` when one came after it.
@@ -43,7 +43,7 @@ pub fn parse(out: str) -> Vec<FileDiff> {
         f.print = print_of(rows, start, i)
         // Three lines follow a change, unless the file ends before that.
         if !(f.status is .Modified) && !(f.status is .Renamed(_)) || !f.lines.is_empty() && same_at_end(f) < 3 { f.tail = false }
-        finish(mut f)
+        finish(mut f, unsettled)
         files.push(move f)
     }
     files

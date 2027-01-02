@@ -84,10 +84,10 @@ pub fn untracked(path: str, text: Option<str>) -> FileDiff {
 pub fn between(path: str, old: str, new: str) -> Option<FileDiff> {
     if old == new { return .None }
     let words = std.text.from_utf8_lossy(diff.format_unified(old, new, "a/$path", "b/$path", 3).view_of())
-    let all = parse("diff --git a/$path b/$path\n$words")
+    let all = parse("diff --git a/$path b/$path\n$words", true)
     if all.is_empty() { return .None }
     let f = all[0].clone()
-    f.settle(new)
+    if f.begins_late() { f.settle(new) }
     .Some(f)
 }
 
@@ -207,8 +207,8 @@ pub fn FileDiff.reveal(mut f: FileDiff, at: u64, text: str) {
             if i > at { f.hunks[i].from += k }
         }
     }
-    finish(mut f)
-    f.settle(text)
+    finish(mut f, true)
+    if f.begins_late() { f.settle(text) }
 }
 
 /// Made by a tool and not meant to be read line by line.

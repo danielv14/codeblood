@@ -112,7 +112,7 @@ pub fn Lanes.take(x: Lanes, lane: Lane) -> Option<Job> {
 pub fn Lanes.done(x: Lanes, move n: Option<News>) {
     x.post.with { mut p =>
         p.doing -= 1
-        if n is .Some(y) { p.news.push(y.clone()) }
+        if move n is .Some(y) { p.news.push(move y) }
     }
 }
 /// What was found since it was asked last.
