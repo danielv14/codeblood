@@ -1,0 +1,416 @@
+/// What is offered while one writes: what could stand at the caret, with what has to be brought in for it, and what a call takes.
+namespace codeblood
+
+/// So many rows of the list are in sight at once, where there is room.
+const IDEAS_SHOWN: u64 = 12
+
+/// The list at the caret. `from`: the byte in its line where the word begins that is written, and `asked`: as much of it as there was when
+/// the server was asked. `all`: what it said, and `rows`: those of them that the word may become. `told`: what is known of one, by its `raw`.
+/// `wanted`: somebody asked for it, and is told when there is nothing. `turn`: the number of what is asked about it.
+pub struct Suggest { pub view: u64, pub line: u64, pub from: u64, pub word: str, pub asked: str = "", pub waits: bool = true, pub wanted: bool = false, pub turn: u64 = 0, pub all: Vec<codeblood.talk.Idea> = [], pub whole: bool = false, pub rows: Vec<codeblood.talk.Idea> = [], pub at: u64 = 0, pub first: u64 = 0, pub roll: f32 = 0.0, pub told: Option<(str, codeblood.talk.More)> = .None }
+/// The call that the caret is in. `col`: the column that it is told over. `turned`: another form than the one that fits was chosen.
+pub struct Calling { pub view: u64, pub line: u64, pub col: u64, pub call: codeblood.talk.Call = codeblood.talk.Call {}, pub turned: bool = false, pub wanted: bool = false, pub turn: u64 = 0 }
+/// Where a server is asked about, in the text as it is now. `turn`: the number of the question, by which the answer is known.
+pub struct Whence { pub view: u64, pub turn: u64, pub root: str, pub path: str, pub line: u64, pub col: u64, pub changed: Vec<str>, pub drafts: Vec<codeblood.talk.Draft> }
+
+/// What a step did to the text at the caret.
+enum Did { Wrote(str), Took, Mended, Else }
+fn did_of(step: codeblood.edit.Step) -> Did { match step { .Letter(x) => .Wrote(x.clone()), .Back | .Delete | .BackWord => .Took, .Mend(_) => .Mended, _ => .Else } }
+
+/// Whether there is more in the list than the word that is already written, or somebody asked to see it.
+pub fn Suggest.shows(g: Suggest) -> bool { g.rows.len() > 1 || g.rows.len() == 1 && (g.wanted || !g.is_done(0)) }
+priv fn Suggest.is_done(g: Suggest, k: u64) -> bool { g.rows[k].text == g.word && !g.rows[k].brings }
+/// Whether the list is in sight in a view, and has the keys to choose in it.
+pub fn State.suggests_in(s: State, view: u64) -> bool { if s.suggest is .Some(g) { g.view == view && g.shows() && s.ideas_at().is_some() } else { false } }
+/// Whether it is in sight what a call in a view takes.
+priv fn State.tells_in(s: State, view: u64) -> bool { if s.calling is .Some(k) { k.view == view && !k.call.forms.is_empty() && s.pen_spot(view, .Some(k.col)).is_some() } else { false } }
+/// And whether there are several ways to call it.
+pub fn State.has_forms(s: State, view: u64) -> bool { s.tells_in(view) && (if s.calling is .Some(k) { k.call.forms.len() > 1 } else { false }) }
+
+/// The caret of a view, when something can be offered there: in a file on the disk that a server knows, with nothing chosen. Of several, the one that was there first.
+priv fn State.pen(s: State, i: u64) -> Option<codeblood.edit.Place> {
+    let v = s.views[i]
+    if v.goal.file_path().is_none() || !v.goal.at().is_empty() || v.goal.shown || v.list.is_empty() || !s.runs_tools(v.goal.root) || !codeblood.talk.knows(v.goal.path) { return .None }
+    if v.text is .Some(t) { if t.caret == t.mark { return .Some(t.caret) } }
+    .None
+}
+/// What the letter before a place is to the language: words that are only said, or code.
+priv fn State.tone_before(s: State, i: u64, p: codeblood.edit.Place) -> syntax.Tone {
+    let lines = s.views[i].list[0].lines
+    if p.line < lines.len() { for r in lines[p.line].runs { if r.end.to_u64() >= p.at { return r.tone } } }
+    .Plain
+}
+priv fn State.whence(mut s: State, i: u64, p: codeblood.edit.Place) -> Whence {
+    s.turns += 1
+    let g = s.views[i].goal
+    // Another view may have the same file with other changes.
+    let all = s.drafts_in(g.root)
+    let drafts = [d.clone() for d in all if d.path != g.path]
+    if drafts.len() < all.len() { if s.views[i].text is .Some(t) { drafts.push(codeblood.talk.Draft { path: g.path.clone(), text: t.text() }) } }
+    let l = s.line_at(i, p.line)
+    Whence { view: s.views[i].id, turn: s.turns, root: g.root.clone(), path: g.path.clone(), line: p.line + 1, col: byte_to_unit(l, p.at) + 1, changed: s.changed_in(g.root), drafts }
+}
+priv fn State.line_at(s: State, i: u64, line: u64) -> str {
+    if s.views[i].text is .Some(t) { if line < t.lines.len() { return t.lines[line].clone() } }
+    ""
+}
+
+/// Whether all of it can stand in a name.
+priv fn is_name(x: str) -> bool { codeblood.talk.begins(x, x.len()) == 0 }
+
+/// Follows what was written in a view, as VS Code does.
+fn State.offer(mut s: State, i: u64, did: Did) {
+    let p = s.pen(i) ?? {
+        s.suggest = .None
+        s.calling = .None
+        return
+    }
+    if did is .Mended {
+        // Only the lines over them may be more now.
+        if std.mem.replace(mut s.suggest, .None) is .Some(was) {
+            let g = was
+            g.line = p.line
+            s.suggest = .Some(move g)
+        }
+        if std.mem.replace(mut s.calling, .None) is .Some(was) {
+            let k = was
+            k.line = p.line
+            s.calling = .Some(move k)
+        }
+        return
+    }
+    s.offer_ideas(i, p, did)
+    let sign = if did is .Wrote(x) { x.clone() } else { "" }
+    let begins = codeblood.talk.opens_call(s.views[i].goal.path, sign) && !(s.tone_before(i, p) is .Comment | .StringLit)
+    // A letter more of an argument changes nothing of the call.
+    if begins || s.calling.is_some() && !(!sign.is_empty() && is_name(sign)) { s.ask_call(i, p, if begins { sign } else { "" }, false) }
+}
+priv fn State.offer_ideas(mut s: State, i: u64, p: codeblood.edit.Place, did: Did) {
+    let (l, path) = (s.line_at(i, p.line), s.views[i].goal.path.clone())
+    let from = codeblood.talk.begins(l, p.at)
+    let word = l[from..p.at].clone()
+    let goes_on = if s.suggest is .Some(g) { g.view == s.views[i].id && g.line == p.line && g.from == from } else { false }
+    match did {
+        .Wrote(x) => {
+            let (tone, letter) = (s.tone_before(i, p), !x.is_empty() && codeblood.talk.is_letter(x.byte(x.len() - 1)))
+            if goes_on && letter {
+                s.keep_ideas(i, p, word)
+                return
+            }
+            s.suggest = .None
+            if letter {
+                let digit = word.byte(0) >= '0' && word.byte(0) <= '9'
+                if !digit && !(tone is .Comment | .StringLit) { s.ask_ideas(i, p, "", false) }
+            } else if codeblood.talk.prompts(path, x) {
+                // What is between quotes may be the path of a file.
+                let quotes = x == "\"" || x == "'" || x == "`" || x == "/"
+                // In what is said of a function, `@` begins a word that means something.
+                if if x == "@" { !(tone is .StringLit) } else { !(tone is .Comment) && quotes == (tone is .StringLit) } { s.ask_ideas(i, p, x, false) }
+            } else if x == " " && l[0..p.at].trim() == "import" { s.ask_ideas(i, p, x, false) }
+        }
+        // Back at the point after a name, all that it has is offered again.
+        .Took => if goes_on && (!word.is_empty() || from > 0 && l.byte(from - 1) == '.') { s.keep_ideas(i, p, word) } else { s.suggest = .None }
+        .Mended | .Else => if !goes_on || (if s.suggest is .Some(g) { g.word != word } else { true }) { s.suggest = .None }
+    }
+}
+/// The word is another one now, and the same list may still do for it.
+priv fn State.keep_ideas(mut s: State, i: u64, p: codeblood.edit.Place, word: str) {
+    let g = std.mem.replace(mut s.suggest, .None) ?? return
+    let fits = word.starts_with(g.asked)
+    g.word = word.clone()
+    let again = !fits || !g.whole && !g.waits
+    g.at = 0
+    g.first = 0
+    s.suggest = .Some(move g)
+    if again { s.ask_ideas(i, p, "", false) }
+    s.sift_ideas()
+}
+/// Asks what could stand at the caret. What is in sight stays there until it is known.
+priv fn State.ask_ideas(mut s: State, i: u64, p: codeblood.edit.Place, sign: str, wanted: bool) {
+    let l = s.line_at(i, p.line)
+    let from = codeblood.talk.begins(l, p.at)
+    let at = s.whence(i, p)
+    let (before, word) = (l[0..from].clone(), l[from..p.at].clone())
+    let was = std.mem.replace(mut s.suggest, .None)
+    let g = was ?? Suggest { view: s.views[i].id, line: p.line, from, word: word.clone(), wanted }
+    g.asked = word.clone()
+    g.waits = true
+    g.whole = false
+    g.turn = at.turn
+    s.suggest = .Some(move g)
+    s.jobs.push(.Ideas { at, before, word, sign: sign.clone() })
+}
+fn State.heard_ideas(mut s: State, turn: u64, move got: codeblood.talk.Ideas) {
+    let g = std.mem.replace(mut s.suggest, .None) ?? return
+    if g.turn != turn {
+        s.suggest = .Some(move g)
+        return
+    }
+    if g.wanted && got.all.is_empty() {
+        s.say(if got.lacks.is_empty() { "Nothing to suggest here" } else { "No suggestions: ${got.lacks}" })
+        return
+    }
+    // One that was chosen meanwhile stays so.
+    let was: Option<(str, str)> = if g.at > 0 && g.at < g.rows.len() { .Some((g.rows[g.at].name.clone(), g.rows[g.at].from.clone())) } else { .None }
+    g.all = got.all.clone()
+    g.whole = got.whole
+    g.waits = false
+    let (typed, view) = (g.word != g.asked, g.view)
+    s.suggest = .Some(move g)
+    s.sift_ideas()
+    if was is .Some((name, source)) { if s.suggest is .Some(h) { if h.rows.find_index({ x => x.name == name && x.from == source }) is .Some(k) { s.choose_idea(k) } } }
+    // More was written while it was on its way, and not all of it was told.
+    if typed && !got.whole { if s.view_at(view) is .Some(i) { if s.pen(i) is .Some(p) { s.ask_ideas(i, p, "", false) } } }
+}
+priv fn State.sift_ideas(mut s: State) {
+    let g = std.mem.replace(mut s.suggest, .None) ?? return
+    let i = s.view_at(g.view) ?? return
+    let before = s.line_at(i, g.line)[0..g.from].clone()
+    g.rows = codeblood.talk.sifted(g.all, before, g.word).all
+    g.at = 0
+    g.first = 0
+    if g.rows.is_empty() && !g.waits { return }
+    s.suggest = .Some(move g)
+    s.ask_more()
+}
+/// Asks what is known of the chosen one, for the words beside it and for what it brings along.
+priv fn State.ask_more(mut s: State) {
+    let g = s.suggest.clone() ?? return
+    if !g.shows() || (if g.told is .Some(x) { x.0 == g.rows[g.at].raw } else { false }) { return }
+    let i = s.view_at(g.view) ?? return
+    let at = s.whence(i, codeblood.edit.Place { line: g.line, at: g.from + g.word.len() })
+    s.jobs.push(.More { at, raw: g.rows[g.at].raw.clone() })
+}
+fn State.heard_more(mut s: State, raw: str, move got: codeblood.talk.More) { if std.mem.replace(mut s.suggest, .None) is .Some(was) {
+    let g = was
+    if g.at < g.rows.len() && g.rows[g.at].raw == raw { g.told = .Some((raw.clone(), got)) }
+    s.suggest = .Some(move g)
+} }
+priv fn State.choose_idea(mut s: State, k: u64) {
+    let n = if s.ideas_at() is .Some(b) { b.rows } else { IDEAS_SHOWN }
+    let g = std.mem.replace(mut s.suggest, .None) ?? return
+    g.at = k
+    if k < g.first { g.first = k } else if k >= g.first + n { g.first = k + 1 - n }
+    s.suggest = .Some(move g)
+    s.ask_more()
+}
+/// One up or down goes round. More than that stops at the ends.
+fn State.move_idea(mut s: State, by: i64) {
+    let (n, at) = if s.suggest is .Some(g) { (g.rows.len().to_i64(), g.at.to_i64()) } else { return }
+    if n == 0 { return }
+    let to = at + by
+    s.choose_idea((if by == 1 || by == -1 { (to + n) % n } else { std.num.clamp(to, 0, n - 1) }).to_u64())
+}
+/// So many points of the wheel.
+fn State.roll_ideas(mut s: State, dy: f32) {
+    let n = if s.ideas_at() is .Some(b) { b.rows } else { return }
+    let g = std.mem.replace(mut s.suggest, .None) ?? return
+    g.roll += dy / s.idea_h()
+    let whole = std.f32.trunc(g.roll)
+    g.roll -= whole
+    let most = g.rows.len() - std.num.min(n, g.rows.len())
+    g.first = std.num.clamp(g.first.to_i64() + whole.to_i64(), 0, most.to_i64()).to_u64()
+    s.suggest = .Some(move g)
+}
+/// Whether a letter takes the chosen one before it is written, as a point after a name does.
+fn State.ends_idea(s: State, view: u64, x: str) -> bool {
+    if !s.suggests_in(view) || x.len() != 1 { return false }
+    if s.suggest is .Some(g) { !g.word.is_empty() && g.rows[g.at].ends.contains(x) } else { false }
+}
+/// Writes the chosen one, or the one in row `k`, and brings in what it needs. `breaks`: where nothing would change it is a new line.
+fn State.take_idea(mut s: State, k: Option<u64>, breaks: bool = false) {
+    let g = std.mem.replace(mut s.suggest, .None) ?? return
+    let i = s.view_at(g.view) ?? return
+    let at = k ?? g.at
+    if at >= g.rows.len() { return }
+    if breaks && g.is_done(at) {
+        s.write(i, .Break)
+        return
+    }
+    let x = g.rows[at].clone()
+    let whence_at = g.from + g.word.len()
+    let whence = s.whence(i, codeblood.edit.Place { line: g.line, at: whence_at })
+    let was: Vec<str> = if s.views[i].text is .Some(t) { t.lines.clone() } else { [] }
+    let before = was[g.line][0..g.from].clone()
+    let units = byte_to_unit(before, before.len())
+    let back = before.len() - unit_to_byte(before, units - std.num.min(x.back, units))
+    let after = was[g.line][whence_at..].clone()
+    let ahead = unit_to_byte(after, x.ahead)
+    s.write(i, .Finish { back: back + g.word.len(), ahead, text: x.text.clone() })
+    if !x.brings { return }
+    if g.told is .Some((raw, more)) { if raw == x.raw {
+        s.bring(g.view, x.text, was, if more.heard { .Some(more.edits.clone()) } else { .None })
+        return
+    } }
+    s.jobs.push(.Bring { at: whence, raw: x.raw.clone(), name: x.text.clone(), was })
+}
+/// Puts in what has to change elsewhere in the file for a name that was written. `was`: the lines that it was meant for.
+fn State.bring(mut s: State, view: u64, name: str, was: Vec<str>, got: Option<Vec<codeblood.talk.Edit>>) {
+    let i = s.view_at(view) ?? return
+    let t = s.views[i].text.clone() ?? return
+    // It was taken back while this was on its way.
+    if !t.lines.any({ l => l.contains(name) }) { return }
+    let edits = got ?? {
+        s.say("The import for $name couldn't be added")
+        return
+    }
+    if edits.is_empty() { return }
+    let all: Vec<(codeblood.edit.Place, codeblood.edit.Place, str)> = []
+    for e in edits {
+        let a = spot_in(t.lines, was, e.line, e.col)
+        let z = spot_in(t.lines, was, e.to_line, e.to_col)
+        let (from, to) = (a ?? continue, z ?? continue)
+        all.push((from, to, e.text.clone()))
+    }
+    if all.len() < edits.len() {
+        s.say("The import for $name couldn't be added")
+        return
+    }
+    let row = if s.caret_spot(i, t.caret) is .Some((r, _)) { r } else { 0 }
+    let top = s.views[i].top
+    let over = s.caret_spot(i, all[0].0) ?? (0, 0)
+    s.write(i, .Mend(all))
+    // What changed over what is in sight moves nothing of it.
+    if over.0.to_f32() * s.row() < top { if s.views[i].text is .Some(now) { if s.caret_spot(i, now.caret) is .Some((r, _)) { s.scroll_to(i, top + (r.to_f32() - row.to_f32()) * s.row()) } } }
+}
+/// A place that a server named, where it is by now: other lines may have come over it. None when what stands before it is something else.
+priv fn spot_in(lines: Vec<str>, was: Vec<str>, line: u64, col: u64) -> Option<codeblood.edit.Place> {
+    let n = std.num.max(line, 1) - 1
+    if n >= was.len() { return .None }
+    let at = unit_to_byte(was[n], std.num.max(col, 1) - 1)
+    let most = std.num.min(lines.len(), was.len())
+    let (head, tail) = (0u64, 0u64)
+    while head < most && lines[head] == was[head] { head += 1 }
+    while tail < most - head && lines[lines.len() - 1 - tail] == was[was.len() - 1 - tail] { tail += 1 }
+    let now = if n >= was.len() - tail { n + lines.len() - was.len() } else { n }
+    let sure = n < head || n >= was.len() - tail || n == head || lines.len() == was.len() || at > 0
+    if !sure || now >= lines.len() || !lines[now].starts_with(was[n][0..at]) { return .None }
+    .Some(codeblood.edit.Place { line: now, at })
+}
+/// Somebody asks for the list.
+fn State.want_ideas(mut s: State) { if s.can_ask() is .Some((i, p)) {
+    s.suggest = .None
+    s.ask_ideas(i, p, "", true)
+} }
+fn State.want_call(mut s: State) { if s.can_ask() is .Some((i, p)) { s.ask_call(i, p, "", true) } }
+/// Or says why there is none.
+priv fn State.can_ask(mut s: State) -> Option<(u64, codeblood.edit.Place)> {
+    let i = s.here() ?? return .None
+    if s.pen(i) is .Some(p) { return .Some((i, p)) }
+    let g = s.views[i].goal.clone()
+    s.say(if g.file_path().is_some() && g.at().is_empty() && !s.runs_tools(g.root) { "Trust this branch first, in the list of problems" } else { "Nothing to suggest here" })
+    .None
+}
+
+// What a call takes
+
+priv fn State.ask_call(mut s: State, i: u64, p: codeblood.edit.Place, sign: str, wanted: bool) {
+    let again = s.calling.is_some()
+    let at = s.whence(i, p)
+    if !again { s.calling = .Some(Calling { view: s.views[i].id, line: p.line, col: if s.caret_spot(i, p) is .Some((_, c)) { c } else { 0 }, wanted }) }
+    if std.mem.replace(mut s.calling, .None) is .Some(was) {
+        let k = was
+        k.turn = at.turn
+        s.calling = .Some(move k)
+    }
+    s.jobs.push(.Call { at, sign: sign.clone(), again })
+}
+fn State.heard_call(mut s: State, turn: u64, move got: codeblood.talk.Call) {
+    let k = std.mem.replace(mut s.calling, .None) ?? return
+    let view = k.view
+    if k.turn != turn {
+        s.calling = .Some(move k)
+        return
+    }
+    if got.forms.is_empty() {
+        if k.wanted { s.say(if got.lacks.is_empty() { "The caret isn't in a call" } else { "No help with the call: ${got.lacks}" }) }
+        return
+    }
+    let i = s.view_at(view) ?? return
+    let p = s.pen(i) ?? return
+    let same = k.call.forms.len() == got.forms.len() && k.call.forms[0].words == got.forms[0].words
+    let now = got
+    now.at = std.num.min(if k.turned && same { k.call.at } else { now.at }, now.forms.len() - 1)
+    let here = if s.caret_spot(i, p) is .Some((_, c)) { c } else { 0 }
+    // It stands still while one writes in the same line, unless it is of another call.
+    let stays = k.line == p.line && (same || k.call.forms.is_empty()) && k.col <= here
+    s.calling = .Some(Calling { view, line: p.line, col: if stays { k.col } else { here }, call: now, turned: k.turned && same, turn })
+}
+fn State.turn_call(mut s: State, ahead: bool) { if std.mem.replace(mut s.calling, .None) is .Some(was) {
+    let k = was
+    let n = k.call.forms.len()
+    if n > 0 { k.call.at = (k.call.at + (if ahead { 1 } else { n - 1 })) % n }
+    k.turned = true
+    s.calling = .Some(move k)
+} }
+
+// Where they are
+
+/// Takes them away when the caret isn't where they were asked for, or something lies over the code.
+fn State.fit_offers(mut s: State) {
+    if s.suggest.is_none() && s.calling.is_none() { return }
+    let free = !s.is_covered() && s.menu.is_none() && s.ask.is_none()
+    let here = s.here() ?? s.views.len()
+    let p: Option<codeblood.edit.Place> = if free && here < s.views.len() && s.types_in(s.views[here].id) && !s.drafting() && !(s.held is .Send) { s.pen(here) } else { .None }
+    let on = if p is .Some(x) { if s.suggest is .Some(g) { g.view == s.views[here].id && g.line == x.line && s.still_reads(here, g) } else { false } } else { false }
+    if !on { s.suggest = .None }
+    if p.is_none() || (if s.calling is .Some(k) { k.view != s.views[here].id } else { false }) { s.calling = .None }
+}
+/// Whether the word that the list is for is still what stands before the caret. The file may have been changed on the disk.
+priv fn State.still_reads(s: State, i: u64, g: Suggest) -> bool {
+    if s.views[i].text is .Some(t) {
+        let l = t.lines[g.line]
+        return t.caret.at == g.from + g.word.len() && t.caret.at <= l.len() && l.is_char_boundary(g.from) && l.is_char_boundary(t.caret.at) && l[g.from..t.caret.at] == g.word
+    }
+    false
+}
+/// Takes away the list, or else what is told of the call. Whether there was one in sight.
+fn State.shut_offers(mut s: State) -> bool {
+    let shown = if s.suggest is .Some(g) { g.shows() } else { false }
+    s.suggest = .None
+    if shown { return true }
+    let told = if s.calling is .Some(k) { s.tells_in(k.view) } else { false }
+    s.calling = .None
+    told
+}
+/// Where the caret of a view is drawn in the window, at the column `col` of its row: its left edge, and the top of the row. None when it is
+/// out of sight.
+fn State.pen_spot(s: State, view: u64, col: Option<u64>) -> Option<(f32, f32)> {
+    let i = s.view_at(view)?
+    let v = s.views[i]
+    let p = s.pen(i)?
+    let (row, own) = s.caret_spot(i, p)?
+    let y = row.to_f32() * s.row() - v.top
+    if y < -1.0 || y + s.row() > v.h + s.row() * 0.5 { return .None }
+    let x = s.columns(v).code + (col ?? own).to_f32() * s.cell - s.left(v, 0)
+    .Some((v.x + std.f32.clamp(x, 0.0, v.w), v.y + y))
+}
+/// How high a row of the list is.
+fn State.idea_h(s: State) -> f32 { std.f32.max(s.row(), s.z(22.0)) }
+/// A box of the window, and how many rows are in sight in it. `over`: it stands over the line.
+@derive(Copy)
+struct IdeasBox { x: f32, y: f32, w: f32, h: f32, rows: u64, over: bool }
+const IDEAS_PAD: f32 = 4.0
+/// Under the caret, or over it where there is more room.
+fn State.ideas_at(s: State) -> Option<IdeasBox> {
+    if s.suggest is .Some(g) { return s.box_of(g) }
+    .None
+}
+priv fn State.box_of(s: State, g: Suggest) -> Option<IdeasBox> {
+    if !g.shows() { return .None }
+    let before = if s.view_at(g.view) is .Some(i) { codeblood.patch.width(s.line_at(i, g.line)[0..g.from].clone()) } else { 0 }
+    let (x, y) = s.pen_spot(g.view, .Some(before))?
+    let (high, pad) = (s.idea_h(), s.z(IDEAS_PAD))
+    let want = std.num.min(g.rows.len(), IDEAS_SHOWN)
+    let below = s.h - y - s.row() - 8.0 - pad * 2.0
+    let above = y - s.top_h() - 8.0 - pad * 2.0
+    let over = want.to_f32() * high > below && above > below
+    let rows = std.num.clamp((std.f32.max(if over { above } else { below }, high) / high).to_u64(), 1, want)
+    let long: u64 = 0
+    for r in g.rows { long = std.num.max(long, codeblood.patch.width(r.name) + (if r.from.is_empty() { 0 } else { codeblood.patch.width(r.from) + 3 })) }
+    let w = std.f32.min(std.f32.clamp(long.to_f32() * s.cell + s.z(44.0), s.z(240.0), s.z(520.0)), s.w - 16.0)
+    let h = rows.to_f32() * high + pad * 2.0
+    // The names stand under the letters that they begin with.
+    let left = std.f32.clamp(x - s.z(30.0), 8.0, std.f32.max(s.w - w - 8.0, 8.0))
+    .Some(IdeasBox { x: std.f32.round(left), y: std.f32.round(if over { y - h - 2.0 } else { y + s.row() + 2.0 }), w, h, rows, over })
+}

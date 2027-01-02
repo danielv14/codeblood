@@ -1,0 +1,266 @@
+/// What is offered while one writes, with a server in the place of TypeScript's that knows three names and one call.
+namespace codeblood
+
+const OFFERS: str = """
+require('readline').createInterface({ input: process.stdin }).on('line', l => {
+  const q = JSON.parse(l), a = q.arguments
+  const say = body => {
+    const all = JSON.stringify({ type: 'response', request_seq: q.seq, success: true, body })
+    process.stdout.write('Content-Length: ' + Buffer.byteLength(all) + '\\r\\n\\r\\n' + all)
+  }
+  const other = { source: './a', sourceDisplay: [{ text: './a' }], hasAction: true }
+  if (q.command === 'completionInfo') say({ defaultCommitCharacters: ['.'], entries: [
+    { name: 'lane', kind: 'const', sortText: '11' },
+    { name: 'laneOf', kind: 'function', sortText: '16', ...other },
+    { name: 'lanes', kind: 'const', sortText: '17', ...other },
+    ...Array.from({ length: 30 }, (_, k) => ({ name: 'zone' + k, kind: 'const', sortText: '20' }))] })
+  if (q.command === 'completionEntryDetails') say([{ displayParts: [{ text: 'const x: 1' }], documentation: [{ text: 'Said.' }],
+    codeActions: [{ changes: [{ fileName: a.file, textChanges: [{ start: { line: 1, offset: 1 }, end: { line: 1, offset: 1 }, newText: "import { " + a.entryNames[0].name + " } from './a'\\n" }] }] }] }])
+  const form = (...all) => ({ prefixDisplayParts: [{ text: 'laneOf(' }], separatorDisplayParts: [{ text: ', ' }], suffixDisplayParts: [{ text: ')' }], parameters: all.map(text => ({ displayParts: [{ text }] })) })
+  if (q.command === 'signatureHelp') say(a.line === 1 ? undefined : { selectedItemIndex: 0, argumentIndex: a.offset > 9 ? 1 : 0, items: [form('a', 'b'), form('c')] })
+})
+"""
+/// A window with `src/c.ts` open, whose line is empty under one that is never in a call.
+priv fn offers(top: str) -> Rig needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    project(top)
+    sh("$top/fix", "mkdir -p node_modules/typescript/lib && printf '// first\\n' > src/c.ts")
+    assert (try std.sys.write_text("$top/fix/node_modules/typescript/lib/tsserver.js", OFFERS)).is_ok()
+    let r = rig("$top/own")
+    r.open("$top/fix", ["src/c.ts:2"])
+    r
+}
+priv fn text_of_front(r: Rig) -> str { if r.front().text is .Some(t) { t.text() } else { "" } }
+priv fn offered_in(r: Rig) -> Vec<str> { if r.s.suggest is .Some(g) { if r.s.suggests_in(g.view) { return [x.name.clone() for x in g.rows] } }
+    []
+}
+priv fn chosen_idea(r: Rig) -> str { if r.s.suggest is .Some(g) { g.rows[g.at].name.clone() } else { "" } }
+priv fn told_form(r: Rig) -> str { if r.s.calling is .Some(k) { "${k.call.forms[k.call.at].words} ${k.call.part}" } else { "" } }
+
+test "names are offered while one writes, and one from another file brings its import" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = offers(t.path().clone())
+        r.type_("l")
+        assert offered_in(r) == ["lane", "laneOf", "lanes"] && chosen_idea(r) == "lane"
+        assert (if r.s.suggest is .Some(g) { if g.told is .Some(x) { x.1.words == "Said." } else { false } } else { false })
+        r.hit(.Up)
+        assert chosen_idea(r) == "lanes"
+        r.hit(.Up)
+        r.hit(.Enter)
+        assert text_of_front(r) == "import { laneOf } from './a'\n// first\nlaneOf" && offered_in(r).is_empty()
+        assert (if r.front().text is .Some(x) { x.caret == codeblood.edit.Place { line: 2, at: 6 } } else { false })
+        r.cmd('z')
+        assert text_of_front(r) == "// first\nl"
+        // By hand, and a letter more or less goes through what is there already.
+        r.hit(.Space, ui.Mods { ctrl: true })
+        assert offered_in(r).len() == 3
+        r.type_("o")
+        assert offered_in(r) == ["laneOf"]
+        r.hit(.Backspace)
+        assert offered_in(r).len() == 3
+        r.hit(.Escape)
+        assert offered_in(r).is_empty() && text_of_front(r) == "// first\nl"
+        // With Tab, and with a point after it.
+        r.type_("a")
+        r.hit(.Tab)
+        assert text_of_front(r) == "// first\nlane"
+        r.hit(.Backspace)
+        r.hit(.Space, ui.Mods { ctrl: true })
+        r.type_(".")
+        assert text_of_front(r).starts_with("// first\nlane.")
+        t.close()?
+    }
+}
+
+test "the pointer takes a name from the list and rolls it, and the keyboard stays in the code" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = offers(t.path().clone())
+        r.type_("z")
+        assert offered_in(r).len() == 30
+        let list = ui.key("window").child("ideas").child("panel").child("in")
+        let at = r.w.rect_of(list.index(1)) ?? ui.Rect.zero()
+        r.turn(.Wheel { x: at.x + 9.0, y: at.y + 9.0, dx: 0.0, dy: at.h * 3.0 })
+        assert r.w.rect_of(list.index(1)).is_none() && chosen_idea(r) == "zone0"
+        // One that is out of sight comes back into it.
+        r.hit(.Down)
+        assert r.w.rect_of(list.index(1)).is_some()
+        r.press(r.w.rect_of(list.index(1)) ?? ui.Rect.zero())
+        assert text_of_front(r) == "// first\nzone1"
+        r.type_(" z")
+        assert text_of_front(r) == "// first\nzone1 z" && offered_in(r).len() == 30
+        // Pressing elsewhere takes it away, and so does all that comes over the code.
+        r.tell(.Press { view: r.front().id, x: 200.0, y: 5.0, clicks: 1, follow: false, keep: false })
+        assert offered_in(r).is_empty()
+        t.close()?
+    }
+}
+
+test "nothing is offered in words that are only said, and a whole word ends with its line" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = offers(t.path().clone())
+        for x in ["// l", "\n", "'a l", "\n", "1", "\n"] {
+            if x == "\n" { r.hit(.Enter) } else { for k in 0..x.len() { r.type_(x[k..k + 1].clone()) } }
+            assert r.s.suggest.is_none()
+        }
+        r.hit(.Escape)
+        r.cmd('a')
+        for x in ["l", "a", "n", "e"] { r.type_(x) }
+        assert offered_in(r).len() == 3
+        r.hit(.Enter)
+        assert text_of_front(r) == "lane\n"
+        // Somebody else's branch is not run through any tools before one trusts it.
+        r.s.memory.set_theirs(r.s.home(r.s.root()), r.s.branch(r.s.root()), true)
+        r.s.memory.set_trust(r.s.root(), false)
+        r.type_("l")
+        assert r.s.suggest.is_none()
+        r.tell(.Suggest)
+        assert r.s.toast.contains("Trust this branch")
+        t.close()?
+    }
+}
+
+test "a call tells what it takes until one leaves it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = offers(t.path().clone())
+        r.tell(.Type(.Put("laneOf")))
+        r.type_("(")
+        assert told_form(r) == "laneOf(a, b) 0" && r.w.rect_of(ui.key("window").child("call").child("panel")).is_some()
+        r.hit(.Down)
+        assert told_form(r) == "laneOf(c) 0"
+        r.press(r.w.rect_of(ui.key("window").child("call").child("panel").child("r").child("turn").child("down")) ?? ui.Rect.zero())
+        assert told_form(r) == "laneOf(a, b) 0"
+        r.type_("1")
+        r.type_(",")
+        assert told_form(r) == "laneOf(a, b) 1" && text_of_front(r) == "// first\nlaneOf(1,)"
+        // The keys go to the text again when it is closed.
+        r.hit(.Escape)
+        assert told_form(r).is_empty()
+        r.tell(.Params)
+        r.settle()
+        assert told_form(r) == "laneOf(a, b) 1"
+        r.tell(.Type(.Go { way: .Top, keep: false }))
+        r.settle()
+        assert told_form(r).is_empty()
+        t.close()?
+    }
+}
+
+test "an import that came too late for its line is not put in the wrong place" {
+    let s = two_tabs()
+    let view = s.here_id()
+    let edit = codeblood.talk.Edit { line: 2, col: 5, to_line: 2, to_col: 5, text: "s" }
+    s.bring(view, "line", ["one", "line two", "line three", ""], .Some([edit.clone()]))
+    assert (if s.views[1].text is .Some(t) { t.text() == "one\nlines two\nline three\n" } else { false })
+    s.bring(view, "line", ["one", "other", "line three", ""], .Some([edit]))
+    assert (if s.views[1].text is .Some(t) { t.text() == "one\nlines two\nline three\n" } else { false }) && s.toast.contains("import for line")
+}
+
+/// Two tabs with the caret at the beginning of the file in front, and what servers say put in by hand.
+priv fn begun_with(words: str) -> State {
+    let s = two_tabs()
+    hear(mut s, .Resized { w: 1280.0, h: 800.0, focused: true })
+    hear(mut s, .Press { view: s.here_id(), x: 60.0, y: 5.0, clicks: 1, follow: false, keep: false })
+    hear(mut s, .Type(.Go { way: .Top, keep: false }))
+    write_on(mut s, words)
+    s
+}
+priv fn write_on(mut s: State, words: str) { for c in words.chars() {
+    s.jobs = []
+    let x = ""
+    x.push_char(c)
+    hear(mut s, .Type(.Letter(x)))
+} }
+priv fn idea_of(name: str) -> codeblood.talk.Idea { codeblood.talk.Idea { name: name.clone(), text: name.clone(), raw: name.clone() } }
+priv fn offer_all(mut s: State, all: Vec<codeblood.talk.Idea>) {
+    for j in s.jobs.clone() { if j is .Ideas { at, .. } { hear(mut s, .Heard(.Ideas { turn: at.turn, got: codeblood.talk.Ideas { all: all.clone(), whole: true } })) } }
+}
+priv fn asks_ideas(s: State) -> bool { s.jobs.any({ j => j is .Ideas { .. } }) }
+priv fn call_turn(s: State) -> u64 {
+    for j in s.jobs { if j is .Call { at, .. } { return at.turn } }
+    0
+}
+priv fn two_forms() -> codeblood.talk.Call { codeblood.talk.Call { forms: [codeblood.talk.Form { words: "f(a)", parts: [(2, 3)] }, codeblood.talk.Form { words: "f(b)", parts: [(2, 3)] }] } }
+priv fn whole_text(s: State) -> str { if s.views[1].text is .Some(t) { t.text() } else { "" } }
+
+test "an answer that comes late is not taken for the one to the next question" {
+    let s = begun_with("a()")
+    let late = call_turn(s)
+    write_on(mut s, ".b(")
+    let now = call_turn(s)
+    assert late != now
+    hear(mut s, .Heard(.Call { turn: late, got: codeblood.talk.Call {} }))
+    hear(mut s, .Heard(.Call { turn: now, got: two_forms() }))
+    assert s.has_forms(s.here_id())
+    // Nothing that is out of sight takes the keys.
+    let v = s.here_id()
+    s.views[1].top = 4000.0
+    assert !s.has_forms(v) && !s.shut_offers()
+}
+
+test "an import on its way leaves the next list alone, and two of them find their places" {
+    let s = begun_with("h")
+    let v = s.here_id()
+    offer_all(mut s, [codeblood.talk.Idea { brings: true, ..idea_of("helper") }])
+    hear(mut s, .SuggestTake { at: .None, breaks: true })
+    let was: Vec<str> = []
+    for j in s.jobs { if j is .Bring { was: w, .. } { was = w.clone() } }
+    assert was.len() > 1
+    write_on(mut s, " z")
+    offer_all(mut s, [idea_of("zone"), idea_of("zoo")])
+    assert s.suggests_in(v)
+    let first = codeblood.talk.Edit { line: 1, col: 1, to_line: 1, to_col: 1, text: "import x\n" }
+    hear(mut s, .Heard(.Bring { view: v, name: "helper", was: was.clone(), edits: .Some([first.clone()]) }))
+    assert s.suggests_in(v) && whole_text(s).starts_with("import x\nhelper z")
+    // Of the same text, and a line further down by now.
+    let next = codeblood.talk.Edit { line: 2, col: 2, to_line: 2, to_col: 2, text: "!" }
+    let line = was[1].clone()
+    hear(mut s, .Heard(.Bring { view: v, name: "helper", was: was.clone(), edits: .Some([next]) }))
+    assert (if s.views[1].text is .Some(t) { t.lines[2] == "${line[0..1]}!${line[1..]}" } else { false })
+    // One with nothing to bring is no mistake, nobody answering is one, and what was taken back needs nothing.
+    s.toast = ""
+    hear(mut s, .Heard(.Bring { view: v, name: "helper", was: was.clone(), edits: .Some([]) }))
+    hear(mut s, .Heard(.Bring { view: v, name: "gone", was: was.clone(), edits: .Some([first]) }))
+    assert s.toast.is_empty() && !whole_text(s).contains("import x\nimport x")
+    hear(mut s, .Heard(.Bring { view: v, name: "helper", was, edits: .None }))
+    assert s.toast.contains("import for helper")
+}
+
+test "back at a point all is offered again, and a list ends when its word is another one" {
+    let s = begun_with("a.")
+    offer_all(mut s, [idea_of("xa"), idea_of("xb"), idea_of("yc")])
+    write_on(mut s, "x")
+    assert s.suggests_in(s.here_id())
+    s.jobs = []
+    hear(mut s, .Type(.Back))
+    assert (if s.suggest is .Some(g) { g.rows.len() == 3 } else { false })
+    // As when the file is changed on the disk.
+    write_on(mut s, "x")
+    if std.mem.replace(mut s.views[1].text, .None) is .Some(was) {
+        let t = was
+        t.lines[0] = "aé${t.lines[0]}"
+        s.views[1].text = .Some(move t)
+    }
+    s.fit_offers()
+    assert s.suggest.is_none()
+}
+
+test "names are offered at several carets, after `import` and for private ones" {
+    let s = begun_with("")
+    hear(mut s, .Type(.Stack(true)))
+    write_on(mut s, "z")
+    offer_all(mut s, [idea_of("zone")])
+    hear(mut s, .SuggestTake { at: .None, breaks: true })
+    assert (if s.views[1].text is .Some(t) { t.lines[0].starts_with("zone") && t.lines[1].starts_with("zone") } else { false })
+    assert asks_ideas(begun_with("import ")) && !asks_ideas(begun_with("const ")) && asks_ideas(begun_with("this.#"))
+    // What stands after the caret and belongs to the same name goes away too.
+    let p = begun_with("ot-old")
+    for _ in 0..4 { hear(mut p, .Type(.Go { way: .Left, keep: false })) }
+    p.jobs = []
+    hear(mut p, .Suggest)
+    offer_all(mut p, [codeblood.talk.Idea { ahead: 4, ..idea_of("other-file") }])
+    hear(mut p, .SuggestTake { at: .None, breaks: false })
+    assert whole_text(p).starts_with("other-file") && !whole_text(p).contains("-old")
+}

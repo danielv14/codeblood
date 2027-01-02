@@ -21,7 +21,8 @@ pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: St
         draw_top(mut v, look, s)
         draw_rail(mut v, look, s)
         if s.hold is .Some(h) { if h.on { draw_hold(mut v, s, h) } }
-        if s.tip is .Some(t) { if t.is_seen() { draw_tip(mut v, look, s, t) } }
+        if s.tip is .Some(t) { if t.is_seen() && !s.suggests_in(t.view) { draw_tip(mut v, look, s, t) } }
+        draw_offers(mut v, look, s)
         if s.drafting() { if s.draft is .Some(d) { draw_draft(mut v, look, s, d) } }
         if s.offer is .Some(o) { if o.shown { draw_offer(mut v, look, s, o) } }
         if s.refs is .Some(r) { if r.open { draw_refs(mut v, look, s, r) } }
@@ -371,7 +372,7 @@ priv fn draw_hint(mut v: ui.View<Msg>, s: State, h: Hint) {
 /// How wide what is told under the pointer gets before it goes on in another row.
 const HINT_MOST: f32 = 380.0
 /// The rows of it. What is told after a name has rows of its own.
-priv fn told_rows(mut v: ui.View<Msg>, words: str, font: ui.Font, most: f32) -> Vec<str> {
+fn told_rows(mut v: ui.View<Msg>, words: str, font: ui.Font, most: f32) -> Vec<str> {
     let out: Vec<str> = []
     for part in words.split("  ·  ") {
         let row = ""

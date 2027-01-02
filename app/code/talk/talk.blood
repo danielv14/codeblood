@@ -49,13 +49,18 @@ priv linear struct Server {
     priv silent: u64
     /// It ended, or took only a part of a message: what is said to it now is not understood.
     priv gone: bool
+    /// It knows which suggestions are wanted. The newer way says it at the start.
+    told: bool = false
+    /// It has answered something.
+    spoke: bool = false
 }
 
 /// The servers that are running. `close` ends them.
-pub linear struct Servers { priv all: Vec<Server> }
-pub fn Servers.new() -> Servers { Servers { all: [] } }
+/// `failed`: which ended before they had said anything, by worktree and kind, and when. It is asked at each letter, and not started at each.
+pub linear struct Servers { priv all: Vec<Server>, priv failed: Vec<(str, str, u64)> }
+pub fn Servers.new() -> Servers { Servers { all: [], failed: [] } }
 pub fn Servers.close(move s: Servers) needs { std.sys.Process } {
-    let Servers { all } = move s
+    let Servers { all, .. } = move s
     for x in move all { x.close() }
 }
 /// Ends those of one worktree.
@@ -72,6 +77,7 @@ const SERVERS_MOST: u64 = 3
 /// The first answer takes long, for the whole project is read before it.
 const PATIENCE_NS: u64 = 25_000_000_000
 const SILENT_MOST: u64 = 2
+const FAILED_REST_NS: u64 = 30_000_000_000
 const TEXT_MOST: u64 = 2_000_000
 
 /// `col`: from 1, in UTF-16 units. `changed`: files that may be others than when it was asked last. `drafts`: what isn't on the disk.
@@ -95,6 +101,9 @@ const OXLINT: str = "oxlint"
 fn Servers.reach_kind(mut s: Servers, root: str, path: str, kind: str) -> Result<u64, str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let at = s.all.find_index({ x => x.root == root && x.kind == kind })
     if at.is_none() {
+        let now = std.sys.Clock.now()
+        s.failed = [x.clone() for x in s.failed if now - x.2 < FAILED_REST_NS]
+        if s.failed.any({ x => x.0 == root && x.1 == kind }) { return .Err("its server ended at once") }
         let p = match program_for(kind, root, path) {
             .Runs(p) => p
             .Lacks(missing) => return .Err(missing)
@@ -107,13 +116,15 @@ fn Servers.reach_kind(mut s: Servers, root: str, path: str, kind: str) -> Result
     .Ok(at ?? 0)
 }
 /// Whether the server `i` answered. One that is of no use any more is closed, and the next question starts another.
-fn Servers.heed(mut s: Servers, i: u64, answered: bool) needs { std.sys.Process } {
+fn Servers.heed(mut s: Servers, i: u64, answered: bool) needs { std.sys.Process, std.sys.Clock } {
     if answered {
+        s.all[i].spoke = true
         s.all[i].silent = 0
         return
     }
     s.all[i].silent += 1
     if !s.all[i].gone && s.all[i].silent < SILENT_MOST { return }
+    if s.all[i].gone && !s.all[i].spoke { s.failed.push((s.all[i].root.clone(), s.all[i].kind.clone(), std.sys.Clock.now())) }
     if (try s.all.remove(i)).ok() is .Some(old) { old.close() }
 }
 
@@ -162,7 +173,7 @@ priv fn start(p: Program, root: str, kind: str) -> Option<Server> needs { std.sy
     let x = Server { root: root.clone(), kind: kind.clone(), way: p.way, child, heard: std.bytes.Bytes.new(), next: 1, texts: [], patience: PATIENCE_NS, silent: 0, gone: false }
     if p.way is .Lsp {
         let uri = quoted(uri_of(root))
-        let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"textDocument\":{\"diagnostic\":{\"tagSupport\":{\"valueSet\":[1,2]}},\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]}}}}")
+        let begun = x.request("initialize", "{\"processId\":null,\"rootUri\":$uri,\"workspaceFolders\":[{\"uri\":$uri,\"name\":\"root\"}],\"capabilities\":{\"workspace\":{\"diagnostics\":{\"refreshSupport\":true}},\"textDocument\":{\"diagnostic\":{\"tagSupport\":{\"valueSet\":[1,2]}},\"completion\":{\"contextSupport\":true,\"completionList\":{\"itemDefaults\":[\"commitCharacters\"]},\"completionItem\":{\"commitCharactersSupport\":true,\"labelDetailsSupport\":true,\"deprecatedSupport\":true,\"documentationFormat\":[\"plaintext\",\"markdown\"],\"resolveSupport\":{\"properties\":[\"additionalTextEdits\"]}}},\"signatureHelp\":{\"contextSupport\":true,\"signatureInformation\":{\"documentationFormat\":[\"plaintext\",\"markdown\"],\"activeParameterSupport\":true,\"parameterInformation\":{\"labelOffsetSupport\":true}}},\"codeAction\":{\"codeActionLiteralSupport\":{\"codeActionKind\":{\"valueSet\":[\"quickfix\"]}}},\"hover\":{\"contentFormat\":[\"markdown\",\"plaintext\"]}}}}")
         if begun.is_none() {
             x.close()
             return .None
@@ -317,6 +328,9 @@ fn spots_in_old(body: str, root: str) -> Vec<Spot> fails { std.json.Bad } {
     }
     out
 }
+/// Without the fences of a code block.
+fn plain(s: str) -> str { std.text.join([l.clone() for l in s.split("\n") if !l.starts_with("```")], "\n").trim() }
+
 /// Only places in the worktree can be shown. Its own packages are left out as well.
 fn inside(root: str, path: str) -> Option<str> {
     let i = path.find("$root/") ?? return .None

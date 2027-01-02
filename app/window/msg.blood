@@ -178,6 +178,15 @@ pub enum Msg {
     LeaveNow(Vec<str>)
 
     Type(codeblood.edit.Step)
+    /// Shows what could be written at the caret, goes through that, rolls it, and takes the chosen one or the one in a row. `breaks`: it is a
+    /// new line where the word is whole already.
+    Suggest
+    SuggestMove(i64)
+    SuggestRoll(f32)
+    SuggestTake { at: Option<u64>, breaks: bool }
+    /// Tells what the call at the caret takes, and the next way to call it.
+    Params
+    ParamsTurn(bool)
     Copy
     Cut
     Paste

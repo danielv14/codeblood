@@ -233,6 +233,10 @@ fn State.open_menu(mut s: State, i: u64, x: f32, y: f32) {
         all.push(Item { label: "Duplicate $what", right: either("⌥⇧↓", "Alt ⇧↓"), part: .Lines, sign: .Some(.Twice), msg: .Type(.Twice(true)) })
         all.push(Item { label: "Delete $what", right: key("⇧K"), part: .Lines, sign: .Some(.Bin), msg: .Type(.Drop) })
     }
+    if s.in_code() && !chosen && codeblood.talk.knows(path) {
+        all.push(Item { label: "Show suggestions", right: key("I"), part: .Names, sign: .Some(.Glyph(0xeb62)), msg: .Suggest })
+        all.push(Item { label: "Show what the call takes", right: key("⇧Space"), part: .Names, sign: .Some(.Glyph(0xea8c)), msg: .Params })
+    }
     if named {
         all.push(Item { label: "Go to definition", right: "F12", part: .Names, sign: .Some(.After), msg: .Define })
         all.push(Item { label: "Find all references", right: "⇧F12", part: .Names, sign: .Some(.Search), msg: .Refer })

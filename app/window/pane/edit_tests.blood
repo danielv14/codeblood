@@ -180,7 +180,7 @@ test "a file is written in at several places at once, by the pointer and by keys
 
 /// What a key with a letter does in a file that is written in.
 priv fn key_with(ch: u32, mods: ui.Mods, mac: bool) -> ui.Reply<Msg> {
-    code_input(ui.InputEvent { kind: .Key { key: .Char { ch }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods, time_ns: 0 }, 1, true, true, false, mac)
+    code_input(ui.InputEvent { kind: .Key { key: .Char { ch }, repeat: false }, x: 0.0, y: 0.0, rect: ui.Rect.zero(), mods, time_ns: 0 }, 1, true, true, false, Offers {}, mac)
 }
 test "the keys with Control that every field on a Mac knows are kept there" {
     let (ctrl, cmd) = (ui.Mods { ctrl: true }, ui.Mods { cmd: true })

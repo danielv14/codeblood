@@ -23,6 +23,20 @@ test "while one types only the last search is left, and the rest keeps its turn"
     assert x.is_still()
 }
 
+test "what one waits for while writing goes before what its lane has to do" {
+    let (post, all) = (std.sync.Mutex.new(Post {}), bells())
+    defer { let _ = std.sync.Mutex.into_inner(move post) }
+    let x = Lanes { post, bells: all }
+    let at = Whence { view: 1, turn: 1, root: "/r", path: "a.ts", line: 1, col: 1, changed: [], drafts: [] }
+    for j in [Job.About { root: "/r", word: Word { path: "a.ts", name: "a", line: 1, col: 1 }, changed: [] }, Job.More { at: at.clone(), raw: "x" }, Job.Call { at, sign: "", again: false }] { x.put(j) }
+    let out: Vec<str> = []
+    x.close(.Words)
+    while x.take(.Words) is .Some(j) {
+        out.push(match j { .About { .. } => "about", .More { .. } => "more", _ => "call" })
+        x.done(.None)
+    }
+    assert out == ["more", "call", "about"]
+}
 test "where lines went is asked for each commit" {
     let (post, all) = (std.sync.Mutex.new(Post {}), bells())
     defer { let _ = std.sync.Mutex.into_inner(move post) }

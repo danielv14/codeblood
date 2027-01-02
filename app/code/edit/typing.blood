@@ -182,6 +182,27 @@ fn Text.open_row(mut t: Text, under: bool) -> bool {
     t.run(deeds, .Other, Ties { after: true })
 }
 
+/// At a caret that has something else around it than the first one, nothing goes away.
+fn Text.finish(mut t: Text, back: u64, ahead: u64, text: str) -> bool {
+    let p = t.caret
+    let begun = t.lines[p.line][t.lines[p.line].floor_char_boundary(p.at - std.num.min(back, p.at))..p.at].clone()
+    let rest = t.lines[p.line][p.at..t.lines[p.line].floor_char_boundary(std.num.min(p.at + ahead, t.lines[p.line].len()))].clone()
+    let deeds: Vec<Deed> = []
+    for c in t.carets() {
+        let (a, z) = c.span()
+        if t.lines[a.line][0..a.at].ends_with(begun) { a.at -= begun.len() }
+        if t.lines[z.line][z.at..].starts_with(rest) { z.at += rest.len() }
+        deeds.push(Deed { edits: [(a, z, text.clone())] })
+    }
+    t.run(deeds, .Other, Ties { after: true })
+}
+fn Text.mend(mut t: Text, edits: Vec<(Place, Place, str)>) -> bool {
+    let deeds = [Deed { edits: [], then: .Stays(0) } for _ in t.carets()]
+    deeds[0].edits = [(t.held(a), t.held(z), new.clone()) for (a, z, new) in edits]
+    let kind = t.last
+    t.run(deeds, kind, Ties { before: true, after: true })
+}
+
 // Taking away
 
 fn Text.erase(mut t: Text, s: Step) -> bool {

@@ -85,3 +85,21 @@ test "an older TypeScript is never asked in the new way, and without node it say
         assert typescript_in(root, .None) == .Some(.Lacks("node was not found"))
     }
 }
+
+test "a server that ends at once is not started again for every letter" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("codeblood-talk")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let root = t.path()
+        let made = try {
+            std.sys.Fs.make_dir_all("$root/node_modules/typescript/lib")?
+            std.sys.write_text("$root/node_modules/typescript/lib/tsserver.js", "require('fs').appendFileSync('$root/starts', 'x')")?
+            std.sys.write_text("$root/a.ts", "x")?
+        }
+        assert made.is_ok()
+        let s = Servers.new()
+        for _ in 0..3 { assert asked(mut s, root, 1) == 0 }
+        assert (std.sys.Fs.read_text("$root/starts") ?? "") == "x"
+        s.close()
+    }
+}

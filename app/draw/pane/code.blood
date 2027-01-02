@@ -72,7 +72,8 @@ fn draw_code(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         let writes = x.text.is_some()
         let held = s.layout.focused().shown() == .Some(id)
         let sweeps = s.sweep.is_some()
-        v.on_input { move e => code_input(e, id, writes, held, sweeps) }
+        let offers = Offers { ideas: s.suggests_in(id), forms: s.has_forms(id) }
+        v.on_input { move e => code_input(e, id, writes, held, sweeps, offers) }
         if writes { v.cursor(.Text) }
         draw_mark_buttons(mut v, s, x, marks)
         draw_map(mut v, s, x, same, marks)

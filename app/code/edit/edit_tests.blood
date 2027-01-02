@@ -356,3 +356,25 @@ test "a caret at the end of each line that is chosen" {
     t.types(";")
     assert t.text() == "a;\nbb;\nccc;"
 }
+
+test "what was begun is finished, and what comes with it goes back with it" {
+    let t = code("import { a } from './a'\n\nconst x = tes", 2, 13)
+    let _ = t.do(.Finish { back: 3, text: "testFn" })
+    // Somebody types on before the rest is there.
+    assert t.do(.Mend([(at(0, 10), at(0, 10), ", testFn"), (at(0, 0), at(0, 0), "import b from 'b'\n")]))
+    assert t.text() == "import b from 'b'\nimport { a, testFn } from './a'\n\nconst x = testFn"
+    assert t.caret == at(3, 16) && t.mark == t.caret
+    t.types("(")
+    assert t.lines[3] == "const x = testFn()"
+    let _ = t.do(.Undo)
+    let _ = t.do(.Undo)
+    assert t.text() == "import { a } from './a'\n\nconst x = tes" && t.caret == at(2, 13)
+    let _ = t.do(.Redo)
+    assert t.lines[1] == "import { a, testFn } from './a'" && t.lines[3] == "const x = testFn"
+    // At several carets, and the last of them had something else.
+    let m = code("te\nte\nx", 0, 2)
+    let _ = m.do(.Also(at(1, 2)))
+    let _ = m.do(.Also(at(2, 1)))
+    let _ = m.do(.Finish { back: 2, text: "test" })
+    assert m.text() == "test\ntest\nxtest"
+}

@@ -17,7 +17,7 @@ pub fn Job.lane(j: Job) -> Lane {
         .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Switch { .. } | .DropTree { .. } => .Disk
         .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
         .Places { served, .. } => if served { .Words } else { .Front }
-        .About { .. } => .Words
+        .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } => .Words
         // A linter takes its time, and one who writes waits for what the language server says.
         .Faults { lint, .. } | .Hush { lint, .. } => if lint { .Lint } else { .Words }
         .Check { .. } | .Fix { .. } => .Checks
@@ -31,12 +31,17 @@ pub fn Job.lane(j: Job) -> Lane {
         .Trees { .. } | .Chart { .. } | .Count(_) | .Commits { .. } => .Back
     }
 }
+/// Whether it goes before what waits in its lane already: one is writing, and looks at the caret until it is there.
+priv fn Job.hurries(j: Job) -> bool { j is .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } }
 /// Whether `next`, which came later in the same lane, makes `j` needless.
 pub fn Job.outdone(j: Job, next: Job) -> bool {
     match j {
         .Read { early, .. } => early && (if next is .Read { pull, .. } { pull != 0 } else { false })
         .Grep { .. } => next is .Grep { .. }
         .About { .. } => next is .About { .. }
+        .Ideas { .. } => next is .Ideas { .. }
+        .More { .. } => next is .Ideas { .. } | .More { .. }
+        .Call { .. } => next is .Call { .. }
         .Chart { root, base, .. } => if next is .Chart { root: r, base: b, .. } { r == root && b == base } else { false }
         .Names { root, .. } => if next is .Names { root: r, .. } { r == root } else { false }
         .Trees { root, .. } => if next is .Trees { root: r, .. } { r == root } else { false }
@@ -82,7 +87,12 @@ pub fn Lanes.put(x: Lanes, j: Job) {
     let lane = j.lane()
     x.post.with { mut p =>
         p.jobs = [k.clone() for k in p.jobs if k.lane() != lane || !k.outdone(j)]
+        let at: Option<u64> = if j.hurries() { p.jobs.find_index({ k => k.lane() == lane && !k.hurries() }) } else { .None }
+        let n = at ?? p.jobs.len()
+        let later = p.jobs[n..].to_vec()
+        p.jobs.truncate(n)
         p.jobs.push(j.clone())
+        p.jobs.append_move(later)
     }
     x.bells[place_in(lane)].release(1)
 }

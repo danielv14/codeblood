@@ -197,7 +197,7 @@ fn State.drop_draft(mut s: State) {
 }
 
 fn State.close_top(mut s: State, mut c: ui.Cmds<Msg>) {
-    if s.carry.is_some() { s.unhand() } else if s.ask.is_some() { s.ask = .None } else if s.verdicts { s.verdicts = false } else if s.hold.is_some() { s.hold = .None } else if s.finder.is_some() { s.finder = .None } else if s.settings.is_some() { s.settings = .None } else if s.refs_open() { s.shut_refs() } else if s.held is .Send {s.end_send() } else if s.drafting() { s.drop_draft() } else if s.tip.is_some() { s.tip = .None } else if s.looking {
+    if s.carry.is_some() { s.unhand() } else if s.shut_offers() {} else if s.ask.is_some() { s.ask = .None } else if s.verdicts { s.verdicts = false } else if s.hold.is_some() { s.hold = .None } else if s.finder.is_some() { s.finder = .None } else if s.settings.is_some() { s.settings = .None } else if s.refs_open() { s.shut_refs() } else if s.held is .Send {s.end_send() } else if s.drafting() { s.drop_draft() } else if s.tip.is_some() { s.tip = .None } else if s.looking {
         s.looking = false
         s.done(LOOKING)
     } else if s.peeks() { s.peek = .None } else if s.seeks() { s.seek = .None } else if s.has_chosen() {

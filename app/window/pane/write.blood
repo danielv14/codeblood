@@ -37,11 +37,13 @@ priv fn clip_text(all: Vec<str>) -> str { std.text.join(all, "\n") }
 /// Two clicks choose the word, three the line.
 priv fn clicked(place: codeblood.edit.Place, clicks: u32, keep: bool) -> codeblood.edit.Step { if clicks >= 4 { .All } else if clicks == 2 && !keep { .Word(place) } else if clicks >= 3 { .Line(place) } else { .To { place, keep } } }
 fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
+    if step is .Letter(x) { if s.ends_idea(s.views[i].id, x) { s.take_idea(.None) } }
+    let did = did_of(step)
     let t = std.mem.replace(mut s.views[i].text, .None) ?? return
     s.tip = .None
     t.how = codeblood.edit.How { cased: s.match_.capitals, words: s.match_.whole }
-    // What the pointer does is in sight already, and to choose all places shows none of them more than the others.
-    let far = !(step is .To { .. } | .Word(_) | .Line(_) | .All | .Also(_) | .Every | .Pull(_) | .Last(_, _) | .Block { .. })
+    // What the pointer does is in sight already, what changes elsewhere isn't looked for, and to choose all places shows none of them more than the others.
+    let far = !(step is .To { .. } | .Word(_) | .Line(_) | .All | .Also(_) | .Every | .Pull(_) | .Last(_, _) | .Block { .. } | .Mend(_))
     let next = step is .Next
     if step is .Page { down, keep, .. } {
         let rows = std.num.max((s.views[i].h / s.row()).to_u64(), 4) - 3
@@ -65,6 +67,7 @@ fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
     if changed { s.views[i].pinned = true } else { s.views[i].torn = false }
     if other { s.lay_at(i, .None) }
     if far { s.see_all(i, all, next) }
+    s.offer(i, did)
 }
 /// Rolls to where they all are in sight, and not at all when there is no room for that. `mid`: what was out of sight comes to the middle.
 priv fn State.see_all(mut s: State, i: u64, all: Vec<codeblood.edit.Place>, mid: bool) {

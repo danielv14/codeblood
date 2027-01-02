@@ -1,0 +1,186 @@
+/// What is offered at the caret: the list of what could be written, with what is known of the chosen one beside it, and what a call takes.
+namespace codeblood
+
+fn draw_offers(mut v: ui.View<Msg>, look: Signs, s: State) {
+    let list = s.ideas_at()
+    if s.calling is .Some(k) { if !k.call.forms.is_empty() { draw_call(mut v, look, s, k, if list is .Some(b) { b.over } else { false }) } }
+    if s.suggest is .Some(g) { if list is .Some(b) { draw_ideas(mut v, look, s, g, b) } }
+}
+/// The sign and the colour of a kind, those of VS Code.
+priv fn sort_look(x: codeblood.talk.Sort) -> (Sign, codeblood.look.Hue) {
+    match x {
+        .Function => (.Glyph(0xea8c), .Function)
+        .Value => (.Glyph(0xea88), .Constant)
+        .Type => (.Glyph(0xeb5b), .Type)
+        .Property => (.Glyph(0xeb5f), .Property)
+        .Keyword => (.Glyph(0xeb62), .Keyword)
+        .Module => (.Glyph(0xea8b), DIM)
+        .Other => (.Glyph(0xea93), DIM)
+    }
+}
+/// Letters of the code in a row of the list, which may be higher than one of the code.
+priv fn idea_text(mut v: ui.View<Msg>, s: State, words: str, x: f32, h: f32, rgb: codeblood.look.Hue) { letters(mut v, s, std.bytes.of_str(words), x, std.f32.round((h - s.row()) * 0.5), codeblood.patch.width(words).to_f32() * s.cell + 6.0, rgb) }
+/// As many letters as there is room for, from the beginning or with `end` from the end.
+priv fn cut_to(words: str, most: u64, end: bool) -> str {
+    let all = [c for c in words.chars()]
+    if all.len() <= most { return words.clone() }
+    if most < 2 { return "" }
+    let out = ""
+    for k in if end { all.len() + 1 - most..all.len() } else { 0..most - 1 } { out.push_char(all[k]) }
+    if end { "…$out" } else { "$out…" }
+}
+
+priv fn draw_ideas(mut v: ui.View<Msg>, look: Signs, s: State, g: Suggest, b: IdeasBox) {
+    let (high, pad) = (s.idea_h(), s.z(IDEAS_PAD))
+    let i = s.view_at(g.view) ?? return
+    let before = if s.views[i].text is .Some(t) { t.lines[g.line][0..g.from].clone() } else { "" }
+    float(mut v, s, "ideas", b.x, b.y, b.w, b.h) { v =>
+        v.col("in", ui.Box { h: .Fill, pad: insets(pad, pad) }) { v => for k in g.first..std.num.min(g.first + b.rows, g.rows.len()) { draw_idea(mut v, look, s, g, before, k, b.w - pad * 2.0) } }
+        // How far down the list one is.
+        if g.rows.len() > b.rows {
+            let (room, all) = (b.h - pad * 2.0, g.rows.len().to_f32())
+            let long = std.f32.max(room * b.rows.to_f32() / all, s.z(16.0))
+            box(mut v, b.w - 5.0, pad + (room - long) * g.first.to_f32() / (g.rows.len() - b.rows).to_f32(), 3.0, long, s.veil(0.4), 1.5)
+        }
+        v.describe_label("Suggestions")
+    }
+    if g.told is .Some((raw, more)) { if g.at < g.rows.len() && raw == g.rows[g.at].raw && (more.about != g.rows[g.at].name || !more.words.is_empty()) { draw_more(mut v, s, more, b) } }
+}
+priv fn draw_idea(mut v: ui.View<Msg>, look: Signs, s: State, g: Suggest, before: str, k: u64, w: f32) {
+    let (x, high, on) = (g.rows[k].clone(), s.idea_h(), k == g.at)
+    v.stack_ix(k, ui.Box { h: px(high), style: row_style(mut v, s, on, v.scope_id().index(k)) }) { v =>
+        // A press is enough, and the keyboard stays in the code.
+        v.stack("b", ui.Box { h: .Fill }) { _v => }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Send(.SuggestTake { at: .Some(k), breaks: false })
+            .Wheel { dy, .. } => .Send(.SuggestRoll(dy))
+            _ => .Pass
+        } }
+        let (what, rgb) = sort_look(x.sort)
+        v.row("i", ui.Box { w: px(s.z(26.0)), h: px(high), align: .Center, pad: insets(s.z(5.0)), style: v.style(ui.Style { blocks_input: false }) }) { v => sign(mut v, look, s, "s", what, 16.0, 16.0, rgb) }
+        v.stack("t", ui.Box { h: px(high), style: v.style(ui.Style { blocks_input: false }) }) { v =>
+            v.decorative()
+            let from = s.z(26.0)
+            let most = std.f32.max((w - from - s.z(8.0)) / s.cell, 4.0).to_u64()
+            let name = cut_to(x.name, most, false)
+            idea_text(mut v, s, name, from, high, if x.old { FAINT } else { TEXT })
+            for at in x.lit(before, g.word) { if at < name.len() && x.name.byte(at) < 128 { idea_text(mut v, s, x.name[at..at + 1].clone(), from + codeblood.patch.between_cols(x.name, 0, at).to_f32() * s.cell, high, ACCENT) } }
+            if x.old { box(mut v, from, std.f32.round(high * 0.5), codeblood.patch.width(name).to_f32() * s.cell, 1.0, s.ink(FAINT)) }
+            let room = most - std.num.min(codeblood.patch.width(name) + 2, most)
+            let source = cut_to(x.from, room, true)
+            if !source.is_empty() { idea_text(mut v, s, source, w - s.z(8.0) - codeblood.patch.width(source).to_f32() * s.cell, high, if on { DIM } else { FAINT }) }
+        }
+    }
+    v.describe_label(if x.from.is_empty() { x.name.clone() } else { "${x.name} from ${x.from}" })
+}
+/// What is known of the chosen one, beside the list on the side with room.
+priv fn draw_more(mut v: ui.View<Msg>, s: State, more: codeblood.talk.More, b: IdeasBox) {
+    let (right, left) = (s.w - b.x - b.w - 12.0, b.x - 12.0)
+    let most = std.f32.min(s.z(400.0), std.f32.max(right, left))
+    if most < s.z(180.0) || more.about.is_empty() && more.words.is_empty() { return }
+    let rows = told_parts(mut v, s, more.about, [more.words.clone()], .None, most - s.z(TOLD_LEFT * 2.0))
+    let w = std.f32.min(rows_w(mut v, s, rows), most)
+    let high = std.f32.min(rows_h(s, rows), std.f32.max(b.h, s.z(300.0)))
+    let y = if b.over { b.y + b.h - high } else { std.f32.min(b.y, std.f32.max(s.h - high - 8.0, 8.0)) }
+    float(mut v, s, "idea", if right >= w { b.x + b.w + 4.0 } else { b.x - w - 4.0 }, y, w, high) { v => draw_rows(mut v, s, told_in_room(s, rows, high)) }
+}
+
+/// A row of what is told. `parts`: what it is made of. `code`: in the letters of the code, with what is between two bytes lit.
+struct Told { words: str, code: bool = false, from: u64 = 0, to: u64 = 0, apart: bool = false }
+const TOLD_LEFT: f32 = 10.0
+/// Code, and under it what is said of it, each broken to fit. `lit`: the bytes of the code that are meant now.
+priv fn told_parts(mut v: ui.View<Msg>, s: State, code: str, words: Vec<str>, lit: Option<(u64, u64)>, w: f32) -> Vec<Told> {
+    let out: Vec<Told> = []
+    let lines = code.split("\n")
+    if !code.is_empty() { for (l, a, z) in codeblood.page.broken(lines, std.num.max((w / s.cell).to_u64(), 10)) {
+        let now = (0u64, 0u64)
+        // Only what has one line can have a part that is meant.
+        if lit is .Some((b, e)) { if lines.len() == 1 && std.num.max(a, b) < std.num.min(z, e) { now = (std.num.max(a, b) - a, std.num.min(z, e) - a) } }
+        out.push(Told { words: lines[l][a..z].clone(), code: true, from: now.0, to: now.1 })
+    } }
+    let font = font_of(s, 13.0)
+    for part in words {
+        if part.trim().is_empty() { continue }
+        let first = !out.is_empty()
+        for l in part.trim().split("\n") { for r in told_rows(mut v, l, font, w) {
+            out.push(Told { words: r.clone(), apart: first })
+            first = false
+        } }
+    }
+    out
+}
+priv fn told_h(s: State, r: Told) -> f32 { (if r.code { s.row() } else { s.z(19.0) }) + (if r.apart { s.z(8.0) } else { 0.0 }) }
+priv fn rows_h(s: State, rows: Vec<Told>) -> f32 {
+    let h = s.z(14.0)
+    for r in rows { h += told_h(s, r) }
+    h
+}
+/// Those that there is room for, and a sign at the end when there are more.
+priv fn told_in_room(s: State, rows: Vec<Told>, high: f32) -> Vec<Told> {
+    if rows_h(s, rows) <= high + 0.5 { return rows.clone() }
+    let n = rows.len() - 1
+    while n > 0 && rows_h(s, rows[0..n + 1].to_vec()) > high { n -= 1 }
+    let out = rows[0..n + 1].to_vec()
+    out[n] = Told { words: "…", code: out[n].code, apart: out[n].apart }
+    out
+}
+priv fn rows_w(mut v: ui.View<Msg>, s: State, rows: Vec<Told>) -> f32 {
+    let w: f32 = 0.0
+    for r in rows { w = std.f32.max(w, if r.code { codeblood.patch.width(r.words).to_f32() * s.cell + 4.0 } else { wide(mut v, r.words, font_of(s, 13.0)) }) }
+    std.f32.ceil(w + s.z(TOLD_LEFT * 2.0))
+}
+priv fn draw_rows(mut v: ui.View<Msg>, s: State, rows: Vec<Told>) {
+    v.decorative()
+    v.col("in", ui.Box { h: .Hug, pad: insets(s.z(TOLD_LEFT), s.z(7.0)) }) { v => for k in 0..rows.len() {
+        let r = rows[k]
+        v.col_ix(k, ui.Box { h: px(told_h(s, r)), justify: .End }) { v => if r.code { v.stack("c", ui.Box { h: px(s.row()) }) { v =>
+            idea_text(mut v, s, r.words, 0.0, s.row(), TEXT)
+            let (a, z) = (r.from, std.num.min(r.to, r.words.trim_end().len()))
+            if a < z {
+                let from = codeblood.patch.between_cols(r.words, 0, a).to_f32() * s.cell
+                let w = codeblood.patch.between_cols(r.words, a, z).to_f32() * s.cell
+                idea_text(mut v, s, r.words[a..z].clone(), from, s.row(), ACCENT)
+                box(mut v, from, s.row() - 3.0, w, 1.5, s.ink(ACCENT))
+            }
+        } } else { line(mut v, "l", r.words, .Fill, type_of(s, 13.0, REGULAR, SOFT)) } }
+    } }
+}
+
+/// Over the line, or under it at the top of the window. `hides`: the list is over it already.
+priv fn draw_call(mut v: ui.View<Msg>, look: Signs, s: State, k: Calling, hides: bool) {
+    let (x, y) = s.pen_spot(k.view, .Some(k.col)) ?? return
+    if hides { return }
+    let f = k.call.forms[k.call.at]
+    let several = k.call.forms.len() > 1
+    let side = if several { s.z(78.0) } else { 0.0 }
+    let most = std.f32.min(s.z(640.0), s.w - 16.0) - side - s.z(TOLD_LEFT * 2.0)
+    let now: Option<(u64, u64)> = if k.call.part < f.parts.len() { .Some(f.parts[k.call.part]) } else { .None }
+    let of = if k.call.part < f.of.len() { f.of[k.call.part].clone() } else { "" }
+    let rows = told_parts(mut v, s, f.words, [of, f.about.clone()], now, most)
+    let w = std.f32.min(rows_w(mut v, s, rows), most + s.z(TOLD_LEFT * 2.0)) + side
+    // What is said of it may be long, and the code around it is to be read too.
+    let h = std.f32.min(rows_h(s, rows), s.z(220.0))
+    let left = std.f32.clamp(x - s.z(TOLD_LEFT), 8.0, std.f32.max(s.w - w - 8.0, 8.0))
+    let over = y - h - 3.0 >= s.top_h()
+    if !over && s.suggests_in(k.view) { return }
+    float(mut v, s, "call", std.f32.round(left), std.f32.round(if over { y - h - 3.0 } else { y + s.row() + 3.0 }), w, h) { v => v.row("r", ui.Box { h: .Fill }) { v =>
+        if several { v.row("turn", ui.Box { w: px(side), h: px(s.row() + s.z(14.0)), align: .Center, pad: corner(s.z(6.0), 0.0) }) { v =>
+            turner(mut v, look, s, "up", .Up, "Previous way to call it", false)
+            v.row("n", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => word(mut v, "n", "${k.call.at + 1}/${k.call.forms.len()}", type_of(s, 12.0, REGULAR, DIM)) }
+            turner(mut v, look, s, "down", .Down, "Next way to call it", true)
+        } }
+        v.stack("t", ui.Box { h: .Fill }) { v => draw_rows(mut v, s, told_in_room(s, rows, h)) }
+    } }
+}
+/// It is pressed and not clicked, since the keyboard stays in the code.
+priv fn turner(mut v: ui.View<Msg>, look: Signs, s: State, key: str, what: Sign, label: str, ahead: bool) {
+    v.stack(key, ui.Box { w: px(s.z(20.0)), h: px(s.z(20.0)), style: v.style(ui.Style { radius: s.z(4.0), bg: .Some(if v.hover_within(v.scope_id().child(key)) { s.veil(0.26) } else { clear() }) }) }) { v =>
+        v.stack("b", ui.Box { h: .Fill }) { _v => }
+        v.on_input { move e => match e.kind {
+            .Down { button: .Left, .. } => .Send(.ParamsTurn(ahead))
+            _ => .Pass
+        } }
+        sign(mut v, look, s, "i", what, 20.0, 12.0, DIM)
+    }
+    v.describe_label(label)
+}

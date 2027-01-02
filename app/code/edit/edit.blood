@@ -43,6 +43,10 @@ pub enum Step {
     PutRows(str)
     /// What was copied at as many carets, one for each.
     PutEach(Vec<str>)
+    /// Takes the place of so many bytes before each caret, and after it, as the whole of what was begun there.
+    Finish { back: u64, ahead: u64 = 0, text: str }
+    /// Other parts of the text are changed while the carets stay at their letters. It goes back together with what was done right before it.
+    Mend(Vec<(Place, Place, str)>)
     /// A new line, as far in as it should be.
     Break
     Back
@@ -258,6 +262,8 @@ priv fn Text.take(mut t: Text, move s: Step) -> bool {
         .Put(x) => return t.put(x.replace("\r\n", "\n"))
         .PutRows(x) => return t.put_rows(x.replace("\r\n", "\n"))
         .PutEach(x) => return t.put_each(x)
+        .Finish { back, ahead, text } => return t.finish(back, ahead, text)
+        .Mend(edits) => return t.mend(edits)
         .Back | .BackWord | .BackLine | .Delete | .DeleteWord | .DeleteLine => return t.erase(s)
         .Cut => return t.cut()
         .Shift(further) => return if further { t.tabs() } else { t.shift(false) }

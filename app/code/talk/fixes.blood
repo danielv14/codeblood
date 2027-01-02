@@ -1,0 +1,54 @@
+/// What a server can put right by itself.
+namespace codeblood.talk
+
+/// A way to put a name right by bringing it in. `words`: what the server calls it.
+@derive(Eq, Show)
+pub struct Cure { pub words: str, pub edits: Vec<Edit> }
+
+/// The ways to bring in a name that isn't known where it stands. `code`: what the server calls that.
+pub fn Servers.cures(mut s: Servers, root: str, path: str, line: u64, col: u64, end: u64, code: u64, changed: Vec<str>, drafts: Vec<Draft>) -> Vec<Cure> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = s.reach(root, path).ok() ?? return []
+    s.all[i].refresh(path, changed, drafts)
+    let file = "${s.all[i].root}/$path"
+    let raw: Option<str> = if s.all[i].way is .Tsserver {
+        s.all[i].request("getCodeFixes", "{\"file\":${quoted(file)},\"startLine\":$line,\"startOffset\":$col,\"endLine\":$line,\"endOffset\":$end,\"errorCodes\":[$code]}")
+    } else {
+        let range = "{\"start\":${spot(line, col)},\"end\":${spot(line, end)}}"
+        s.all[i].request("textDocument/codeAction", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))}},\"range\":$range,\"context\":{\"diagnostics\":[{\"range\":$range,\"message\":\"\",\"code\":$code}]}}")
+    }
+    let old = s.all[i].way is .Tsserver
+    s.heed(i, raw.is_some())
+    let body = raw ?? return []
+    (if old { (try cures_in_old(body, file)).ok() } else { (try cures_in(body, file)).ok() }) ?? []
+}
+
+fn cures_in_old(body: str, file: str) -> Vec<Cure> fails { std.json.Bad } {
+    let out: Vec<Cure> = []
+    let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return out
+    while all.next_elem()? is .Some(x) {
+        if x.str_or("fixName", "")? != "import" { continue }
+        let changes = x.field("changes")?
+        let edits = changes_in(mut changes, file)?
+        if !edits.is_empty() { out.push(Cure { words: x.str_or("description", "")?, edits }) }
+    }
+    out
+}
+fn cures_in(body: str, file: str) -> Vec<Cure> fails { std.json.Bad } {
+    let out: Vec<Cure> = []
+    let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return out
+    while all.next_elem()? is .Some(x) {
+        let words = x.str_or("title", "")?
+        // There is no other sign of what an action is for.
+        if !std.text.ascii_lower_str(words).contains("import") { continue }
+        let edit = x.opt_field("edit")? ?? continue
+        let changes = edit.opt_field("changes")? ?? continue
+        let edits: Vec<Edit> = []
+        let others = false
+        while changes.next_field()? is .Some(f) { 
+            let parts = f.value
+            if path_of(std.text.from_utf8_lossy(f.key_raw)) == file { edits = edits_in(mut parts)? } else { others = true }
+        }
+        if !others && !edits.is_empty() { out.push(Cure { words, edits }) }
+    }
+    out
+}

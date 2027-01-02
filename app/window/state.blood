@@ -312,6 +312,10 @@ pub struct State {
     pub rest: Option<Rest> = .None
     pub tip: Option<Tip> = .None
     pub hint: Option<Hint> = .None
+    pub suggest: Option<Suggest> = .None
+    pub calling: Option<Calling> = .None
+    /// How many questions were asked for them.
+    pub turns: u64 = 0
     pub menu: Option<Menu> = .None
     pub refs: Option<Refs> = .None
     pub seek: Option<Seek> = .None

@@ -1,0 +1,98 @@
+/// What a call takes, while its arguments are written.
+namespace codeblood.talk
+
+/// A way to call something. `words`: all of it as code. `parts`: where each parameter stands in that, in bytes. `about`: what is said of
+/// it, and `of`: of each parameter.
+@derive(Eq, Show)
+pub struct Form { pub words: str, pub parts: Vec<(u64, u64)> = [], pub about: str = "", pub of: Vec<str> = [] }
+/// `at`: the form that fits what is written, and `part`: the parameter that is written now. One after the last is none. `lacks`: why
+/// nobody could be asked.
+@derive(Eq, Show)
+pub struct Call { pub forms: Vec<Form> = [], pub at: u64 = 0, pub part: u64 = 0, pub lacks: str = "" }
+
+/// Whether a sign that was written begins a call or another argument, in a file like this one.
+pub fn opens_call(path: str, sign: str) -> bool { sign.len() == 1 && (if kind_of(path) == "typescript" { "(,<" } else { "(," }).contains(sign) }
+/// The call that a place is in, or one without forms. `sign`: what was written right before, if anything. `again`: it is told already.
+pub fn Servers.call(mut s: Servers, root: str, path: str, line: u64, col: u64, sign: str, again: bool, changed: Vec<str>, drafts: Vec<Draft>) -> Call needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = match s.reach(root, path) {
+        .Ok(i) => i
+        .Err(lacks) => return Call { lacks: lacks.clone() }
+    }
+    s.all[i].refresh(path, changed, drafts)
+    let file = "${s.all[i].root}/$path"
+    let old = s.all[i].way is .Tsserver
+    let raw: Option<str> = if old {
+        let why = if again { ",\"triggerReason\":{\"kind\":\"retrigger\"${if sign.is_empty() { "" } else { ",\"triggerCharacter\":${quoted(sign)}" }}}" } else if sign.is_empty() { ",\"triggerReason\":{\"kind\":\"invoked\"}" } else { ",\"triggerReason\":{\"kind\":\"characterTyped\",\"triggerCharacter\":${quoted(sign)}}" }
+        s.all[i].request("signatureHelp", "{\"file\":${quoted(file)},\"line\":$line,\"offset\":$col$why}")
+    } else {
+        let why = if sign.is_empty() { "\"triggerKind\":${if again { "3" } else { "1" }}" } else { "\"triggerKind\":2,\"triggerCharacter\":${quoted(sign)}" }
+        s.all[i].request("textDocument/signatureHelp", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))}},\"position\":${spot(line, col)},\"context\":{$why,\"isRetrigger\":$again}}")
+    }
+    s.heed(i, raw.is_some())
+    let body = raw ?? return Call {}
+    (if old { (try call_in_old(body)).ok() } else { (try call_in(body)).ok() }) ?? Call {}
+}
+
+fn call_in(body: str) -> Call fails { std.json.Bad } {
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return Call {}
+    let all = r.opt_field("signatures")? ?? return Call {}
+    let out = Call { at: r.u64_or("activeSignature", 0)?, part: r.u64_or("activeParameter", 0)? }
+    while all.next_elem()? is .Some(x) {
+        // Each form may say for itself which of its parameters it is.
+        if out.forms.len() == out.at { out.part = x.u64_or("activeParameter", out.part)? }
+        let words = x.str_or("label", "")?
+        let (parts, of): (Vec<(u64, u64)>, Vec<str>) = ([], [])
+        let from: u64 = 0
+        if x.opt_field("parameters")? is .Some(found) {
+            let ps = found
+            while ps.next_elem()? is .Some(p) {
+                let l = p.field("label")?
+                let (a, z) = if l.kind()? is .Array { (byte_of(words, l.index(0)?.as_u64()?), byte_of(words, l.index(1)?.as_u64()?)) } else {
+                    let w = l.as_str()?
+                    let a = words.find_from(w, from) ?? from
+                    (a, std.num.min(a + w.len(), words.len()))
+                }
+                from = z
+                parts.push((a, z))
+                of.push(words_of(p, "documentation")?)
+            }
+        }
+        out.forms.push(Form { words, parts, about: words_of(x, "documentation")?, of })
+    }
+    out
+}
+fn call_in_old(body: str) -> Call fails { std.json.Bad } {
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return Call {}
+    let all = r.opt_field("items")? ?? return Call {}
+    let out = Call { at: r.u64_or("selectedItemIndex", 0)?, part: r.u64_or("argumentIndex", 0)? }
+    while all.next_elem()? is .Some(x) {
+        let words = pieces_in(x, "prefixDisplayParts")?
+        let between = pieces_in(x, "separatorDisplayParts")?
+        let (parts, of): (Vec<(u64, u64)>, Vec<str>) = ([], [])
+        if x.opt_field("parameters")? is .Some(found) {
+            let ps = found
+            while ps.next_elem()? is .Some(p) {
+                if !parts.is_empty() { words.push(between) }
+                let a = words.len()
+                words.push(pieces_in(p, "displayParts")?)
+                parts.push((a, words.len()))
+                of.push(pieces_in(p, "documentation")?.trim())
+            }
+        }
+        words.push(pieces_in(x, "suffixDisplayParts")?)
+        // All that come after the last one belong to it, where it takes any number.
+        if out.forms.len() == out.at && x.bool_or("isVariadic", false)? && !parts.is_empty() { out.part = std.num.min(out.part, parts.len() - 1) }
+        out.forms.push(Form { words, parts, about: pieces_in(x, "documentation")?.trim(), of })
+    }
+    out
+}
+/// The byte at which so many UTF-16 units end.
+priv fn byte_of(s: str, unit: u64) -> u64 {
+    let (n, i): (u64, u64) = (0, 0)
+    while i < s.len() && n < unit {
+        let c = s.byte(i)
+        n += if c >= 0xf0 { 2 } else { 1 }
+        i += if c >= 0xf0 { 4 } else if c >= 0xe0 { 3 } else if c >= 0xc0 { 2 } else { 1 }
+    }
+    std.num.min(i, s.len())
+}

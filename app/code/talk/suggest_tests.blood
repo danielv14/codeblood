@@ -1,0 +1,46 @@
+namespace codeblood.talk
+
+priv fn names(all: Ideas) -> str { std.text.join([x.name.clone() for x in all.all], " ") }
+priv fn named(words: str) -> Vec<Idea> { [Idea { name: w.clone(), text: w.clone() } for w in words.split(" ")] }
+
+test "lists of what could be written are read in both ways" {
+    let old = "{\"body\":{\"isIncomplete\":true,\"defaultCommitCharacters\":[\".\",\",\"],\"entries\":[{\"name\":\"lane\",\"kind\":\"const\",\"kindModifiers\":\"export,deprecated\",\"sortText\":\"16\",\"hasAction\":true,\"source\":\"/r/a\",\"sourceDisplay\":[{\"text\":\"./a\"}],\"data\":{\"n\":1}},{\"name\":\"a-b\",\"kind\":\"property\",\"sortText\":\"11\",\"insertText\":\"[\\\"a-b\\\"]\",\"replacementSpan\":{\"start\":{\"line\":1,\"offset\":4},\"end\":{\"line\":1,\"offset\":5}},\"commitCharacters\":[]}]}}"
+    let a = (try ideas_in(old, 5, 5)).ok() ?? Ideas {}
+    assert !a.whole && a.all.len() == 2
+    assert a.all[0] == Idea { name: "lane", text: "lane", sort: .Value, from: "./a", brings: true, rank: "16", old: true, ends: ".,", raw: "{\"name\":\"lane\",\"source\":\"/r/a\",\"data\":{\"n\":1}}" }
+    assert a.all[1].text == "[\"a-b\"]" && a.all[1].back == 1 && a.all[1].ends.is_empty() && !a.all[1].brings
+    let now = "{\"result\":{\"isIncomplete\":false,\"itemDefaults\":{\"commitCharacters\":[\";\"]},\"items\":[{\"label\":\"lane\",\"kind\":3,\"labelDetails\":{\"description\":\"./a\"},\"sortText\":\"16\",\"tags\":[1]},{\"label\":\"x\",\"textEdit\":{\"newText\":\"?.x\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":7}}}}]}}"
+    let b = (try ideas_in(now, 5, 5)).ok() ?? Ideas {}
+    assert b.whole && b.all.len() == 2 && b.all[0].sort == .Function && b.all[0].from == "./a" && b.all[0].brings && b.all[0].old && b.all[0].ends == ";"
+    assert b.all[1].text == "?.x" && b.all[1].back == 1 && b.all[1].ahead == 3
+    assert ((try ideas_in("{\"result\":null}", 1, 1)).ok() ?? Ideas {}).all.is_empty()
+    let more = (try resolved_in("{\"result\":{\"detail\":\"const x\",\"documentation\":{\"kind\":\"markdown\",\"value\":\"Said.\"},\"additionalTextEdits\":[{\"range\":{\"start\":{\"line\":0,\"character\":9},\"end\":{\"line\":0,\"character\":9}},\"newText\":\", x\"}]}}")).ok() ?? More {}
+    assert more.about == "const x" && more.words == "Said." && more.edits == [Edit { line: 1, col: 10, to_line: 1, to_col: 10, text: ", x" }]
+}
+
+test "the likeliest comes first, and letters count only from where a part of a name begins" {
+    let all = named("Testing testFn latest getTest contest reTry t_est")
+    assert names(sifted(all, "", "test")) == "testFn Testing getTest t_est"
+    assert names(sifted(all, "", "")).split(" ").len() == 7
+    assert named("getTestFn")[0].lit("", "tf") == [3, 7]
+    assert named("testFn")[0].lit("", "TE") == [0, 1]
+    let exact: Vec<Idea> = [Idea { name: "returned", text: "returned", rank: "11" }, Idea { name: "return", text: "return", rank: "15" }]
+    assert names(sifted(exact, "", "return")) == "return returned" && names(sifted(exact, "", "ret")) == "returned return"
+    // What the project has itself goes before a package.
+    let near: Vec<Idea> = [Idea { name: "abcd", text: "abcd", from: "pkg/a" }, Idea { name: "abce", text: "abce", from: "./a" }]
+    assert names(sifted(near, "", "abc")) == "abce abcd"
+    // What is before the word belongs to the name of a file.
+    let files: Vec<Idea> = [Idea { name: "other-file", text: "other-file", back: 6 }, Idea { name: "file", text: "file", back: 6 }]
+    assert names(sifted(files, "import './other-", "fi")) == "other-file"
+}
+
+test "what a call takes is read in both ways" {
+    let old = "{\"body\":{\"selectedItemIndex\":0,\"argumentIndex\":3,\"items\":[{\"isVariadic\":true,\"prefixDisplayParts\":[{\"text\":\"f(\"}],\"separatorDisplayParts\":[{\"text\":\", \"}],\"suffixDisplayParts\":[{\"text\":\")\"}],\"parameters\":[{\"displayParts\":[{\"text\":\"a: å\"}],\"documentation\":[{\"text\":\"First.\"}]},{\"displayParts\":[{\"text\":\"...b\"}]}],\"documentation\":[{\"text\":\"Does.\"}]}]}}"
+    let a = (try call_in_old(old)).ok() ?? Call {}
+    // All after the last one belong to it.
+    assert a == Call { forms: [Form { words: "f(a: å, ...b)", parts: [(2, 7), (9, 13)], about: "Does.", of: ["First.", ""] }], at: 0, part: 1 }
+    let now = "{\"result\":{\"activeSignature\":1,\"activeParameter\":0,\"signatures\":[{\"label\":\"f()\"},{\"label\":\"f(a: å, b)\",\"activeParameter\":1,\"parameters\":[{\"label\":[2,6]},{\"label\":\"b\",\"documentation\":\"Last.\"}]}]}}"
+    let b = (try call_in(now)).ok() ?? Call {}
+    assert b.at == 1 && b.part == 1 && b.forms.len() == 2 && b.forms[1] == Form { words: "f(a: å, b)", parts: [(2, 7), (9, 10)], of: ["", "Last."] }
+    assert ((try call_in("{\"result\":null}")).ok() ?? Call { at: 9 }).forms.is_empty()
+}

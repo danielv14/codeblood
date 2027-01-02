@@ -2,7 +2,8 @@
 namespace codeblood
 
 /// What the keyboard and the pointer do in the code. In a review letters are commands; in a file they are written.
-priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: bool, mac: bool = std.os.macos()) -> ui.Reply<Msg> {
+priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: bool, offers: Offers = Offers {}, mac: bool = std.os.macos()) -> ui.Reply<Msg> {
+    if e.kind is .Key { key, .. } { if held && writes { if offered(key, e.mods, offers, mac) is .Some(m) { return .Send(m) } } }
     let cmd = e.mods.cmd || e.mods.ctrl
     let keep = e.mods.shift
     // A letter with Control is one of those that `written` knows on a Mac.
@@ -34,6 +35,26 @@ priv fn code_input(e: ui.InputEvent, id: u64, writes: bool, held: bool, sweeps: 
         .Key { key, .. } if held => if writes { written(key, e.mods, mac) } else { read_key(key, id, e.mods) }
         _ => .Pass
     }
+}
+/// What is open at the caret: the list of what could be written, and a call that can be made in several ways.
+@derive(Copy)
+struct Offers { ideas: bool = false, forms: bool = false }
+/// The keys that these have as long as they are there, and the ones that ask for them.
+priv fn offered(key: ui.KeyIn, mods: ui.Mods, o: Offers, mac: bool) -> Option<Msg> {
+    let cmd = mods.cmd || mods.ctrl
+    if key is .Space { if cmd { return .Some(if mods.shift { .Params } else { .Suggest }) } }
+    if key is .Char { ch: 'i' } { if (if mac { mods.cmd } else { cmd }) && !mods.shift { return .Some(.Suggest) } }
+    let way: i64 = if key is .Up { -1 } else if key is .Down { 1 } else if mac && mods.ctrl && key is .Char { ch: 'p' } { -1 } else if mac && mods.ctrl && key is .Char { ch: 'n' } { 1 } else { 0 }
+    let bare = !cmd && !mods.opt && !mods.shift || way != 0 && !(key is .Up | .Down)
+    if !bare { return .None }
+    if o.ideas { match key {
+        .Enter => return .Some(.SuggestTake { at: .None, breaks: true })
+        .Tab => return .Some(.SuggestTake { at: .None, breaks: false })
+        .PageUp => return .Some(.SuggestMove(-11))
+        .PageDown => return .Some(.SuggestMove(11))
+        _ => if way != 0 { return .Some(.SuggestMove(way)) }
+    } } else if o.forms && way != 0 { return .Some(.ParamsTurn(way > 0)) }
+    .None
 }
 /// What goes with Shift and an arrow to choose what is around.
 priv fn widens(m: ui.Mods, mac: bool) -> bool { if mac { m.cmd && m.ctrl } else { m.opt && !m.ctrl } }

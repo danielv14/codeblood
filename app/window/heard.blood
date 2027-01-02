@@ -224,6 +224,10 @@ fn State.heard(mut s: State, move n: News) {
             s.show_refs(from, word, all, served, lacks)
         }
         .About { word, about, lacks } => s.hear_about(word, about, lacks)
+        .Ideas { turn, got } => s.heard_ideas(turn, move got)
+        .More { raw, got } => s.heard_more(raw, move got)
+        .Bring { view, name, was, edits } => s.bring(view, name, was, edits)
+        .Call { turn, got } => s.heard_call(turn, move got)
         .Grep { root: _, text, all } => if std.mem.replace(mut s.finder, .None) is .Some(f) {
             let now = f.text.clone()
             s.finder = .Some(Finder { asked: .None, found: all, found_for: text, ..f })

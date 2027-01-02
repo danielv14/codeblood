@@ -36,6 +36,7 @@ pub fn on(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
     s.leave_refs()
     s.fit_peek()
     s.fit_draft()
+    s.fit_offers()
     s.list_changes()
     s.count_changed()
     s.open_changed(mut c)
@@ -225,6 +226,12 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Tell => s.tell_here()
 
         .Type(step) => s.write_on(move step)
+        .Suggest => s.want_ideas()
+        .SuggestMove(by) => s.move_idea(by)
+        .SuggestRoll(dy) => s.roll_ideas(dy)
+        .SuggestTake { at, breaks } => s.take_idea(at, breaks)
+        .Params => s.want_call()
+        .ParamsTurn(ahead) => s.turn_call(ahead)
         .Copy => if s.in_code() { s.copy_code() } else if s.pad() is .Some(t) { if !t.chosen().is_empty() { s.copied = t.chosen() } } else if s.here() is .Some(i) {
             let words = s.picked_words(s.views[i])
             if !words.is_empty() { s.copied = words }

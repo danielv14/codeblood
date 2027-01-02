@@ -218,6 +218,8 @@ fn State.actions(s: State) -> Vec<Item> {
             act(mut out, "Go to line", either("⌃G", ""), .ToNumber)
             act(mut out, "Comment or uncomment the lines", key("/"), .Comment)
             if v.text.is_some() {
+                act(mut out, "Show suggestions", key("I"), .Suggest)
+                act(mut out, "Show what the call takes", key("⇧Space"), .Params)
                 act(mut out, "Select all occurrences", key("⇧L"), .Type(.Every))
                 act(mut out, "Select next occurrence", key("D"), .Type(.Next))
                 act(mut out, "Add a caret above", either("⌥⌘↑", "Ctrl Alt ↑"), .Type(.Stack(false)))

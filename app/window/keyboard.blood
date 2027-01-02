@@ -93,6 +93,7 @@ pub fn Msg.after(m: Msg) -> After {
         .ToggleSplit | .ToggleTree | .ToggleOrder | .ToggleSince | .Folder(_) | .CloseFolders | .Rename(_) | .NamingEnd => .Page
         .NextChange(_) | .Peek { .. } | .PeekUndo | .PeekEnd | .NextFile(_) | .Fold { .. } | .Read { .. } | .ReadOn | .Unfold { .. } | .MoreAbout(_) => .Page
         .Write | .WritePlain | .WriteFormatted | .Preview | .SeekEnd | .Comment => .Page
+        .Suggest | .SuggestTake { .. } | .Params | .ParamsTurn(_) => .Page
         .RefsAt(_) | .RefsFile(_) | .RefsTake(_) | .RefsHold | .RefsAgain | .RefsOpen { .. } => .Page
         .NoteDone | .NoteCancel | .NoteDrop { .. } | .ClearNotes | .Settle { .. } | .Reopen(_) | .Submit(_) => .Page
         .Undo(_) | .UndoBlock { .. } | .StageBlock { .. } | .Solve { .. } | .Part { .. } | .PullIn | .Fetch => .Page
@@ -107,7 +108,7 @@ pub fn Msg.after(m: Msg) -> After {
         .LeaveNow(_) | .Leave | .Restart | .Answer(_) | .Close | .Fonts { .. } => .Stays
         .Sweep { .. } | .Release | .Let { .. } | .ChartOver { .. } => .Stays
         .MenuTake(_) | .MenuWith(_) | .MenuOn { .. } | .MenuAt { .. } => .Stays
-        .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) => .Stays
+        .SuggestMove(_) | .SuggestRoll(_) | .Type(_) | .Copy | .Cut | .Paste | .Pasted(_) => .Stays
         .SeekText(_) | .SeekHow(_) | .RefsRoll { .. } | .HubFind(_) | .HubMove(_) => .Stays
         .FinderOver { .. } | .FinderText(_) | .FinderMove(_) | .FinderTurn(_) => .Stays
         .SettingsPage(_) | .SetLook(_) => .Stays

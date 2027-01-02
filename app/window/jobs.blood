@@ -46,6 +46,13 @@ pub enum Job {
     Fill { view: u64, root: str, at: str, path: str, hunk: u64, print: u64 }
     Places { view: u64, root: str, at: str, word: Word, go: bool, changed: Vec<str>, served: bool, drafts: Vec<codeblood.talk.Draft> = [] }
     About { root: str, word: Word, changed: Vec<str>, drafts: Vec<codeblood.talk.Draft> = [] }
+    /// What could be written there. `before`: what stands in the line before the word. `sign`: what was written right before.
+    Ideas { at: Whence, before: str, word: str, sign: str }
+    /// What is known of one of them, and what has to change elsewhere for it: once it is only chosen, and once it was written.
+    More { at: Whence, raw: str }
+    Bring { at: Whence, raw: str, name: str, was: Vec<str> }
+    /// What the call there takes. `again`: it was told of the one before.
+    Call { at: Whence, sign: str, again: bool }
     Grep { root: str, at: str, text: str, how: Match }
     /// What could be committed, pushed and pulled.
     Standing { root: str, turns: u64 }
@@ -123,6 +130,12 @@ pub enum News {
     Places { view: u64, word: Word, all: Vec<codeblood.find.Place>, go: bool, served: bool, lacks: str }
     /// `lacks`: why there was no server to ask.
     About { word: Word, about: Vec<codeblood.paper.Part>, lacks: str }
+    /// `turn`: of `Whence`.
+    Ideas { turn: u64, got: codeblood.talk.Ideas }
+    More { raw: str, got: codeblood.talk.More }
+    /// `edits`: None when nobody answered.
+    Bring { view: u64, name: str, was: Vec<str>, edits: Option<Vec<codeblood.talk.Edit>> }
+    Call { turn: u64, got: codeblood.talk.Call }
     Grep { root: str, text: str, all: Vec<codeblood.find.Place> }
     /// `home`: the repository it was asked for in. Another one may be in front by now.
     Since { place: str, all: Vec<codeblood.patch.FileDiff> }
@@ -167,7 +180,7 @@ pub fn News.whose(n: News) -> Whose {
         .Pulls { root, .. } | .Issues { root, .. } | .Runs { root, .. } | .Run { root, .. } | .Hunt { root, .. } | .Topic { root, .. } => .Repo(root.clone())
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } => .Any
-        .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Since { .. } => .Any
+        .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
         .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }

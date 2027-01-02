@@ -1,0 +1,284 @@
+/// What could be written at a place, and what has to be brought in from another file for it. Asked in both ways that `talk.blood` has.
+namespace codeblood.talk
+
+/// What kind of thing a name is, as far as a sign for it tells them apart.
+@derive(Copy, Eq, Show)
+pub enum Sort { Function, Value, Type, Property, Keyword, Module, Other }
+
+/// Something that could be written. `text`: what is put in, which is mostly its name. `back`: how many UTF-16 units before the word that
+/// was begun go away with it, and `ahead`: how many after the caret. `from`: where it is brought in from, or "". `brings`: another part of the file changes with it.
+/// `rank`: how near the server thinks it is, the lowest first. `ends`: signs that take it when they are written after it. `raw`: how the
+/// server knows it again.
+@derive(Eq, Show)
+pub struct Idea { pub name: str, pub text: str, pub sort: Sort = .Other, pub from: str = "", pub brings: bool = false, pub back: u64 = 0, pub ahead: u64 = 0, pub rank: str = "", pub old: bool = false, pub ends: str = "", pub raw: str = "" }
+/// `whole`: nothing was left out, so that the next letter needs no new question. `lacks`: why nobody could be asked.
+pub struct Ideas { pub all: Vec<Idea> = [], pub whole: bool = false, pub lacks: str = "" }
+
+/// What else is known of one of them. `about`: its type, in code. `words`: what its author wrote of it. `edits`: what changes with it.
+/// `heard`: there was an answer.
+pub struct More { pub heard: bool = false, pub about: str = "", pub words: str = "", pub edits: Vec<Edit> = [] }
+
+/// A part of a file that is to be another one. Lines and columns as in `Spot`.
+@derive(Eq, Show)
+pub struct Edit { pub line: u64, pub col: u64, pub to_line: u64, pub to_col: u64, pub text: str }
+/// Nobody looks through more than these. The next letter asks again.
+priv const IDEAS_MOST: u64 = 200
+priv const PREFERENCES: str = "{\"preferences\":{\"includeCompletionsForModuleExports\":true,\"includeCompletionsForImportStatements\":true,\"includeCompletionsWithInsertText\":true,\"useLabelDetailsInCompletionEntries\":true,\"allowIncompleteCompletions\":true}}"
+
+/// What can stand in a name that is being written.
+pub fn is_letter(c: u8) -> bool { c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$' || c > 127 }
+/// Where the word begins that ends at a byte of a line.
+pub fn begins(line: str, at: u64) -> u64 {
+    let a = std.num.min(at, line.len())
+    while a > 0 && is_letter(line.byte(a - 1)) { a -= 1 }
+    a
+}
+/// Whether a sign that was written may have something come after it, in a file like this one.
+pub fn prompts(path: str, sign: str) -> bool {
+    match kind_of(path) {
+        "" => false
+        "typescript" => sign.len() == 1 && ".\"'`/@<#".contains(sign)
+        "rust" | "blood" => sign == "." || sign == ":"
+        _ => sign == "."
+    }
+}
+
+/// What could stand at a place where `word` was begun, after `before` in the same line. `sign`: what was written right before, when that is
+/// why it is asked.
+pub fn Servers.ideas(mut s: Servers, root: str, path: str, line: u64, col: u64, before: str, word: str, sign: str, changed: Vec<str>, drafts: Vec<Draft>) -> Ideas needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = match s.reach(root, path) {
+        .Ok(i) => i
+        .Err(lacks) => return Ideas { lacks: lacks.clone() }
+    }
+    s.all[i].refresh(path, changed, drafts)
+    let raw = s.all[i].listed(path, line, col, sign)
+    s.heed(i, raw.is_some())
+    let body = raw ?? return Ideas {}
+    let from = col - std.num.min(units(word), col)
+    let all = (try ideas_in(body, from, col)).ok() ?? Ideas {}
+    // The sign of a private name is written already, and comes with the name too.
+    if before.ends_with("#") { for k in 0..all.all.len() { if all.all[k].back == 0 && all.all[k].text.starts_with("#") { all.all[k].back = 1 } } }
+    let out = sifted(all.all, before, word)
+    Ideas { whole: out.whole && all.whole, ..out }
+}
+/// What else is known of one that is offered at a place, and what has to change for it. `raw`: of `Idea`.
+pub fn Servers.more(mut s: Servers, root: str, path: str, line: u64, col: u64, raw: str, changed: Vec<str>, drafts: Vec<Draft>) -> More needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let i = s.reach(root, path).ok() ?? return More {}
+    s.all[i].refresh(path, changed, drafts)
+    let (file, old) = ("${s.all[i].root}/$path", s.all[i].way is .Tsserver)
+    let got = if old { s.all[i].request("completionEntryDetails", "{\"file\":${quoted(file)},\"line\":$line,\"offset\":$col,\"entryNames\":[$raw]}") } else { s.all[i].request("completionItem/resolve", raw) }
+    s.heed(i, got.is_some())
+    let body = got ?? return More {}
+    (if old { (try details_in(body, file)).ok() } else { (try resolved_in(body)).ok() }) ?? More {}
+}
+fn spot(line: u64, col: u64) -> str { "{\"line\":${std.num.max(line, 1) - 1},\"character\":${std.num.max(col, 1) - 1}}" }
+fn units(s: str) -> u64 {
+    let n: u64 = 0
+    for b in std.bytes.of_str(s) { n += if b >= 0xf0 { 2 } else if b >= 0x80 && b < 0xc0 { 0 } else { 1 } }
+    n
+}
+/// The list as the server gives it.
+priv fn Server.listed(mut x: Server, path: str, line: u64, col: u64, sign: str) -> Option<str> needs { std.sys.Clock } {
+    let file = "${x.root}/$path"
+    let why = if sign.is_empty() { "\"triggerKind\":1" } else { "\"triggerKind\":2,\"triggerCharacter\":${quoted(sign)}" }
+    if x.way is .Tsserver {
+        if !x.told {
+            x.told = true
+            x.tell("configure", PREFERENCES)
+        }
+        return x.request("completionInfo", "{\"file\":${quoted(file)},\"line\":$line,\"offset\":$col,$why}")
+    }
+    x.request("textDocument/completion", "{\"textDocument\":{\"uri\":${quoted(uri_of(file))}},\"position\":${spot(line, col)},\"context\":{$why}}")
+}
+// What they answer
+
+priv fn sort_of(kind: str) -> Sort {
+    match kind {
+        "function" | "local function" | "method" | "constructor" | "construct" | "call" => .Function
+        "var" | "let" | "const" | "local var" | "parameter" | "alias" | "using" | "await using" => .Value
+        "class" | "local class" | "interface" | "type" | "enum" | "type parameter" | "primitive type" => .Type
+        "property" | "getter" | "setter" | "accessor" | "enum member" | "JSX attribute" | "index" => .Property
+        "keyword" => .Keyword
+        "module" | "external module name" | "script" | "directory" => .Module
+        _ => .Other
+    }
+}
+priv fn sort_by_number(n: u64) -> Sort {
+    match n {
+        2 | 3 | 4 => .Function
+        6 | 12 | 21 => .Value
+        7 | 8 | 13 | 22 | 25 => .Type
+        5 | 10 | 20 => .Property
+        14 => .Keyword
+        9 | 17 | 19 => .Module
+        _ => .Other
+    }
+}
+/// Words that come in pieces, each with its kind.
+fn pieces_in(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    let out = ""
+    let all = c.opt_field(key)? ?? return out
+    while all.next_elem()? is .Some(x) { out.push(x.str_or("text", "")?) }
+    out
+}
+/// `from`: the column where the word begins that they are for, and `col`: where the caret is.
+fn ideas_in(body: str, from: u64, col: u64) -> Ideas fails { std.json.Bad } {
+    let none = Ideas { whole: true }
+    let c = std.json.Cursor.new(std.bytes.of_str(body))
+    let now = c.opt_field("result")?
+    let r = now ?? c.opt_field("body")? ?? return none
+    // The list is in itself, or under one of two names.
+    let bare = r.kind()? is .Array
+    if !bare && !(r.kind()? is .Object) { return none }
+    let all = if bare { r } else { r.opt_field(if now.is_some() { "items" } else { "entries" })? ?? return none }
+    let ends = if bare { "" } else if now.is_some() { if r.opt_field("itemDefaults")? is .Some(d) { signs_in(d, "commitCharacters")? ?? "" } else { "" } } else { signs_in(r, "defaultCommitCharacters")? ?? "" }
+    let out = Ideas { whole: bare || !r.bool_or("isIncomplete", false)? }
+    while all.next_elem()? is .Some(x) { out.all.push(if now.is_some() { idea_in(x, from, col, ends)? } else { idea_in_old(x, from, col, ends)? }) }
+    out
+}
+/// A list of single signs, as one word.
+priv fn signs_in(c: std.json.Cursor, key: str) -> Option<str> fails { std.json.Bad } {
+    let all = c.opt_field(key)? ?? return .None
+    let out = ""
+    while all.next_elem()? is .Some(x) { out.push(x.as_str()?) }
+    .Some(out)
+}
+priv fn idea_in(x: std.json.Cursor, from: u64, col: u64, ends: str) -> Idea fails { std.json.Bad } {
+    let name = x.str_or("label", "")?
+    let text = x.str_or("insertText", name)?
+    let (back, ahead) = (0u64, 0u64)
+    if x.opt_field("textEdit")? is .Some(e) {
+        text = e.str_or("newText", text)?
+        let range = e.opt_field(if e.opt_field("range")?.is_some() { "range" } else { "insert" })?
+        if range is .Some(r) {
+            let at = r.field("start")?.field("character")?.as_u64()? + 1
+            back = from - std.num.min(at, from)
+            ahead = std.num.max(r.field("end")?.field("character")?.as_u64()? + 1, col) - col
+        }
+    }
+    let source = if x.opt_field("labelDetails")? is .Some(d) { d.str_or("description", "")? } else { "" }
+    let old = x.bool_or("deprecated", false)?
+    if x.opt_field("tags")? is .Some(found) {
+        let t = found
+        while t.next_elem()? is .Some(n) { if n.as_u64()? == 1 { old = true } }
+    }
+    Idea { name, text, sort: sort_by_number(x.u64_or("kind", 0)?), from: source, brings: !source.is_empty() || x.opt_field("additionalTextEdits")?.is_some(), back, ahead, rank: x.str_or("sortText", "")?, old, ends: signs_in(x, "commitCharacters")? ?? ends.clone(), raw: std.text.from_utf8_lossy(x.raw()?) }
+}
+priv fn idea_in_old(x: std.json.Cursor, from: u64, col: u64, ends: str) -> Idea fails { std.json.Bad } {
+    let name = x.str_or("name", "")?
+    let (back, ahead) = (0u64, 0u64)
+    if x.opt_field("replacementSpan")? is .Some(r) {
+        let at = r.field("start")?.field("offset")?.as_u64()?
+        back = from - std.num.min(at, from)
+        ahead = std.num.max(r.field("end")?.field("offset")?.as_u64()?, col) - col
+    }
+    let raw = "{\"name\":${quoted(name)}"
+    for key in ["source", "data"] { if x.opt_field(key)? is .Some(v) { raw.push(",\"$key\":${std.text.from_utf8_lossy(v.raw()?)}") } }
+    raw.push("}")
+    Idea { name: name.clone(), text: x.str_or("insertText", name)?, sort: sort_of(x.str_or("kind", "")?), from: pieces_in(x, "sourceDisplay")?, brings: x.bool_or("hasAction", false)?, back, ahead, rank: x.str_or("sortText", "")?, old: x.str_or("kindModifiers", "")?.contains("deprecated"), ends: signs_in(x, "commitCharacters")? ?? ends.clone(), raw }
+}
+fn edits_in(mut all: std.json.Cursor) -> Vec<Edit> fails { std.json.Bad } {
+    let out: Vec<Edit> = []
+    while all.next_elem()? is .Some(x) {
+        // One of them counts from 0.
+        let now = x.opt_field("range")?
+        let (r, line, col, n) = if now is .Some(y) { (y, "line", "character", 1u64) } else { (x, "line", "offset", 0u64) }
+        let (a, z) = (r.field("start")?, r.field("end")?)
+        out.push(Edit { line: a.field(line)?.as_u64()? + n, col: a.field(col)?.as_u64()? + n, to_line: z.field(line)?.as_u64()? + n, to_col: z.field(col)?.as_u64()? + n, text: x.str_or("newText", "")?.replace("\r\n", "\n") })
+    }
+    out
+}
+fn resolved_in(body: str) -> More fails { std.json.Bad } {
+    let r = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("result")? ?? return More {}
+    let edits: Vec<Edit> = []
+    if r.opt_field("additionalTextEdits")? is .Some(found) {
+        let all = found
+        edits = edits_in(mut all)?
+    }
+    More { heard: true, about: plain(r.str_or("detail", "")?), words: words_of(r, "documentation")?, edits }
+}
+/// Plain words, or marked ones.
+fn words_of(r: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    let d = r.opt_field(key)? ?? return ""
+    plain(match d.kind()? { .Str => d.as_str()?, .Object => d.str_or("value", "")?, _ => "" })
+}
+/// What an action changes, when it changes only this file.
+fn changes_in(mut all: std.json.Cursor, file: str) -> Vec<Edit> fails { std.json.Bad } {
+    let out: Vec<Edit> = []
+    while all.next_elem()? is .Some(x) {
+        if x.str_or("fileName", "")? != file { return [] }
+        let parts = x.field("textChanges")?
+        out.append_move(edits_in(mut parts)?)
+    }
+    out
+}
+fn details_in(body: str, file: str) -> More fails { std.json.Bad } {
+    let all = std.json.Cursor.new(std.bytes.of_str(body)).opt_field("body")? ?? return More {}
+    let one = all.next_elem()? ?? return More {}
+    let edits: Vec<Edit> = []
+    if one.opt_field("codeActions")? is .Some(found) {
+        let acts = found
+        if acts.next_elem()? is .Some(act) {
+            let changes = act.field("changes")?
+            edits = changes_in(mut changes, file)?
+        }
+    }
+    More { heard: true, about: pieces_in(one, "displayParts")?, words: pieces_in(one, "documentation")?.trim(), edits }
+}
+
+/// Those that `word` may be the beginning of, or has the letters of, with the likeliest first. `before`: what stands in the line before it.
+pub fn sifted(all: Vec<Idea>, before: str, word: str) -> Ideas {
+    let m = fuzzy.Matcher.new(.Insensitive)
+    let keys: Vec<(u64, i64, u64)> = []
+    for k in 0..all.len() {
+        let asked = all[k].asked(before, word)
+        let name = all[k].name
+        // What is written already is meant before all that is longer.
+        let how: u64 = if name == asked || all[k].text == asked { 0 } else if name.starts_with(asked) { 1 } else if std.text.ascii_lower_str(name).starts_with(std.text.ascii_lower_str(asked)) { 2 } else { 3 }
+        let score: i64 = if how < 3 { 0 } else { m.score_only(std.bytes.of_str(asked), std.bytes.of_str(name[(hump_of(name, asked) ?? continue)..])) ?? continue }
+        keys.push((how, -score, k))
+    }
+    keys.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else if a.1 != b.1 { a.1.cmp(b.1) } else if all[a.2].rank != all[b.2].rank { all[a.2].rank.cmp(all[b.2].rank) } else if all[a.2].is_far() != all[b.2].is_far() { all[a.2].is_far().cmp(all[b.2].is_far()) } else if all[a.2].name != all[b.2].name { all[a.2].name.cmp(all[b.2].name) } else { a.2.cmp(b.2) } }
+    Ideas { all: [all[keys[k].2].clone() for k in 0..std.num.min(keys.len(), IDEAS_MOST)], whole: keys.len() <= IDEAS_MOST }
+}
+/// Whether it comes from a package. What the project has itself is likelier.
+priv fn Idea.is_far(x: Idea) -> bool { !x.from.is_empty() && !x.from.starts_with(".") }
+/// What its name is looked for by: the word, and what goes away before it when that belongs to the name, as in the path of a file.
+pub fn Idea.asked(x: Idea, before: str, word: str) -> str {
+    if x.back == 0 || x.back > before.len() || x.text != x.name { return word.clone() }
+    "${before[before.floor_char_boundary(before.len() - x.back)..]}$word"
+}
+/// Where in a name the letters of a word begin, which has to be where a part of the name does.
+priv fn hump_of(name: str, word: str) -> Option<u64> {
+    let (n, w) = (std.bytes.of_str(name), std.bytes.of_str(word))
+    for i in 0..n.len() {
+        if !is_hump(n, i) || small(n[i]) != small(w[0]) { continue }
+        let (k, at) = (0u64, i)
+        while k < w.len() && at < n.len() {
+            if small(n[at]) == small(w[k]) { k += 1 }
+            at += 1
+        }
+        if k == w.len() { return .Some(i) }
+    }
+    .None
+}
+priv fn small(c: u8) -> u8 { if is_large(c) { c + 32 } else { c } }
+priv fn is_large(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+priv fn is_hump(n: [u8], i: u64) -> bool {
+    if i == 0 { return true }
+    let was = n[i - 1]
+    !is_letter(was) || was == '_' || was == '$' || is_large(n[i]) && (!is_large(was) || i + 1 < n.len() && is_letter(n[i + 1]) && !is_large(n[i + 1]))
+}
+/// Which bytes of a name to light for what was written: what it begins with, or else the letters one after the other.
+pub fn Idea.lit(x: Idea, before: str, word: str) -> Vec<u64> {
+    let w = std.bytes.of_str(x.asked(before, word))
+    let n = std.bytes.of_str(x.name)
+    let out: Vec<u64> = []
+    if w.len() == 0 { return out }
+    let at: u64 = hump_of(x.name, x.asked(before, word)) ?? 0
+    while out.len() < w.len() && at < n.len() {
+        if small(n[at]) == small(w[out.len()]) { out.push(at) }
+        at += 1
+    }
+    out
+}

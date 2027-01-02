@@ -88,6 +88,11 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
         "press" => .Press { view, x, y, clicks: 1, follow: false, keep: false }
         "keep" => .NoteDone
         "type" => .Type(.Letter(with))
+        "suggest" => .Suggest
+        "suggest-move" => .SuggestMove(x.to_i64())
+        "suggest-take" => .SuggestTake { at: .None, breaks: true }
+        "params" => .Params
+        "params-turn" => .ParamsTurn(true)
         "save" => .Write
         "save-plain" => .WritePlain
         "format" => .WriteFormatted
