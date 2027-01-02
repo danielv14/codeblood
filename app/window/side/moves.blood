@@ -1,0 +1,73 @@
+/// Files and folders that got another place or another name from here, and the way back: with the button beside what was said, or with ⌘Z as
+/// long as nothing was written after it.
+namespace codeblood
+
+@derive(Copy, Eq)
+pub enum Way { There, Back, Again }
+/// `from` and `to`: as it was done first, also on the way back. `over`: what is there already gives way. `was`: what gave way, as far as it can
+/// be put back. `words`: what was said when it was done.
+@derive(Eq)
+pub struct Moving { pub root: str, pub from: str, pub to: str, pub way: Way = .There, pub over: bool = false, pub was: Vec<codeblood.repo.Undone> = [], pub words: str = "" }
+const MOVES_MOST: u64 = 20
+
+fn State.move_to(mut s: State, path: str, dir: str) {
+    if s.project.is_empty() || !can_move(path, dir) { return }
+    s.move_now(Moving { root: s.project.clone(), from: path.clone(), to: in_dir(dir, codeblood.patch.name_of(path)) })
+}
+fn State.move_now(mut s: State, x: Moving) { if s.switching == x.root { s.fault("Wait until the branch is switched") } else { s.jobs.push(.Move(x.clone())) } }
+fn told_dir(dir: str) -> str { if dir.is_empty() { "the project folder" } else { dir.clone() } }
+
+/// `taken`: something else is there, and nothing was done.
+fn State.has_moved(mut s: State, x: Moving, taken: bool, problem: str) {
+    let name = codeblood.patch.name_of(x.from)
+    let (from, to) = if x.way is .Back { (x.to.clone(), x.from.clone()) } else { (x.from.clone(), x.to.clone()) }
+    if taken && !(x.way is .Back) {
+        if x.root != s.project { return }
+        let inside = [1u64 for p in s.names if p.starts_with("$to/") && !p.ends_with("/")].len()
+        let unsaved = s.views.any({ v => v.goal.root == x.root && is_in(v.goal.path, to) && v.is_dirty() && !v.goal.is_talk() })
+        s.put(Ask { name: "Replace $name in ${told_dir(codeblood.patch.dir_of(to))}?", more: "There is one with that name already. It goes to the Trash${if inside > 0 { ", with ${count(inside, "file")} in it" } else { "" }}.${if unsaved { " What you haven't saved in it is lost." } else { "" }}", yes: "Replace", what: .Move(Moving { over: true, ..x.clone() }) })
+        return
+    }
+    if !problem.is_empty() {
+        s.fault(problem)
+        s.after_disk(x.root)
+        return
+    }
+    if x.over && !(x.way is .Back) { s.shut_gone(x.root, to) }
+    s.follow_name(x.root, from, to)
+    if x.way is .Back {
+        s.moves = [m.clone() for m in s.moves if !(m.root == x.root && m.from == x.from && m.to == x.to)]
+        s.unmoved.push(Moving { over: false, was: [], ..x.clone() })
+        s.fresh_move = true
+        s.say(if codeblood.patch.dir_of(from) == codeblood.patch.dir_of(to) { "${codeblood.patch.name_of(from)} is called $name again" } else { "$name is back in ${told_dir(codeblood.patch.dir_of(to))}" })
+        return
+    }
+    s.say("Moved $name to ${told_dir(codeblood.patch.dir_of(to))}")
+    // Long enough to see what became of it.
+    s.toast_due = s.clock + 12_000_000_000
+    s.keep_move(Moving { words: s.toast.clone(), ..x.clone() })
+}
+fn State.keep_move(mut s: State, x: Moving) {
+    s.unmoved = if x.way is .Again { [m.clone() for m in s.unmoved if !(m.root == x.root && m.from == x.from && m.to == x.to)] } else { [] }
+    s.moves.push(x.clone())
+    if s.moves.len() > MOVES_MOST { let _ = s.moves.remove(0) ?? return }
+    s.fresh_move = true
+}
+/// Whether ⌘Z is for the last move, or with `back` false ⇧⌘Z for the last one that was taken back.
+pub fn State.turns_move(s: State, back: bool) -> bool {
+    let all = if back { s.moves } else { s.unmoved }
+    s.fresh_move && !all.is_empty() && all[all.len() - 1].root == s.project
+}
+/// Whether the words at the bottom are about the last move.
+pub fn State.says_move(s: State) -> bool { !s.toast.is_empty() && !s.moves.is_empty() && s.moves[s.moves.len() - 1].words == s.toast }
+fn State.move_back(mut s: State, mut c: ui.Cmds<Msg>) {
+    if !s.moves.is_empty() {
+        s.hush()
+        s.move_now(Moving { way: .Back, ..s.moves[s.moves.len() - 1].clone() })
+    }
+    s.type_into(mut c)
+}
+fn State.move_again(mut s: State, mut c: ui.Cmds<Msg>) {
+    if !s.unmoved.is_empty() { s.move_now(Moving { way: .Again, ..s.unmoved[s.unmoved.len() - 1].clone() }) }
+    s.type_into(mut c)
+}

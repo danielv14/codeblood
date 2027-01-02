@@ -123,7 +123,7 @@ priv fn write_anew(file: str, raw: Vec<u8>, mode: u32) needs { std.sys.Fs } fail
 }
 
 /// None for what can't be kept: a link, a folder, or something very large.
-priv fn before(root: str, path: str) -> Option<Undone> needs { std.sys.Fs } {
+fn before(root: str, path: str) -> Option<Undone> needs { std.sys.Fs } {
     let file = std.path.join(root, path)
     let info = std.sys.Fs.lstat(file) ?? return if std.sys.Fs.exists(file) ?? true { .None } else { .Some(Undone { path: path.clone(), was: .None, now: .None, mode: 0o644 }) }
     if !(info.kind is .File) || info.len > UNDO_MOST { return .None }

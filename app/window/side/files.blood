@@ -105,6 +105,11 @@ priv fn rename_views(mut all: Vec<View>, root: str, from: str, to: str) {
 fn State.renamed(mut s: State, root: str, names: (str, str), problem: str) {
     let (from, to) = (names.0.clone(), names.1.clone())
     if !s.end_naming(root, problem) { return }
+    s.follow_name(root, from, to)
+    s.keep_move(Moving { root: root.clone(), from, to })
+}
+/// The window goes along with a file or a folder that is called `to` now, or lies there.
+fn State.follow_name(mut s: State, root: str, from: str, to: str) {
     // What is open goes along, with what isn't saved in it.
     rename_views(mut s.views, root, from, to)
     for d in mut s.desks { rename_views(mut d.views, root, from, to) }
@@ -117,7 +122,7 @@ fn State.renamed(mut s: State, root: str, names: (str, str), problem: str) {
     let open: std.Set<str> = std.Set.new()
     for p in s.folders.items_view() { let _ = open.insert(if p.starts_with("+") { "+${moved_to(p[1..].clone(), from, to)}" } else { p.clone() }) }
     s.folders = open
-    s.relist([moved_to(p, from, to) for p in s.names], codeblood.patch.dir_of(to))
+    s.relist([moved_to(p, from, to) for p in s.names if !is_in(p, to)], codeblood.patch.dir_of(to))
     if s.name_rows.find_index({ r => r.path == to }) is .Some(k) { s.roll_to_row(k) }
 }
 /// Shows these names until Git has told what there is.
@@ -140,10 +145,14 @@ fn State.trashed(mut s: State, root: str, path: str, problem: str) {
         s.fault(problem)
         return
     }
-    for id in [v.id for v in s.views if v.goal.is_file_of(root) && is_in(v.goal.path, path)] { s.close_view(id) }
-    s.shelf = [v.clone() for v in s.shelf if v.goal.root != root || !v.goal.is_here() || !is_in(v.goal.path, path)]
-    s.drop_left(root, path)
+    s.shut_gone(root, path)
     s.after_disk(root)
     s.say("${codeblood.patch.name_of(path)} is in the Trash")
     if root == s.project { s.relist([p.clone() for p in s.names if !is_in(p, path)], "") }
+}
+/// Closes what is open of a file or a folder that isn't there any more.
+fn State.shut_gone(mut s: State, root: str, path: str) {
+    for id in [v.id for v in s.views if v.goal.is_file_of(root) && is_in(v.goal.path, path)] { s.close_view(id) }
+    s.shelf = [v.clone() for v in s.shelf if v.goal.root != root || !v.goal.is_here() || !is_in(v.goal.path, path)]
+    s.drop_left(root, path)
 }

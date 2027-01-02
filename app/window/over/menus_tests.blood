@@ -60,7 +60,7 @@ test "the other button shows what can be done with a row, and a button in a row 
             assert in_menu(r.s).contains("Go to worktree") == (r.s.trees[i].root != r.s.project)
         }
         r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "src", open: false, view: .Some(r.s.views[r.s.review_here() ?? 0].id) } })
-        assert in_menu(r.s) == ["Open folder", "Copy path", "Open in VS Code"]
+        assert in_menu(r.s) == ["Open folder", "Copy path", "Copy full path", "Open in VS Code", either("Reveal in Finder", "Show in its folder")]
         t.close()?
     }
 }

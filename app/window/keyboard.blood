@@ -102,11 +102,12 @@ pub fn Msg.after(m: Msg) -> After {
         .RefsAt(_) | .RefsFile(_) | .RefsTake(_) | .RefsHold | .RefsAgain | .RefsOpen { .. } => .Page
         .NoteDone | .NoteCancel | .NoteDrop { .. } | .ClearNotes | .Settle { .. } | .Reopen(_) | .Submit(_) => .Page
         .Undo(_) | .UndoBlock { .. } | .StageBlock { .. } | .Solve { .. } | .Part { .. } | .PullIn | .Fetch | .Reload => .Page
-        .Lacks | .Fix | .Trust | .Browse(_) | .Elsewhere => .Page
+        .Lacks | .Fix | .Trust | .Browse(_) | .Reveal(_) | .Elsewhere => .Page
         .CopyNotes | .CopyTopic | .CopyPlace | .CopyText(_) | .CopyTask(_) => .Page
         .LookForUpdate | .Update | .UpdateLater => .Page
 
         .Search(x) => if x is .Go { .. } { .Goes } else if x is .Open | .Leave | .For(_) | .In(_) | .See | .Step { .. } | .Past { .. } | .Recall(_) | .Mark(.Drop) { .Itself } else { .Stays }
+        .Haul(x) => match x { .Due => .Quiet, .To { .. } | .Leave => .Stays, _ => .Itself }
         .Drag { .. } | .Drop | .PullEdge { .. } | .SideGrow(_) | .RollSide { .. } | .HoldSide(_, _) | .PullSide(_) => .Stays
         .RollTree { .. } | .HoldTree { .. } | .PullTree(_) | .LetTree | .PeekRoll(_) | .Scroll { .. } | .Slide { .. } => .Stays
         .Naming(_) | .NamingDone | .Sift(_) => .Stays

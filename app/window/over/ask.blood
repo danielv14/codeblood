@@ -21,6 +21,8 @@ pub enum Asks {
     /// Takes that worktree away.
     Tree(str)
     Trash { root: str, path: str }
+    /// Puts it there in place of what has that name.
+    Move(Moving)
     /// Goes there, to what it has changed.
     Look(str)
     /// Writes the other words in all that was found.
@@ -75,6 +77,7 @@ priv fn State.go_on(mut s: State, what: Asks) {
         .Branch { name, from } => s.switch_branch(name, from, true)
         .Tree(root) => s.drop_tree(root)
         .Trash { root, path } => s.jobs.push(.Trash { root: root.clone(), path: path.clone() })
+        .Move(x) => s.move_now(x)
         .Swap(x) => s.put_found(x)
         .Look(root) => {
             s.go(Goal { root: root.clone(), base: .Uncommitted }, false, .None)
@@ -203,7 +206,7 @@ fn State.drop_draft(mut s: State) {
 }
 
 fn State.close_top(mut s: State, mut c: ui.Cmds<Msg>) {
-    if s.carry.is_some() { s.unhand() } else if s.shut_offers() {} else if s.ask.is_some() { s.ask = .None } else if s.verdicts { s.verdicts = false } else if s.hold.is_some() { s.hold = .None } else if s.finder.is_some() { s.finder = .None } else if s.settings.is_some() { s.settings = .None } else if s.refs_open() { s.shut_refs() } else if s.held is .Send {s.end_send() } else if s.drafting() { s.drop_draft() } else if s.tip.is_some() { s.tip = .None } else if s.looking {
+    if s.haul.is_some() { s.haul = .None } else if s.carry.is_some() { s.unhand() } else if s.shut_offers() {} else if s.ask.is_some() { s.ask = .None } else if s.verdicts { s.verdicts = false } else if s.hold.is_some() { s.hold = .None } else if s.finder.is_some() { s.finder = .None } else if s.settings.is_some() { s.settings = .None } else if s.refs_open() { s.shut_refs() } else if s.held is .Send {s.end_send() } else if s.drafting() { s.drop_draft() } else if s.tip.is_some() { s.tip = .None } else if s.looking {
         s.looking = false
         s.done(LOOKING)
     } else if s.peeks() { s.peek = .None } else if s.seeks() { s.seek = .None } else if s.has_chosen() {

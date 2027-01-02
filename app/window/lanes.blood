@@ -11,12 +11,12 @@ pub fn Job.lane(j: Job) -> Lane {
         // A push may take ten minutes with its hooks. A pull request can be read meanwhile.
         .Read { pull, .. } => if pull == 0 { .Front } else { .Pull }
         // The browser is only told, and one waits for it.
-        .Browse(_) => .Front
+        .Browse(_) | .Reveal(_) => .Front
         .Text { .. } | .Fill { .. } | .FillSwap { .. } | .Names { .. } | .Grep { .. } | .Symbols { .. } | .Enter { .. } | .Standing { .. } | .Ground { .. } => .Front
         // It may read every file, and one goes on reading meanwhile.
         .Search { .. } | .SeeSwap { .. } => .Search
         // Git lets only one at a time change the index.
-        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .PutBack { .. } | .Swap(_) | .Recast { .. } | .Turn { .. } | .Switch { .. } | .DropTree { .. } => .Disk
+        .Stage { .. } | .StageBlock { .. } | .Undo { .. } | .UndoBlock { .. } | .Solve { .. } | .Make { .. } | .Rename { .. } | .Trash { .. } | .Move(_) | .PutBack { .. } | .Swap(_) | .Recast { .. } | .Turn { .. } | .Switch { .. } | .DropTree { .. } => .Disk
         .Write { .. } | .Save { .. } | .SaveLook(_) | .SaveDesk(_) | .SaveSize(_) | .Keep { .. } | .Since { .. } => .Disk
         .Places { served, .. } => if served { .Words } else { .Front }
         .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Remedies { .. } | .RemedyAll { .. } | .Call { .. } | .NewName { .. } => .Words

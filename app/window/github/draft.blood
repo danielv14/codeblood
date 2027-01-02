@@ -32,6 +32,11 @@ fn State.write_on(mut s: State, move step: codeblood.edit.Step) {
     } }
     if s.here() is .Some(i) {
         if s.views[i].text.is_none() && s.talks() { s.views[i].text = .Some(codeblood.edit.Text.new("")) }
+        if (step is .Undo | .Redo) && s.turns_move(step is .Undo) {
+            let all = if step is .Undo { s.moves } else { s.unmoved }
+            s.move_now(Moving { way: if step is .Undo { .Back } else { .Again }, ..all[all.len() - 1].clone() })
+            return
+        }
         if (step is .Undo | .Redo) && s.turn_all(i, step is .Undo) { return }
         s.write(i, move step)
     }

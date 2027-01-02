@@ -1,0 +1,33 @@
+/// A file or a folder that is pulled from the list of the files: the row hears of it, and the window shows where it would land.
+namespace codeblood
+
+/// The row that was just drawn can be pulled.
+fn haulable(mut v: ui.View<Msg>, path: str, folder: bool, row: u64) {
+    v.on_drag { e => match e.kind {
+        .Start => .Some(.Haul(.Take { path: path.clone(), folder, row, x: e.x, y: e.y }))
+        .Move => .Some(.Haul(.To { x: e.x, y: e.y }))
+        .End => .Some(.Haul(.Drop))
+        .Cancel => .Some(.Haul(.Leave))
+    } }
+}
+fn draw_haul(mut v: ui.View<Msg>, look: Signs, s: State, h: Haul) {
+    let to = s.berth(h)
+    match to {
+        .Nowhere => {}
+        .Dir(dir) => lit(mut v, s, s.berth_rows(dir), "berth")
+        .Pane { at, .. } => lit(mut v, s, at, "berth")
+    }
+    // Its name goes with the pointer, and is faint where nothing would come of it.
+    let none = to is .Nowhere
+    let st = type_of(s, 12.0, MEDIUM, if none { FAINT } else { TEXT })
+    let name = codeblood.patch.name_of(h.path)
+    let (w, high) = (std.f32.min(wide(mut v, name, st.font), s.z(240.0)) + s.z(36.0), s.z(24.0))
+    let x = std.f32.max(std.f32.min(h.x + s.z(12.0), s.w - w - 4.0), 0.0)
+    let y = std.f32.max(std.f32.min(h.y + s.z(12.0), s.h - high - 4.0), 0.0)
+    v.col("haul", ui.Box { w: px(x + w), h: px(y + high), pad: corner(x, y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
+        v.row("p", ui.Box { w: px(w), h: px(high), gap: s.z(6.0), align: .Center, pad: insets(s.z(8.0)), style: v.style(ui.Style { radius: s.z(6.0), bg: .Some(s.ink(OVER)), border_w: 1.0, border: .Some(s.veil(0.3)), blocks_input: false }) }) { v =>
+            if h.folder { sign(mut v, look, s, "i", .Filled, 14.0, 13.0, DIM) } else { file_icon(mut v, look, s, "i", h.path) }
+            line(mut v, "n", name, .Fill, st)
+        }
+    }
+}

@@ -55,6 +55,7 @@ fn State.write(mut s: State, i: u64, move step: codeblood.edit.Step) {
     let all: Vec<codeblood.edit.Place> = [t.newest()]
     if !next { all = [c.at for c in t.carets()] }
     if other {
+        s.fresh_move = false
         // What was replaced can't be taken back by itself any more.
         if s.undoes == s.views[i].id { s.undoes = 0 }
         s.move_faults(i, t.lines)

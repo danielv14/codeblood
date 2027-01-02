@@ -214,7 +214,7 @@ test "a file and a folder are made where the other button was pressed, and nothi
         r.tell(.Side(.Files))
         r.settle()
         r.tell(.MenuOn { x: 9.0, y: 9.0, on: .Folder { path: "+src", open: false } })
-        assert in_menu(r.s) == ["Open folder", "Search in this folder", "Show in the graph", "New file", "New folder", "Rename", "Move to Trash", "Copy path", "Open in VS Code"]
+        assert in_menu(r.s) == ["Open folder", "Search in this folder", "Show in the graph", "New file", "New folder", "Rename", "Move to Trash", "Copy path", "Copy full path", "Open in VS Code", either("Reveal in Finder", "Show in its folder")]
         // The closed folder opens, and the name is written first in it.
         r.tell(.MenuTake(3))
         r.settle()

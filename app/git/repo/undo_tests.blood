@@ -38,6 +38,27 @@ test "files are taken back to what is staged, and put there again" {
     }
 }
 
+test "a file is moved, and what it replaces goes to the trash and comes back" {
+    provide { std.sys.Host } {
+        if std.os.macos() { return }
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let root = t.path().clone()
+        sh(root, "mkdir -p bin trash a b && echo one > a/x.txt && echo two > b/x.txt && printf '#!/bin/sh\nmv \"$$3\" ${root}/trash/\n' > bin/gio && chmod +x bin/gio")
+        let env = std.sys.EnvMap.set(std.sys.Env.snapshot(), "PATH", "$root/bin:/usr/bin:/bin") ?? std.sys.Env.snapshot()
+        let first = move_file(root, "a/x.txt", "b/x.txt", false)
+        assert first.taken && is(root, "a/x.txt", "one\n") && is(root, "b/x.txt", "two\n")
+        let got = provide { std.sys.Env.Fixed(env.clone()) } { move_file(root, "a/x.txt", "b/x.txt", true) }
+        assert got.problem == "" && is(root, "b/x.txt", "one\n") && is(root, "trash/x.txt", "two\n") && is_missing(root, "a/x.txt")
+        assert move_file(root, "b/x.txt", "a/x.txt", false).problem == "" && put_back(root, got.was) == "" && is(root, "b/x.txt", "two\n")
+        assert move_file(root, "a", "a/in", false).problem != "" && move_file(root, "a/x.txt", "a", true).problem != "" && is(root, "a/x.txt", "one\n")
+        // Without a trash nothing is lost.
+        sh(root, "printf '#!/bin/sh\nexit 1\n' > bin/gio")
+        let none = provide { std.sys.Env.Fixed(env) } { move_file(root, "a/x.txt", "b/x.txt", true) }
+        assert none.problem != "" && is(root, "a/x.txt", "one\n") && is(root, "b/x.txt", "two\n")
+        t.close()?
+    }
+}
+
 test "one change of several is taken back or staged by itself" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?

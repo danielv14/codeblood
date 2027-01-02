@@ -81,7 +81,11 @@ fn draw_side_rows(mut v: ui.View<Msg>, look: Signs, s: State) {
     }
     let here = s.here()
     let tally = tally_w(mut v, s)
-    v.list("list", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top: from - top, sticky: .None, count: all.len() }) { v => for k in first..end { draw_side_row(mut v, look, s, all[k], k, here, tally) } }
+    v.list("list", ui.Box { h: px(room), pad: insets(s.z(EDGE)) }, ui.ListAt { first, end, anchor: first, top: from - top, sticky: .None, count: all.len() }) { v => for k in first..end {
+        // The row that something is pulled from hears of the pointer until the button is let go. When it is rolled out of sight the first one goes by its key.
+        let key = if s.haul is .Some(h) { if k == first && (h.row < first || h.row >= end) { h.row } else { k } } else { k }
+        draw_side_row(mut v, look, s, all[k], key, here, tally)
+    } }
 }
 
 /// What the list is rolled with, at the edge of the side bar.
@@ -341,6 +345,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             }
             if !(inside is .Nothing) { v.describe_label("$name${pending_told(inside)}") }
             hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(s.folder_in_side(path, open)))
+            if path.starts_with("+") { haulable(mut v, path[1..].clone(), true, k) }
         }
         .File { depth, name, path } => {
             let on = if here is .Some(i) { s.views[i].goal.path == path } else { false }
@@ -355,6 +360,7 @@ priv fn draw_side_row(mut v: ui.View<Msg>, look: Signs, s: State, r: SideRow, k:
             }
             v.describe_label("$name${pending_told(open)}")
             hinted(mut v, s, cut_name(mut v, s, name, depth), "", .Some(.File(path.clone())), .Some(.Keep(to)))
+            haulable(mut v, path, false, k)
         }
         .Naming { depth, folder } => if s.naming is .Some(n) {
             let high = s.z(24.0)

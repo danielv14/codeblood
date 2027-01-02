@@ -263,6 +263,7 @@ fn State.heard(mut s: State, move n: News) {
         .Made { root, path, folder, ignored, problem } => s.made(root, Fresh { path, folder, ignored }, problem)
         .Renamed { root, from, to, problem } => s.renamed(root, (from, to), problem)
         .Trashed { root, path, problem } => s.trashed(root, path, problem)
+        .Moved { what, taken, problem } => s.has_moved(what, taken, problem)
         .PutBack { root, id, problem } => s.is_back(root, id, problem)
         .Sent { root, committed, pushed, problem } => s.sent(root, committed, pushed, problem)
         .Updated { done, words } => s.installed(done, words)

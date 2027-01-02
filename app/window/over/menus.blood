@@ -89,7 +89,7 @@ pub fn State.things_to_do(s: State, t: Thing) -> Vec<Item> {
             out
         }
         .File(path) => {
-            let out: Vec<Item> = [open_item(path)]
+            let out: Vec<Item> = [open_item(path), Item { label: "Open to the side", sign: .Some(.SplitRight), msg: .Haul(.Beside(path.clone())) }]
             if s.review_here() is .Some(i) { if s.views[i].list.any({ f => f.path == path }) { out.push(Item { label: "See changes", sign: .Some(.Changes), msg: .ToFile(path.clone()) }) } }
             out.push(history_of(path))
             out.push(graph_from(path))
@@ -203,7 +203,12 @@ priv fn turned(path: str, t: Turns) -> Vec<Item> {
 /// `gone`: it isn't on the disk, or is another one there.
 priv fn State.about_path(s: State, path: str, gone: bool) -> Vec<Item> {
     let out: Vec<Item> = [Item { label: "Copy path", sign: .Some(.Copy), msg: .CopyText(path.clone()) }]
-    if !gone && !s.project.is_empty() { out.push(Item { label: "Open in VS Code", sign: .Some(.Out), msg: .Browse(elsewhere_of("${s.project}/$path")) }) }
+    if !gone && !s.project.is_empty() {
+        let full = "${s.project}/$path"
+        out.push(Item { label: "Copy full path", sign: .Some(.Copy), msg: .CopyText(full.clone()) })
+        out.push(Item { label: "Open in VS Code", sign: .Some(.Out), msg: .Browse(elsewhere_of(full)) })
+        out.push(Item { label: either("Reveal in Finder", "Show in its folder"), sign: .Some(.Folder), msg: .Reveal(full) })
+    }
     out
 }
 priv fn State.on_tab(s: State, id: u64) -> Vec<Item> {

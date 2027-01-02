@@ -21,6 +21,7 @@ pub fn draw(mut v: ui.View<Msg>, look: Signs, terms: codeblood.term.Terms, s: St
         draw_top(mut v, look, s)
         draw_rail(mut v, look, s)
         if s.hold is .Some(h) { if h.on { draw_hold(mut v, s, h) } }
+        if s.haul is .Some(h) { if h.on { draw_haul(mut v, look, s, h) } }
         if s.tip is .Some(t) { if t.is_seen() && !s.suggests_in(t.view) { draw_tip(mut v, look, s, t) } }
         if s.card is .Some(c) { if c.shown { draw_who(mut v, look, s, c) } }
         draw_offers(mut v, look, s)
@@ -73,6 +74,9 @@ priv fn shortcuts(mut v: ui.View<Msg>, s: State) {
     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .NextTab(false))
     if std.os.macos() { v.key(.Char { ch: 'g' }, ui.Mods { ctrl: true }, .ToNumber) }
     if std.os.macos() { v.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, .SeekSwap(true)) } else { v.key(.Char { ch: 'h' }, cmd, .SeekSwap(true)) }
+    // Where nothing is written. In a file the key goes there first.
+    if s.turns_move(true) { v.key(.Char { ch: 'z' }, cmd, .Haul(.Back)) }
+    if s.turns_move(false) { v.key(.Char { ch: 'z' }, more, .Haul(.Again)) }
     v.key(.F { n: 12 }, ui.Mods {}, .Define)
     v.key(.F { n: 12 }, ui.Mods { shift: true }, .Refer)
     v.key(.F { n: 2 }, ui.Mods {}, .NewName)
@@ -240,7 +244,11 @@ priv fn draw_edge(mut v: ui.View<Msg>, s: State, e: codeblood.panes.Edge) {
 
 /// Where the tab lands that is dragged.
 priv fn draw_hold(mut v: ui.View<Msg>, s: State, h: Hold) {
-    if s.landing(h) is .Some((_, _, _, r)) { v.col("landing", ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("r", ui.Box { w: px(r.w), h: px(r.h), style: v.style(ui.Style { bg: .Some(s.ink(ACCENT, if r.w < 4.0 { 1.0 } else { 0.1 })) }) }) } }
+    if s.landing(h) is .Some((_, _, _, r)) { lit(mut v, s, r, "landing") }
+}
+/// A place where what is pulled would come to be.
+fn lit(mut v: ui.View<Msg>, s: State, r: codeblood.panes.Rect, key: str) {
+    v.col(key, ui.Box { w: px(r.x + r.w), h: px(r.y + r.h), pad: corner(r.x, r.y), style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v => v.rect("r", ui.Box { w: px(r.w), h: px(r.h), style: v.style(ui.Style { bg: .Some(s.ink(ACCENT, if r.w < 4.0 { 1.0 } else { 0.1 })) }) }) }
 }
 
 /// Over the changes of a commit: all that was written about it, who made it and when.
@@ -468,7 +476,7 @@ priv fn draw_toast(mut v: ui.View<Msg>, look: Signs, s: State) {
             if s.toast_bad { sign(mut v, look, s, "bad", .Alert, 16.0, 15.0, GONE) }
             line(mut v, "t", s.toast, .Fill, st)
             if s.toast_bad { icon(mut v, look, s, "x", .Close, "Close", .Hush, 11.0, 22.0) }
-            if !back.is_empty() { button(mut v, s, "back", back, if s.undoes > 0 { .SeekUndo } else { .PutBack(s.gives_back) }) }
+            if !back.is_empty() { button(mut v, s, "back", back, if s.undoes > 0 { .SeekUndo } else if s.says_move() { .Haul(.Back) } else { .PutBack(s.gives_back) }) }
         }
         v.on_input { move e => match e.kind {
             .Move => if s.toast_held { .Pass } else { .Send(.ToastHold(true)) }

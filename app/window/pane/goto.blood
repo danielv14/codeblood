@@ -85,11 +85,12 @@ fn State.open_file(mut s: State, move path: str, line: u64, col: u64, mut c: ui.
     if s.here() is .Some(i) { s.go(s.views[i].goal.file(path, line, col), false, s.views[i].pull.clone()) } else { s.go(Goal { root: s.root(), path, line, col }, false, .None) }
     s.type_into(mut c)
 }
+/// What a file that is opened from here is compared with.
+fn State.base_here(s: State) -> codeblood.repo.Base { if s.here() is .Some(i) { if s.views[i].goal.is_here() && s.views[i].goal.root == s.root() { s.views[i].goal.base.clone() } else { .Branch } } else { .Branch } }
 fn State.open_now(mut s: State, move path: str, line: u64, col: u64, mut c: ui.Cmds<Msg>) {
     s.went_path = path.clone()
     s.went_line = line
-    let base: codeblood.repo.Base = if s.here() is .Some(i) { if s.views[i].goal.is_here() && s.views[i].goal.root == s.root() { s.views[i].goal.base.clone() } else { .Branch } } else { .Branch }
-    s.go(Goal { root: s.root(), base, path, line, col }, false, .None)
+    s.go(Goal { root: s.root(), base: s.base_here(), path, line, col }, false, .None)
     s.type_into(mut c)
 }
 fn State.open_from(mut s: State, view: u64, file: u64, mut c: ui.Cmds<Msg>) {

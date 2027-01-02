@@ -74,6 +74,26 @@ pub fn rename(root: str, from: str, to: str) -> str needs { std.sys.Fs } {
     if (try std.sys.Fs.rename(std.path.join(root, from), std.path.join(root, to))).ok().is_some() { "" } else { "$from can't be renamed to that" }
 }
 
+/// `taken`: something is there already, and nothing was done. `was`: what gave way, when it can be put back from here too.
+pub struct Moved { pub problem: str = "", pub taken: bool = false, pub was: Vec<Undone> = [] }
+/// Gives a file or a folder another place. What is there already stays, unless `over`: then it goes to the trash first.
+pub fn move_file(root: str, from: str, to: str, over: bool) -> Moved needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let wrong = misnamed(to)
+    if !wrong.is_empty() { return Moved { problem: wrong } }
+    if is_missing(root, from) { return Moved { problem: "$from isn't there anymore" } }
+    if is_missing(root, to) || std.text.ascii_lower_str(from) == std.text.ascii_lower_str(to) { return Moved { problem: rename(root, from, to) } }
+    if from.starts_with("$to/") { return Moved { problem: "$from lies in what it would replace" } }
+    if to.starts_with("$from/") { return Moved { problem: "A folder can't be put in itself" } }
+    if !over { return Moved { problem: "$to is already there", taken: true } }
+    let was: Vec<Undone> = if before(root, to) is .Some(x) { [x] } else { [] }
+    let why = trash(root, to)
+    if !why.is_empty() { return Moved { problem: why } }
+    let bad = rename(root, from, to)
+    if bad.is_empty() { return Moved { was } }
+    let _ = put_back(root, was)
+    Moved { problem: bad }
+}
+
 /// The Mac's own way, which asks for no leave to steer the Finder. It says "yes" when it is done.
 const TRASH: str = "ObjC.import('Foundation'); function run(a) { return $$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError($$.NSURL.fileURLWithPath(a[0]), null, null) ? 'yes' : 'no' }"
 /// Puts a file or a folder in the computer's trash, where it can be taken back from. It is never deleted in another way. Why it couldn't, or "".

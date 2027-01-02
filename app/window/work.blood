@@ -145,6 +145,13 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         }
         .Rename { root, from, to } => .Some(.Renamed { root: root.clone(), from: from.clone(), to: to.clone(), problem: codeblood.repo.rename(root, from, to) })
         .Trash { root, path } => .Some(.Trashed { root: root.clone(), path: path.clone(), problem: codeblood.repo.trash(root, path) })
+        .Move(x) => {
+            let back = x.way is .Back
+            let got = codeblood.repo.move_file(x.root, if back { x.to.clone() } else { x.from.clone() }, if back { x.from.clone() } else { x.to.clone() }, x.over && !back)
+            // What gave way comes back to where it was.
+            if back && got.problem.is_empty() && !x.was.is_empty() { got.problem = codeblood.repo.put_back(x.root, x.was) }
+            .Some(.Moved { what: Moving { was: if back { x.was.clone() } else { got.was.clone() }, ..x.clone() }, taken: got.taken, problem: got.problem.clone() })
+        }
         .PutBack { root, id, all } => .Some(.PutBack { root: root.clone(), id, problem: codeblood.repo.put_back(root, all) })
         .Send { root, paths, all, sign, words, push } => {
             let problem = if paths.is_empty() { "" } else if all { codeblood.repo.commit_all(root, paths, words) } else { codeblood.repo.commit(root, sign, words) }
@@ -192,6 +199,10 @@ pub fn work(j: Job, home: str, mut servers: codeblood.talk.Servers) -> Option<Ne
         .Fix { root, paths } => .Some(.Fixed { root: root.clone(), problem: codeblood.checks.fix(root, paths) })
         .Browse(what) => {
             if what.starts_with("https://") || what.starts_with("http://") || what.starts_with("vscode://") { let _ = codeblood.tools.run(either("open", "xdg-open"), "/", [what.clone()], codeblood.tools.How { seconds: 10 }) }
+            .None
+        }
+        .Reveal(path) => {
+            let _ = if std.os.macos() { codeblood.tools.run("open", "/", ["-R", path.clone()], codeblood.tools.How { seconds: 10 }) } else { codeblood.tools.run("xdg-open", "/", [codeblood.patch.dir_of(path)], codeblood.tools.How { seconds: 10 }) }
             .None
         }
         .Update => {

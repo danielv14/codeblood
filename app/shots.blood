@@ -166,6 +166,14 @@ fn step(mut s: State, words: str, mut c: ui.Cmds<Msg>) -> bool {
             .Drag { x, y }
         }
         "drop" => .Drop
+        // `haul=src/a.ts 600,300`: a file is pulled there from the list. With "/" after its name it is a folder.
+        "haul" => {
+            let p = with.split(" ")
+            let (folder, to) = (p[0].ends_with("/"), pair(if p.len() > 1 { p[1] } else { "" }))
+            on(mut s, .Haul(.Take { path: if folder { p[0][..p[0].len() - 1].clone() } else { p[0].clone() }, folder, row: 0, x: 0.0, y: 0.0 }), mut c)
+            .Haul(.To { x: to.0, y: to.1 })
+        }
+        "haul-drop" => .Haul(.Drop)
         "preview" => .Preview
         "settings" => .SettingsPage(match with { "updates" => .Updates, "editor" => .Editor, "fonts" => .Fonts, "theme" => .Theme, _ => .General })
         "theme" => .SetLook(s.look.wear(match with { "latte" => .Latte, "frappe" => .Frappe, "macchiato" => .Macchiato, "mocha" => .Mocha, _ => .Own }, s.mac_dark))

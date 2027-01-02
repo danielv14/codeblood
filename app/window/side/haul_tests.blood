@@ -1,0 +1,228 @@
+namespace codeblood
+
+/// The middle of the row of a file, or of a folder with "+" before it.
+priv fn Rig.spot(r: Rig, path: str) -> (f32, f32) {
+    let k = r.s.side_list().find_index({ x => match x { .Folder { path: p, .. } | .File { path: p, .. } => p == path, _ => false } }) ?? 999
+    let b = r.w.rect_of(ui.key("window").child("side").child("list").index(k)) ?? return (0.0, 0.0)
+    (b.x + 40.0, b.y + b.h * 0.5)
+}
+/// Takes hold of a row and goes there with it, without letting go.
+priv fn Rig.pull_to(mut r: Rig, path: str, x: f32, y: f32) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let (a, b) = r.spot(path)
+    assert b > 0.0
+    r.turn(.Down { x: a, y: b })
+    r.turn(.Move { x: a + 10.0, y: b + 2.0 })
+    r.turn(.Move { x, y })
+}
+priv fn Rig.pull_onto(mut r: Rig, path: str, onto: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    let (x, y) = r.spot(onto)
+    assert y > 0.0
+    r.pull_to(path, x, y)
+    r.turn(.Up { x, y })
+}
+priv fn files_of(top: str, more: str = "true") -> Rig needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    project(top)
+    sh("$top/main", "mkdir -p lib/in && echo lib > lib/x.ts && echo in > lib/in/y.ts && $more && git add . && git commit -qm lib")
+    let r = rig("$top/own")
+    r.open("$top/main", [])
+    r.tell(.Side(.Files))
+    r.tell(.Folder("+src"))
+    r.settle()
+    r
+}
+priv fn Rig.open_in_panes(r: Rig) -> Vec<str> {
+    let out: Vec<str> = []
+    for (p, _) in r.s.layout.areas(r.s.stage()) { if p.shown() is .Some(t) { if r.s.goal_of(t) is .Some(g) { out.push(g.path.clone()) } } }
+    out
+}
+
+test "a file is pulled from the list to the right of the one that is open" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        r.tell(.OpenNow { path: "src/a.ts", line: 0, col: 0 })
+        r.settle()
+        let at = r.s.stage()
+        r.pull_to("src/b.ts", at.x + at.w - 20.0, at.y + at.h * 0.5)
+        // `main.blood` lets go of what the window has let go of.
+        assert r.w.is_dragging() && r.s.haul.is_some() && r.w.rect_of(ui.key("window").child("berth")).is_some()
+        r.turn(.Up { x: at.x + at.w - 20.0, y: at.y + at.h * 0.5 })
+        assert r.s.haul.is_none() && r.s.layout.panes().len() == 2
+        assert r.open_in_panes() == ["src/a.ts", "src/b.ts"] && r.front().goal.path == "src/b.ts" && r.front().pinned
+        // In the middle of a pane it is opened there, and what is open elsewhere stays.
+        r.pull_to("src/c.ts", at.x + at.w * 0.25, at.y + at.h * 0.5)
+        r.turn(.Up { x: at.x + at.w * 0.25, y: at.y + at.h * 0.5 })
+        assert r.open_in_panes() == ["src/c.ts", "src/b.ts"] && r.s.layout.panes().len() == 2
+        // The same file once more, at a side of the pane that has it.
+        r.pull_to("README.md", at.x + at.w * 0.25, at.y + at.h * 0.5)
+        r.turn(.Up { x: at.x + at.w * 0.25, y: at.y + at.h * 0.5 })
+        r.pull_to("src/c.ts", at.x + 10.0, at.y + at.h * 0.5)
+        r.turn(.Up { x: at.x + 10.0, y: at.y + at.h * 0.5 })
+        assert r.s.layout.panes().len() == 3 && r.open_in_panes() == ["src/c.ts", "README.md", "src/b.ts"]
+        t.close()?
+    }
+}
+test "a file goes among the tabs, where the line is" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        r.tell(.OpenNow { path: "src/a.ts", line: 0, col: 0 })
+        r.settle()
+        let n = r.s.layout.focused().tabs.len()
+        let at = r.s.stage()
+        r.pull_to("src/c.ts", at.x + 3.0, at.y + 8.0)
+        r.turn(.Up { x: at.x + 3.0, y: at.y + 8.0 })
+        let p = r.s.layout.focused()
+        assert r.s.layout.panes().len() == 1 && p.tabs.len() >= n && p.tabs[0] == r.front().id && r.front().goal.path == "src/c.ts"
+        t.close()?
+    }
+}
+test "one that isn't saved isn't open twice" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        r.tell(.OpenNow { path: "src/a.ts", line: 0, col: 0 })
+        r.settle()
+        r.turn(.Focus { id: code_id(r.front().id) })
+        r.type_("x")
+        assert r.front().is_dirty()
+        let at = r.s.stage()
+        r.pull_to("src/a.ts", at.x + at.w - 20.0, at.y + at.h * 0.5)
+        r.turn(.Up { x: at.x + at.w - 20.0, y: at.y + at.h * 0.5 })
+        assert [1u64 for v in r.s.views if v.goal.path == "src/a.ts"].len() == 1 && r.front().is_dirty()
+        t.close()?
+    }
+}
+test "a file is pulled to another folder, and comes back" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        let dir = "${t.path()}/main"
+        r.tell(.OpenNow { path: "src/a.ts", line: 0, col: 0 })
+        r.settle()
+        let was = on_disk(dir, "src/a.ts")
+        let id = r.front().id
+        r.turn(.Focus { id: code_id(id) })
+        r.pull_onto("src/a.ts", "+lib")
+        assert on_disk(dir, "lib/a.ts") == was && on_disk(dir, "src/a.ts").is_empty()
+        assert r.front().id == id && r.front().goal.path == "lib/a.ts"
+        assert r.s.toast == "Moved a.ts to lib" && r.s.back_told() == "Undo"
+        r.cmd('z')
+        assert on_disk(dir, "src/a.ts") == was && on_disk(dir, "lib/a.ts").is_empty() && r.front().goal.path == "src/a.ts"
+        r.cmd('z', true)
+        assert on_disk(dir, "lib/a.ts") == was && r.front().goal.path == "lib/a.ts"
+        // What is written after it is what ⌘Z is for then.
+        r.type_("x")
+        assert r.front().is_dirty()
+        r.cmd('z')
+        assert on_disk(dir, "lib/a.ts") == was && !r.front().is_dirty()
+        // The button does the same.
+        assert r.s.back_told() == "Undo"
+        r.tell(.Haul(.Back))
+        r.settle()
+        assert on_disk(dir, "src/a.ts") == was
+        t.close()?
+    }
+}
+test "a folder is pulled with all that is in it, and not into itself" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        let dir = "${t.path()}/main"
+        r.pull_onto("+lib", "+src")
+        assert on_disk(dir, "src/lib/in/y.ts") == "in\n" && on_disk(dir, "lib/x.ts").is_empty()
+        r.settle()
+        r.tell(.Folder("+src/lib"))
+        r.show()
+        r.pull_onto("+src", "+src/lib")
+        assert on_disk(dir, "src/lib/in/y.ts") == "in\n" && !r.s.toast_bad
+        // Below the last row is the project itself.
+        let (x, _) = r.spot("+src")
+        r.pull_to("+src/lib", x, r.s.h - 10.0)
+        r.turn(.Up { x, y: r.s.h - 10.0 })
+        assert on_disk(dir, "lib/in/y.ts") == "in\n" && r.s.toast == "Moved lib to the project folder"
+        t.close()?
+    }
+}
+test "what has the same name is asked about first" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        let dir = "${t.path()}/main"
+        sh(dir, "echo mine > lib/a.ts")
+        let was = on_disk(dir, "src/a.ts")
+        r.pull_onto("src/a.ts", "+lib")
+        assert r.s.ask.is_some() && on_disk(dir, "lib/a.ts") == "mine\n" && on_disk(dir, "src/a.ts") == was
+        // In the window the message does this itself.
+        r.turn(.Focus { id: ask_id() })
+        r.hit(.Escape)
+        assert r.s.ask.is_none() && on_disk(dir, "lib/a.ts") == "mine\n" && on_disk(dir, "src/a.ts") == was
+        t.close()?
+    }
+}
+test "a press opens as before, and Escape lets go" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        let dir = "${t.path()}/main"
+        let (x, y) = r.spot("src/b.ts")
+        r.turn(.Down { x, y })
+        r.turn(.Move { x: x + 2.0, y })
+        r.turn(.Up { x: x + 2.0, y })
+        assert r.front().goal.path == "src/b.ts" && !r.front().pinned
+        let (a, b) = r.spot("+src")
+        r.turn(.Down { x: a, y: b })
+        r.turn(.Up { x: a, y: b })
+        assert !r.files().contains("src/b.ts")
+        r.tell(.Folder("+src"))
+        r.show()
+        let (p, q) = r.spot("+lib")
+        r.pull_to("src/b.ts", p, q)
+        assert r.s.haul.is_some()
+        r.hit(.Escape)
+        r.turn(.Up { x: p, y: q })
+        assert r.s.haul.is_none() && !on_disk(dir, "src/b.ts").is_empty()
+        t.close()?
+    }
+}
+test "a closed folder opens when the pointer rests on it" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path())
+        let (x, y) = r.spot("+lib")
+        r.pull_to("src/b.ts", x, y)
+        assert !r.files().contains("lib/x.ts")
+        r.s.clock += 600_000_000
+        r.turn(.Move { x, y })
+        r.tell(.Haul(.Due))
+        assert r.files().contains("lib/x.ts")
+        r.turn(.Up { x, y })
+        t.close()?
+    }
+}
+test "the list goes on at its edge, and the row that left is still held" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let r = files_of(t.path(), "for n in `seq 100 190`; do echo 1 > src/f$$n.ts; done")
+        let dir = "${t.path()}/main"
+        let (x, _) = r.spot("src/a.ts")
+        let low = r.s.h - 5.0
+        r.pull_to("src/a.ts", x, low)
+        for _ in 0..200 {
+            r.s.clock += 50_000_000
+            r.tell(.Haul(.Due))
+            r.show()
+        }
+        assert r.s.side_top == r.s.side_most() && r.s.side_top > 0.0
+        assert r.w.is_dragging()
+        let (_, y) = r.spot("README.md")
+        r.turn(.Move { x, y })
+        r.turn(.Up { x, y })
+        assert r.s.haul.is_none() && !on_disk(dir, "a.ts").is_empty() && r.s.toast == "Moved a.ts to the project folder"
+        t.close()?
+    }
+}
+test "what would take the place of a file, and where a folder can go" {
+    assert can_move("src/a.ts", "") && can_move("src/a.ts", "lib") && !can_move("src/a.ts", "src") && !can_move("README.md", "")
+    assert !can_move("src", "src") && !can_move("src", "src/in") && can_move("src", "srcs")
+}

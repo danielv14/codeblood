@@ -188,6 +188,7 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
                     if x.leaves is .Some(at) { sh.at("tip-gone", at, .TipGone) }
                 }
                 if s.pulled is .Some(x) { sh.at("roll", x.due, .Roll) }
+                if s.haul is .Some(x) { if x.due() is .Some(at) { sh.at("haul", at, .Haul(.Due)) } }
                 if s.hint is .Some(x) { if !x.shown && !x.spent { sh.at("hint", x.due, .Pointed) } }
                 if s.synced { sh.at("synced", s.synced_due, .Synced) }
                 if !s.toast.is_empty() && !s.toast_held { sh.at("toast", s.toast_due, .Quiet) }
@@ -317,6 +318,11 @@ fn window_loop(how: Start, home: str, lanes: Lanes, shared: std.sync.Mutex<u64>,
             focus = now
             let chose = s.choose_whole(mut slot.session.scene)
             if std.mem.replace(mut s.talk_roll, .None) is .Some((view, dy)) { if roll_talk(mut slot.session.scene, view, dy, ui.WindowHost.now_ns()) { rolled = true } }
+            // The row that it was pulled from may be gone, and then nobody tells that the button was let go.
+            if real && s.haul.is_some() && !slot.session.scene.is_dragging() {
+                s.haul = .None
+                rolled = true
+            }
             r.restore_slot(n, move slot)
             if rolled || chose || now != s.keyed {
                 s.keyed = now

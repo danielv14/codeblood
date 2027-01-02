@@ -1,0 +1,183 @@
+/// Pulls a file or a folder out of the list of the files: to another folder there, or a file to a pane, to be opened in it or beside it.
+namespace codeblood
+
+/// `folder`: it is one. `x0` and `y0`: where it was pressed, `row`: which row of the list that was, and `on`: it was pulled from there, and not
+/// only pressed. `over`: the closed folder that the pointer rests on, which opens at `opens`. `rolls`: when the list goes on under it.
+pub struct Haul { pub path: str, pub folder: bool, pub row: u64, pub x0: f32, pub y0: f32, pub x: f32, pub y: f32, pub on: bool = false, pub over: str = "", pub opens: Option<u64> = .None, pub rolls: Option<u64> = .None }
+pub enum Hauling {
+    /// The button went down on it, the pointer moved, and the button was let go.
+    Take { path: str, folder: bool, row: u64, x: f32, y: f32 }
+    To { x: f32, y: f32 }
+    Drop
+    /// Nothing comes of it.
+    Leave
+    /// The time has come to roll, or to open the folder under it.
+    Due
+    /// Takes the last move back, or does it again.
+    Back
+    Again
+    /// The same as when it is let go at the right of the code.
+    Beside(str)
+}
+/// Where it would come to be if it was let go now. `before`: which tab.
+pub enum Berth { Nowhere, Dir(str), Pane { pane: u64, side: codeblood.panes.Side, before: u64, at: codeblood.panes.Rect } }
+
+/// How long the pointer rests on a closed folder before that opens, as in VS Code.
+const OPENS_NS: u64 = 500_000_000
+/// Behind all tabs of a pane.
+const LAST_TAB: u64 = 0xffff_ffff
+
+/// Not where it is already, and a folder not in itself.
+pub fn can_move(path: str, dir: str) -> bool { dir != codeblood.patch.dir_of(path) && !is_in(dir, path) }
+fn in_dir(dir: str, name: str) -> str { if dir.is_empty() { name.clone() } else { "$dir/$name" } }
+
+/// The list of the files, without the head of the panel.
+priv fn State.files_top(s: State) -> f32 { s.h - s.side_room() }
+/// The row under it, if there is one.
+priv fn State.hauled_over(s: State, h: Haul) -> Option<SideRow> {
+    if h.y < s.files_top() { return .None }
+    let all = s.side_list()
+    let (k, _) = s.side_row_at(all, h.y - s.files_top() + std.f32.min(s.side_top, s.side_most()))
+    if k < all.len() { .Some(all[k].clone()) } else { .None }
+}
+pub fn State.berth(s: State, h: Haul) -> Berth {
+    if !h.on || h.y < s.top_h() { return .Nowhere }
+    if h.x >= s.rail_w() && h.x < s.left_w() {
+        if !(s.side is .Files) { return .Nowhere }
+        // The head of the panel and the room below the last row stand for the project itself.
+        let dir = match s.hauled_over(h) { .Some(.Folder { path, .. }) => path[1..].clone(), .Some(.File { path, .. }) => codeblood.patch.dir_of(path), _ => "" }
+        return if can_move(h.path, dir) { .Dir(dir) } else { .Nowhere }
+    }
+    if h.folder || s.term_fills() { return .Nowhere }
+    let (pane, side, before, at) = s.landing(Hold { view: 0, x0: h.x0, y0: h.y0, x: h.x, y: h.y, on: true }) ?? return .Nowhere
+    .Pane { pane, side, before, at }
+}
+/// What is lit for a folder: its row and all that is listed in it, as far as that is in sight.
+pub fn State.berth_rows(s: State, dir: str) -> codeblood.panes.Rect {
+    let (top, room) = (s.files_top(), s.side_room())
+    let whole = codeblood.panes.Rect { x: s.rail_w(), y: top, w: s.side_w(), h: room }
+    let all = s.side_list()
+    let first = all.find_index({ r => if r is .Folder { path, .. } { path == "+$dir" } else { false } }) ?? return whole
+    let deep: u64 = if all[first] is .Folder { depth, .. } { depth } else { 0 }
+    let end = first + 1
+    while end < all.len() && (match all[end] { .Folder { depth, .. } | .File { depth, .. } => depth > deep, _ => false }) { end += 1 }
+    let from = std.f32.max(top + s.side_y(all, first) - s.side_top, top)
+    let to = std.f32.min(top + s.side_y(all, end) - s.side_top, top + room)
+    codeblood.panes.Rect { y: from, h: std.f32.max(to - from, 0.0), ..whole }
+}
+/// How fast the list goes on, in points each second, when it is pulled to the edge of it: the faster the nearer.
+priv fn State.haul_pace(s: State, h: Haul) -> f32 {
+    if !h.on || !(s.side is .Files) || h.x < s.rail_w() || h.x >= s.left_w() { return 0.0 }
+    let (top, edge) = (s.files_top(), s.side_row() * 1.5)
+    if h.y < top { return 0.0 }
+    let (up, down) = (top + edge - h.y, h.y - s.h + edge)
+    if up > 0.0 && s.side_top > 0.0 { -800.0 * up / edge } else if down > 0.0 && s.side_top < s.side_most() { 800.0 * down / edge } else { 0.0 }
+}
+/// When the window has to send `Hauling.Due`.
+pub fn Haul.due(h: Haul) -> Option<u64> { if h.rolls is .Some(a) { if h.opens is .Some(b) { .Some(std.num.min(a, b)) } else { .Some(a) } } else { h.opens } }
+
+fn State.haul_do(mut s: State, what: Hauling, mut c: ui.Cmds<Msg>) {
+    match what {
+        .Take { path, folder, row, x, y } => s.haul = .Some(Haul { path: path.clone(), folder, row, x0: x, y0: y, x, y })
+        .To { x, y } => if s.haul.clone() is .Some(h) {
+            h.x = x
+            h.y = y
+            h.on = h.on || (x - h.x0).abs() + (y - h.y0).abs() > 8.0
+            s.haul = .Some(h)
+            s.haul_rests()
+        }
+        .Due => s.haul_due()
+        .Leave => s.haul = .None
+        .Drop => s.haul_end(mut c)
+        .Back => s.move_back(mut c)
+        .Again => s.move_again(mut c)
+        .Beside(path) => {
+            let (pane, side) = s.pane_beside()
+            s.open_at(path, pane, side, LAST_TAB)
+            s.type_into(mut c)
+        }
+    }
+}
+/// What time does is set going by where the pointer is.
+priv fn State.haul_rests(mut s: State) {
+    let h = s.haul.clone() ?? return
+    let over: str = if s.berth(h) is .Dir(_) { if s.hauled_over(h) is .Some(.Folder { path, open: false, .. }) { path.clone() } else { "" } } else { "" }
+    if over != h.over {
+        h.opens = if over.is_empty() { .None } else { .Some(s.clock + OPENS_NS) }
+        h.over = over
+    }
+    h.rolls = if s.haul_pace(h) == 0.0 { .None } else { .Some(h.rolls ?? s.clock + ROLL_NS) }
+    s.haul = .Some(h)
+}
+priv fn State.haul_due(mut s: State) {
+    let h = s.haul.clone() ?? return
+    if h.opens is .Some(at) { if s.clock >= at {
+        h.opens = .None
+        if !s.folders.contains(h.over) {
+            let _ = s.folders.insert(h.over.clone())
+            s.lay_names()
+        }
+    } }
+    if h.rolls is .Some(at) { if s.clock >= at {
+        // A window that was busy doesn't leap.
+        let past = std.num.min(s.clock - at + ROLL_NS, ROLL_NS * 4).to_f32() / 1_000_000_000.0
+        s.roll_side(s.side_top + s.haul_pace(h) * past)
+        h.rolls = .Some(s.clock + ROLL_NS)
+    } }
+    s.haul = .Some(h)
+    s.haul_rests()
+}
+priv fn State.haul_end(mut s: State, mut c: ui.Cmds<Msg>) {
+    let h = std.mem.replace(mut s.haul, .None) ?? return
+    // It was only a press.
+    if !h.on {
+        on(mut s, if h.folder { .Folder("+${h.path}") } else { .OpenNow { path: h.path.clone(), line: 0, col: 0 } }, mut c)
+        return
+    }
+    match s.berth(h) {
+        .Nowhere => {}
+        .Dir(dir) => s.move_to(h.path, dir)
+        .Pane { pane, side, before, .. } => s.open_at(h.path, pane, side, before)
+    }
+    s.type_into(mut c)
+}
+
+/// The pane at the right of the one in use, or else the right side of that.
+priv fn State.pane_beside(s: State) -> (u64, codeblood.panes.Side) {
+    let all = s.layout.areas(s.stage())
+    for (p, r) in all { if p.id == s.layout.focus { for (q, o) in all { if std.f32.abs(o.x - r.x - r.w) < 2.0 && o.y < r.y + r.h && o.y + o.h > r.y && q.shown() != .Some(TERM_TAB) { return (q.id, .Middle) } } } }
+    (s.layout.focus, .Right)
+}
+/// Opens a file in a pane or at a side of it. It stays, and is there twice when it was open elsewhere. Only one that isn't saved moves, for
+/// two would know different things.
+fn State.open_at(mut s: State, path: str, pane: u64, side: codeblood.panes.Side, before: u64) {
+    let root = s.root()
+    let p = s.layout.panes().find({ x => x.id == pane }) ?? return
+    s.went_path = path.clone()
+    s.went_line = 0
+    s.keep_spot()
+    let goal = Goal { root, base: s.base_here(), path: path.clone() }
+    let was = p.shown()
+    let here = s.views.find_index({ v => v.goal.same(goal) && p.tabs.contains(v.id) })
+    let split = !(side is .Middle)
+    if here is .Some(i) { if split && (!s.views[i].is_dirty() || p.tabs.len() == 1) {
+        s.front(s.views[i].id)
+        s.split_view(side)
+        // What was in front there is still that.
+        if was is .Some(t) { s.show_under(t, s.here_id()) }
+        return
+    } }
+    s.visit(goal, true, .None, .Some((pane, before)))
+    let id = s.here_id()
+    if id == 0 { return }
+    if split || before != LAST_TAB || (if s.layout.pane_of(id) is .Some(q) { q.id != pane } else { false }) { s.layout.put(id, pane, side, before) }
+    if split { if was is .Some(t) { s.show_under(t, id) } }
+    s.front(id)
+}
+/// `under` is in front of its own pane, and `id` has the keyboard.
+priv fn State.show_under(mut s: State, under: u64, id: u64) {
+    if under == id { return }
+    s.layout.show(under)
+    s.layout.show(id)
+    s.arrange()
+}

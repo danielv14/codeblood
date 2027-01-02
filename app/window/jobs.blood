@@ -76,6 +76,7 @@ pub enum Job {
     Make { root: str, path: str, folder: bool }
     Rename { root: str, from: str, to: str }
     Trash { root: str, path: str }
+    Move(Moving)
     PutBack { root: str, id: u64, all: Vec<codeblood.repo.Undone> }
     /// No `paths`: only pushes. `all`: they have to be staged first. Otherwise `sign` is of what is staged.
     Send { root: str, paths: Vec<str>, all: bool, sign: u64, words: str, push: bool }
@@ -113,6 +114,8 @@ pub enum Job {
     /// Takes that back, or does it again, in all of them or in none. `here`: as `State.turn` has it.
     Turn { root: str, id: u64, all: Vec<codeblood.repo.Rewrite>, here: bool }
     Browse(str)
+    /// Shows a file or a folder in the Finder.
+    Reveal(str)
     Update
     /// Which versions there are. `asked`: by the reader, who wants an answer whatever it is.
     Latest { asked: bool }
@@ -179,6 +182,8 @@ pub enum News {
     Made { root: str, path: str, folder: bool, ignored: bool, problem: str }
     Renamed { root: str, from: str, to: str, problem: str }
     Trashed { root: str, path: str, problem: str }
+    /// `taken`: something with that name is there, and nothing was done.
+    Moved { what: Moving, taken: bool, problem: str }
     PutBack { root: str, id: u64, problem: str }
     /// `committed`: that much was done, even with a `problem` after it.
     Sent { root: str, committed: bool, pushed: bool, problem: str }
@@ -219,7 +224,7 @@ pub fn News.whose(n: News) -> Whose {
         // Each of these does something also when another is in front, and looks for itself after that.
         .Trees { .. } | .Branches { .. } | .Posted { .. } | .Chart { .. } | .Blame { .. } => .Any
         .Searched { .. } | .Swapped { .. } | .Link { .. } | .Shifts { .. } | .Read(_) | .Same { .. } | .Counted(_) | .Text { .. } | .Picture { .. } | .Fill { .. } | .Places { .. } | .About { .. } | .Ideas { .. } | .More { .. } | .Bring { .. } | .Call { .. } | .Since { .. } => .Any
-        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Ground { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
+        .Standing { .. } | .Staged { .. } | .Undone { .. } | .Solved { .. } | .Made { .. } | .Renamed { .. } | .Trashed { .. } | .Moved { .. } | .PutBack { .. } | .Sent { .. } | .PulledIn { .. } | .Switched { .. } | .Hushed { .. } | .Dropped { .. } | .Submitted { .. } | .Written { .. } | .Checked { .. } | .Faults { .. } | .Ground { .. } | .Remedies { .. } | .Cast { .. } | .NameKnown { .. } | .Recast { .. } | .Turned { .. } | .Fixed { .. } | .Updated { .. } | .Latest { .. } | .Entered { .. } => .Any
     }
 }
 /// Whether an answer is still about what the window shows.

@@ -44,6 +44,8 @@ pub enum Msg {
     Drag { x: f32, y: f32 }
     Drop
     PullEdge { edge: u64, x: f32, y: f32 }
+    /// A file or a folder that is pulled from the list of the files.
+    Haul(Hauling)
 
     Side(Tab)
     Search(Seeking)
@@ -388,6 +390,8 @@ pub enum Msg {
     Trust
     /// In the browser, or in another editor.
     Browse(str)
+    /// In the Finder.
+    Reveal(str)
     Elsewhere
     CopyPlace
     CopyText(str)

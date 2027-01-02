@@ -184,6 +184,7 @@ fn State.can_go_back(mut s: State, root: str, path: str, all: Vec<codeblood.repo
     let id: u64 = 1
     for r in s.regrets { id = std.num.max(id, r.id + 1) }
     s.regrets.push(Regret { id, root: root.clone(), path: path.clone(), words: s.toast.clone(), at: s.clock, all: all.clone(), what: what.clone() })
+    s.fresh_move = false
     if s.regrets.len() > REGRETS_MOST { let _ = s.regrets.remove(0) ?? return }
     s.offer_back(id)
 }
@@ -210,6 +211,7 @@ fn State.is_back(mut s: State, root: str, id: u64, problem: str) {
 /// What the button beside the words at the bottom says: they are about something that can be put back, or that was and wasn't alone. Or "".
 pub fn State.back_told(s: State) -> str {
     if s.undoes > 0 && !s.toast.is_empty() && s.here() is .Some(i) { if s.views[i].id == s.undoes { return "Undo" } }
+    if s.says_move() { return "Undo" }
     if s.gives_back == 0 || s.toast.is_empty() { return "" }
     let .Some(r) = s.regrets.find({ r => r.id == s.gives_back }) else { return "" }
     if r.words == s.toast { if r.what.is_empty() { "Put it back" } else { "Undo" } } else if !r.what.is_empty() { "Take back ${r.what} too" } else { "Put ${codeblood.patch.name_of(r.path)} back too" }

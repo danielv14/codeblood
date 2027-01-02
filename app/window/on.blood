@@ -112,6 +112,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Grab { view, x, y } => s.grab_tab(view, x, y, mut c)
         .Drag { x, y } => if s.hold is .Some(h) { s.hold = .Some(Hold { x, y, on: h.on || (x - h.x0).abs() + (y - h.y0).abs() > 8.0, ..h }) }
         .Drop => s.drop_tab()
+        .Haul(x) => s.haul_do(x, mut c)
         .Term => s.term_turn(mut c)
         .AskReview => s.type_command("claude '/code-review'", mut c)
         .InTerminal(command) => s.type_command(command, mut c)
@@ -404,6 +405,7 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
         .Fix => s.fix()
         .Trust => s.trust()
         .Browse(url) => s.jobs.push(.Browse(url))
+        .Reveal(path) => s.jobs.push(.Reveal(path))
         .Elsewhere => if s.place_here() is .Some((g, line)) { if !g.is_here() { s.say("Switch to its branch first to open it elsewhere") } else { s.jobs.push(.Browse(elsewhere(g, line))) } }
         .CopyPlace => if s.place_here() is .Some((g, line)) {
             on(mut s, .CopyText("${g.path}:$line"), mut c)
