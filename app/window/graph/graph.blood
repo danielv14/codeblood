@@ -72,18 +72,10 @@ fn State.chart_enter(mut s: State, i: u64, at: str) {
     s.charts[k].begin(codeblood.graph.start_of(at))
     s.views[i].goal.folder = s.charts[k].start.code()
 }
-/// Where the graph starts from what is in front: the file, or all that the review changes.
-fn State.chart_from(s: State) -> str {
-    let g = s.views[s.here() ?? return ""].goal
-    if g.path.is_empty() { "#change" } else if g.is_talk() { "" } else { g.path.clone() }
-}
-fn State.show_chart(mut s: State, base: codeblood.repo.Base) {
-    let at = s.chart_from()
-    s.chart_start(base, at)
-}
 fn State.chart_start(mut s: State, base: codeblood.repo.Base, at: str) {
-    s.keep_spot()
     let goal = chart_goal(s.root(), base, at)
+    // Asked for again it is no new place to come back from.
+    if s.here() is .Some(i) { if !(s.views[i].goal.same(goal) && s.views[i].goal.folder == at) { s.keep_spot() } }
     s.visit(goal.clone(), true, .None)
     // With a list of its own beside it, as it has beside the code.
     s.finder = .None
@@ -91,7 +83,8 @@ fn State.chart_start(mut s: State, base: codeblood.repo.Base, at: str) {
 
 priv fn Chart.has(c: Chart, at: codeblood.graph.Start) -> bool { !codeblood.graph.files_of(c.graph, at, c.tests).is_empty() }
 fn Chart.begin(mut c: Chart, at: codeblood.graph.Start) {
-    let to = if c.has(at) { at.clone() } else if !(c.start is .Nowhere) { c.start.clone() } else if c.has(.Change) { codeblood.graph.Start.Change } else { codeblood.graph.Start.Nowhere }
+    let whole = codeblood.graph.Start.Folder("")
+    let to = if c.has(at) { at.clone() } else if !(c.start is .Nowhere) { c.start.clone() } else if c.has(whole) { whole } else { codeblood.graph.Start.Nowhere }
     if to == c.start && !c.near.files.is_empty() { return }
     c.start = to.clone()
     if !(to is .Nowhere) {
@@ -185,7 +178,7 @@ pub fn folder_name(path: str) -> str {
 }
 pub fn State.start_name(s: State, c: Chart, at: codeblood.graph.Start) -> str {
     match at {
-        .Nowhere => "Choose where to start"
+        .Nowhere => ""
         .Change => "Changes in ${s.base_title(Goal { root: c.root.clone(), base: c.base.clone() })}"
         .Folder(p) => if p.is_empty() { codeblood.patch.name_of(s.home(c.root)) } else { folder_name(p) }
         .File(p) => codeblood.patch.name_of(p)
@@ -210,7 +203,7 @@ fn State.start_items(s: State, text: str, most: u64) -> Vec<Item> {
             if n == 0 { continue }
             out.push(Item { label: "Changes in ${s.base_title(Goal { root: c.root.clone(), base: b.clone() })}", right: if n == codeblood.graph.NONE { "" } else { count(n, "file") }, group: "Changes", sign: .Some(.Changes), msg: .ChartStart { base: b.clone(), at: "#change" } })
         }
-        for x in c.recent { if x != c.start && !(x is .Change) { out.push(start_item(c, x, s.start_name(c, x), "Recent")) } }
+        for x in c.recent { if x != c.start && !(x is .Change) && !x.is_whole() { out.push(start_item(c, x, s.start_name(c, x), "Recent")) } }
         // One that isn't divided into packages has its folders.
         let packs = c.graph.packs.clone()
         let apart = !packs.is_empty()

@@ -95,7 +95,7 @@ priv fn State.stop(s: State, x: codeblood.look.RailItem) -> Stop {
         }
         .Graph => {
             let graph = if s.here() is .Some(i) { s.views[i].goal.is_chart() } else { false }
-            Stop { name: x.label(), what: rail_sign(x), msg: .Chart(.Branch), keys: "", tip: "Graph  ·  What uses the file or the changes in front, and what they use", open: graph, front: graph && !s.side_shown && s.settings.is_none() }
+            Stop { name: x.label(), what: rail_sign(x), msg: .Chart(.Branch), keys: "", tip: "Graph  ·  How the files use each other", open: graph, front: graph && !s.side_shown && s.settings.is_none() }
         }
         .Branches => {
             let asked = s.asked_of_me()

@@ -17,29 +17,51 @@ priv fn page(s: State) -> View { if s.here() is .Some(i) { s.views[i].clone() } 
 priv fn goes(x: Item) -> str { if x.msg is .ChartStart { at, .. } { at.clone() } else { "" } }
 priv fn started(s: State) -> str { s.charts[0].start.code() }
 
-test "the graph starts at the file or the changes in front, and else where it was" {
+test "the graph shows all of the code, whatever is in front and wherever it was" {
     let s = graph_open()
     assert page(s).goal.is_chart() && started(s) == "src/core/" && page(s).goal.folder == "src/core/"
+    for path in ["src/main.ts", "README.md", ""] {
+        hear(mut s, .ChartStart { base: .Branch, at: "src/core/" })
+        hear(mut s, .Visit { goal: Goal { root: "/r", path: path.clone() }, keep: true })
+        let was = s.here_id()
+        hear(mut s, .Chart(.Branch))
+        assert page(s).goal.is_chart() && started(s) == "/" && page(s).goal.folder == "/"
+        hear(mut s, .Chart(.Branch))
+        hear(mut s, .Back)
+        assert s.here_id() == was
+    }
+    // The tab leads back to where one was.
+    hear(mut s, .Chart(.Branch))
+    let tab = s.here_id()
+    hear(mut s, .ChartStart { base: .Branch, at: "src/lane/" })
     hear(mut s, .Visit { goal: Goal { root: "/r", path: "src/main.ts" }, keep: true })
-    hear(mut s, .Chart(.Branch))
-    assert page(s).goal.is_chart() && started(s) == "src/main.ts"
-    // A text has nothing to do with the code.
-    hear(mut s, .Visit { goal: Goal { root: "/r", path: "README.md" }, keep: true })
-    hear(mut s, .Chart(.Branch))
-    assert started(s) == "src/main.ts" && page(s).goal.folder == "src/main.ts"
-    hear(mut s, .Visit { goal: Goal { root: "/r" }, keep: true })
-    hear(mut s, .Chart(.Branch))
-    assert started(s) == "#change" && s.charts[0].near.files == [4]
+    hear(mut s, .Front(tab))
+    assert started(s) == "src/lane/"
 }
 
-test "without a place to start it is what is changed, or one is asked to choose" {
-    assert started(graph_open("")) == "#change" && started(graph_open("README.md")) == "#change"
+test "without a place to start it is all of the code" {
+    for at in ["", "README.md"] { assert started(graph_open(at)) == "/" }
     let s = State { project: "/r" }
     hear(mut s, .ChartStart { base: .Branch, at: "" })
-    let g = graph_made()
-    g.files[4].stand = .Same
-    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(g) }))
+    hear(mut s, .Heard(.Chart { root: "/r", base: .Branch, graph: .Some(codeblood.graph.Graph { sign: 1 }) }))
     assert s.charts[0].start is .Nowhere && s.charts[0].recent.is_empty()
+}
+
+test "all of the code has the whole width, with every file in it" {
+    for w in [1096.0f32, 700.0, 1500.0] { for many in [false, true] {
+        let s = graph_open("/", w)
+        if many {
+            for k in 0..40u64 { s.charts[0].graph.files.push(codeblood.graph.File { path: "src/wide/f$k.ts" }) }
+            s.charts[0].near = codeblood.graph.near(s.charts[0].graph, s.charts[0].start, codeblood.graph.Reach {})
+        }
+        let x = s.sheet(s.charts[0], page(s))
+        assert x.flanks.is_empty() && x.cards.is_empty() && s.wires(s.charts[0], x).is_empty()
+        assert x.cells.len() == (if many { 45 } else { 5 }) && x.mid.x * 2.0 + x.mid.w > x.w - 2.0
+        for c in x.cells {
+            assert c.x > x.mid.x && c.x + c.w < x.mid.x + x.mid.w && c.y + c.h < x.mid.y + x.mid.h
+            assert x.file_at(c.x + c.w * 0.5, c.y + c.h * 0.5) == .Some(c.file)
+        }
+    } }
 }
 
 test "the arrow back goes to where one started before" {

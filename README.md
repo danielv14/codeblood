@@ -33,11 +33,14 @@ To show me code, run `codeblood <path of the worktree>` or `codeblood <path>:<li
 - **Changes:** all that a branch has done, or only what isn't committed, in groups with the code first.
   Mark files as read, and see what is new since then.
 - **Graph:** what uses a place in the code, and what it uses.
-  It starts at the file or the changes in front, and the button with its name lets you start at another folder or file, or at one of the packages.
+  It opens with all files of the repository, folder by folder, whatever you have in front.
+  Press a folder to start there, or "Choose a place" to start at any folder or file, at a package or at the changes, and "Whole repo" takes you back to all of it.
+  "Graph" over a review starts at its changes.
   What uses it stands to the left and what it uses to the right, folder by folder.
   Each file is a small box, and the arrows point at the files that are used.
   Rest the pointer on a box to see which file it is and what it has to do with, and press it to keep that in sight.
-  The sight on a folder starts there, and the arrow back at the top goes to where you were.
+  A folder at the sides can be pressed too, and "Start here" then goes on from it.
+  The arrow back at the top goes to where you were.
   "All" also follows those that use it through others, and "Tests" counts the tests too.
   Amber says that two folders use each other.
   "Show in the graph" is also there for what you press with the other button in the list of files.

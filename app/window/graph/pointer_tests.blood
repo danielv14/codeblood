@@ -1,5 +1,29 @@
 namespace codeblood
 
+test "the pointer opens all of the code from the edge, comes back to it from a file, and goes on by a folder" {
+    provide { std.sys.Host, pty.PtySys, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("codeblood")?
+        let top = t.path().clone()
+        project(top)
+        let r = rig("$top/own")
+        r.open("$top/fix", ["src/a.ts"])
+        r.press(r.w.rect_of(ui.key("window").child("rail").child("in").child("Graph").child("b")) ?? ui.Rect.zero())
+        assert r.front().goal.is_chart() && r.s.charts[0].start.is_whole()
+        r.tell(.ChartStart { base: .Branch, at: "src/a.ts" })
+        r.press(r.w.rect_of(ui.key("window").child("stage").index(r.front().id).child("code").child("over").child("bar").child("whole")) ?? ui.Rect.zero())
+        assert r.s.charts[0].start.is_whole()
+        // A folder at the side is chosen first, and what is told of it has the way on.
+        r.tell(.ChartStart { base: .Branch, at: "src/a.ts" })
+        r.settle()
+        let over = ui.key("window").child("stage").index(r.front().id).child("code").child("over")
+        r.press(r.w.rect_of(over.child("from src/a.ts").child("sheet").child("users src/ own").child("in").child("r").child("name")) ?? ui.Rect.zero())
+        assert r.s.charts[0].picked().is_some()
+        r.press(r.w.rect_of(over.child("told").child("head").child("go")) ?? ui.Rect.zero())
+        assert r.s.charts[0].start.code() == "src/"
+        t.close()?
+    }
+}
+
 test "the pointer finds a file by its box, and starts at a folder" {
     provide { std.sys.Host, pty.PtySys, std.os.Libc } {
         let t = std.r#test.TempDir.with_prefix("codeblood")?
@@ -7,8 +31,8 @@ test "the pointer finds a file by its box, and starts at a folder" {
         project(top)
         let r = rig("$top/own")
         r.open("$top/fix", ["src/a.ts"])
-        let rail = ui.key("window").child("rail").child("in")
-        r.press(r.w.rect_of(rail.child("Graph").child("b")) ?? ui.Rect.zero())
+        r.tell(.ChartStart { base: .Branch, at: "src/a.ts" })
+        r.settle()
         assert r.front().goal.is_chart() && r.s.charts[0].start.code() == "src/a.ts"
         // `b.ts` uses it, which its box tells when the pointer is there.
         let b = r.s.charts[0].graph.files.find_index({ f => f.path == "src/b.ts" }) ?? 99

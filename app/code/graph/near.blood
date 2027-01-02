@@ -1,7 +1,7 @@
 /// What lies around a place in the code: who uses it, and what it uses, folder by folder.
 namespace codeblood.graph
 
-/// Where one looks from. `Nowhere`: nobody has said yet.
+/// Where one looks from. `Nowhere`: the code isn't read yet, or there is none.
 @derive(Eq, Show)
 pub enum Start { Nowhere, Change, Folder(str), File(str) }
 /// As it is kept in the address of a tab: a folder ends with "/", and the one at the top is only that.
@@ -13,6 +13,8 @@ pub fn Start.code(x: Start) -> str {
         .File(p) => p.clone()
     }
 }
+/// Whether it is all of the code, which nothing stands beside.
+pub fn Start.is_whole(x: Start) -> bool { x == Start.Folder("") }
 pub fn start_of(code: str) -> Start { if code.is_empty() { .Nowhere } else if code == "#change" { .Change } else if code.ends_with("/") { .Folder(code[..code.len() - 1].clone()) } else { .File(code.clone()) } }
 
 /// A folder beside the start. `own`: only the files right in it. `files`: all of it, as far as they are to be seen, `direct`: those that have to do with the start

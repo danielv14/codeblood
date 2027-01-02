@@ -11,10 +11,8 @@ fn draw_chart(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
             }]
             draw_chart_head(mut v, look, s, x, c)
             let choose: Vec<Deed> = [Deed { label: "Choose a folder or a file", msg: .Finder(.Starts), main: true }]
-            if c.graph.files.is_empty() {
+            if c.start is .Nowhere {
                 draw_empty(mut v, look, s, .Some(.Graph), "No code to show here", "It reads the imports of TypeScript, JavaScript, Python, C and Blood.", x.w, [])
-            } else if c.start is .Nowhere {
-                draw_empty(mut v, look, s, .Some(.Graph), "Where should the graph start?", "You see what uses it on one side, and what it uses on the other.", x.w, choose)
             } else if c.near.files.is_empty() {
                 draw_empty(mut v, look, s, .Some(.Graph), if c.start is .Change { "No code is changed here" } else { "${s.start_name(c, c.start)} is no longer there" }, "", x.w, choose)
             } else {
@@ -26,13 +24,14 @@ fn draw_chart(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
     }
 }
 
-/// Where it starts, which is pressed to choose another place, and those where one was.
+/// All of the code, or a place in it that one chooses.
 priv fn draw_chart_head(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Chart) {
     let (left, right): (Vec<Tool>, Vec<Tool>) = ([], [])
     let font = font_of(s, 12.0, MEDIUM)
-    if !c.graph.files.is_empty() {
-        left.push(Tool { key: "start", label: short_of(mut v, s.start_name(c, c.start), font, std.f32.min(x.w * 0.4, s.z(300.0))), what: .Some(start_sign(c.start)), whole: true, msg: .Finder(.Starts), how: Look_ { on: true }, tip: "Choose another place to start", rank: CHOICE })
-        for k in 0..c.recent.len() { if c.recent[k] != c.start { left.push(Tool { key: "was$k", label: short_of(mut v, s.start_name(c, c.recent[k]), font, s.z(160.0)), msg: .ChartStart { base: c.base.clone(), at: c.recent[k].code() }, how: Look_ { quiet: true }, tip: match c.recent[k] { .File(p) | .Folder(p) => p.clone(), _ => "" }, rank: 1 }) } }
+    if !(c.start is .Nowhere) {
+        let all = c.start.is_whole()
+        left.push(Tool { key: "whole", label: "Whole repo", what: .Some(.Graph), msg: .ChartStart { base: c.base.clone(), at: "/" }, how: Look_ { on: all, quiet: !all }, tip: "Show all files", rank: 8 })
+        left.push(Tool { key: "start", label: if all { "Choose a place" } else { short_of(mut v, s.start_name(c, c.start), font, std.f32.min(x.w * 0.4, s.z(300.0))) }, what: .Some(if all { Sign.Aim } else { start_sign(c.start) }), whole: true, msg: .Finder(.Starts), how: Look_ { on: !all, quiet: all }, tip: "Choose a folder, a file or the changes to start from", rank: CHOICE })
         right.push(Tool { key: "tests", label: "Tests", what: .Some(if c.tests { .Boxed } else { .Box }), whole: true, msg: .ChartTests(x.id), how: Look_ { quiet: true, rgb: if c.tests { TEXT } else { DIM } }, tip: if c.tests { "Leave out the tests" } else { "Count the tests too" }, rank: 7 })
     }
     draw_tools(mut v, look, s, x.x, x.y, x.w, left, right)
@@ -49,7 +48,7 @@ priv fn draw_around(mut v: ui.View<Msg>, look: Signs, s: State, x: View, c: Char
     let id = x.id
     let all = s.wires(c, sheet)
     v.stack("sheet", ui.Box { w: px(sheet.w), h: px(std.f32.max(sheet.h, s.chart_room(c, x))) }) { v =>
-        v.describe_label("What uses ${s.start_name(c, c.start)}, and what it uses")
+        v.describe_label(if c.start.is_whole() { "All files in ${s.start_name(c, c.start)}" } else { "What uses ${s.start_name(c, c.start)}, and what it uses" })
         draw_frames(mut v, s, c, sheet)
         // Each has its own canvas, since one takes only so many pieces of a curve, and only as large as it is, since that takes memory.
         for k in 0..all.len() {
@@ -161,7 +160,7 @@ priv fn draw_flank(mut v: ui.View<Msg>, s: State, id: u64, c: Chart, sheet: Shee
     if f.more > 0 { at_place(mut v, "more $side", f.x, f.more_y, sheet.side, s.z(24.0)) { v => v.row("r", ui.Box { h: .Fill }) { v => button(mut v, s, "b", "Show ${f.more} more", .ChartMore { view: id, used: f.used }, Look_ { quiet: true }) } } }
 }
 
-/// The head of a folder beside the start. Its name chooses it, and the sight starts there.
+/// The head of a folder beside the start. It is pressed to choose it, and what is told of it then has the way to start there.
 priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart, k: Card) {
     let p = c.side(k.used)[k.at].clone()
     let high = s.z(CARD_HEAD)
@@ -173,13 +172,12 @@ priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart,
         let some = p.direct.len() + p.far.len()
         let n = if some == p.files.len() { count(some, "file") } else { "$some of ${count(p.files.len(), "file")}" }
         let less = type_of(s, 12.0, REGULAR, DIM)
-        let start = wide(mut v, "Start here", font_of(s, 12.0, MEDIUM)) + s.z(37.0 + 6.0)
         let row = ui.Box { h: .Fill, gap: s.z(7.0), align: .Center, pad: insets(s.z(CARD_PAD)), style: v.style(ringed(s, ui.Style { radius: s.z(8.0), bg: .Some(clear()), hover_bg: .Some(s.veil(0.14)) })) }
         v.row("name", row) { v =>
             v.on_click(.ChartPick { view: id, pick: .Party { used: k.used, at: k.at } })
             sign(mut v, look, s, "i", .Folder, 14.0, 13.0, DIM)
             let st = type_of(s, 13.0, MEDIUM, TEXT)
-            let room = k.w - s.z(CARD_PAD * 2.0 + 21.0) - start
+            let room = k.w - s.z(CARD_PAD * 2.0 + 21.0)
             v.col("t", ui.Box { justify: .Center }) { v =>
                 line(mut v, "n", short_of(mut v, s.party_name(c, p), st.font, room), .Fill, st)
                 v.row("m", ui.Box { gap: s.z(6.0) }) { v =>
@@ -190,8 +188,6 @@ priv fn draw_card(mut v: ui.View<Msg>, look: Signs, s: State, id: u64, c: Chart,
         }
         v.describe_label("${s.party_name(c, p)}, $n${if more.is_empty() { "" } else { ". $means" }}")
         hinted(mut v, s, "${if p.path.is_empty() { "The top folder" } else { p.path }}${if p.own { ", only the files right in it" } else { "" }}${if means.is_empty() { "" } else { ". $means" }}")
-        signed(mut v, look, s, "go", .Aim, "Start here", .ChartStart { base: c.base.clone(), at: code.clone() }, Look_ { quiet: true })
-        v.spacer("end", px(s.z(6.0)), px(1.0))
     } }
 }
 

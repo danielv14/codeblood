@@ -362,7 +362,7 @@ priv fn draw_bar(mut v: ui.View<Msg>, look: Signs, s: State, i: u64) {
         right.append_cloned(files)
         let fits = x.w > s.cell * SPLIT_COLS
         right.push(Tool { key: "split", parts: files.is_empty(), label: "Side by side", what: .Some(.Beside), msg: .ToggleSplit, how: Look_ { on: s.look.split && fits, quiet: true, off: !fits }, tip: if fits { "" } else { if x.tree > 0.0 { "Side by side needs a wider pane. Hide the files to make room" } else { "Side by side needs a wider pane" } }, keys: if fits { "S" } else { "" }, rank: 2 })
-        if !(x.goal.base is .Since { .. } | .Swap) { right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), behind: x.pull.is_some(), msg: .Chart(x.goal.base.clone()), how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" }) }
+        if !(x.goal.base is .Since { .. } | .Swap) { right.push(Tool { key: "graph", label: "Graph", what: .Some(.Graph), behind: x.pull.is_some(), msg: .ChartStart { base: x.goal.base.clone(), at: "#change" }, how: Look_ { quiet: true }, rank: 2, tip: "What uses these files, and what they use" }) }
     } else { right.append_cloned(files) }
     if s.number_of(x) is .Some(n) { right.append_cloned(talk_tools(s, n, x.number().is_none())) }
     if x.goal.base is .Ref { .. } { if tree_tool(s, x.pull) is .Some(y) { right.push(Tool { behind: true, ..y }) } }

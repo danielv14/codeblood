@@ -44,6 +44,8 @@ const BOX_AIR: f32 = 4.0
 const CARD_PAD: f32 = 10.0
 const CARD_HEAD: f32 = 46.0
 const NAME_ROW: f32 = 26.0
+/// The least that a box with a name has when they stand beside each other.
+const NAME_W: f32 = 200.0
 /// What stands over the sides: their name, and how many files.
 const FLANK_HEAD: f32 = 48.0
 /// The name of the start and what it is, and over them the way to it.
@@ -83,6 +85,13 @@ pub fn State.sheet(s: State, c: Chart, v: View) -> Sheet {
     out.side = if out.tall { w } else { std.f32.floor((w - gap * 2.0) / 3.1) }
     let mid_w = if out.tall { w } else { w - (out.side + gap) * 2.0 }
     let (left, top) = (std.f32.floor((v.w - w) * 0.5), s.z(16.0))
+    // Nothing stands beside all of the code, so it has the room of the sides too.
+    if c.start.is_whole() {
+        let end = s.lay_start(mut out, c, left, top, w)
+        out.mid = ui.Rect { x: left, y: top, w, h: end - top }
+        out.h = end + s.z(20.0)
+        return out
+    }
     let y = top
     let end = s.lay_side(mut out, c, n.users, false, left, y)
     if out.tall { y = end + gap }
@@ -153,10 +162,14 @@ priv fn State.lay_start(s: State, mut out: Sheet, c: Chart, x: f32, top: f32, w:
             // Its box is the name at the top, where the arrows go. Nothing stands under that when it has to do with others.
             if !n.users.is_empty() || !n.used.is_empty() { y -= s.z(16.0) }
             for f in r.files { out.cells.push(Cell { zone: .Start, file: f, x, y: top + s.z(6.0 + WAY_H), w, h: s.z(24.0), named: true, weight: 2 }) }
-        } else if named { for f in r.files {
-            out.cells.push(Cell { zone: .Start, file: f, x: x + pad, y, w: w - pad * 2.0, h: s.z(NAME_ROW - 4.0), named: true, weight: 2 })
-            y += s.z(NAME_ROW)
-        } } else { y = s.lay_files(mut out, .Start, r.files, x + pad, y, w - pad * 2.0, { f => if n.users.any({ p => p.ends.contains(f) }) || n.used.any({ p => p.ends.contains(f) }) { 2 } else { 0 } }) + s.z(BOX_AIR) }
+        } else if named {
+            // Beside each other where there is room for it.
+            let (room, air) = (w - pad * 2.0, s.z(BOX_AIR))
+            let row = if c.start.is_whole() { std.num.max((room / s.z(NAME_W)).to_u64(), 1) } else { 1 }
+            let wide_ = (room - air * (row - 1).to_f32()) / row.to_f32()
+            for i in 0..r.files.len() { out.cells.push(Cell { zone: .Start, file: r.files[i], x: x + pad + (i % row).to_f32() * (wide_ + air), y: y + (i / row).to_f32() * s.z(NAME_ROW), w: wide_, h: s.z(NAME_ROW - 4.0), named: true, weight: 2 }) }
+            y += ((r.files.len() + row - 1) / row).to_f32() * s.z(NAME_ROW)
+        } else if c.start.is_whole() { y = s.lay_files(mut out, .Start, r.files, x + pad, y, w - pad * 2.0, { _ => 1 }) + s.z(BOX_AIR) } else { y = s.lay_files(mut out, .Start, r.files, x + pad, y, w - pad * 2.0, { f => if n.users.any({ p => p.ends.contains(f) }) || n.used.any({ p => p.ends.contains(f) }) { 2 } else { 0 } }) + s.z(BOX_AIR) }
     }
     if c.start is .File(_) {
         out.open_y = y + s.z(4.0)

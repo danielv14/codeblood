@@ -357,7 +357,8 @@ priv fn heed(mut s: State, move m: Msg, mut c: ui.Cmds<Msg>) {
             turn(mut s.views[i].turned, thread)
             match s.views[i].goal.what() { .Topic(_) | .Run(_) => s.write_paper(i), .Review | .File | .Paper | .Picture | .Chart => s.lay(i) }
         }
-        .Chart(base) => s.show_chart(base)
+        // Always all of it, whatever is in front: the tab of the graph is the way back to where one was.
+        .Chart(base) => s.chart_start(base, "/")
         .ChartStart { base, at } => s.chart_start(base, at)
         .ChartPick { view, pick } => s.chart_pick(view, pick)
         .ChartPress { view, x, y } => s.chart_press(view, x, y)
