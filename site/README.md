@@ -13,7 +13,7 @@ Before `deploy`, set `CLOUDFLARE_ACCOUNT_ID` to the account that has the domain.
 It needs Blood 0.0.30 and Clang, as the app does.
 
 - `words.blood` has all that the page says, also the name of the command and the address of the repository.
-- `blood.blood` draws the cells, the pulse, and the tube that fills as the page is read.
+- `blood.blood` draws the cells and the pulse.
 - `settings.blood` has the settings that one can try, and the small editor that they change. They are called what they are in the app, and are on or off as they are there at the start.
 - `page.blood` puts it together, and `public/site.css` is how it looks. The colours are those in the app's `app/show/look/theme.blood`.
 - `public/img` has each picture four times: dark and light, and both in a smaller size too. They come from the app itself, in the themes `own` and `latte`, and `pictures.sh` takes them anew. They show an open repository and nothing of ours, since anybody can see them.

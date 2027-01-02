@@ -43,12 +43,3 @@ fn pulse() -> html.Html fails { html.Error } {
 <svg class="pulse" viewBox="0 0 1200 160" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path class="line" pathLength="1" d="$line"/><path class="head" pathLength="1" d="$line"/></g></svg>
 """?
 }
-
-/// A tube that fills as the parts of the page are read, and what a donor gets when it is full.
-fn vial() -> html.Html fails { html.Error } {
-    html.strict"""
-<div class="vial"><div class="tube"><i></i></div>
-<p class="count"><span>of 4 read</span></p>
-<p class="full"><svg viewBox="0 0 40 40" width="28" height="28" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="#d9a05b"/><circle cx="20" cy="20" r="17" fill="none" stroke="#b97a38" stroke-width="2.5" stroke-dasharray="3 3.7"/><g fill="#6b3f1d"><circle cx="14" cy="14" r="2.6"/><circle cx="25" cy="12" r="2"/><circle cx="27" cy="22" r="2.8"/><circle cx="17" cy="25" r="2.3"/></g></svg> Well done. Have a biscuit and sit down for a while.</p></div>
-"""?
-}

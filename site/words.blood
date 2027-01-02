@@ -17,7 +17,7 @@ const KIT: str = "Most days you won’t need it. It is a download of less than 1
 /// Lights up a line at a time as the page is scrolled.
 fn claim() -> Vec<str> { ["Most changes you just let through.", "Now and then, one needs your eyes.", "That shouldn’t take a whole IDE."] }
 
-/// A part of the page that can be marked as read, as a file can in the app.
+/// A part of the page, with a picture.
 struct Part { id: str, title: str, words: Vec<str>, shot: Shot }
 /// `public/img/NAME-dark.webp` and its three siblings: light, and both in a smaller size.
 struct Shot { name: str, alt: str, w: u32, h: u32 }

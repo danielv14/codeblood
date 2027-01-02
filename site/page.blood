@@ -4,7 +4,6 @@ namespace site
 pub fn home() -> html.Html fails { html.Error } {
     let picture = shot(hero(), true)?
     let blood = stream()
-    let tube = vial()?
     let shown = [part(p)? for p in parts()]
     let settings = tune()?
     let beats = pulse()?
@@ -29,7 +28,6 @@ $beats
 <dl>$reasons</dl>
 </section>
 <section class="review" aria-label="What it does">
-$tube
 $shown
 </section>
 $settings
@@ -74,7 +72,7 @@ fn part(p: Part) -> html.Html fails { html.Error } {
     let picture = shot(p.shot, false)?
     html.strict"""
 <article class="part" id="${p.id}">
-<header><h2>${p.title}</h2><label><input type="checkbox" id="read-${p.id}" autocomplete="off"> Mark as read</label></header>
+<h2>${p.title}</h2>
 <div class="body"><div class="words">$words</div>$picture</div>
 </article>
 """?

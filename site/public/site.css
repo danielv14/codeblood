@@ -7,14 +7,14 @@
   color-scheme: dark light;
   --blood: #98142c; --deep: #780d20;
   --side: #0a0b0c; --back: #0e0f11; --raised: #16181b; --line: #24272d;
-  --text: #e4e6ea; --dim: #a8aeb8; --accent: #d63a50; --glass: #565b64;
+  --text: #e4e6ea; --dim: #a8aeb8; --accent: #d63a50;
   --ease-out: cubic-bezier(.23, 1, .32, 1);
   --added: #56c08d; --gone: #f07178; --band-added: #11211a; --band-gone: #27161a;
 }
 @media (prefers-color-scheme: light) {
   :root {
     --side: #dce0e8; --back: #eff1f5; --raised: #e6e9ef; --line: #ccd0da;
-    --text: #3c3f57; --dim: #565973; --accent: #d63a50; --glass: #9ca0b0;
+    --text: #3c3f57; --dim: #565973; --accent: #d63a50;
     --added: #40a02b; --gone: #d20f39; --band-added: #d5e6d5; --band-gone: #efd0d8;
   }
 }
@@ -54,35 +54,18 @@ pre { overflow-x: auto; padding: 20px 24px; border-left: 3px solid var(--added);
 @keyframes drift { from { transform: translate(-16px, 12px) rotate(-10deg) } to { transform: translate(18px, -14px) rotate(14deg) } }
 .beat { animation: beat 2.4s ease-out infinite }
 @keyframes beat { 0%, 36%, 100% { transform: none } 8% { transform: scale(1.07) } 16% { transform: scale(1.01) } 24% { transform: scale(1.045) } }
-@media (prefers-reduced-motion: reduce) { .drift, .beat { animation: none } .tube i, .ed, .ed *, .ed *::before, .ed *::after, .peek { transition: none !important } }
+@media (prefers-reduced-motion: reduce) { .drift, .beat { animation: none } .ed, .ed *, .ed *::before, .ed *::after, .peek { transition: none !important } }
 .window { position: relative; z-index: 1; margin-top: calc(-1 * clamp(110px, 16vw, 220px)) }
 picture { display: block; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--back) }
 .lost { min-height: 78vh }
 .lost .beat { animation: none }
 
-/* The page can be read as a change is in the app. A part that is marked folds, and the line above counts them. */
-.review { --a: 0; --b: 0; --c: 0; --d: 0; margin-top: clamp(72px, 10vw, 136px) !important }
-.review:has(#read-changes:checked) { --a: 1 }
-.review:has(#read-notes:checked) { --b: 1 }
-.review:has(#read-refs:checked) { --c: 1 }
-.review:has(#read-graph:checked) { --d: 1 }
-.vial { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 20px }
-.tube { flex: 1 1 260px; height: 30px; padding: 4px; border: 2px solid var(--glass); border-left-width: 7px; border-radius: 4px 17px 17px 4px }
-.tube i { display: block; width: calc((var(--a) + var(--b) + var(--c) + var(--d)) * 100% / 4); height: 100%; border-radius: 1px 11px 11px 1px; background: linear-gradient(#ec5468, #b9243c 55%, #8f1429); transition: width .7s cubic-bezier(.3, 1.3, .5, 1) }
-.count { counter-reset: read calc(var(--a) + var(--b) + var(--c) + var(--d)); color: var(--dim); font-size: 15px }
-.count::before { content: counter(read) " " }
-.full { display: none; flex-basis: 100%; align-items: center; gap: 10px }
-.review:has(#read-changes:checked):has(#read-notes:checked):has(#read-refs:checked):has(#read-graph:checked) .full { display: flex }
+.review { margin-top: clamp(72px, 10vw, 136px) !important }
 .part { overflow: hidden; margin-bottom: 16px; border-radius: 12px; background: var(--back) }
-.part header { display: flex; justify-content: space-between; align-items: center; gap: 8px 24px; padding: 14px 16px 14px 24px; background: var(--raised) }
-.part label { display: flex; flex: none; align-items: center; gap: 9px; min-height: 44px; padding-inline: 12px; border-radius: 8px; color: var(--dim); font-size: 15px; cursor: pointer; user-select: none }
-.part label:hover { background: var(--line); color: var(--text) }
-.part input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent) }
+.part h2 { padding: 18px 24px; background: var(--raised) }
 .body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr); gap: 32px; padding: 28px 0 0 24px }
 .body picture { border-width: 1px 0 0 1px; border-radius: 10px 0 0 0 }
 .words { display: grid; align-content: start; gap: 14px; padding-bottom: 28px; color: var(--dim) }
-.part:has(input:checked) .body { display: none }
-.part:has(input:checked) h2 { color: var(--dim) }
 
 /* The settings that one can try. The colours of each theme are those that the app works out in its theme.blood. */
 @property --e-back { syntax: "<color>"; inherits: true; initial-value: #888 }
@@ -236,10 +219,8 @@ footer { display: grid; gap: 6px; padding-block: 28px 48px; border-top: 1px soli
   .body, .open { grid-template-columns: minmax(0, 1fr) }
   .body { gap: 0; padding: 20px 0 0 16px }
   .words { padding: 0 16px 24px 0 }
-  .part header { flex-wrap: wrap; padding-left: 16px }
-  .part h2 { flex-basis: 100% }
-  .part label { margin-left: -12px }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere }
+  .part h2 { padding-inline: 16px }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere }
   /* The whole window would be too small to read, so a part of it is shown. */
   .window picture { width: calc(100% + 20px); border-right: 0; border-radius: 10px 0 0 10px }
   .window img { width: 250%; max-width: none; margin-left: -80% }
@@ -254,7 +235,7 @@ footer { display: grid; gap: 6px; padding-block: 28px 48px; border-top: 1px soli
     .float.a { --to: 0 -190px } .float.b { --to: 0 -70px } .float.c { --to: 0 -120px }
     .left { --to: -46px 0 } .right { --to: 46px 0 }
     .hero:not(.lost) .beat { animation: beat 2.4s ease-out infinite, swell linear both; animation-timeline: auto, scroll(root); animation-range: normal, 0 800px }
-    .window { animation: settle linear both; animation-timeline: scroll(root); animation-range: 0 420px }
+    .window { animation: glide var(--ease-out) both; animation-timeline: scroll(root); animation-range: 0 420px }
     .pulse { view-timeline: --pulse }
     .line, .head { animation: draw linear both; animation-timeline: --pulse; animation-range: entry 60% cover 68% }
     .line { --from: 1; --end: 0 } .head { --from: 0; --end: -1 }
@@ -267,7 +248,7 @@ footer { display: grid; gap: 6px; padding-block: 28px 48px; border-top: 1px soli
 }
 @keyframes swim { to { translate: var(--to) } }
 @keyframes swell { to { scale: 1.22 } }
-@keyframes settle { from { transform: perspective(1500px) rotateX(13deg) scale(.95) } to { transform: perspective(1500px) } }
+@keyframes glide { from { transform: translateX(min(160px, 14vw)) } }
 @keyframes draw { from { stroke-dashoffset: var(--from) } to { stroke-dashoffset: var(--end) } }
 @keyframes light { from { opacity: .16 } }
 @keyframes rise { from { opacity: 0; transform: translateY(var(--by, 28px)) } }
